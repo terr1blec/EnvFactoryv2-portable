@@ -1,0 +1,2294 @@
+{
+  "name": "VenueBook",
+  "description": "Kettler Hall venue coordinator's room-and-seat reservation desk for the 2026 Watershed Practice Forum: it confirms auditorium seat blocks and meeting-room holds against a speaker visit reference, issues the citable room booking reference with versioned changes and release, mirrors the published session, headcount and catering records, and answers a booking workup with coded findings.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Room",
+      "role": "Static inventory of the reservable spaces at Kettler Hall: it supplies the capacity, accessibility attributes and delivery address that every hold, confirmation and revision is tested against.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the six Kettler Hall rooms; read by list_rooms and check_room_availability; corrected by update_room. Capacity and accessibility attributes gate create_hold, confirm_booking and revise_booking; the delivery address is copied onto each meeting-room booking line at confirmation or revision, so a later inventory correction never rewrites an existing snapshot.",
+      "fields": [
+        {
+          "name": "room_code",
+          "type": "string",
+          "description": "Local room identifier used by every hold, availability and booking call: AUD, R214, R212, R216, R220, R301."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name such as \"Kettler Auditorium\" or \"Room 214\"; copied onto booking lines as a snapshot."
+        },
+        {
+          "name": "room_kind",
+          "type": "string",
+          "description": "AUDITORIUM or MEETING_ROOM. A SEAT_BLOCK hold may only target an AUDITORIUM and a ROOM_HOLD only a MEETING_ROOM; meeting rooms are exclusive, auditorium seat blocks may share the room within capacity."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Whole seats (auditorium) or places (meeting room); gates hold quantity, summed overlapping seat blocks and booking line quantity."
+        },
+        {
+          "name": "step_free",
+          "type": "boolean",
+          "description": "Whether the space is step-free; required when the booking's accessibility code is STEP_FREE or WHEELCHAIR_SPACE."
+        },
+        {
+          "name": "wheelchair_spaces",
+          "type": "integer",
+          "description": "Number of wheelchair spaces; a WHEELCHAIR_SPACE requirement needs at least one."
+        },
+        {
+          "name": "interpreter_equipment",
+          "type": "boolean",
+          "description": "Whether the room has interpreter equipment; required when the accessibility code is SIGN_INTERPRETER."
+        },
+        {
+          "name": "delivery_address",
+          "type": "object",
+          "description": "Structured delivery address {building, room_label, street, city, region, postal_code, delivery_instructions, formatted}. `formatted` is the single-line string the caterer's stated address is compared against, e.g. \"Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405\"; it is snapshotted onto meeting-room booking lines."
+        },
+        {
+          "name": "reservable",
+          "type": "boolean",
+          "description": "Whether holds may be created in the room; a non-reservable room refuses with ROOM_NOT_RESERVABLE."
+        },
+        {
+          "name": "active",
+          "type": "boolean",
+          "description": "Whether the room is in service; an inactive room is hidden from list_rooms by default and refuses holds."
+        }
+      ]
+    },
+    {
+      "name": "Hold",
+      "role": "A provisional reservation request for an auditorium seat block or a meeting-room hold: the only thing that can become a confirmed booking line, freely correctable until confirmation consumes it, and releasable while it is still provisional.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_hold. The opening fixtures are HLD-2026-0001 (SEAT_BLOCK, AUD, 2026-08-07 09:00-10:00 local, 40 seats, KEYNOTE) and HLD-2026-0002 (ROOM_HOLD, R214, 2026-08-07 12:00-14:00 local, 20 places, ROUNDTABLE); neither carries a visit reference and no booking exists at the opening instant. update_hold corrects a PROVISIONAL hold in place; release_hold abandons a PROVISIONAL hold so its space is free again; confirm_booking consumes cited holds, turning each into a booking line and leaving the hold CONSUMED, from which it never returns. Only PROVISIONAL holds are edited, released or confirmed, and only PROVISIONAL holds and CONFIRMED booking lines block availability.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "Local hold identifier minted as HLD-2026-NNNN; cited by confirm_booking."
+        },
+        {
+          "name": "hold_kind",
+          "type": "string",
+          "description": "SEAT_BLOCK or ROOM_HOLD; must match the target room's room_kind."
+        },
+        {
+          "name": "room_code",
+          "type": "string",
+          "description": "Target room; changeable by update_hold while provisional."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Display name of the target room, refreshed whenever room_code changes."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local calendar date of the reservation (date, e.g. 2026-08-07)."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start time HH:MM in America/Indiana/Indianapolis; the interval is half-open [start, end)."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local end time HH:MM, exclusive; must be after start_local_time."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Indiana/Indianapolis (UTC-4 during the forum)."
+        },
+        {
+          "name": "start_at_utc",
+          "type": "string",
+          "description": "Derived UTC instant of start_local_time, e.g. 2026-08-07T13:00:00Z."
+        },
+        {
+          "name": "end_at_utc",
+          "type": "string",
+          "description": "Derived UTC instant of end_local_time, e.g. 2026-08-07T14:00:00Z."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Seats for a SEAT_BLOCK, allotted places for a ROOM_HOLD; within room capacity."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; carried onto the booking line and used to match mirrored session, headcount and catering records."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "SpeakerDesk visit reference when the coordinator already holds it, otherwise null; confirm_booking may cite it later, and a mismatching stored value refuses the confirmation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PROVISIONAL, CONSUMED (after confirm_booking) or RELEASED (after release_hold); only PROVISIONAL holds may be edited, released or confirmed."
+        },
+        {
+          "name": "last_reason_code",
+          "type": "string",
+          "description": "Reason code of the most recent update_hold correction or release_hold release, null until then."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC timestamp when the hold was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC timestamp of the most recent update_hold correction, equal to created_at until then."
+        }
+      ]
+    },
+    {
+      "name": "Booking",
+      "role": "The citable room booking reference the venue coordinator issues at confirmation and the schedule pins to the visit's meetings; it carries the visit reference read at confirmation and the current version number.",
+      "visibility": "direct",
+      "lifecycle": "Minted by confirm_booking as VBK-2026-NNNN from one or more provisional holds; version 1 records the confirmation. revise_booking appends versions while CONFIRMED; release_booking ends it as RELEASED, which is terminal - the reference is never reused and no revision is accepted afterwards, but the booking, its versions and its peer mirrors stay readable through get_booking and get_booking_workup.",
+      "fields": [
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The room booking reference (VBK-2026-NNNN), minted only at confirmation and pinned by the program manager to the visit's meetings."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "The SpeakerDesk visit reference cited at confirmation; any mirrored session record must cite the same value."
+        },
+        {
+          "name": "visit_version_number",
+          "type": "integer",
+          "description": "The visit version number the coordinator read at confirmation or last re-read on a revision, kept for traceability."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER as read from that visit version; re-tested against every line on each revision."
+        },
+        {
+          "name": "booking_status",
+          "type": "string",
+          "description": "CONFIRMED or RELEASED; RELEASED is terminal."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the latest BookingVersion; callers must pass it as expected_version_number to revise_booking."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC timestamp of confirmation."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "UTC timestamp of the terminal release, null while CONFIRMED."
+        },
+        {
+          "name": "release_reason_code",
+          "type": "string",
+          "description": "Reason code recorded at release, null while CONFIRMED."
+        }
+      ]
+    },
+    {
+      "name": "BookingVersion",
+      "role": "Immutable numbered snapshot of a booking's whole line set, so a room, time or quantity change never erases what was confirmed.",
+      "visibility": "indirect",
+      "lifecycle": "Version 1 is written by confirm_booking with change_type CONFIRMATION. Each revise_booking call appends version N+1 carrying the untouched lines forward; release_booking appends RELEASE (no lines) or LINE_RELEASED (surviving lines only). Versions are never updated or deleted and are read through get_booking and get_booking_workup.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1 for the confirmation, then current_version_number after each revision or release."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "CONFIRMATION, ROOM_CHANGE, TIME_CHANGE, QUANTITY_CHANGE, CORRECTION, SPEAKER_REQUIREMENT_CHANGE, SESSION_RESCHEDULED, RELEASE or LINE_RELEASED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Change reason code supplied by the caller; null on version 1."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The version this one replaces; null on version 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp when the version was appended."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Booking line objects: line_number (integer), line_kind (SEAT_BLOCK|ROOM_HOLD), room_code, room_name, local_date, start_local_time, end_local_time, start_at_utc, end_at_utc, quantity, meeting_kind, delivery_address (object, meeting rooms only, else null), step_free, wheelchair_spaces. Values are snapshots taken when the version was written and are never rewritten."
+        }
+      ]
+    },
+    {
+      "name": "SessionRecordMirror",
+      "role": "This desk's read-only copy of a SessionBoard published session, used to answer the room question for an affected booking without editing the program manager's schedule.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_session_record against a booking reference, refused only on an unknown booking, an unknown room code or a visit reference that differs from the booking's. A higher schedule_version_number for the same session_reference supersedes the current row (status SUPERSEDED, superseded_by set); an equal or older version is refused as STALE_VERSION. void_peer_mirror retires a mis-keyed row. Read through get_booking_workup, matched to booking lines by meeting_kind.",
+      "fields": [
+        {
+          "name": "mirror_id",
+          "type": "string",
+          "description": "Local mirror row identifier SM-NNNN, used by void_peer_mirror."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The booking this session was mirrored against."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "SessionBoard's published session reference, stored as cited; the identity used for supersession."
+        },
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "The published schedule version that carried this session, e.g. 2; higher supersedes lower."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; matches the mirror to the booking line of the same kind."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local date the schedule names for the session."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start time HH:MM as published."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local end time HH:MM as published."
+        },
+        {
+          "name": "room_code",
+          "type": "string",
+          "description": "The room the published schedule names; a value different from the booked line is accepted and reported as SESSION_ROOM_MISMATCH."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Display name of the named room, resolved from inventory."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "The visit reference the schedule pinned; must equal the booking's visit reference at record time."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Published session title, shown in the workup."
+        },
+        {
+          "name": "speaker_name",
+          "type": "string",
+          "description": "The speaker the published schedule names for the session, e.g. \"Dr. Lena Kowalski\"; null when the schedule names none."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOIDED; only CURRENT rows feed the workup findings."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_id of the row that replaced this one, null while CURRENT or after voiding."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp when this desk recorded the row."
+        }
+      ]
+    },
+    {
+      "name": "HeadcountMirror",
+      "role": "Copy of GuestList's headcount confirmation for a meeting, carrying the stated local cut-off and the participant rows whose dietary and accessibility codes the caterer needs.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_headcount_confirmation against a booking reference; refused only on an unknown booking, a count below 1, invalid codes or a missing participant reference. The stated cut-off is stored verbatim and never compared with current_time. A later as_of_local for the same headcount_confirmation_reference supersedes the current row; an equal or earlier cut-off is refused as STALE_VERSION. void_peer_mirror retires a mis-keyed row. Read through get_booking_workup, matched to booking lines by meeting_kind.",
+      "fields": [
+        {
+          "name": "mirror_id",
+          "type": "string",
+          "description": "Local mirror row identifier HM-NNNN."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The booking this headcount was mirrored against."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "Meeting the confirmation counts; matches the mirror to the booking line of the same kind."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The published session reference the confirmation belongs to, as cited by GuestList."
+        },
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "GuestList's confirmation reference; the identity used for supersession."
+        },
+        {
+          "name": "confirmed_count",
+          "type": "integer",
+          "description": "Confirmed participants at the stated cut-off, e.g. 18; compared with the line's places for HEADCOUNT_OVER_PLACES and with the catering lunch count."
+        },
+        {
+          "name": "as_of_local",
+          "type": "string",
+          "description": "The local cut-off GuestList states, e.g. 2026-07-20T12:00:00-04:00, stored exactly as given."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Participant rows: participant_reference (string), role (SPEAKER|PANELIST|INVITEE|STAFF|PRESS), dietary_code (NONE|VEGETARIAN|VEGAN|GLUTEN_FREE|NUT_FREE), accessibility_code (NONE|STEP_FREE|WHEELCHAIR_SPACE|SIGN_INTERPRETER)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOIDED."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_id of the replacing row, null while CURRENT or after voiding."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp when this desk recorded the row."
+        }
+      ]
+    },
+    {
+      "name": "CateringOrderMirror",
+      "role": "Copy of the caterer's standing for the booking, so the venue coordinator can report whether the order agrees with the booked room, delivery address, service window and confirmed headcount.",
+      "visibility": "indirect",
+      "lifecycle": "Recorded by record_catering_order against a booking reference; address, room, time and count disagreements are accepted and reported as findings, never refused. A new record for the same catering_order_reference supersedes the current standing, which stays readable as SUPERSEDED; a CANCELLED standing is terminal and refuses further standings (ORDER_TERMINAL). void_peer_mirror retires a mis-keyed row. Read through get_booking_workup.",
+      "fields": [
+        {
+          "name": "mirror_id",
+          "type": "string",
+          "description": "Local mirror row identifier CM-NNNN."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The booking this order standing was mirrored against."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "Meeting the order serves; matches the mirror to the booking line of the same kind."
+        },
+        {
+          "name": "catering_order_reference",
+          "type": "string",
+          "description": "CateringDesk's order reference; the identity used for supersession."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "CONFIRMED, DECLINED, REVISED or CANCELLED as the caterer states it."
+        },
+        {
+          "name": "service_local_date",
+          "type": "string",
+          "description": "Local date of the delivery service, e.g. 2026-08-07."
+        },
+        {
+          "name": "service_local_time",
+          "type": "string",
+          "description": "Local service time HH:MM, e.g. 12:00; checked against the booked line window."
+        },
+        {
+          "name": "delivery_room_code",
+          "type": "string",
+          "description": "Room the caterer will deliver to; compared with the booked line's room."
+        },
+        {
+          "name": "delivery_address",
+          "type": "string",
+          "description": "Delivery address as the caterer states it; compared with the line's address snapshot."
+        },
+        {
+          "name": "lunch_count",
+          "type": "integer",
+          "description": "Meals ordered; compared with the current confirmed headcount."
+        },
+        {
+          "name": "dietary_lines",
+          "type": "array",
+          "description": "Dietary lines: dietary_code (NONE|VEGETARIAN|VEGAN|GLUTEN_FREE|NUT_FREE) and count (integer)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOIDED."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_id of the replacing row, null while CURRENT or after voiding."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC timestamp when this desk recorded the row."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_room_availability",
+      "goal": "Answers whether a room is free for a requested local window before a hold is created or a booking line is moved, naming the provisional holds and confirmed booking lines that block it.",
+      "behavior": "Pure read; creates nothing. Evaluates the half-open window [start_local_time, end_local_time) on local_date against live reservations: PROVISIONAL holds and the current lines of CONFIRMED bookings. When booking_reference is supplied, that booking's own current lines are excluded so a revision is not reported as conflicting with itself. For AUDITORIUM rooms it also returns remaining_seats = capacity minus the quantities of overlapping seat blocks and room holds (never below 0). Refuses an unknown room code, a window whose end is not after its start, or a date before the current local date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local date, YYYY-MM-DD, e.g. 2026-08-07.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start HH:MM (24-hour).",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end HH:MM, exclusive, later than the start.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Room codes to test; omit to test every active reservable room.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "room_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A booking whose own current lines should be ignored.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "local_date": "2026-08-07",
+            "start_local_time": "12:00",
+            "end_local_time": "14:00",
+            "time_zone": "America/Indiana/Indianapolis",
+            "rooms": [
+              {
+                "room_code": "R214",
+                "room_name": "Room 214",
+                "capacity": 24,
+                "available": false,
+                "remaining_seats": 0,
+                "blocking_reservations": [
+                  {
+                    "source": "HOLD",
+                    "reference": "HLD-2026-0002",
+                    "start_local_time": "12:00",
+                    "end_local_time": "14:00",
+                    "quantity": 20,
+                    "status": "PROVISIONAL"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_WINDOW",
+              "message": "end_local_time must be later than start_local_time on the same local date.",
+              "field": "end_local_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_booking",
+      "goal": "Turns one or more provisional holds into the citable room booking reference that the program manager pins to the visit's meetings, and snapshots the room attributes and delivery address the caterer later has to match.",
+      "behavior": "Preconditions: every cited hold exists and is PROVISIONAL (UNKNOWN_HOLD, HOLD_NOT_PROVISIONAL); visit_reference is supplied (VISIT_REFERENCE_REQUIRED) and, if the holds carry a different stored visit reference, refuses (VISIT_REFERENCE_MISMATCH); each room satisfies accessibility_code read from visit_version_number - STEP_FREE and WHEELCHAIR_SPACE need a step-free room, WHEELCHAIR_SPACE additionally needs at least one wheelchair space, SIGN_INTERPRETER needs interpreter equipment (ACCESSIBILITY_UNMET); every window has not already ended (PAST_WINDOW); and the resulting line set is validated as a whole: each line within its room capacity (CAPACITY_EXCEEDED), no overlap of two cited lines in the same MEETING_ROOM or with another live reservation there (ROOM_CONFLICT), and overlapping cited AUDITORIUM lines plus other live seat blocks within capacity (CAPACITY_EXCEEDED). Every MEETING_ROOM line must resolve a formatted delivery address from inventory (DELIVERY_ADDRESS_MISSING). On success mints booking_reference VBK-2026-NNNN, writes BookingVersion 1 with change_type CONFIRMATION and one line per hold (snapshotted room_name, room attributes, UTC instants and the formatted delivery address for meeting rooms), marks the holds CONSUMED, and writes BOOKING_CONFIRMED. Returns the booking with version 1. A refusal leaves every hold PROVISIONAL and mints no reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Provisional hold references to consume, e.g. [\"HLD-2026-0001\", \"HLD-2026-0002\"]; their order sets line_number.",
+          "items": {
+            "type": "string"
+          },
+          "name": "hold_references",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The SpeakerDesk visit reference the schedule will also cite.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The visit version the coordinator read, recorded for traceability.",
+          "name": "visit_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER from that visit version; STEP_FREE and WHEELCHAIR_SPACE need a step-free room.",
+          "name": "accessibility_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "VBK-2026-0001",
+            "visit_reference": "VIS-2026-0042",
+            "visit_version_number": 1,
+            "accessibility_code": "STEP_FREE",
+            "booking_status": "CONFIRMED",
+            "current_version_number": 1,
+            "created_at": "2026-07-20T14:30:00Z",
+            "released_at": null,
+            "release_reason_code": null,
+            "version": {
+              "version_number": 1,
+              "change_type": "CONFIRMATION",
+              "reason_code": null,
+              "supersedes_version_number": null,
+              "recorded_at": "2026-07-20T14:30:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "line_kind": "SEAT_BLOCK",
+                  "room_code": "AUD",
+                  "room_name": "Kettler Auditorium",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "09:00",
+                  "end_local_time": "10:00",
+                  "start_at_utc": "2026-08-07T13:00:00Z",
+                  "end_at_utc": "2026-08-07T14:00:00Z",
+                  "quantity": 40,
+                  "meeting_kind": "KEYNOTE",
+                  "delivery_address": null,
+                  "step_free": true,
+                  "wheelchair_spaces": 6
+                },
+                {
+                  "line_number": 2,
+                  "line_kind": "ROOM_HOLD",
+                  "room_code": "R214",
+                  "room_name": "Room 214",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "12:00",
+                  "end_local_time": "14:00",
+                  "start_at_utc": "2026-08-07T16:00:00Z",
+                  "end_at_utc": "2026-08-07T18:00:00Z",
+                  "quantity": 20,
+                  "meeting_kind": "ROUNDTABLE",
+                  "delivery_address": {
+                    "room_label": "Room 214",
+                    "formatted": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405"
+                  },
+                  "step_free": true,
+                  "wheelchair_spaces": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCESSIBILITY_UNMET",
+              "message": "Room 301 is not step-free and cannot host a STEP_FREE booking.",
+              "field": "hold_references"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_hold",
+      "goal": "Lets the venue coordinator request a new provisional auditorium seat block or meeting-room hold when the visit needs a space the opening holds do not cover, so it can later be confirmed into a room booking reference.",
+      "behavior": "Creates a PROVISIONAL hold with a freshly minted hold_reference (HLD-2026-NNNN) and writes a HOLD_CREATED audit row. Validates: known and active room (UNKNOWN_ROOM); room reservable (ROOM_NOT_RESERVABLE); hold_kind matching room_kind - SEAT_BLOCK needs AUDITORIUM, ROOM_HOLD needs MEETING_ROOM (ROOM_KIND_MISMATCH); local_date with end after start (INVALID_WINDOW); the window must not end before current_time (PAST_WINDOW); quantity >= 1 and within room capacity (INVALID_QUANTITY, CAPACITY_EXCEEDED); a MEETING_ROOM refuses any overlap with a live hold or confirmed booking line (ROOM_CONFLICT); an AUDITORIUM refuses only when the summed overlapping seat-block and room-hold quantities would exceed capacity (CAPACITY_EXCEEDED). A supplied visit_reference is stored as given, it is not validated here. Returns the created hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SEAT_BLOCK for an auditorium or ROOM_HOLD for a meeting room.",
+          "name": "hold_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target room from list_rooms, e.g. AUD or R220.",
+          "name": "room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date YYYY-MM-DD, e.g. 2026-08-07.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start HH:MM, 24-hour, half-open interval start.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end HH:MM, exclusive, later than the start.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Seats for a SEAT_BLOCK or allotted places for a ROOM_HOLD; 1 or more.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The SpeakerDesk visit reference if already issued; omit when not held yet.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HLD-2026-0003",
+            "hold_kind": "ROOM_HOLD",
+            "room_code": "R220",
+            "room_name": "Room 220",
+            "local_date": "2026-08-07",
+            "start_local_time": "12:00",
+            "end_local_time": "14:00",
+            "time_zone": "America/Indiana/Indianapolis",
+            "start_at_utc": "2026-08-07T16:00:00Z",
+            "end_at_utc": "2026-08-07T18:00:00Z",
+            "quantity": 20,
+            "meeting_kind": "ROUNDTABLE",
+            "visit_reference": "VIS-2026-0042",
+            "status": "PROVISIONAL",
+            "last_reason_code": null,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROOM_CONFLICT",
+              "message": "Room 214 already has a live reservation overlapping 12:00-14:00 on 2026-08-07.",
+              "field": "room_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_booking",
+      "goal": "Reads one room booking reference with its full immutable version history, so the coordinator can see what was confirmed and every change since, and can obtain the current version number needed for a revision.",
+      "behavior": "Pure read. Returns the booking record and every BookingVersion in ascending version_number with its lines; a RELEASED booking and its versions stay fully readable. Refuses only an unknown reference (UNKNOWN_BOOKING).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference, e.g. VBK-2026-0001.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "VBK-2026-0001",
+            "visit_reference": "VIS-2026-0042",
+            "visit_version_number": 1,
+            "accessibility_code": "STEP_FREE",
+            "booking_status": "CONFIRMED",
+            "current_version_number": 2,
+            "created_at": "2026-07-20T14:30:00Z",
+            "released_at": null,
+            "release_reason_code": null,
+            "versions": [
+              {
+                "version_number": 2,
+                "change_type": "ROOM_CHANGE",
+                "reason_code": "ROOM_CHANGE",
+                "supersedes_version_number": 1,
+                "recorded_at": "2026-07-24T15:00:00Z",
+                "lines": [
+                  {
+                    "line_number": 2,
+                    "line_kind": "ROOM_HOLD",
+                    "room_code": "R220",
+                    "room_name": "Room 220",
+                    "local_date": "2026-08-07",
+                    "start_local_time": "12:00",
+                    "end_local_time": "14:00",
+                    "start_at_utc": "2026-08-07T16:00:00Z",
+                    "end_at_utc": "2026-08-07T18:00:00Z",
+                    "quantity": 20,
+                    "meeting_kind": "ROUNDTABLE",
+                    "delivery_address": {
+                      "room_label": "Room 220",
+                      "formatted": "Kettler Hall, Room 220, 2000 N. Kettler Way, Bloomington, IN 47405"
+                    },
+                    "step_free": true,
+                    "wheelchair_spaces": 2
+                  }
+                ]
+              },
+              {
+                "version_number": 1,
+                "change_type": "CONFIRMATION",
+                "reason_code": null,
+                "supersedes_version_number": null,
+                "recorded_at": "2026-07-20T14:30:00Z",
+                "lines": [
+                  {
+                    "line_number": 2,
+                    "line_kind": "ROOM_HOLD",
+                    "room_code": "R214",
+                    "room_name": "Room 214",
+                    "local_date": "2026-08-07",
+                    "start_local_time": "12:00",
+                    "end_local_time": "14:00",
+                    "start_at_utc": "2026-08-07T16:00:00Z",
+                    "end_at_utc": "2026-08-07T18:00:00Z",
+                    "quantity": 20,
+                    "meeting_kind": "ROUNDTABLE",
+                    "delivery_address": {
+                      "room_label": "Room 214",
+                      "formatted": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405"
+                    },
+                    "step_free": true,
+                    "wheelchair_spaces": 2
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_BOOKING",
+              "message": "No booking with reference VBK-2026-0099 exists.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_booking_workup",
+      "goal": "The answer read for an affected booking: it reports the booked lines together with the current session record, headcount confirmation with its participant list, and catering standing, and lists every coded disagreement so a room question is answered from the peer reads rather than a room-side copy.",
+      "behavior": "Pure read. Returns the booking with its current-version lines; for each line, the CURRENT SessionRecordMirror, HeadcountMirror and CateringOrderMirror of the same meeting_kind (null when absent), the participant list with dietary and accessibility tallies, and coded findings computed against the current version only: SESSION_RECORD_MISSING, SESSION_ROOM_MISMATCH (session room_code differs from the line), SESSION_TIME_OUTSIDE_HOLD (session date or window not contained in the line window), HEADCOUNT_MISSING, HEADCOUNT_OVER_PLACES (confirmed_count above the line's allotted places), CATERING_ORDER_MISSING, CATERING_ADDRESS_MISMATCH, CATERING_TIME_OUTSIDE_HOLD, CATERING_COUNT_MISMATCH (lunch_count differs from the current confirmed count), and BOOKING_RELEASED. Headcount and catering findings are raised only for ROOM_HOLD (meeting-room) lines, because the delivery and the confirmed places belong to the room service; every line must have a session record. verdict is COMPLETE only when the booking is CONFIRMED and no finding is raised, INCOMPLETE when any finding is raised, and RELEASED when the booking is released. Each finding names its meeting_kind, line_number, code and the peer values compared. Refuses only an unknown reference (UNKNOWN_BOOKING); a released booking stays fully readable with its BOOKING_RELEASED finding.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference to work up, e.g. VBK-2026-0001.",
+          "name": "booking_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking": {
+              "booking_reference": "VBK-2026-0001",
+              "visit_reference": "VIS-2026-0042",
+              "visit_version_number": 1,
+              "accessibility_code": "STEP_FREE",
+              "booking_status": "CONFIRMED",
+              "current_version_number": 1,
+              "created_at": "2026-07-20T14:30:00Z",
+              "released_at": null,
+              "release_reason_code": null
+            },
+            "verdict": "COMPLETE",
+            "findings": [],
+            "lines": [
+              {
+                "line_number": 1,
+                "line_kind": "SEAT_BLOCK",
+                "room_code": "AUD",
+                "room_name": "Kettler Auditorium",
+                "local_date": "2026-08-07",
+                "start_local_time": "09:00",
+                "end_local_time": "10:00",
+                "quantity": 40,
+                "meeting_kind": "KEYNOTE",
+                "delivery_address": null,
+                "session_record": {
+                  "mirror_id": "SM-0002",
+                  "session_reference": "SES-2026-0001",
+                  "schedule_version_number": 2,
+                  "meeting_kind": "KEYNOTE",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "09:00",
+                  "end_local_time": "10:00",
+                  "room_code": "AUD",
+                  "room_name": "Kettler Auditorium",
+                  "title": "Keynote: Watershed Practice at Scale",
+                  "speaker_name": "Dr. Lena Kowalski",
+                  "recorded_at": "2026-07-20T15:10:00Z"
+                },
+                "headcount": null,
+                "catering_order": null
+              },
+              {
+                "line_number": 2,
+                "line_kind": "ROOM_HOLD",
+                "room_code": "R214",
+                "room_name": "Room 214",
+                "local_date": "2026-08-07",
+                "start_local_time": "12:00",
+                "end_local_time": "14:00",
+                "quantity": 20,
+                "meeting_kind": "ROUNDTABLE",
+                "delivery_address": {
+                  "room_label": "Room 214",
+                  "formatted": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405"
+                },
+                "session_record": {
+                  "mirror_id": "SM-0001",
+                  "session_reference": "SES-2026-0002",
+                  "schedule_version_number": 2,
+                  "meeting_kind": "ROUNDTABLE",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "12:30",
+                  "end_local_time": "13:30",
+                  "room_code": "R214",
+                  "room_name": "Room 214",
+                  "title": "Practitioner Roundtable",
+                  "speaker_name": "Dr. Lena Kowalski",
+                  "recorded_at": "2026-07-20T15:10:00Z"
+                },
+                "headcount": {
+                  "mirror_id": "HM-0001",
+                  "headcount_confirmation_reference": "HCC-2026-0018",
+                  "session_reference": "SES-2026-0002",
+                  "confirmed_count": 18,
+                  "as_of_local": "2026-07-20T12:00:00-04:00",
+                  "allotted_places": 20,
+                  "participants": [
+                    {
+                      "participant_reference": "P-0001",
+                      "role": "SPEAKER",
+                      "dietary_code": "VEGETARIAN",
+                      "accessibility_code": "STEP_FREE"
+                    }
+                  ],
+                  "dietary_tally": [
+                    {
+                      "dietary_code": "VEGETARIAN",
+                      "count": 1
+                    }
+                  ],
+                  "accessibility_tally": [
+                    {
+                      "accessibility_code": "STEP_FREE",
+                      "count": 1
+                    }
+                  ]
+                },
+                "catering_order": {
+                  "mirror_id": "CM-0001",
+                  "catering_order_reference": "CAT-2026-0007",
+                  "order_status": "CONFIRMED",
+                  "service_local_date": "2026-08-07",
+                  "service_local_time": "12:00",
+                  "delivery_room_code": "R214",
+                  "delivery_address": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405",
+                  "lunch_count": 18,
+                  "dietary_lines": [
+                    {
+                      "dietary_code": "VEGETARIAN",
+                      "count": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_BOOKING",
+              "message": "No booking with reference VBK-2026-0099 exists.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the coordinator the closed code sets, forum context and reservation rules before any call, so no hold, booking or mirror is created from a guessed status, reason code, room kind or finding code.",
+      "behavior": "Pure read with no parameters, no preconditions and no state change, so it never refuses. Returns the forum (2026 Watershed Practice Forum, Kettler Hall, 6-7 August 2026), the time zone America/Indiana/Indianapolis (UTC-4 on 20 July and during the forum), the current instant as current_time, the half-open [start, end) interval rule, the meeting-room exclusivity and auditorium capacity-sharing rule, and every closed code set: room kinds, hold kinds, hold statuses, booking statuses, change types, change reason codes, release reason codes, void reason codes, finding codes, refusal codes, and the shared meeting kind, dietary, accessibility and participant role codes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forum": {
+              "forum_code": "WPF-2026",
+              "name": "Watershed Practice Forum",
+              "venue": "Kettler Hall",
+              "city": "Bloomington",
+              "region": "IN",
+              "start_date": "2026-08-06",
+              "end_date": "2026-08-07"
+            },
+            "time_zone": "America/Indiana/Indianapolis",
+            "current_time": "2026-07-20T14:00:00Z",
+            "interval_rule": "Windows are half-open [start_local_time, end_local_time) on one local_date.",
+            "capacity_rule": "MEETING_ROOM is exclusive; overlapping AUDITORIUM seat blocks are allowed only while their summed quantities stay within capacity.",
+            "code_sets": {
+              "room_kind": [
+                "AUDITORIUM",
+                "MEETING_ROOM"
+              ],
+              "hold_kind": [
+                "SEAT_BLOCK",
+                "ROOM_HOLD"
+              ],
+              "hold_status": [
+                "PROVISIONAL",
+                "CONSUMED",
+                "RELEASED"
+              ],
+              "booking_status": [
+                "CONFIRMED",
+                "RELEASED"
+              ],
+              "change_type": [
+                "CONFIRMATION",
+                "ROOM_CHANGE",
+                "TIME_CHANGE",
+                "QUANTITY_CHANGE",
+                "CORRECTION",
+                "SPEAKER_REQUIREMENT_CHANGE",
+                "SESSION_RESCHEDULED",
+                "LINE_ADDED",
+                "LINE_RELEASED",
+                "RELEASE"
+              ],
+              "change_reason_code": [
+                "ROOM_CHANGE",
+                "TIME_CHANGE",
+                "QUANTITY_CHANGE",
+                "SPEAKER_REQUIREMENT_CHANGE",
+                "SESSION_RESCHEDULED",
+                "CORRECTION",
+                "LINE_ADDED",
+                "LINE_RELEASED"
+              ],
+              "release_reason_code": [
+                "VISIT_WITHDRAWN",
+                "SESSION_CANCELLED",
+                "DUPLICATE_BOOKING",
+                "ENTERED_IN_ERROR",
+                "VENUE_UNAVAILABLE",
+                "FORUM_CANCELLED"
+              ],
+              "void_reason_code": [
+                "CORRECTION",
+                "DUPLICATE_RECORD",
+                "WRONG_REFERENCE",
+                "WRONG_BOOKING"
+              ],
+              "finding_code": [
+                "SESSION_ROOM_MISMATCH",
+                "SESSION_TIME_OUTSIDE_HOLD",
+                "SESSION_RECORD_MISSING",
+                "HEADCOUNT_OVER_PLACES",
+                "HEADCOUNT_MISSING",
+                "CATERING_ADDRESS_MISMATCH",
+                "CATERING_TIME_OUTSIDE_HOLD",
+                "CATERING_COUNT_MISMATCH",
+                "CATERING_ORDER_MISSING",
+                "BOOKING_RELEASED"
+              ],
+              "refusal_code": [
+                "UNKNOWN_ROOM",
+                "ROOM_NOT_RESERVABLE",
+                "ROOM_KIND_MISMATCH",
+                "INVALID_WINDOW",
+                "PAST_WINDOW",
+                "INVALID_QUANTITY",
+                "CAPACITY_EXCEEDED",
+                "ROOM_CONFLICT",
+                "HOLD_NOT_PROVISIONAL",
+                "UNKNOWN_HOLD",
+                "VISIT_REFERENCE_REQUIRED",
+                "VISIT_REFERENCE_MISMATCH",
+                "ACCESSIBILITY_UNMET",
+                "DELIVERY_ADDRESS_MISSING",
+                "STALE_VERSION",
+                "UNKNOWN_BOOKING",
+                "UNKNOWN_LINE",
+                "BOOKING_RELEASED",
+                "NOTHING_TO_CHANGE",
+                "UNKNOWN_MIRROR",
+                "ORDER_TERMINAL",
+                "INVALID_CODE",
+                "INVALID_PARTICIPANTS"
+              ],
+              "meeting_kind": [
+                "KEYNOTE",
+                "ROUNDTABLE",
+                "BRIEFING"
+              ],
+              "dietary_code": [
+                "NONE",
+                "VEGETARIAN",
+                "VEGAN",
+                "GLUTEN_FREE",
+                "NUT_FREE"
+              ],
+              "accessibility_code": [
+                "NONE",
+                "STEP_FREE",
+                "WHEELCHAIR_SPACE",
+                "SIGN_INTERPRETER"
+              ],
+              "participant_role": [
+                "SPEAKER",
+                "PANELIST",
+                "INVITEE",
+                "STAFF",
+                "PRESS"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_bookings",
+      "goal": "Discovery for room bookings: the coordinator finds the booking reference the program manager pinned to the visit's meetings, or checks which bookings are still confirmed, before reading the workup or revising.",
+      "behavior": "Pure read returning booking summaries ordered by created_at descending. Filters combine with AND; returns an empty array when nothing matches. Each summary carries the booking reference, visit reference, status, current version number, meeting kinds and room codes; the current version number is the expected_version_number for revise_booking.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CONFIRMED or RELEASED.",
+          "nullable": true,
+          "name": "booking_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to bookings confirmed against this SpeakerDesk visit reference.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "bookings": [
+              {
+                "booking_reference": "VBK-2026-0001",
+                "visit_reference": "VIS-2026-0042",
+                "booking_status": "CONFIRMED",
+                "current_version_number": 1,
+                "created_at": "2026-07-20T14:30:00Z",
+                "meeting_kinds": [
+                  "KEYNOTE",
+                  "ROUNDTABLE"
+                ],
+                "room_codes": [
+                  "AUD",
+                  "R214"
+                ]
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CODE",
+              "message": "booking_status must be CONFIRMED or RELEASED.",
+              "field": "booking_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_holds",
+      "goal": "Discovery for provisional and consumed holds: the coordinator finds the opening auditorium seat block and Room 214 hold, checks which are still provisional, and picks the hold references to confirm or correct.",
+      "behavior": "Pure read returning full hold records ordered by creation time. The opening state holds HLD-2026-0001 (SEAT_BLOCK, AUD, 2026-08-07 09:00-10:00 local, 40 seats, KEYNOTE) and HLD-2026-0002 (ROOM_HOLD, R214, 2026-08-07 12:00-14:00 local, 20 places, ROUNDTABLE), both PROVISIONAL with visit_reference null. Filters combine with AND; returns an empty array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PROVISIONAL, CONSUMED or RELEASED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to holds targeting this room.",
+          "nullable": true,
+          "name": "room_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SEAT_BLOCK or ROOM_HOLD.",
+          "nullable": true,
+          "name": "hold_kind",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "holds": [
+              {
+                "hold_reference": "HLD-2026-0002",
+                "hold_kind": "ROOM_HOLD",
+                "room_code": "R214",
+                "room_name": "Room 214",
+                "local_date": "2026-08-07",
+                "start_local_time": "12:00",
+                "end_local_time": "14:00",
+                "time_zone": "America/Indiana/Indianapolis",
+                "start_at_utc": "2026-08-07T16:00:00Z",
+                "end_at_utc": "2026-08-07T18:00:00Z",
+                "quantity": 20,
+                "meeting_kind": "ROUNDTABLE",
+                "visit_reference": null,
+                "status": "PROVISIONAL",
+                "last_reason_code": null,
+                "created_at": "2026-07-20T14:00:00Z",
+                "updated_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CODE",
+              "message": "status must be PROVISIONAL, CONSUMED or RELEASED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Lists the session, headcount and catering mirror rows this desk holds, history included.",
+      "name": "list_mirrors",
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SESSION_RECORD, HEADCOUNT_CONFIRMATION or CATERING_ORDER; omit for all.",
+          "nullable": true,
+          "name": "mirror_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to rows mirrored against this room booking reference.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; omit for all.",
+          "nullable": true,
+          "name": "meeting_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT, SUPERSEDED or VOIDED; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "list_rooms",
+      "goal": "Discovery for the room inventory: the coordinator filters by kind, size and accessibility to choose the auditorium for a seat block or the meeting room for a hold, and reads the delivery address that will be snapshotted onto a meeting-room line.",
+      "behavior": "Pure read returning every matching room with its full record, ordered by room_code. Filters combine with AND; include_inactive defaults to false so inactive rooms are hidden unless requested. Returns an empty array when nothing matches; never refuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "AUDITORIUM or MEETING_ROOM; omit for both.",
+          "nullable": true,
+          "name": "room_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Only rooms seating or placing at least this many.",
+          "nullable": true,
+          "name": "min_capacity",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true returns only step-free rooms; false only rooms that are not step-free.",
+          "nullable": true,
+          "name": "step_free",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include rooms with active=false; default false.",
+          "nullable": true,
+          "name": "include_inactive",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rooms": [
+              {
+                "room_code": "R214",
+                "name": "Room 214",
+                "room_kind": "MEETING_ROOM",
+                "capacity": 24,
+                "step_free": true,
+                "wheelchair_spaces": 2,
+                "interpreter_equipment": true,
+                "reservable": true,
+                "active": true,
+                "delivery_address": {
+                  "building": "Kettler Hall",
+                  "room_label": "Room 214",
+                  "street": "2000 N. Kettler Way",
+                  "city": "Bloomington",
+                  "region": "IN",
+                  "postal_code": "47405",
+                  "delivery_instructions": "Use the north service entrance; report to the venue desk.",
+                  "formatted": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405"
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CODE",
+              "message": "room_kind must be AUDITORIUM or MEETING_ROOM.",
+              "field": "room_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_catering_order",
+      "goal": "Mirrors the caterer's order standing for the booking so the venue coordinator can report whether the order agrees with the booked room, delivery address, service window and confirmed headcount, without ever accepting or declining the order.",
+      "behavior": "Creates a CURRENT CateringOrderMirror row and writes MIRROR_RECORDED. Refuses only linkage errors: unknown booking (UNKNOWN_BOOKING), an invalid order status or dietary code (INVALID_CODE), lunch_count below 0 (INVALID_QUANTITY), and a further standing for a catering_order_reference whose current row is CANCELLED (ORDER_TERMINAL). Address, room, time and count disagreements are accepted and surfaced as workup findings, because the caterer alone accepts or declines. A new row for the same catering_order_reference marks the earlier standing SUPERSEDED, and both stay readable. Returns the recorded mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference the order serves.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; matched to the booking line of that kind.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CateringDesk's order reference; the supersession key.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED, DECLINED, REVISED or CANCELLED as the caterer states it.",
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date YYYY-MM-DD, e.g. 2026-08-07.",
+          "name": "service_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service time HH:MM, e.g. 12:00.",
+          "name": "service_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room the caterer will deliver to, from list_rooms.",
+          "name": "delivery_room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Address exactly as the caterer states it, e.g. \"Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405\".",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Meals ordered, e.g. 18; compared with the confirmed headcount.",
+          "name": "lunch_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Dietary lines, each {dietary_code, count} with dietary NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE and count 0 or more.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "dietary_lines",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "CM-0001",
+            "booking_reference": "VBK-2026-0001",
+            "meeting_kind": "ROUNDTABLE",
+            "catering_order_reference": "CAT-2026-0007",
+            "order_status": "CONFIRMED",
+            "service_local_date": "2026-08-07",
+            "service_local_time": "12:00",
+            "delivery_room_code": "R214",
+            "delivery_address": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405",
+            "lunch_count": 18,
+            "dietary_lines": [
+              {
+                "dietary_code": "VEGETARIAN",
+                "count": 1
+              }
+            ],
+            "status": "CURRENT",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T15:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ORDER_TERMINAL",
+              "message": "Catering order CAT-2026-0007 is CANCELLED; no further standing can be recorded.",
+              "field": "catering_order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_headcount_confirmation",
+      "goal": "Mirrors the registration coordinator's headcount confirmation with its stated local cut-off and participant list, so the caterer's count and dietary lines can be checked against the roster the venue holds.",
+      "behavior": "Creates a CURRENT HeadcountMirror row and writes MIRROR_RECORDED. Refuses only linkage errors: unknown booking (UNKNOWN_BOOKING), confirmed_count below 1 (INVALID_QUANTITY), an invalid meeting kind, dietary, accessibility or role code (INVALID_CODE), a participant row without a reference (INVALID_PARTICIPANTS), and an as_of_local equal to or earlier than the CURRENT row for the same headcount_confirmation_reference (STALE_VERSION). The stated cut-off is stored verbatim and is never compared with current_time, because that clock belongs to GuestList. A confirmed_count above the line's allotted places is accepted and reported as HEADCOUNT_OVER_PLACES in the workup. Returns the recorded mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference the confirmation belongs to.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; matched to the booking line of that kind.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The published session reference the confirmation counts.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GuestList's confirmation reference; the supersession key.",
+          "name": "headcount_confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Confirmed participants at the cut-off, e.g. 18; at least 1.",
+          "name": "confirmed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The local cut-off GuestList states, RFC 3339 with offset, e.g. 2026-07-20T12:00:00-04:00; stored exactly as given.",
+          "name": "as_of_local",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Participant rows, each {participant_reference, role, dietary_code, accessibility_code, display_name (optional)} with role SPEAKER, PANELIST, INVITEE, STAFF or PRESS and dietary NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "participants",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "HM-0001",
+            "booking_reference": "VBK-2026-0001",
+            "meeting_kind": "ROUNDTABLE",
+            "session_reference": "SES-2026-0002",
+            "headcount_confirmation_reference": "HCC-2026-0018",
+            "confirmed_count": 18,
+            "as_of_local": "2026-07-20T12:00:00-04:00",
+            "participants": [
+              {
+                "participant_reference": "P-0001",
+                "role": "SPEAKER",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE"
+              }
+            ],
+            "status": "CURRENT",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T15:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PARTICIPANTS",
+              "message": "Participant row 3 has no participant_reference.",
+              "field": "participants"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_session_record",
+      "goal": "Mirrors the program manager's published session record against a booking so the venue coordinator can answer the room question from SessionBoard's own words, including schedule version and named speaker, without editing the schedule.",
+      "behavior": "Creates a CURRENT SessionRecordMirror row and writes MIRROR_RECORDED. Refuses only linkage errors: unknown booking (UNKNOWN_BOOKING), unknown room_code (UNKNOWN_ROOM), a visit_reference different from the booking's (VISIT_REFERENCE_MISMATCH), an invalid meeting kind or code (INVALID_CODE), and a schedule_version_number equal to or lower than the CURRENT row for the same session_reference (STALE_VERSION). A recorded room or window that disagrees with the booked line is accepted and surfaced later as a workup finding - only the program manager moves a session. A higher schedule_version_number for the same session_reference marks the earlier row SUPERSEDED with superseded_by set, and both rows stay readable. Returns the recorded mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference the session is pinned to.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SessionBoard's session reference, stored exactly as cited.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The published schedule version carrying this session, e.g. 2.",
+          "name": "schedule_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; matched to the booking line of that kind.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date the schedule names, YYYY-MM-DD.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published local start HH:MM.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published local end HH:MM, exclusive.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The room the schedule names, from list_rooms.",
+          "name": "room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The visit reference the schedule pinned; must equal the booking's.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published session title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Speaker the schedule names, e.g. \"Dr. Lena Kowalski\"; omit if none.",
+          "nullable": true,
+          "name": "speaker_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "SM-0001",
+            "booking_reference": "VBK-2026-0001",
+            "session_reference": "SES-2026-0002",
+            "schedule_version_number": 2,
+            "meeting_kind": "ROUNDTABLE",
+            "local_date": "2026-08-07",
+            "start_local_time": "12:30",
+            "end_local_time": "13:30",
+            "room_code": "R214",
+            "room_name": "Room 214",
+            "visit_reference": "VIS-2026-0042",
+            "title": "Practitioner Roundtable",
+            "speaker_name": "Dr. Lena Kowalski",
+            "status": "CURRENT",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T15:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_VERSION",
+              "message": "Schedule version 1 does not supersede the current mirrored version 2 of SES-2026-0002.",
+              "field": "schedule_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_booking",
+      "goal": "Ends a room reservation that will not be used - the whole booking or one line - so the space is freed while the reference, its version history and its mirrored peer records stay readable.",
+      "behavior": "Preconditions: the booking exists (UNKNOWN_BOOKING) and is CONFIRMED (BOOKING_RELEASED); reason_code is one of VISIT_WITHDRAWN, SESSION_CANCELLED, DUPLICATE_BOOKING, ENTERED_IN_ERROR, VENUE_UNAVAILABLE, FORUM_CANCELLED. With line_number, that line is dropped from the resulting line set and a version with change_type LINE_RELEASED is appended; releasing the last remaining line releases the whole booking. Without line_number, the booking becomes RELEASED with released_at and release_reason_code set and a version with change_type RELEASE and no lines is appended. A full release is terminal: the reference is never reused, no revision is accepted afterwards, and a replacement requires new provisional holds and a new confirmation. Writes BOOKING_RELEASED. Returns the booking with the appended version; the mirrored session, headcount and order rows are not touched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The room booking reference to release.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VISIT_WITHDRAWN, SESSION_CANCELLED, DUPLICATE_BOOKING, ENTERED_IN_ERROR, VENUE_UNAVAILABLE or FORUM_CANCELLED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Release only this line of the current version instead of the whole booking; releasing the last remaining line releases the booking.",
+          "nullable": true,
+          "name": "line_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "VBK-2026-0001",
+            "booking_status": "RELEASED",
+            "current_version_number": 3,
+            "released_at": "2026-07-27T13:00:00Z",
+            "release_reason_code": "SESSION_CANCELLED",
+            "version": {
+              "version_number": 3,
+              "change_type": "RELEASE",
+              "reason_code": "SESSION_CANCELLED",
+              "supersedes_version_number": 2,
+              "recorded_at": "2026-07-27T13:00:00Z",
+              "lines": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "BOOKING_RELEASED",
+              "message": "Booking VBK-2026-0001 is already RELEASED.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_hold",
+      "goal": "Abandons a provisional hold that will not be confirmed - a duplicate, a mistaken room, a cancelled need - so its seats or places are free for other reservations instead of blocking the room forever.",
+      "behavior": "Preconditions: the hold exists (UNKNOWN_HOLD), is PROVISIONAL (HOLD_NOT_PROVISIONAL - a CONSUMED hold is released by release_booking instead), and reason_code is one of VISIT_WITHDRAWN, SESSION_CANCELLED, DUPLICATE_BOOKING, ENTERED_IN_ERROR, VENUE_UNAVAILABLE, FORUM_CANCELLED. Sets status RELEASED, records the reason in last_reason_code, and writes HOLD_RELEASED. The released hold stops counting toward meeting-room exclusivity and auditorium seat sums, and it can never be edited or confirmed afterwards; the row stays readable through list_holds. Returns the released hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The provisional hold to abandon, from list_holds or create_hold.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "VISIT_WITHDRAWN, SESSION_CANCELLED, DUPLICATE_BOOKING, ENTERED_IN_ERROR, VENUE_UNAVAILABLE or FORUM_CANCELLED.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HLD-2026-0003",
+            "hold_kind": "ROOM_HOLD",
+            "room_code": "R220",
+            "room_name": "Room 220",
+            "local_date": "2026-08-07",
+            "start_local_time": "12:00",
+            "end_local_time": "14:00",
+            "time_zone": "America/Indiana/Indianapolis",
+            "start_at_utc": "2026-08-07T16:00:00Z",
+            "end_at_utc": "2026-08-07T18:00:00Z",
+            "quantity": 20,
+            "meeting_kind": "ROUNDTABLE",
+            "visit_reference": "VIS-2026-0042",
+            "status": "RELEASED",
+            "last_reason_code": "DUPLICATE_BOOKING",
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOLD_NOT_PROVISIONAL",
+              "message": "Hold HLD-2026-0002 is CONSUMED; release the booking instead.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_booking",
+      "goal": "Changes a confirmed booking by appending a new immutable version - a room change, time change, quantity change, added or released line, or a changed speaker accessibility requirement - while the booking reference and every untouched line stay valid for the schedule, the caterer and registration.",
+      "behavior": "Preconditions: the booking exists (UNKNOWN_BOOKING), is CONFIRMED (BOOKING_RELEASED), expected_version_number equals its current_version_number (STALE_VERSION), at least one change is supplied (NOTHING_TO_CHANGE), and every cited line_number exists in the current version (UNKNOWN_LINE). Builds the resulting line set from the current version: UPDATE replaces only the supplied fields of that line, ADD appends a line numbered one above the current maximum, RELEASE drops the line. A supplied accessibility_code (with visit_version_number) replaces the booking's stored values before testing, which is the path for a changed speaker requirement read from a new visit version. Re-runs the full confirmation validation on the resulting set - accessibility against every room (ACCESSIBILITY_UNMET), quantities within capacity (CAPACITY_EXCEEDED), no overlap with other live reservations while ignoring this booking's own current lines (ROOM_CONFLICT), no window already ended (PAST_WINDOW), and a formatted delivery address for every MEETING_ROOM line (DELIVERY_ADDRESS_MISSING) - and re-snapshots room_name, room attributes, UTC instants and the formatted delivery address on every changed line while untouched lines carry forward unchanged. Appends version N+1 with supersedes_version_number = N and writes BOOKING_REVISED; the booking reference is never changed and no mirrored peer row is edited. Returns the booking with the new version. A refusal appends nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to revise, e.g. VBK-2026-0001.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The current_version_number last read; a mismatch refuses as STALE_VERSION.",
+          "name": "expected_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_CHANGE, TIME_CHANGE, QUANTITY_CHANGE, SPEAKER_REQUIREMENT_CHANGE, SESSION_RESCHEDULED, CORRECTION, LINE_ADDED or LINE_RELEASED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Change objects, each {action: UPDATE|ADD|RELEASE, line_number (for UPDATE and RELEASE), and for UPDATE/ADD any of room_code, local_date YYYY-MM-DD, start_local_time HH:MM, end_local_time HH:MM, quantity, meeting_kind}. ADD requires room_code, local_date, start_local_time, end_local_time, quantity and meeting_kind.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "line_changes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement code re-read from the visit (NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER); omit to keep the confirmed code.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The visit version the replacement code came from; stored with it.",
+          "nullable": true,
+          "name": "visit_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Version label; omit to derive it from the changes made.",
+          "nullable": true,
+          "name": "change_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_reference": "VBK-2026-0001",
+            "booking_status": "CONFIRMED",
+            "current_version_number": 2,
+            "accessibility_code": "STEP_FREE",
+            "version": {
+              "version_number": 2,
+              "change_type": "ROOM_CHANGE",
+              "reason_code": "ROOM_CHANGE",
+              "supersedes_version_number": 1,
+              "recorded_at": "2026-07-24T15:00:00Z",
+              "lines": [
+                {
+                  "line_number": 1,
+                  "line_kind": "SEAT_BLOCK",
+                  "room_code": "AUD",
+                  "room_name": "Kettler Auditorium",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "09:00",
+                  "end_local_time": "10:00",
+                  "start_at_utc": "2026-08-07T13:00:00Z",
+                  "end_at_utc": "2026-08-07T14:00:00Z",
+                  "quantity": 40,
+                  "meeting_kind": "KEYNOTE",
+                  "delivery_address": null,
+                  "step_free": true,
+                  "wheelchair_spaces": 6
+                },
+                {
+                  "line_number": 2,
+                  "line_kind": "ROOM_HOLD",
+                  "room_code": "R220",
+                  "room_name": "Room 220",
+                  "local_date": "2026-08-07",
+                  "start_local_time": "12:00",
+                  "end_local_time": "14:00",
+                  "start_at_utc": "2026-08-07T16:00:00Z",
+                  "end_at_utc": "2026-08-07T18:00:00Z",
+                  "quantity": 20,
+                  "meeting_kind": "ROUNDTABLE",
+                  "delivery_address": {
+                    "room_label": "Room 220",
+                    "formatted": "Kettler Hall, Room 220, 2000 N. Kettler Way, Bloomington, IN 47405"
+                  },
+                  "step_free": true,
+                  "wheelchair_spaces": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_VERSION",
+              "message": "expected_version_number 1 is not the current version 2 of VBK-2026-0001.",
+              "field": "expected_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_hold",
+      "goal": "Corrects a provisional hold's room, date, window, quantity, meeting kind or visit link before confirmation, so a mistyped room or time never reaches the room booking reference.",
+      "behavior": "Edits the PROVISIONAL hold in place, re-runs every create_hold validation against the resulting record (kind/room match, capacity, window in the future, meeting-room exclusivity, auditorium summed capacity excluding this hold itself), records the reason code in last_reason_code and writes a HOLD_UPDATED audit row. Refuses a hold that is CONSUMED or RELEASED (HOLD_NOT_PROVISIONAL) - after confirmation the booking revision path applies - and refuses a call that supplies no change (NOTHING_TO_CHANGE). Returns the updated hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hold to correct, from list_holds or create_hold.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_CHANGE, TIME_CHANGE, QUANTITY_CHANGE, SPEAKER_REQUIREMENT_CHANGE, SESSION_RESCHEDULED, CORRECTION, LINE_ADDED or LINE_RELEASED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement room; omit to keep the current room.",
+          "nullable": true,
+          "name": "room_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local date YYYY-MM-DD; omit to keep the current date.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local start HH:MM; omit to keep the current start.",
+          "nullable": true,
+          "name": "start_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local end HH:MM; omit to keep the current end.",
+          "nullable": true,
+          "name": "end_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement seats or places; omit to keep the current quantity.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement KEYNOTE, ROUNDTABLE or BRIEFING; omit to keep the current kind.",
+          "nullable": true,
+          "name": "meeting_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Visit reference to link or replace; omit to keep the current link.",
+          "nullable": true,
+          "name": "visit_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold_reference": "HLD-2026-0002",
+            "hold_kind": "ROOM_HOLD",
+            "room_code": "R214",
+            "room_name": "Room 214",
+            "local_date": "2026-08-07",
+            "start_local_time": "12:00",
+            "end_local_time": "14:00",
+            "time_zone": "America/Indiana/Indianapolis",
+            "start_at_utc": "2026-08-07T16:00:00Z",
+            "end_at_utc": "2026-08-07T18:00:00Z",
+            "quantity": 20,
+            "meeting_kind": "ROUNDTABLE",
+            "visit_reference": "VIS-2026-0042",
+            "status": "PROVISIONAL",
+            "last_reason_code": "CORRECTION",
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOLD_NOT_PROVISIONAL",
+              "message": "Hold HLD-2026-0001 is CONSUMED; revise the booking instead.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_room",
+      "goal": "Corrects a Kettler Hall room's capacity, accessibility attributes or delivery address after a survey or a re-numbering, so future holds, confirmations and revisions are tested against the right values.",
+      "behavior": "Edits the room record in place and writes ROOM_UPDATED. Validates capacity >= 1 (INVALID_QUANTITY), wheelchair_spaces >= 0 (INVALID_QUANTITY), and a delivery_address whose formatted string is non-empty (DELIVERY_ADDRESS_MISSING). Refuses a call that supplies no change (NOTHING_TO_CHANGE) and an unknown room (UNKNOWN_ROOM). Existing hold quantities, confirmed booking snapshots and mirrored peer rows are deliberately left unchanged; only holds, confirmations and revisions performed after the correction use the new values. Returns the corrected room.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Room to correct, from list_rooms, e.g. R214.",
+          "name": "room_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement capacity in whole seats or places; at least 1.",
+          "nullable": true,
+          "name": "capacity",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement step-free flag.",
+          "nullable": true,
+          "name": "step_free",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement wheelchair-space count; 0 or more.",
+          "nullable": true,
+          "name": "wheelchair_spaces",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement interpreter-equipment flag.",
+          "nullable": true,
+          "name": "interpreter_equipment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement address object with building, room_label, street, city, region, postal_code, delivery_instructions and the required formatted string.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "delivery_address",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement reservable flag; false blocks new holds in the room.",
+          "nullable": true,
+          "name": "reservable",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement active flag; false takes the room out of service for new holds.",
+          "nullable": true,
+          "name": "active",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "room_code": "R214",
+            "name": "Room 214",
+            "room_kind": "MEETING_ROOM",
+            "capacity": 26,
+            "step_free": true,
+            "wheelchair_spaces": 2,
+            "interpreter_equipment": true,
+            "reservable": true,
+            "active": true,
+            "delivery_address": {
+              "building": "Kettler Hall",
+              "room_label": "Room 214",
+              "street": "2000 N. Kettler Way",
+              "city": "Bloomington",
+              "region": "IN",
+              "postal_code": "47405",
+              "delivery_instructions": "Use the north service entrance; report to the venue desk.",
+              "formatted": "Kettler Hall, Room 214, 2000 N. Kettler Way, Bloomington, IN 47405"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_QUANTITY",
+              "message": "capacity must be at least 1.",
+              "field": "capacity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_peer_mirror",
+      "goal": "Retires a mis-keyed peer mirror row - a session, headcount or order recorded against the wrong reference or the wrong booking - so the erroneous row stays readable as VOIDED and the corrected fact can be recorded in its place.",
+      "behavior": "Preconditions: the mirror_id exists and is CURRENT (UNKNOWN_MIRROR); reason_code is one of CORRECTION, DUPLICATE_RECORD, WRONG_REFERENCE or WRONG_BOOKING. Sets the row status to VOIDED with the reason and writes MIRROR_VOIDED; the row keeps every field it held and is never deleted, and it stops feeding workup findings. A VOIDED row does not block recording the corrected fact, and it does not reopen the supersession chain - a corrected record must still exceed the current version of any surviving CURRENT row for the same peer reference. The mirrored peer desk's own record is untouched. Returns the voided row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The mirror row to retire, in the form SM-NNNN, HM-NNNN or CM-NNNN.",
+          "name": "mirror_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CORRECTION, DUPLICATE_RECORD, WRONG_REFERENCE or WRONG_BOOKING.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "SM-0001",
+            "mirror_type": "SESSION_RECORD",
+            "booking_reference": "VBK-2026-0001",
+            "peer_reference": "SES-2026-0002",
+            "status": "VOIDED",
+            "void_reason_code": "WRONG_REFERENCE",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T15:10:00Z",
+            "voided_at": "2026-07-21T09:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_MIRROR",
+              "message": "No mirror row with id SM-0099 exists.",
+              "field": "mirror_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1443 @@
+{
+  "name": "ChannelDesk",
+  "description": "The team lead's channel workspace at Ridgeline Project Office: one channel per client engagement, workspace search, threaded replies, pins and edits, plus the dated decision record (D-7) with its standing, evidence and carrier message that the board, wiki and meeting desks cite. Only the team lead's own messages can be edited or deleted.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Workspace",
+      "role": "Desk context for the single signed-in operator: fixes the team identity stamped on every message, the operator whose authorship governs edit and delete, and the America/Denver zone used to render message ts values and evaluate decision effective dates.",
+      "visibility": "internal",
+      "lifecycle": "Static fixture read internally by every tool: post_message stamps team_id, update_message and delete_message compare the message author with operator_user_id, and search date modifiers and decision effective dates resolve in display_time_zone. No tool creates or changes it.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Office name of the desk context: \"Ridgeline Project Office\"."
+        },
+        {
+          "name": "team_id",
+          "type": "string",
+          "description": "Slack-shaped team identifier (\"T07RIDGELINE\") stamped on every message's team field and returned in search matches."
+        },
+        {
+          "name": "display_time_zone",
+          "type": "string",
+          "description": "\"America/Denver\"; the zone used to render a message ts as a local calendar date for search before:/after:/during: boundaries and for decision effective dates."
+        },
+        {
+          "name": "operator_user_id",
+          "type": "string",
+          "description": "\"U07TEAMLEAD\", the signed-in team lead; authorises update_message and delete_message, and stamps new messages, edits and pins."
+        }
+      ]
+    },
+    {
+      "name": "Channel",
+      "role": "One channel per client engagement; the container that scopes messages, threads, pins and the decision record, and the discovery target that maps engagement code MP-2026 to #tamarack-meter-portal.",
+      "visibility": "direct",
+      "lifecycle": "Created as opening fixtures (tamarack-meter-portal, brightline-field-app, ridgeline-delivery) and read by list_channels and get_channel. is_member and is_archived gate history, thread, post and pin operations; engagement_code is unique per channel and is the local join key the operator carries between desks.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Slack-shaped channel id (\"C07TAMARA\"); accepted as the channel parameter and returned on every message, pin and decision."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human channel name without the #, e.g. \"tamarack-meter-portal\"."
+        },
+        {
+          "name": "name_normalized",
+          "type": "string",
+          "description": "Lowercase slug without spaces or capitals, max 80 characters; matched by list_channels name_contains and by search in:# terms."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement handle shared across desks (\"MP-2026\"); exactly one channel per code, null for the internal channel."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client account name, e.g. \"Tamarack Utilities\"; null for the internal channel."
+        },
+        {
+          "name": "engagement_name",
+          "type": "string",
+          "description": "Engagement name, e.g. \"Meter Portal Rollout\"; null for the internal channel."
+        },
+        {
+          "name": "created",
+          "type": "string",
+          "description": "Epoch seconds as an integer when the channel was created."
+        },
+        {
+          "name": "creator",
+          "type": "string",
+          "description": "User id of the member who created the channel."
+        },
+        {
+          "name": "is_channel",
+          "type": "boolean",
+          "description": "true for public channels; the only channel type in scope."
+        },
+        {
+          "name": "is_private",
+          "type": "boolean",
+          "description": "Always false in this workspace; private conversations are out of scope."
+        },
+        {
+          "name": "is_archived",
+          "type": "boolean",
+          "description": "When true, list_channel_messages, get_thread, post_message and add_pin refuse with is_archived."
+        },
+        {
+          "name": "is_member",
+          "type": "boolean",
+          "description": "Whether the operator belongs to the channel; false makes reads and writes refuse with not_in_channel."
+        },
+        {
+          "name": "is_general",
+          "type": "boolean",
+          "description": "true only for the internal #ridgeline-delivery channel."
+        },
+        {
+          "name": "num_members",
+          "type": "integer",
+          "description": "Count of members in the channel as returned by list_channels and get_channel."
+        },
+        {
+          "name": "topic",
+          "type": "object",
+          "description": "{value, creator, last_set} topic line naming the client and engagement, e.g. \"Tamarack Utilities - Meter Portal Rollout (MP-2026)\"."
+        },
+        {
+          "name": "purpose",
+          "type": "object",
+          "description": "{value, creator, last_set} purpose line stating that decisions and scope changes are posted in the channel."
+        }
+      ]
+    },
+    {
+      "name": "StaffMember",
+      "role": "Directory resolving every message author, edited.user, pin creator and search from: term to a named colleague or client contact; the team lead is the only signed-in operator.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture read by list_members; referenced by message.user, message.edited.user, reply_users and pin_created_by, and matched by search_messages from:@ terms. Never created or changed by a tool.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Slack-shaped user id (\"U07TEAMLEAD\") used as message user, edited.user, parent_user_id, reply_users and pin_created_by."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Handle without the @, e.g. \"nia.okafor\"."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Display name such as \"Nia Okafor\" or \"R. Sandoval\"; matched by search from:@ terms."
+        },
+        {
+          "name": "real_name",
+          "type": "string",
+          "description": "Full name as returned in the member profile."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "Ridgeline role: team_lead (the operator), delivery_coordinator, documentation_editor, correspondence_coordinator, records_clerk, or client_approver."
+        },
+        {
+          "name": "is_external",
+          "type": "boolean",
+          "description": "true only for client contacts such as R. Sandoval of Tamarack Utilities."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "Employer shown with the member: \"Ridgeline Project Office\" or the client name."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "The core record: a top-level channel message or a threaded reply, carrying the dated decision D-7 and the team lead's confirmation reply that downstream desks cite by ts and permalink.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_message (top-level or reply), read by list_channel_messages, get_thread, search_messages, list_pins and get_decision; text replaced by update_message with ts unchanged and a MessageRevision appended; tombstoned by delete_message, which also removes its pin. Opening fixtures include the D-7 decision message at ts 1784239500.000100 with two replies and pinned.",
+      "fields": [
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Always \"message\"."
+        },
+        {
+          "name": "subtype",
+          "type": "string",
+          "description": "null for normal messages; \"tombstone\" after delete_message, with text replaced and the message excluded from search."
+        },
+        {
+          "name": "ts",
+          "type": "string",
+          "description": "Message identifier \"<epoch_seconds>.<microseconds>\" derived from current_time, unique per channel and ordered numerically; used as thread_ts, carrier_ts and the pin timestamp."
+        },
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Channel the message lives in."
+        },
+        {
+          "name": "user",
+          "type": "string",
+          "description": "Author user id resolving in StaffMember."
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Message body up to 4000 characters; replaced in place by update_message and by the tombstone text on delete."
+        },
+        {
+          "name": "thread_ts",
+          "type": "string",
+          "description": "Parent ts for a reply; equals the message's own ts for a top-level message that carries replies."
+        },
+        {
+          "name": "parent_user_id",
+          "type": "string",
+          "description": "Author of the thread parent; present on replies only."
+        },
+        {
+          "name": "reply_count",
+          "type": "integer",
+          "description": "Number of replies in the thread, maintained on the parent by post_message and never counting the parent itself."
+        },
+        {
+          "name": "reply_users_count",
+          "type": "integer",
+          "description": "Distinct authors among the thread's replies, maintained on the parent."
+        },
+        {
+          "name": "latest_reply",
+          "type": "string",
+          "description": "ts of the newest reply, maintained on the parent."
+        },
+        {
+          "name": "reply_users",
+          "type": "array",
+          "description": "Distinct user ids who replied in the thread, in first-reply order."
+        },
+        {
+          "name": "replies",
+          "type": "array",
+          "description": "[{user, ts}] of every reply, oldest first, maintained on the parent."
+        },
+        {
+          "name": "edited",
+          "type": "object",
+          "description": "null until update_message; then {user, ts} recording the last edit while ts itself stays unchanged."
+        },
+        {
+          "name": "pinned_to",
+          "type": "array",
+          "description": "Channel ids the message is pinned to; add_pin appends and delete_message clears it."
+        },
+        {
+          "name": "pin_created",
+          "type": "integer",
+          "description": "Epoch seconds when the pin was created; null when not pinned."
+        },
+        {
+          "name": "pin_created_by",
+          "type": "string",
+          "description": "User id that created the pin; null when not pinned."
+        },
+        {
+          "name": "permalink",
+          "type": "string",
+          "description": "\"https://ridgeline.slack.com/archives/<channel_id>/p<ts without the dot>\"; stable across edits so a board or wiki citation keeps resolving."
+        },
+        {
+          "name": "team",
+          "type": "string",
+          "description": "Workspace team id \"T07RIDGELINE\" stamped on every message."
+        }
+      ]
+    },
+    {
+      "name": "MessageRevision",
+      "role": "Append-only prior-text history for an edited message, so a corrected confirmation reply cited by TaskBoard or WikiSpace keeps its original wording auditable.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by update_message on every accepted edit; read only through get_decision's carrier.revisions for the decision's current carrying message.",
+      "fields": [
+        {
+          "name": "message_ts",
+          "type": "string",
+          "description": "ts of the edited message; unchanged by the edit."
+        },
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Channel of the edited message."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "1-based sequence number of the edit for this message."
+        },
+        {
+          "name": "superseded_text",
+          "type": "string",
+          "description": "The exact text that the edit replaced."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ts of the edit that replaced the text, rendered in America/Denver for display."
+        },
+        {
+          "name": "edited_by_user_id",
+          "type": "string",
+          "description": "Author who made the edit; always the operator because only own messages can be updated."
+        }
+      ]
+    },
+    {
+      "name": "DecisionRecord",
+      "role": "Local annotation binding the shared decision reference D-7 to its channel message, meeting, affected task and standing state, so other desks read one dated, evidenced decision record instead of interpreting channel prose.",
+      "visibility": "direct",
+      "lifecycle": "Opening fixture D-7 (APPROVED, decided 2026-07-16 after steering meeting MTG-118, carried by the D-7 message); read by get_decision and list_decisions; standing advanced by record_decision_state, which appends a history entry and moves the current state, effective date, evidence set and carrier message. The decision message itself is authored by the delivery coordinator and is never edited or deleted by this operator.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Shared decision handle carried between desks, e.g. \"D-7\"."
+        },
+        {
+          "name": "channel_id",
+          "type": "string",
+          "description": "Channel where the decision was posted and where its carrier replies live."
+        },
+        {
+          "name": "decision_message_ts",
+          "type": "string",
+          "description": "ts of the top-level message that states the decision; the thread parent every carrier reply must sit under."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Current standing from the shared closed set APPROVED, SUSPENDED, WITHDRAWN."
+        },
+        {
+          "name": "decided_on",
+          "type": "string",
+          "description": "Calendar date the decision was taken (\"2026-07-16\"); the earliest permitted effective date."
+        },
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Steering meeting that produced the decision, e.g. \"MTG-118\"."
+        },
+        {
+          "name": "affected_task_key",
+          "type": "string",
+          "description": "Board task the decision moves, e.g. \"MP-148\"."
+        },
+        {
+          "name": "target_list",
+          "type": "string",
+          "description": "Board list the task moves to, e.g. \"Sprint 12\"."
+        },
+        {
+          "name": "revised_due_date",
+          "type": "string",
+          "description": "Revised task due date as a calendar date, e.g. \"2026-07-31\"."
+        },
+        {
+          "name": "client_approver",
+          "type": "string",
+          "description": "Client contact who approves the change, e.g. \"R. Sandoval\"."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "Effective calendar date of the current standing; 2026-07-16 at opening and replaced by record_decision_state (2026-07-20 once the signed letter is cited)."
+        },
+        {
+          "name": "carrier_ts",
+          "type": "string",
+          "description": "ts of the message that currently carries the standing: the D-7 message at opening, later the team lead's reply in the D-7 thread."
+        },
+        {
+          "name": "evidence_references",
+          "type": "array",
+          "description": "Current standing's evidence set: [{reference, source}] with source in email, document, channel_message or meeting; channel_message references are live message ts in this channel."
+        },
+        {
+          "name": "state_history",
+          "type": "array",
+          "description": "Oldest-first [{state, changed_at, effective_date, carrier_ts, evidence_references}]; the opening entry is APPROVED citing MTG-118, and each record_decision_state call appends one entry."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_pin",
+      "goal": "Pin the decision message so the standing decision of record is recognisable in the channel without re-reading its history.",
+      "behavior": "Pins the message named by timestamp in the channel. The timestamp must be a syntactically valid message ts (bad_timestamp otherwise), must name a live message in the channel (message_not_found), and must not already be pinned (already_pinned). On success the message's pinned_to gains the channel id and pin_created / pin_created_by are set to the current epoch seconds and the operator. Returns the bare Slack pin envelope. Refuses channel_not_found, not_in_channel and is_archived.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name, e.g. \"C07TAMARA\".",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ts of the message to pin, e.g. \"1784239500.000100\" for D-7.",
+          "name": "timestamp",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "already_pinned"
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_message",
+      "goal": "Tombstone the team lead's own misposted reply, for example one that landed in the wrong channel or quotes the wrong document reference, without freeing its ts for reuse.",
+      "behavior": "Only a message authored by the signed-in operator can be deleted; another author refuses cant_delete_message and an unknown or already-deleted ts refuses message_not_found. On success the message keeps its ts and thread_ts but gains subtype tombstone and the text \"[This message was deleted.]\", its pinned_to is cleared and its pin removed, and if it was a reply the parent's reply_count, reply_users_count, reply_users and latest_reply are recomputed. Tombstoned messages are excluded from search and from list_pins but remain visible in get_thread. Refuses channel_not_found and not_in_channel as for posting.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name containing the message.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ts of the operator's own message to tombstone.",
+          "name": "ts",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C07TAMARA",
+            "ts": "1784580000.000300"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "cant_delete_message"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_channel",
+      "goal": "Read one channel's header, engagement mapping and membership before reading its history, threads or pins.",
+      "behavior": "Returns the full conversation object for the supplied channel id or name. Refuses with channel_not_found for an unknown id or name; an archived channel is still returned with is_archived true, and a channel the operator has not joined returns is_member false (subsequent history, thread, post and pin calls then refuse with not_in_channel).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id such as \"C07TAMARA\", or the channel name without #.",
+          "name": "channel",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": {
+              "id": "C07TAMARA",
+              "name": "tamarack-meter-portal",
+              "engagement_code": "MP-2026",
+              "client_name": "Tamarack Utilities",
+              "engagement_name": "Meter Portal Rollout",
+              "is_archived": false,
+              "is_member": true,
+              "num_members": 6,
+              "topic": {
+                "value": "Tamarack Utilities - Meter Portal Rollout (MP-2026)",
+                "creator": "U07TEAMLEAD",
+                "last_set": 1783512000
+              },
+              "purpose": {
+                "value": "Decisions and scope changes for MP-2026",
+                "creator": "U07TEAMLEAD",
+                "last_set": 1783512000
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_decision",
+      "goal": "Read one decision record with its current standing, evidence, history and the exact carrying message ts and permalink that the board, wiki and meeting agendas must cite.",
+      "behavior": "Looks up the decision by decision_reference (e.g. \"D-7\") and returns the record with its channel, decision_message_ts, state, decided_on, meeting_reference, affected_task_key, target_list, revised_due_date, client_approver, effective_date, evidence_references, oldest-first state_history, and a carrier object holding the current carrying message's ts, user, text, edited, permalink and its prior-text revisions from MessageRevision. A decision whose channel the operator has left is still returned. Refuses decision_not_found for an unknown reference and channel_not_found only if the decision's channel no longer exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared decision handle carried between desks, e.g. \"D-7\".",
+          "name": "decision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "decision": {
+              "decision_reference": "D-7",
+              "channel_id": "C07TAMARA",
+              "channel_name": "tamarack-meter-portal",
+              "decision_message_ts": "1784239500.000100",
+              "state": "APPROVED",
+              "decided_on": "2026-07-16",
+              "meeting_reference": "MTG-118",
+              "affected_task_key": "MP-148",
+              "target_list": "Sprint 12",
+              "revised_due_date": "2026-07-31",
+              "client_approver": "R. Sandoval",
+              "effective_date": "2026-07-20",
+              "carrier_ts": "1784580000.000300",
+              "evidence_references": [
+                {
+                  "reference": "TAM-SC-014",
+                  "source": "document"
+                },
+                {
+                  "reference": "DOC-2026-014",
+                  "source": "document"
+                }
+              ],
+              "state_history": [
+                {
+                  "state": "APPROVED",
+                  "changed_at": "2026-07-16T16:05:00-06:00",
+                  "effective_date": "2026-07-16",
+                  "carrier_ts": "1784239500.000100",
+                  "evidence_references": [
+                    {
+                      "reference": "MTG-118",
+                      "source": "meeting"
+                    }
+                  ]
+                },
+                {
+                  "state": "APPROVED",
+                  "changed_at": "2026-07-20T09:12:00-06:00",
+                  "effective_date": "2026-07-20",
+                  "carrier_ts": "1784580000.000300",
+                  "evidence_references": [
+                    {
+                      "reference": "TAM-SC-014",
+                      "source": "document"
+                    },
+                    {
+                      "reference": "DOC-2026-014",
+                      "source": "document"
+                    }
+                  ]
+                }
+              ],
+              "carrier": {
+                "ts": "1784580000.000300",
+                "user": "U07TEAMLEAD",
+                "text": "TAM-SC-014 (signed 2026-07-17, effective 2026-07-20) filed as DOC-2026-014 v1. This is the same change as D-7: MP-148 to Sprint 12, due 2026-07-31.",
+                "edited": null,
+                "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784580000000300",
+                "revisions": []
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "decision_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read the full thread under the decision message, oldest-first with the parent first, so the team lead can confirm whether her dated confirmation reply already sits under D-7 and cite its ts.",
+      "behavior": "Returns the parent message followed by its replies oldest-first. ts may be the parent ts or any reply's ts; a reply ts resolves to its parent thread. Each reply carries thread_ts and parent_user_id; the parent carries the thread summary fields. limit defaults 100 (max 1000), with cursor pagination via has_more and response_metadata.next_cursor; oldest and latest are epoch-second string bounds applied to replies. A tombstoned parent is still returned so a thread stays readable. Refuses with channel_not_found, not_in_channel, thread_not_found when ts names no message or a ts in a thread whose parent is gone, or invalid_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name containing the thread.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Parent ts, or any reply ts to resolve its thread, e.g. \"1784239500.000100\".",
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Epoch-seconds lower bound on reply ts.",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Epoch-seconds upper bound on reply ts.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum messages returned including the parent, 1-1000; default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U07DELIVERY",
+                "text": "D-7 (MTG-118, 2026-07-16): MP-148 moves to Sprint 12, revised due 2026-07-31. Client approver R. Sandoval.",
+                "ts": "1784239500.000100",
+                "thread_ts": "1784239500.000100",
+                "reply_count": 2,
+                "latest_reply": "1784239600.000200",
+                "reply_users": [
+                  "U07EDITOR",
+                  "U07TEAMLEAD"
+                ],
+                "replies": [
+                  {
+                    "user": "U07EDITOR",
+                    "ts": "1784239550.000150"
+                  },
+                  {
+                    "user": "U07TEAMLEAD",
+                    "ts": "1784239600.000200"
+                  }
+                ],
+                "pinned_to": [
+                  "C07TAMARA"
+                ],
+                "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784239500000100"
+              },
+              {
+                "type": "message",
+                "user": "U07TEAMLEAD",
+                "text": "Sprint planning Wednesday will use the revised date.",
+                "ts": "1784239600.000200",
+                "thread_ts": "1784239500.000100",
+                "parent_user_id": "U07DELIVERY",
+                "edited": null,
+                "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784239600000200"
+              }
+            ],
+            "has_more": false,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "thread_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channel_messages",
+      "goal": "Read a channel's top-level messages newest-first so the team lead can see which message states a decision and whether a confirmation reply already exists.",
+      "behavior": "Returns only top-level messages (thread replies appear solely through get_thread) newest-first by numeric ts. oldest and latest are epoch-second strings bounding the ts window; inclusive adds messages exactly at a boundary, otherwise both bounds are exclusive. limit defaults to 100 (max 1000); a cursor returns the next page with has_more and response_metadata.next_cursor. pin_count reports the channel's pinned message count. Each message carries its thread summary fields (reply_count, reply_users_count, latest_reply, reply_users, replies) when it has replies, plus edited and pinned_to when applicable. Refuses with channel_not_found, not_in_channel when is_member is false, or invalid_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name, e.g. \"C07TAMARA\".",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Epoch-seconds lower bound on ts, e.g. \"1784230000\".",
+          "nullable": true,
+          "name": "oldest",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Epoch-seconds upper bound on ts.",
+          "nullable": true,
+          "name": "latest",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, messages exactly at oldest or latest are included; default false.",
+          "name": "inclusive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-1000; default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "messages": [
+              {
+                "type": "message",
+                "user": "U07DELIVERY",
+                "text": "D-7 (MTG-118, 2026-07-16): MP-148 moves to Sprint 12, revised due 2026-07-31. Client approver R. Sandoval.",
+                "ts": "1784239500.000100",
+                "thread_ts": "1784239500.000100",
+                "reply_count": 2,
+                "reply_users_count": 2,
+                "latest_reply": "1784239600.000200",
+                "reply_users": [
+                  "U07EDITOR",
+                  "U07TEAMLEAD"
+                ],
+                "replies": [
+                  {
+                    "user": "U07EDITOR",
+                    "ts": "1784239550.000150"
+                  },
+                  {
+                    "user": "U07TEAMLEAD",
+                    "ts": "1784239600.000200"
+                  }
+                ],
+                "edited": null,
+                "pinned_to": [
+                  "C07TAMARA"
+                ],
+                "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784239500000100",
+                "team": "T07RIDGELINE"
+              }
+            ],
+            "has_more": false,
+            "pin_count": 1,
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "not_in_channel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channels",
+      "goal": "Discover which engagement channels exist so the team lead can get from the engagement code MP-2026 or the words \"meter portal\" to the channel id that every other tool needs.",
+      "behavior": "Returns public channels in the workspace, filtered by engagement_code (exact match) and name_contains (case-insensitive substring of name_normalized) when supplied, and excluding archived channels when exclude_archived is true. Ordered by channel name. Cursor-paginated with an opaque next_cursor, empty on the last page. Refuses with channel_not_found only when a supplied engagement_code matches no channel; otherwise an empty channels array is a successful result.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact shared engagement handle, e.g. \"MP-2026\"; at most one channel carries each code.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the normalized channel name, e.g. \"meter\".",
+          "nullable": true,
+          "name": "name_contains",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true (default), archived channels are omitted.",
+          "name": "exclude_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; default 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous page; omit for the first page.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channels": [
+              {
+                "id": "C07TAMARA",
+                "name": "tamarack-meter-portal",
+                "name_normalized": "tamarack-meter-portal",
+                "engagement_code": "MP-2026",
+                "client_name": "Tamarack Utilities",
+                "engagement_name": "Meter Portal Rollout",
+                "created": 1783512000,
+                "creator": "U07TEAMLEAD",
+                "is_channel": true,
+                "is_private": false,
+                "is_archived": false,
+                "is_member": true,
+                "is_general": false,
+                "num_members": 6,
+                "topic": {
+                  "value": "Tamarack Utilities - Meter Portal Rollout (MP-2026)",
+                  "creator": "U07TEAMLEAD",
+                  "last_set": 1783512000
+                },
+                "purpose": {
+                  "value": "Decisions and scope changes for MP-2026",
+                  "creator": "U07TEAMLEAD",
+                  "last_set": 1783512000
+                }
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_decisions",
+      "goal": "Discover the dated decisions posted in a channel or for a task, with their current standing, so the team lead can find D-7 before replying or citing it.",
+      "behavior": "Returns decision rows newest decided_on first, filtered by channel (id or name), state and affected_task_key when supplied. Each row carries decision_reference, channel_id, state, decided_on, meeting_reference, affected_task_key, target_list, revised_due_date, effective_date, decision_message_ts and the current carrier_ts with its permalink. Filtering by a state not in APPROVED, SUSPENDED, WITHDRAWN refuses invalid_state; an unmatched filter returns an empty decisions array successfully.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Channel id or name to restrict to, e.g. \"tamarack-meter-portal\".",
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact standing filter: APPROVED, SUSPENDED or WITHDRAWN.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Board task key the decision affects, e.g. \"MP-148\".",
+          "nullable": true,
+          "name": "affected_task_key",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "decisions": [
+              {
+                "decision_reference": "D-7",
+                "channel_id": "C07TAMARA",
+                "channel_name": "tamarack-meter-portal",
+                "state": "APPROVED",
+                "decided_on": "2026-07-16",
+                "meeting_reference": "MTG-118",
+                "affected_task_key": "MP-148",
+                "target_list": "Sprint 12",
+                "revised_due_date": "2026-07-31",
+                "effective_date": "2026-07-20",
+                "decision_message_ts": "1784239500.000100",
+                "carrier_ts": "1784580000.000300",
+                "carrier_permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784580000000300"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_state"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_members",
+      "goal": "Resolve message authors, edited.user values, reply_users and pin creators to named colleagues and client contacts, and supply the names used by search from:@ terms.",
+      "behavior": "Returns directory members ordered by display_name, optionally filtered by name_contains (case-insensitive over name, display_name and real_name) and role. The signed-in team lead is marked is_operator true; client contacts carry is_external true. An unmatched filter returns an empty members array successfully.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over handle, display name and real name, e.g. \"sandoval\".",
+          "nullable": true,
+          "name": "name_contains",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact role filter: team_lead, delivery_coordinator, documentation_editor, correspondence_coordinator, records_clerk or client_approver.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum members returned, 1-200; default 100.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "members": [
+              {
+                "id": "U07CLIENT",
+                "name": "r.sandoval",
+                "display_name": "R. Sandoval",
+                "real_name": "Rosa Sandoval",
+                "role": "client_approver",
+                "is_external": true,
+                "organization": "Tamarack Utilities",
+                "is_operator": false
+              }
+            ],
+            "response_metadata": {
+              "next_cursor": ""
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "invalid_role"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_pins",
+      "goal": "List the channel's pinned messages so an operator can read the standing decision message and its current wording, including whether it has been edited.",
+      "behavior": "Returns up to 100 pin items for the channel, oldest pin first, each embedding the full message with text, ts, thread summary, edited and permalink. Deleted messages have no pin and are omitted. Refuses channel_not_found and not_in_channel.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name whose pins are listed.",
+          "name": "channel",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "items": [
+              {
+                "type": "message",
+                "channel": "C07TAMARA",
+                "created": 1784239700,
+                "created_by": "U07TEAMLEAD",
+                "message": {
+                  "type": "message",
+                  "user": "U07DELIVERY",
+                  "text": "D-7 (MTG-118, 2026-07-16): MP-148 moves to Sprint 12, revised due 2026-07-31. Client approver R. Sandoval.",
+                  "ts": "1784239500.000100",
+                  "thread_ts": "1784239500.000100",
+                  "reply_count": 2,
+                  "edited": null,
+                  "pinned_to": [
+                    "C07TAMARA"
+                  ],
+                  "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784239500000100"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "channel_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_message",
+      "goal": "Post a top-level message, or a reply inside an existing thread, so the team lead can put her dated confirmation under the D-7 decision message and hand its ts to the board and wiki.",
+      "behavior": "Requires the channel to be joined (is_member true) and not archived. text must be 1-4000 characters after trimming; blank text refuses no_text and longer text refuses msg_too_long. With thread_ts omitted the message is top-level; with thread_ts set it must name an existing non-tombstoned message in the same channel, and a reply's ts resolves to its thread's parent, otherwise thread_not_found. The new message gets a ts derived from current_time (strictly greater than every existing ts in the channel), team and permalink, and the parent's reply_count, reply_users_count, latest_reply, reply_users and replies are advanced. reply_broadcast defaults false so the reply stays out of channel history; when true the reply is also listed as a top-level message by list_channel_messages. Returns the Slack post envelope with the created message; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name, e.g. \"C07TAMARA\" or \"tamarack-meter-portal\".",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Message body, 1-4000 characters; may name the decision reference and a document or email reference.",
+          "name": "text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ts of the parent message (e.g. the D-7 ts) or of any reply in the target thread; omit for a top-level message.",
+          "nullable": true,
+          "name": "thread_ts",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, a threaded reply is also shown in channel history; default false so the reply stays in the thread.",
+          "name": "reply_broadcast",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C07TAMARA",
+            "ts": "1784580000.000300",
+            "message": {
+              "type": "message",
+              "user": "U07TEAMLEAD",
+              "text": "TAM-SC-014 (signed 2026-07-17, effective 2026-07-20) filed as DOC-2026-014 v1. This is the same change as D-7: MP-148 to Sprint 12, due 2026-07-31.",
+              "ts": "1784580000.000300",
+              "thread_ts": "1784239500.000100",
+              "parent_user_id": "U07DELIVERY",
+              "edited": null,
+              "pinned_to": [],
+              "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784580000000300",
+              "team": "T07RIDGELINE"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "thread_not_found"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_decision_state",
+      "goal": "Record or change a decision's standing (APPROVED, SUSPENDED, WITHDRAWN) with its evidence and effective date, so the wiki and meeting desks can publish the current standing instead of a new date, and so every earlier state stays readable.",
+      "behavior": "Looks up the decision by decision_reference (decision_not_found otherwise). state must be APPROVED, SUSPENDED or WITHDRAWN (invalid_state). evidence_references must contain at least one entry (evidence_required); each entry is {reference, source} with source in email, document, channel_message or meeting, and a channel_message reference must be a live, non-tombstoned message ts in the decision's channel (evidence_not_found). A requested state must be backed by at least one reference not already cited for that same state in state_history, so a suspension cannot be reversed by re-asserting APPROVED with the meeting reference alone (duplicate_evidence). effective_date is a YYYY-MM-DD calendar date that must be on or after decided_on and not later than the current date in America/Denver (effective_date_invalid). carrier_ts must name a live message that is the decision message or a reply in that decision's thread (carrier_not_in_thread); the tool never posts the carrier itself. On success the record's state, effective_date, evidence_references and carrier_ts move to the new standing and one oldest-first state_history entry is appended holding the state, changed_at (current_time in America/Denver), effective_date, carrier_ts, evidence_references and optional note; earlier history entries are never rewritten. The decision message and the carrier message are not edited by this tool. Returns the same decision shape as get_decision; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared decision handle to update, e.g. \"D-7\".",
+          "name": "decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New standing: APPROVED, SUSPENDED or WITHDRAWN.",
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty evidence set; each item is {reference, source} where source is email, document, channel_message or meeting, e.g. [{\"reference\": \"DOC-2026-014\", \"source\": \"document\"}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "evidence_references",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date the standing takes effect, YYYY-MM-DD, on or after decided_on and on or after the latest recorded state's effective date, and no later than today in America/Denver.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ts of the live message in the decision's own thread that states this standing, e.g. the team lead's confirmation reply; post or edit it first.",
+          "name": "carrier_ts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short qualifier stored with this history entry and returned in state_history, e.g. \"pending finance sign-off\"; omit when there is nothing to add.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "decision": {
+              "decision_reference": "D-7",
+              "channel_id": "C07TAMARA",
+              "decision_message_ts": "1784239500.000100",
+              "state": "SUSPENDED",
+              "decided_on": "2026-07-16",
+              "meeting_reference": "MTG-118",
+              "affected_task_key": "MP-148",
+              "target_list": "Sprint 12",
+              "revised_due_date": "2026-07-31",
+              "client_approver": "R. Sandoval",
+              "effective_date": "2026-07-17",
+              "carrier_ts": "1784580000.000300",
+              "evidence_references": [
+                {
+                  "reference": "MSG-2026-07-17-1640",
+                  "source": "email"
+                }
+              ],
+              "state_history": [
+                {
+                  "state": "APPROVED",
+                  "changed_at": "2026-07-16T16:05:00-06:00",
+                  "effective_date": "2026-07-16",
+                  "carrier_ts": "1784239500.000100",
+                  "evidence_references": [
+                    {
+                      "reference": "MTG-118",
+                      "source": "meeting"
+                    }
+                  ],
+                  "note": null
+                },
+                {
+                  "state": "SUSPENDED",
+                  "changed_at": "2026-07-20T09:20:00-06:00",
+                  "effective_date": "2026-07-17",
+                  "carrier_ts": "1784580000.000300",
+                  "evidence_references": [
+                    {
+                      "reference": "MSG-2026-07-17-1640",
+                      "source": "email"
+                    }
+                  ],
+                  "note": "pending finance sign-off"
+                }
+              ],
+              "carrier": {
+                "ts": "1784580000.000300",
+                "user": "U07TEAMLEAD",
+                "text": "TAM-SC-014 withdrawn by client 2026-07-17 16:40; D-7 suspended pending finance sign-off, MP-148 stays in Sprint 11.",
+                "edited": {
+                  "user": "U07TEAMLEAD",
+                  "ts": "1784580900.000400"
+                },
+                "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784580000000300",
+                "revisions": [
+                  {
+                    "revision": 1,
+                    "superseded_text": "TAM-SC-014 filed; D-7 confirmed.",
+                    "superseded_at": "2026-07-20T09:15:00-06:00",
+                    "edited_by_user_id": "U07TEAMLEAD"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "carrier_not_in_thread"
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_messages",
+      "goal": "Find the decision message and any withdrawal notice by text, channel and date so the team lead can locate D-7 or a later client message without paging whole histories.",
+      "behavior": "Parses the query into free terms plus modifiers in:#channel (channel name or id), from:@handle_or_display_name, before:YYYY-MM-DD, after:YYYY-MM-DD, during:YYYY-MM-DD and has:link. Free terms are quoted phrases or single words matched case-insensitively as an AND over message text; matching covers top-level messages and thread replies the operator can see, and excludes tombstoned messages. Date modifiers compare the message ts rendered as a calendar date in America/Denver; before: is exclusive and after: is exclusive. sort is score (default, exact-phrase then recency) or timestamp with sort_dir desc (default) or asc. Page-based pagination: count default 20 (max 100), page default 1; messages.pagination reports count, total, page and pages. Each match carries permalink and a nested channel object. Refuses with query_too_long when the query exceeds 400 characters, invalid_modifier for an unrecognised modifier value or an unknown channel in in:.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Search string, e.g. \"meter portal in:#tamarack-meter-portal\" or \"TAM-SC-014\". Supports quoted phrases and the modifiers in:#channel, from:@handle, before:YYYY-MM-DD (exclusive), after:YYYY-MM-DD (exclusive), during:YYYY-MM-DD and has:link.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"score\" (default) or \"timestamp\".",
+          "name": "sort",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "\"desc\" (default) or \"asc\"; ignored when sort is score.",
+          "name": "sort_dir",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Matches per page, 1-100; default 20.",
+          "name": "count",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "query": "meter portal in:#tamarack-meter-portal",
+            "messages": {
+              "total": 1,
+              "pagination": {
+                "count": 20,
+                "total": 1,
+                "page": 1,
+                "pages": 1
+              },
+              "matches": [
+                {
+                  "type": "message",
+                  "user": "U07DELIVERY",
+                  "text": "D-7 (MTG-118, 2026-07-16): MP-148 moves to Sprint 12, revised due 2026-07-31. Client approver R. Sandoval.",
+                  "ts": "1784239500.000100",
+                  "thread_ts": "1784239500.000100",
+                  "reply_count": 2,
+                  "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784239500000100",
+                  "team": "T07RIDGELINE",
+                  "channel": {
+                    "id": "C07TAMARA",
+                    "name": "tamarack-meter-portal",
+                    "is_channel": true,
+                    "is_private": false,
+                    "is_archived": false,
+                    "is_mpim": false
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "query_too_long"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_message",
+      "goal": "Correct the wording of the team lead's own reply in place, keeping its ts and permalink so a board or wiki citation already pointing at it stays valid while showing the correction.",
+      "behavior": "Only a message authored by the signed-in operator can be edited; another author refuses cant_update_message and a tombstoned message refuses message_not_found. text is required and must be 1-4000 characters after trimming (no_text otherwise). On success the text is replaced, ts is unchanged, edited {user, ts} is set to the operator and the edit ts, and a MessageRevision is appended holding the superseded text, the revision number and the edit ts. Refuses channel_not_found, not_in_channel and is_archived as for posting.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel id or name containing the message.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ts of the message to edit, e.g. the team lead's confirmation reply ts.",
+          "name": "ts",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement body, 1-4000 characters; must not be blank.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ok": true,
+            "channel": "C07TAMARA",
+            "ts": "1784580000.000300",
+            "text": "TAM-SC-014 withdrawn by client 2026-07-17 16:40; D-7 suspended pending finance sign-off, MP-148 stays in Sprint 11.",
+            "message": {
+              "type": "message",
+              "user": "U07TEAMLEAD",
+              "text": "TAM-SC-014 withdrawn by client 2026-07-17 16:40; D-7 suspended pending finance sign-off, MP-148 stays in Sprint 11.",
+              "ts": "1784580000.000300",
+              "thread_ts": "1784239500.000100",
+              "parent_user_id": "U07DELIVERY",
+              "edited": {
+                "user": "U07TEAMLEAD",
+                "ts": "1784580900.000400"
+              },
+              "permalink": "https://ridgeline.slack.com/archives/C07TAMARA/p1784580000000300"
+            },
+            "revision": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "ok": false,
+            "error": "cant_update_message"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2104 @@
+{
+  "name": "SheetDesk",
+  "description": "Tilden Survey's workbook desk for study case CVT-2026-07. The analyst builds the client's editable XLSX from cited TabDesk result sets, writing real cells and formulas into 'Zone Summary', 'Q3 Frequency' and 'Q5 Ratings', binding every figure to its result-set version, group label and base count, recalculating, and saving numbered immutable versions with a handover statement.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "BriefSpecMirror",
+      "role": "Read-only mirror of the StudyDesk brief version this desk builds against; it fixes the committed sheet names and order, the required table per sheet and the slide-4 binding requirement that draft creation and every handover check measure the draft against.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_brief_spec (one record per brief version, immutable once a saved workbook version cites it); read by get_brief_spec; consumed by start_workbook_draft, check_handover and save_workbook_version. A changed spec arrives as a new mirrored version and earlier versions stay readable. At opening only brief version 2 (issued 2026-07-02) is mirrored.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case identifier; CVT-2026-07 for the Summer 2026 Rider Survey."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Numbered brief version from StudyDesk; 2 at opening."
+        },
+        {
+          "name": "issued_on",
+          "type": "string",
+          "description": "Date the brief version was issued by StudyDesk, e.g. 2026-07-02."
+        },
+        {
+          "name": "fieldwork_start",
+          "type": "string",
+          "description": "First day of the fieldwork window, 2026-07-06."
+        },
+        {
+          "name": "fieldwork_end",
+          "type": "string",
+          "description": "Last day of the fieldwork window, 2026-07-17."
+        },
+        {
+          "name": "question_scope",
+          "type": "array",
+          "description": "Question codes in scope, Q1 through Q8 of form version 4."
+        },
+        {
+          "name": "site_scope",
+          "type": "array",
+          "description": "Site codes in scope, S01 through S12."
+        },
+        {
+          "name": "zone_scope",
+          "type": "array",
+          "description": "Zone codes used for grouping downstream, Z1, Z2, Z3 and nothing else."
+        },
+        {
+          "name": "required_sheets",
+          "type": "array",
+          "description": "Committed sheets in index order; each entry is {sheet_title, index, table_name, header_row} where header_row is the exact list of header labels the sheet's table starts with."
+        },
+        {
+          "name": "deck_requirement",
+          "type": "object",
+          "description": "{slide_count: 6, bound_slide: 4, headline_purpose_code: SLIDE4_HEADLINE, zone_table_purpose_code: SLIDE4_ZONE_TABLE}; slide 4 binds to named ranges of one saved workbook version."
+        },
+        {
+          "name": "deliverable_due_date",
+          "type": "string",
+          "description": "Client due date for the editable handover, 2026-07-22."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "ResultSetCitation",
+      "role": "Mirror of one TabDesk result-set version; the only lawful source of every count, percentage and rating mean in the workbook, and the carrier of the base count each percentage or mean is computed over.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_result_set; listed by list_result_sets; consumed by bind_range (label, metric and base-count lookups) and by check_handover (STALE_RESULT_SET). Mirroring a newer version of the same case and group dimension marks the earlier version SUPERSEDED while keeping it readable; SheetDesk never computes or invents a value.",
+      "fields": [
+        {
+          "name": "result_set_reference",
+          "type": "string",
+          "description": "Result-set family identifier from TabDesk, e.g. RS-CVT-2026-07-ZONE; constant across versions of the same family."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version of that family; 1, 2, ... Only one version per family is CURRENT."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the result set belongs to."
+        },
+        {
+          "name": "group_dimension",
+          "type": "string",
+          "description": "ZONE (grouped by zone code Z1-Z3) or QUESTION (grouped by question code Q1-Q8, with option labels for answer options)."
+        },
+        {
+          "name": "response_set_version",
+          "type": "integer",
+          "description": "FieldDesk response-set version the figures were computed from; 2 at opening."
+        },
+        {
+          "name": "reference_table_version",
+          "type": "integer",
+          "description": "SiteIndex reference-table version used for the site-code to zone-code join; 3 at opening."
+        },
+        {
+          "name": "rows",
+          "type": "array",
+          "description": "Figure rows: {group_label, option_label, metric_code, value, base_count}. group_label is a zone code or question code; option_label is the Q3 answer option for option-level rows and null otherwise; value is a number (count, percentage or 1-5 mean); base_count is the number of usable responses that actually answered, null only for metrics that do not need one."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Checksum algorithm declared by TabDesk; SHA-256."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "Checksum of the producer's result set, carried through unchanged and recorded on every workbook version that cites it."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT (may be cited by new bindings), SUPERSEDED (readable but stale) or VOID."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version of the same family this one replaced, null for version 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was recorded, ISO 8601 UTC."
+        },
+        {
+          "name": "recorded_at_local",
+          "type": "string",
+          "description": "Same instant rendered in America/Los_Angeles (UTC-7 in July 2026)."
+        }
+      ]
+    },
+    {
+      "name": "Workbook",
+      "role": "The single study workbook root for case CVT-2026-07; it holds the open draft's identity, the brief version the draft is built against and the pointer to the highest saved version.",
+      "visibility": "direct",
+      "lifecycle": "Created by start_workbook_draft, either as the first draft (three required sheets in committed order) or as a clone of a saved version; read by get_workbook; its draft is closed by save_workbook_version (which mints a number) or by discard_workbook_draft (which mints nothing). At opening no workbook exists.",
+      "fields": [
+        {
+          "name": "workbook_reference",
+          "type": "string",
+          "description": "Workbook identifier, WB-CVT-2026-07."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the workbook belongs to."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Spreadsheet title, CVT-2026-07 Workbook."
+        },
+        {
+          "name": "locale",
+          "type": "string",
+          "description": "Spreadsheet locale, en_US."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Spreadsheet time zone, America/Los_Angeles."
+        },
+        {
+          "name": "auto_recalc",
+          "type": "string",
+          "description": "ON_CHANGE: formula cells are evaluated against the current draft on every read."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version the draft is built against, taken from the mirrored brief at draft start."
+        },
+        {
+          "name": "draft_open",
+          "type": "boolean",
+          "description": "True while a writable draft exists; only one draft may be open at a time."
+        },
+        {
+          "name": "draft_based_on_version",
+          "type": "integer",
+          "description": "Saved version the open draft was cloned from, null for a first draft."
+        },
+        {
+          "name": "draft_opened_at",
+          "type": "string",
+          "description": "Instant the open draft was started, ISO 8601 UTC."
+        },
+        {
+          "name": "latest_saved_version_number",
+          "type": "integer",
+          "description": "Highest numbered saved version, null before the first save."
+        }
+      ]
+    },
+    {
+      "name": "Sheet",
+      "role": "One tab of the open draft workbook, held at the brief's committed index with the brief's header row; it is the addressing frame for every written cell, binding, named range and protection, and its derived editability is what the handover statement reports.",
+      "visibility": "direct",
+      "lifecycle": "Created only by start_workbook_draft, which lays out exactly the three committed sheets at indexes 0/1/2 and writes their header rows from the brief mirror; never added, removed or reordered inside a draft. Read by get_workbook, get_range, recalculate and check_handover; frozen into the sheet_details of each WorkbookVersion at save.",
+      "fields": [
+        {
+          "name": "sheet_id",
+          "type": "integer",
+          "description": "Stable integer tab identifier, 0, 1, 2 in committed order."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Tab title: Zone Summary, Q3 Frequency or Q5 Ratings; unique, non-blank, at most 100 characters."
+        },
+        {
+          "name": "index",
+          "type": "integer",
+          "description": "Zero-based position in the workbook, fixed at 0 for Zone Summary, 1 for Q3 Frequency, 2 for Q5 Ratings."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Grid rows available, 1000; a write beyond it is refused."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Grid columns available, 26; a write beyond it is refused."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Required table on this sheet from the brief mirror: zone_summary, q3_frequency or q5_ratings."
+        },
+        {
+          "name": "header_labels",
+          "type": "array",
+          "description": "Exact header labels of row 1 taken from the brief mirror, e.g. [\"Zone code\",\"Usable responses\",\"Base count\",\"Mean Q5 rating\"]."
+        },
+        {
+          "name": "frozen_row_count",
+          "type": "integer",
+          "description": "Number of leading rows pinned, 1 (the header row)."
+        },
+        {
+          "name": "editable",
+          "type": "boolean",
+          "description": "Derived, never caller-set: true when no protection with warning_only false overlaps the sheet's used range; drives TABLE_NOT_EDITABLE and the handover statement."
+        }
+      ]
+    },
+    {
+      "name": "WrittenCell",
+      "role": "A single stored cell of the open draft: its literal or formula input, its number format and its currently evaluated value or error; this is the editable content the client receives and the evidence the citation and formula checks read.",
+      "visibility": "direct",
+      "lifecycle": "Created or overwritten by write_range, evaluated on every read because the workbook recalculates on change, copied verbatim by start_workbook_draft when a draft is cloned, read by get_range and recalculate, and frozen with both formula and computed value into WorkbookVersion at save; a cell of a saved version is never edited again.",
+      "fields": [
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab holding the cell."
+        },
+        {
+          "name": "a1_address",
+          "type": "string",
+          "description": "A1 address such as C3, unique within the sheet."
+        },
+        {
+          "name": "row_index",
+          "type": "integer",
+          "description": "One-based row number."
+        },
+        {
+          "name": "column_index",
+          "type": "integer",
+          "description": "One-based column number."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "TEXT, NUMBER or FORMULA; a string beginning with = written with value_input_option USER_ENTERED becomes FORMULA, with RAW it stays TEXT."
+        },
+        {
+          "name": "raw_input",
+          "type": "string",
+          "description": "The value exactly as supplied by the caller, retained for readback."
+        },
+        {
+          "name": "formula",
+          "type": "string",
+          "description": "The formula text without the leading =, present only for FORMULA cells; retained in the saved snapshot so the client keeps a live formula."
+        },
+        {
+          "name": "computed_value",
+          "type": "string",
+          "description": "Current evaluated value rendered as a string, or null when the cell holds an error."
+        },
+        {
+          "name": "error_value",
+          "type": "string",
+          "description": "One of #DIV/0!, #N/A, #NAME?, #NULL!, #NUM!, #REF!, #VALUE!, #ERROR!, or null; any value here blocks saving."
+        },
+        {
+          "name": "number_format_type",
+          "type": "string",
+          "description": "TEXT, NUMBER, PERCENT, DATE, TIME, DATE_TIME or SCIENTIFIC; CURRENCY is refused on write."
+        }
+      ]
+    },
+    {
+      "name": "RangeBinding",
+      "role": "The provenance record that ties a rectangle of draft cells to one result-set version, group label, metric code and base count, so every figure in the workbook cites the evidence it came from and a superseded citation can be detected and repaired.",
+      "visibility": "direct",
+      "lifecycle": "Created by bind_range, which replaces any binding overlapping the new rectangle so each cell carries at most one citation; read through get_range and get_workbook, re-evaluated by check_handover (STALE_RESULT_SET, BOUND_VALUE_MISMATCH, MISSING_BASE_COUNT) and frozen into WorkbookVersion.range_bindings at save.",
+      "fields": [
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab holding the cited rectangle."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "Cited rectangle, e.g. Zone Summary!D2:D4 or Q5 Ratings!C2."
+        },
+        {
+          "name": "result_set_reference",
+          "type": "string",
+          "description": "Result-set family cited, from list_result_sets or get_result_set."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Cited result-set version; must be CURRENT when the binding is created."
+        },
+        {
+          "name": "group_dimension",
+          "type": "string",
+          "description": "ZONE or QUESTION, taken from the cited result set."
+        },
+        {
+          "name": "group_label",
+          "type": "string",
+          "description": "The cited group label: a zone code Z1-Z3 or a question code Q1-Q8."
+        },
+        {
+          "name": "option_label",
+          "type": "string",
+          "description": "For an option-level row of the Q3 Frequency table, the answer option label; null for zone-level and question-level rows."
+        },
+        {
+          "name": "metric_code",
+          "type": "string",
+          "description": "USABLE_COUNT, RESPONSE_COUNT, BASE_COUNT, PERCENT or MEAN_RATING, taken from the cited row."
+        },
+        {
+          "name": "base_count",
+          "type": "integer",
+          "description": "Base count copied from the cited result-set row at bind time, never supplied by the caller; a PERCENT or MEAN_RATING citation is refused without a positive value."
+        },
+        {
+          "name": "metadata_key",
+          "type": "string",
+          "description": "Fixed lookup key survey_citation, so bindings can be found by range the way developer metadata is searched."
+        },
+        {
+          "name": "metadata_value",
+          "type": "string",
+          "description": "Compact citation string, e.g. RS-CVT-2026-07-ZONE@v1|Z2|MEAN_RATING|base=134."
+        },
+        {
+          "name": "bound_at",
+          "type": "string",
+          "description": "Instant the binding was recorded, ISO 8601 UTC."
+        }
+      ]
+    },
+    {
+      "name": "WorkbookVersion",
+      "role": "A numbered, immutable, checksummed snapshot of the recalculated draft that StudyDesk and SlideDesk cite; it carries sheet order and per-sheet editability, cells with formulas and computed values, citations, named ranges, the cell diff against its predecessor and the handover statement.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by save_workbook_version from a passing draft check; read by get_workbook_version and list_workbook_versions and stays readable after retirement. A later save marks the predecessor SUPERSEDED with superseded_by_version_number set; a saved version is never edited and is never voided here, because SheetDesk cannot observe whether StudyDesk has already named it in a deliverable, so every retirement is a supersession with a stated change reason.",
+      "fields": [
+        {
+          "name": "workbook_version_reference",
+          "type": "string",
+          "description": "Version identifier, WB-CVT-2026-07-v1, v2, ..."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential number within the case; 1, 2, ..."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the version belongs to."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SAVED (citable, current) or SUPERSEDED (readable, retired by a later number)."
+        },
+        {
+          "name": "based_on_version",
+          "type": "integer",
+          "description": "Version the producing draft was cloned from, null for version 1."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version the workbook was built against."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "INITIAL_BUILD, RESULT_SET_SUPERSEDED, CELL_CORRECTION, SHEET_ORDER_FIX or CITATION_REBIND."
+        },
+        {
+          "name": "sheet_names_in_order",
+          "type": "array",
+          "description": "Sheet titles in index order, e.g. [\"Zone Summary\",\"Q3 Frequency\",\"Q5 Ratings\"]."
+        },
+        {
+          "name": "sheet_details",
+          "type": "array",
+          "description": "Per sheet {title, index, table_name, row_count, column_count, editable}."
+        },
+        {
+          "name": "cells",
+          "type": "array",
+          "description": "Frozen cells {sheet_title, a1_address, kind, raw_input, formula, computed_value, error_value, number_format_type}."
+        },
+        {
+          "name": "formula_error_cells",
+          "type": "array",
+          "description": "A1 addresses of cells holding a formula error at save time; always empty on a saved version because an error blocks saving."
+        },
+        {
+          "name": "named_ranges",
+          "type": "array",
+          "description": "Named ranges {name, purpose_code, sheet_title, a1_range} the deck binds to."
+        },
+        {
+          "name": "range_bindings",
+          "type": "array",
+          "description": "Citations {sheet_title, a1_range, result_set_reference, version_number, group_label, option_label, metric_code, base_count}."
+        },
+        {
+          "name": "result_set_citations",
+          "type": "array",
+          "description": "Distinct cited result sets {result_set_reference, version_number, checksum_value, response_set_version, reference_table_version}."
+        },
+        {
+          "name": "changed_cells_vs_predecessor",
+          "type": "array",
+          "description": "Cell-level diff against the predecessor version: {sheet_title, a1_address, before, after}; empty for version 1."
+        },
+        {
+          "name": "declares_currency_amounts",
+          "type": "boolean",
+          "description": "Always false: the study holds counts, percentages and 1-5 rating means only."
+        },
+        {
+          "name": "file_checksum",
+          "type": "string",
+          "description": "SHA-256 of the canonical snapshot serialization."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "SHA-256."
+        },
+        {
+          "name": "export_mime_type",
+          "type": "string",
+          "description": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet."
+        },
+        {
+          "name": "handover_statement",
+          "type": "string",
+          "description": "Human-readable statement naming each requested sheet, its table and that it is present and editable."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that retired this one, null while SAVED."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "Instant of the save, ISO 8601 UTC."
+        },
+        {
+          "name": "saved_at_local",
+          "type": "string",
+          "description": "Same instant in America/Los_Angeles (PDT, UTC-7)."
+        }
+      ]
+    },
+    {
+      "name": "NamedRange",
+      "role": "A named rectangle inside the open draft that becomes a named range of one saved workbook version; it is the anchor SlideDesk binds slide 4's headline figure and zone table to.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-pointed by create_named_range (one range per purpose code, so a wrong range is corrected in place while the draft is open); read by get_workbook and check_handover (NAMED_RANGE_MISSING) and frozen into WorkbookVersion.named_ranges at save.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Range name, unique in the draft and not shaped like an A1 address, e.g. Slide4_Headline_Mean."
+        },
+        {
+          "name": "purpose_code",
+          "type": "string",
+          "description": "SLIDE4_HEADLINE or SLIDE4_ZONE_TABLE; the brief requires one range of each purpose."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab the range sits on."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "The named rectangle, e.g. Zone Summary!D2:D4."
+        },
+        {
+          "name": "defined_in_version",
+          "type": "integer",
+          "description": "Saved version the range was frozen into; null while it exists only in the open draft."
+        }
+      ]
+    },
+    {
+      "name": "ProtectedRange",
+      "role": "A protection over a rectangle of the open draft; a non-warning protection is the only evidence that can make a required table not editable, so it drives the editability finding and the handover statement.",
+      "visibility": "direct",
+      "lifecycle": "Created by protect_range and removed by release_protection; read by get_workbook and check_handover (TABLE_NOT_EDITABLE) and frozen into the version's sheet_details editability at save. Required tables stay editable unless a non-warning protection overlaps their used range.",
+      "fields": [
+        {
+          "name": "protected_range_id",
+          "type": "string",
+          "description": "Identifier used to release the protection, e.g. PR-1."
+        },
+        {
+          "name": "sheet_title",
+          "type": "string",
+          "description": "Tab holding the protected rectangle."
+        },
+        {
+          "name": "a1_range",
+          "type": "string",
+          "description": "Protected rectangle."
+        },
+        {
+          "name": "warning_only",
+          "type": "boolean",
+          "description": "True shows an edit warning but keeps the range client-editable; false makes the range non-editable."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Why the range is protected, e.g. \"Locked formula block, do not overwrite\"."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "bind_range",
+      "goal": "Cite the exact evidence behind a written rectangle, tying each figure to one current result-set version, group label, metric code and base count so the citation is auditable and a stale figure can be found after a revision.",
+      "behavior": "Requires an open draft. The rectangle must be inside the given sheet, and the cited result set must exist and be CURRENT; a superseded or void version is refused because the figure must cite the newest evidence. group_label must be a Z1-Z3 zone code for a ZONE result set or a Q1-Q8 question code for a QUESTION result set, option_label only for Q3 answer-option rows, and the metric_code must exist on the cited row. base_count is copied from that result-set row, never from the caller; citing PERCENT or MEAN_RATING on a row whose base_count is missing or zero is refused. Any binding overlapping the rectangle is replaced, so a cell carries at most one citation. Returns the stored binding and any bindings it replaced.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is bound, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tab holding the cited rectangle: Zone Summary, Q3 Frequency or Q5 Ratings.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited rectangle such as D2:D4; the sheet prefix may be included.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Result-set family to cite, from list_result_sets.",
+          "name": "result_set_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to cite; it must be CURRENT.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Zone code Z1-Z3 for a ZONE set, question code Q1-Q8 for a QUESTION set.",
+          "name": "group_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USABLE_COUNT, RESPONSE_COUNT, BASE_COUNT, PERCENT or MEAN_RATING on the cited row.",
+          "name": "metric_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Q3 answer option label when the cited row is option-level; omit otherwise.",
+          "nullable": true,
+          "name": "option_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sheet_title": "Zone Summary",
+            "a1_range": "Zone Summary!D2:D4",
+            "result_set_reference": "RS-CVT-2026-07-ZONE",
+            "version_number": 2,
+            "group_dimension": "ZONE",
+            "group_label": "Z2",
+            "option_label": null,
+            "metric_code": "MEAN_RATING",
+            "base_count": 133,
+            "metadata_key": "survey_citation",
+            "metadata_value": "RS-CVT-2026-07-ZONE@v2|Z2|MEAN_RATING|base=133",
+            "bound_at": "2026-07-21T18:20:00Z",
+            "replaced_bindings": [
+              {
+                "a1_range": "Zone Summary!D3",
+                "result_set_reference": "RS-CVT-2026-07-ZONE",
+                "version_number": 1,
+                "group_label": "Z2",
+                "metric_code": "MEAN_RATING",
+                "base_count": 134
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Result set RS-CVT-2026-07-ZONE version 1 is SUPERSEDED and cannot be cited by a new binding; cite the current version.",
+              "status": "FAILED_PRECONDITION",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_handover",
+      "goal": "Dry-run the editable-handover spec before anything is saved, so the analyst sees every coded reason the draft could not be handed to the client and can repair it.",
+      "behavior": "Pure read against the open draft and the mirrored brief, writing nothing. Reports SHEET_MISSING or SHEET_ORDER_MISMATCH when titles or indexes differ from the brief's required_sheets; TABLE_MISSING when row 1 lacks the brief's header_row; TABLE_NOT_EDITABLE when a protection with warning_only false overlaps a sheet's used range; UNBOUND_FIGURE when a non-header numeric cell has no citation; MISSING_BASE_COUNT when a PERCENT or MEAN_RATING citation lacks a positive base_count; BOUND_VALUE_MISMATCH when a literal bound cell differs from the cited row's value; STALE_RESULT_SET when a binding cites a superseded or void result-set version; CURRENCY_FORMAT_PRESENT for any currency format; FORMULA_ERROR for each error cell; NAMED_RANGE_MISSING when the SLIDE4_HEADLINE or SLIDE4_ZONE_TABLE range is absent. Returns passed true only with zero findings, else each finding with code, sheet, range and detail.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft to check, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Mirrored brief version to check against; omit for the brief the draft was started with.",
+          "nullable": true,
+          "name": "brief_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "checked_at": "2026-07-20T17:10:00Z",
+            "passed": false,
+            "finding_count": 2,
+            "findings": [
+              {
+                "code": "STALE_RESULT_SET",
+                "sheet_title": "Zone Summary",
+                "a1_range": "D2:D4",
+                "detail": "cites RS-CVT-2026-07-ZONE version 1, which is SUPERSEDED"
+              },
+              {
+                "code": "NAMED_RANGE_MISSING",
+                "sheet_title": null,
+                "a1_range": null,
+                "detail": "no SLIDE4_HEADLINE named range in the draft"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "No draft is open for workbook WB-CVT-2026-07.",
+              "status": "FAILED_PRECONDITION",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_named_range",
+      "goal": "Define or re-point the named range inside the open draft that SlideDesk binds slide 4's headline figure and zone table to, so the deck always cites a specific saved workbook version's range.",
+      "behavior": "Requires an open draft. name must be unique in the draft and must not look like an A1 address (so a name such as D2 or A1B2 is refused); the rectangle must lie inside an existing sheet. purpose_code is SLIDE4_HEADLINE or SLIDE4_ZONE_TABLE, and only one range per purpose may exist, so calling again with the same purpose re-points that range to the new rectangle instead of creating a second one, which is how a mistaken range is corrected while the draft is still open. Returns the stored range and the previous rectangle when it was re-pointed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is edited, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Range name such as Slide4_Headline_Mean; unique and not shaped like an A1 address.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLIDE4_HEADLINE for the headline figure cell, SLIDE4_ZONE_TABLE for the table.",
+          "enum": [
+            "SLIDE4_HEADLINE",
+            "SLIDE4_ZONE_TABLE"
+          ],
+          "name": "purpose_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tab the range sits on: Zone Summary, Q3 Frequency or Q5 Ratings.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The rectangle to name, e.g. D2:D4 or A1:D4.",
+          "name": "a1_range",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "name": "Slide4_Zone_Table",
+            "purpose_code": "SLIDE4_ZONE_TABLE",
+            "sheet_title": "Zone Summary",
+            "a1_range": "Zone Summary!A1:D4",
+            "defined_in_version": null,
+            "replaced_range": "Zone Summary!A1:C3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range name D2 looks like an A1 cell address; choose a name such as Slide4_Headline_Mean.",
+              "status": "INVALID_ARGUMENT",
+              "field": "name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_workbook_draft",
+      "goal": "Throw away the open draft without minting a version number, so a draft built on a wrong basis or a mistaken layout can be abandoned and restarted cleanly.",
+      "behavior": "Deletes the open draft's cells, bindings, named ranges and protections and clears draft_open; no WorkbookVersion is created and the saved-version numbering is untouched, so the next save still takes the next unused number. Refuses with FAILED_PRECONDITION when no draft is open. Saved versions are unaffected and stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft to discard, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned: RESULT_SET_SUPERSEDED, CELL_CORRECTION, CITATION_REBIND or INITIAL_BUILD.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_reference": "WB-CVT-2026-07",
+            "case_reference": "CVT-2026-07",
+            "draft_open": false,
+            "discarded_at": "2026-07-20T16:40:00Z",
+            "discarded_at_local": "2026-07-20T09:40:00-07:00",
+            "reason_code": "CELL_CORRECTION",
+            "version_minted": null,
+            "latest_saved_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "No draft is open for workbook WB-CVT-2026-07.",
+              "status": "FAILED_PRECONDITION",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_brief_spec",
+      "goal": "Read the mirrored StudyDesk brief version that fixes the committed sheet names and order, each sheet's required table headers, and the slide-4 named-range requirement that draft creation and the handover check measure against.",
+      "behavior": "Pure read. With brief_version omitted returns the newest mirrored version for the case. Returns the full brief record including required_sheets (each {sheet_title, index, table_name, header_row}) and deck_requirement. Refuses with NOT_FOUND when the requested version is not mirrored; a brief version is never edited, a changed spec arrives through mirror_brief_spec as a new version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case, default CVT-2026-07.",
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Mirrored brief version to read; omit for the newest mirrored version.",
+          "nullable": true,
+          "name": "brief_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "issued_on": "2026-07-02",
+            "fieldwork_start": "2026-07-06",
+            "fieldwork_end": "2026-07-17",
+            "question_scope": [
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4",
+              "Q5",
+              "Q6",
+              "Q7",
+              "Q8"
+            ],
+            "site_scope": [
+              "S01",
+              "S02"
+            ],
+            "zone_scope": [
+              "Z1",
+              "Z2",
+              "Z3"
+            ],
+            "required_sheets": [
+              {
+                "sheet_title": "Zone Summary",
+                "index": 0,
+                "table_name": "zone_summary",
+                "header_row": [
+                  "Zone code",
+                  "Usable responses",
+                  "Base count",
+                  "Mean Q5 rating"
+                ]
+              }
+            ],
+            "deck_requirement": {
+              "slide_count": 6,
+              "bound_slide": 4,
+              "headline_purpose_code": "SLIDE4_HEADLINE",
+              "zone_table_purpose_code": "SLIDE4_ZONE_TABLE"
+            },
+            "deliverable_due_date": "2026-07-22",
+            "recorded_at": "2026-07-20T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Brief version 5 is not mirrored for case CVT-2026-07.",
+              "status": "NOT_FOUND",
+              "field": "brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_range",
+      "goal": "Read back what is actually stored in a rectangle: raw input, formula text, computed value, error value, number format and citation, so the analyst can verify a write and the client-facing content before saving.",
+      "behavior": "Pure read, no state change and no recalculation side effect. Returns the requested rectangle with ragged rows as stored (trailing empty cells omitted) and, per value_render_option, FORMATTED_VALUE (computed values as strings), UNFORMATTED_VALUE (numbers as numbers) or FORMULA (formula text with computed values alongside). Each cell also reports kind, number_format_type, error_value and the citation bound to it when one exists. Refuses for an unknown sheet title or a rectangle outside the grid.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft to read, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tab to read: Zone Summary, Q3 Frequency or Q5 Ratings.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rectangle such as A1:D4; omit for the sheet's whole used range.",
+          "nullable": true,
+          "name": "a1_range",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FORMATTED_VALUE (default), UNFORMATTED_VALUE or FORMULA.",
+          "enum": [
+            "FORMATTED_VALUE",
+            "UNFORMATTED_VALUE",
+            "FORMULA"
+          ],
+          "name": "value_render_option",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "range": "Q5 Ratings!A1:C4",
+            "major_dimension": "ROWS",
+            "values": [
+              [
+                "Zone code",
+                "Base count",
+                "Mean rating"
+              ],
+              [
+                "Z1",
+                142,
+                3.8
+              ],
+              [
+                "Z2",
+                134,
+                "=AVERAGE('Q5 Ratings'!D2:D4)"
+              ]
+            ],
+            "cells": [
+              {
+                "a1_address": "C2",
+                "kind": "NUMBER",
+                "raw_input": "3.8",
+                "computed_value": "3.8",
+                "error_value": null,
+                "number_format_type": "NUMBER",
+                "citation": {
+                  "result_set_reference": "RS-CVT-2026-07-ZONE",
+                  "version_number": 1,
+                  "group_label": "Z1",
+                  "metric_code": "MEAN_RATING",
+                  "base_count": 142
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range A1:D4 lies outside the grid of sheet Q5 Ratings.",
+              "status": "INVALID_ARGUMENT",
+              "field": "a1_range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Expose the closed catalogues the operator needs before writing: metric codes, number-format types, formula error values, value input/render options, change-reason codes, handover finding codes, version statuses and the supported formula functions.",
+      "behavior": "Pure read, no state change. Returns every catalogue when category is omitted, or the single named catalogue. The metric_code, number_format_type, value_input_option, change_reason and finding code lists it returns are the exact values accepted by write_range, bind_range, save_workbook_version and returned by check_handover.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of metric_codes, number_format_types, cell_error_values, value_input_options, value_render_options, change_reason_codes, handover_finding_codes, version_statuses or formula_functions. Omit for all.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "metric_codes": [
+              "USABLE_COUNT",
+              "RESPONSE_COUNT",
+              "BASE_COUNT",
+              "PERCENT",
+              "MEAN_RATING"
+            ],
+            "number_format_types": [
+              "TEXT",
+              "NUMBER",
+              "PERCENT",
+              "DATE",
+              "TIME",
+              "DATE_TIME",
+              "SCIENTIFIC"
+            ],
+            "cell_error_values": [
+              "#DIV/0!",
+              "#N/A",
+              "#NAME?",
+              "#NULL!",
+              "#NUM!",
+              "#REF!",
+              "#VALUE!",
+              "#ERROR!"
+            ],
+            "value_input_options": [
+              "RAW",
+              "USER_ENTERED"
+            ],
+            "value_render_options": [
+              "FORMATTED_VALUE",
+              "UNFORMATTED_VALUE",
+              "FORMULA"
+            ],
+            "change_reason_codes": [
+              "INITIAL_BUILD",
+              "RESULT_SET_SUPERSEDED",
+              "CELL_CORRECTION",
+              "CITATION_REBIND"
+            ],
+            "handover_finding_codes": [
+              "SHEET_MISSING",
+              "SHEET_ORDER_MISMATCH",
+              "TABLE_MISSING",
+              "TABLE_NOT_EDITABLE",
+              "UNBOUND_FIGURE",
+              "MISSING_BASE_COUNT",
+              "BOUND_VALUE_MISMATCH",
+              "STALE_RESULT_SET",
+              "CURRENCY_FORMAT_PRESENT",
+              "FORMULA_ERROR",
+              "NAMED_RANGE_MISSING"
+            ],
+            "version_statuses": [
+              "SAVED",
+              "SUPERSEDED"
+            ],
+            "formula_functions": [
+              "SUM",
+              "SUMIF",
+              "AVERAGE",
+              "COUNT",
+              "MIN",
+              "MAX",
+              "ROUND",
+              "ABS",
+              "IFERROR"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Unknown category \"MONEY\".",
+              "status": "INVALID_ARGUMENT",
+              "field": "category"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_result_set",
+      "goal": "Read one mirrored result-set version in full, including every row's group label, option label, metric code, value and base count, so the operator can pick the exact figure to cite in a cell.",
+      "behavior": "Pure read. Returns the complete ResultSetCitation for the given reference and version, whatever its status, so superseded evidence stays inspectable after a revision. Refuses with NOT_FOUND when that reference/version was never mirrored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Result-set family identifier, e.g. RS-CVT-2026-07-ZONE.",
+          "name": "result_set_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the newest mirrored version of the family.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_set_reference": "RS-CVT-2026-07-ZONE",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "group_dimension": "ZONE",
+            "response_set_version": 2,
+            "reference_table_version": 3,
+            "rows": [
+              {
+                "group_label": "Z1",
+                "option_label": null,
+                "metric_code": "USABLE_COUNT",
+                "value": 146,
+                "base_count": 142
+              },
+              {
+                "group_label": "Z2",
+                "option_label": null,
+                "metric_code": "MEAN_RATING",
+                "value": 3.1,
+                "base_count": 134
+              }
+            ],
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "41ae...",
+            "status": "SUPERSEDED",
+            "supersedes_version_number": null,
+            "recorded_at": "2026-07-18T19:20:00Z",
+            "recorded_at_local": "2026-07-18T12:20:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Result set RS-CVT-2026-07-ZONE version 4 is not mirrored.",
+              "status": "NOT_FOUND",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_workbook",
+      "goal": "Read the workbook root and its open draft — sheets in index order, used ranges, protections, named ranges, bindings and citation status — so the analyst can see the current state before writing, binding or saving.",
+      "behavior": "Pure read. Returns the Workbook record, the draft's sheets in index order with their derived editable flag, the named ranges, the protections and every binding with its cited result-set status so a stale citation is visible. When no draft is open it returns the root with draft_open false and the sheets of the latest saved version, or null sheets when no version exists yet. Refuses with NOT_FOUND only when the case has no workbook and no draft.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose workbook to read, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_reference": "WB-CVT-2026-07",
+            "case_reference": "CVT-2026-07",
+            "title": "CVT-2026-07 Workbook",
+            "auto_recalc": "ON_CHANGE",
+            "time_zone": "America/Los_Angeles",
+            "brief_version": 2,
+            "draft_open": true,
+            "draft_based_on_version": null,
+            "latest_saved_version_number": null,
+            "sheets": [
+              {
+                "sheet_id": 0,
+                "title": "Zone Summary",
+                "index": 0,
+                "table_name": "zone_summary",
+                "used_range": "A1:D4",
+                "editable": true,
+                "header_labels": [
+                  "Zone code",
+                  "Usable responses",
+                  "Base count",
+                  "Mean Q5 rating"
+                ]
+              }
+            ],
+            "named_ranges": [
+              {
+                "name": "Slide4_Headline_Mean",
+                "purpose_code": "SLIDE4_HEADLINE",
+                "sheet_title": "Zone Summary",
+                "a1_range": "D2:D4",
+                "defined_in_version": null
+              }
+            ],
+            "protected_ranges": [
+              {
+                "protected_range_id": "PR-1",
+                "sheet_title": "Q5 Ratings",
+                "a1_range": "B2:B4",
+                "warning_only": true,
+                "description": "Formula block, edit with care"
+              }
+            ],
+            "bindings": [
+              {
+                "sheet_title": "Zone Summary",
+                "a1_range": "D2:D4",
+                "result_set_reference": "RS-CVT-2026-07-ZONE",
+                "version_number": 1,
+                "group_label": "Z1",
+                "metric_code": "MEAN_RATING",
+                "base_count": 142,
+                "result_set_status": "SUPERSEDED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "No workbook or draft exists for case CVT-2026-07.",
+              "status": "NOT_FOUND",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Read one saved workbook version in full, including superseded versions that stay readable.",
+      "name": "get_workbook_version",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the version belongs to, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Saved version number to read, e.g. 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_result_sets",
+      "goal": "Discover which result-set families and versions are available to cite, including superseded ones, so a draft can be re-bound to the current version after a revision.",
+      "behavior": "Pure read. Returns one entry per family version, newest first within a family, filtered by the supplied case, status and group_dimension when given. Each entry carries the reference, version, status, group dimension, cited response-set and reference-table versions, row count and checksum so the operator can choose a version before calling bind_range.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one study case; omit for all cases held.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT, SUPERSEDED or VOID; omit for all statuses.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ZONE or QUESTION; omit for both.",
+          "nullable": true,
+          "name": "group_dimension",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_sets": [
+              {
+                "result_set_reference": "RS-CVT-2026-07-ZONE",
+                "version_number": 2,
+                "status": "CURRENT",
+                "group_dimension": "ZONE",
+                "response_set_version": 3,
+                "reference_table_version": 3,
+                "row_count": 9,
+                "checksum_value": "9f2c..."
+              },
+              {
+                "result_set_reference": "RS-CVT-2026-07-ZONE",
+                "version_number": 1,
+                "status": "SUPERSEDED",
+                "group_dimension": "ZONE",
+                "response_set_version": 2,
+                "reference_table_version": 3,
+                "row_count": 9,
+                "checksum_value": "41ae..."
+              }
+            ],
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
+      "goal": "List saved workbook versions so a deliverable can name the exact version it cites.",
+      "name": "list_workbook_versions",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose versions to list, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "mirror_brief_spec",
+      "goal": "Record an already-issued StudyDesk brief version locally so drafts can be built against it; needed when the engagement manager issues a later brief version with a changed sheet spec.",
+      "behavior": "Creates one immutable BriefSpecMirror. Refuses when the same brief_version already exists for the case (a brief version is never re-recorded or edited), when brief_version is not greater than the newest mirrored version, when required_sheets is not three entries with unique non-blank titles and ascending indexes 0/1/2, or when zone_scope is not a subset of Z1/Z2/Z3. Recording a brief does not create, change or save any workbook version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the brief covers, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered brief version; must exceed the newest mirrored version.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issue date, YYYY-MM-DD.",
+          "name": "issued_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First fieldwork day, YYYY-MM-DD.",
+          "name": "fieldwork_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last fieldwork day, YYYY-MM-DD; not before fieldwork_start.",
+          "name": "fieldwork_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Question codes Q1-Q8 in scope.",
+          "items": {
+            "type": "string"
+          },
+          "name": "question_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Site codes S01-S12 in scope.",
+          "items": {
+            "type": "string"
+          },
+          "name": "site_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Zone codes drawn from Z1, Z2, Z3.",
+          "items": {
+            "type": "string"
+          },
+          "name": "zone_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Three {sheet_title, index, table_name, header_row} objects.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "name": "required_sheets",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{slide_count, bound_slide, headline_purpose_code, zone_table_purpose_code}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "name": "deck_requirement",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client due date, YYYY-MM-DD.",
+          "name": "deliverable_due_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 3,
+            "issued_on": "2026-07-21",
+            "required_sheets": [
+              {
+                "sheet_title": "Zone Summary",
+                "index": 0,
+                "table_name": "zone_summary",
+                "header_row": [
+                  "Zone code",
+                  "Usable responses",
+                  "Base count",
+                  "Mean Q5 rating"
+                ]
+              }
+            ],
+            "recorded_at": "2026-07-21T17:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Brief version 2 is already mirrored for case CVT-2026-07; a changed spec must be issued as a higher version.",
+              "status": "ALREADY_EXISTS",
+              "field": "brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_result_set",
+      "goal": "Record an already-issued TabDesk result-set version as the local evidence every workbook figure must cite; needed both for the first build and after the field coordinator's correction and withdrawal produce a new result set.",
+      "behavior": "Creates one ResultSetCitation. Refuses when the same result_set_reference and version_number already exist, when version_number is not greater than the newest version of that family, when case_reference differs from the family's existing case, when a row's metric_code is outside USABLE_COUNT/RESPONSE_COUNT/BASE_COUNT/PERCENT/MEAN_RATING, when a row's group_label is not a zone code (ZONE dimension) or question code (QUESTION dimension), when a row has a value but no base_count for PERCENT or MEAN_RATING, or when checksum_value is blank. On success the previously CURRENT version of the same family becomes SUPERSEDED with supersedes_version_number pointing forward; earlier versions stay readable and drafts that cited them become stale. Mirroring never writes cells, bindings or workbook versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Result-set family identifier, e.g. RS-CVT-2026-07-ZONE.",
+          "name": "result_set_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that family; must exceed the newest mirrored version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Study case the figures belong to, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ZONE (labels Z1-Z3) or QUESTION (labels Q1-Q8).",
+          "enum": [
+            "ZONE",
+            "QUESTION"
+          ],
+          "name": "group_dimension",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "FieldDesk response-set version the figures came from.",
+          "name": "response_set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "SiteIndex reference-table version used for the site join.",
+          "name": "reference_table_version",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Rows {group_label, option_label, metric_code, value, base_count}; option_label only for Q3 answer-option rows.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "rows",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256.",
+          "name": "checksum_algorithm",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Producer checksum, carried through unchanged.",
+          "name": "checksum_value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_set_reference": "RS-CVT-2026-07-ZONE",
+            "version_number": 2,
+            "case_reference": "CVT-2026-07",
+            "group_dimension": "ZONE",
+            "response_set_version": 3,
+            "reference_table_version": 3,
+            "rows": [
+              {
+                "group_label": "Z2",
+                "option_label": null,
+                "metric_code": "MEAN_RATING",
+                "value": 3.4,
+                "base_count": 133
+              },
+              {
+                "group_label": "Z3",
+                "option_label": null,
+                "metric_code": "BASE_COUNT",
+                "value": 118,
+                "base_count": 118
+              }
+            ],
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "9f2c...",
+            "status": "CURRENT",
+            "supersedes_version_number": 1,
+            "recorded_at": "2026-07-21T18:10:00Z",
+            "recorded_at_local": "2026-07-21T11:10:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Result set RS-CVT-2026-07-ZONE version 1 is already mirrored; a revised result set must carry a higher version_number.",
+              "status": "ALREADY_EXISTS",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "protect_range",
+      "goal": "Place a protection on a rectangle of the draft, which is the only evidence that can make a required table non-editable and therefore fail the handover check.",
+      "behavior": "Requires an open draft. The rectangle must lie inside an existing sheet. warning_only true keeps the range editable while showing an edit warning; warning_only false makes it non-editable for the client, which then fails TABLE_NOT_EDITABLE for any required table it overlaps. A new protection overlapping an existing one replaces that existing protection, so a rectangle is never governed by two protections. Returns the protection with its allocated protected_range_id and the sheet's recomputed editable flag.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is edited, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tab holding the rectangle: Zone Summary, Q3 Frequency or Q5 Ratings.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rectangle to protect, e.g. B2:B4.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "true keeps the range client-editable with a warning; false locks it and fails TABLE_NOT_EDITABLE for any required table it overlaps.",
+          "name": "warning_only",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the rectangle is protected, shown in get_workbook.",
+          "name": "description",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protected_range_id": "PR-2",
+            "sheet_title": "Q5 Ratings",
+            "a1_range": "Q5 Ratings!C2:C4",
+            "warning_only": false,
+            "description": "Locked formula block",
+            "sheet_editable": false,
+            "replaced_protected_range_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Range B2:B4 lies outside the grid of sheet Q5 Ratings.",
+              "status": "INVALID_ARGUMENT",
+              "field": "a1_range"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "recalculate",
+      "goal": "Evaluate every formula in the open draft against the current cells and report computed values plus each error cell, so formula breakage is caught before a version is saved.",
+      "behavior": "Re-evaluates all FORMULA cells in dependency order using the supported functions (SUM, SUMIF, AVERAGE, COUNT, MIN, MAX, ROUND, ABS, IFERROR) and stores the computed values on the draft's cells; it does not change raw inputs, formats, bindings or sheet order. Returns the computed value of every formula cell and the list of error cells with their error values (#DIV/0!, #N/A, #NAME?, #NULL!, #NUM!, #REF!, #VALUE!, #ERROR!). An unsupported function or a reference to a missing sheet yields #NAME? or #REF! on the cell rather than a refusal, so the call itself succeeds. Requires an open draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft to recalculate, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_reference": "WB-CVT-2026-07",
+            "recalculated_at": "2026-07-20T16:48:00Z",
+            "formula_cell_count": 6,
+            "formula_cells": [
+              {
+                "sheet_title": "Zone Summary",
+                "a1_address": "D2",
+                "formula": "AVERAGE('Q5 Ratings'!C2:C4)",
+                "computed_value": "3.4",
+                "error_value": null
+              }
+            ],
+            "error_cells": [
+              {
+                "sheet_title": "Q3 Frequency",
+                "a1_address": "D3",
+                "formula": "B3/C3",
+                "error_value": "#DIV/0!"
+              }
+            ],
+            "error_cell_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "No draft is open for workbook WB-CVT-2026-07.",
+              "status": "FAILED_PRECONDITION",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_protection",
+      "goal": "Remove a protection so a required table becomes client-editable again and the draft can pass the handover check.",
+      "behavior": "Requires an open draft. Deletes the protection with the given protected_range_id; that is the recovery path when a non-warning protection was placed over a required table. Returns the released protection and the sheet's recomputed editable flag. Refuses with NOT_FOUND for an unknown id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is edited, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier from get_workbook or protect_range, e.g. PR-2.",
+          "name": "protected_range_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protected_range_id": "PR-2",
+            "sheet_title": "Q5 Ratings",
+            "a1_range": "Q5 Ratings!C2:C4",
+            "released_at": "2026-07-20T17:02:00Z",
+            "sheet_editable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Protected range PR-9 does not exist in the open draft.",
+              "status": "NOT_FOUND",
+              "field": "protected_range_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_workbook_version",
+      "goal": "Freeze the recalculated, verified draft as the next numbered immutable workbook version that StudyDesk and SlideDesk cite, superseding the predecessor with a stated change reason.",
+      "behavior": "Requires an open draft and reruns the full handover check; any finding refuses the save and mints no number, so the operator must call check_handover for the detail list and repair the draft. change_reason must be INITIAL_BUILD for the first version and another catalogued reason for a later one. On success it recalculates, allocates the next unused version_number, freezes the snapshot (sheets in index order with derived editability, cells with formula and computed value, named ranges, bindings, distinct cited result sets with checksums, the cell-level diff against based_on_version, SHA-256 of the canonical snapshot, the handover statement), sets declares_currency_amounts false, marks the predecessor SUPERSEDED with superseded_by_version_number set, and closes the draft so the saved version is immutable. Returns the new version with checksum, diff and handover statement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is saved, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL_BUILD for version 1, otherwise RESULT_SET_SUPERSEDED, CELL_CORRECTION or CITATION_REBIND.",
+          "name": "change_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_version_reference": "WB-CVT-2026-07-v2",
+            "version_number": 2,
+            "case_reference": "CVT-2026-07",
+            "status": "SAVED",
+            "based_on_version": 1,
+            "brief_version": 2,
+            "change_reason": "RESULT_SET_SUPERSEDED",
+            "sheet_names_in_order": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "sheet_details": [
+              {
+                "title": "Zone Summary",
+                "index": 0,
+                "table_name": "zone_summary",
+                "row_count": 1000,
+                "column_count": 26,
+                "editable": true
+              }
+            ],
+            "named_ranges": [
+              {
+                "name": "Slide4_Headline_Mean",
+                "purpose_code": "SLIDE4_HEADLINE",
+                "sheet_title": "Zone Summary",
+                "a1_range": "D2:D4"
+              }
+            ],
+            "result_set_citations": [
+              {
+                "result_set_reference": "RS-CVT-2026-07-ZONE",
+                "version_number": 2,
+                "checksum_value": "9f2c...",
+                "response_set_version": 3,
+                "reference_table_version": 3
+              }
+            ],
+            "changed_cells_vs_predecessor": [
+              {
+                "sheet_title": "Zone Summary",
+                "a1_address": "D3",
+                "before": "3.1",
+                "after": "3.4"
+              },
+              {
+                "sheet_title": "Q5 Ratings",
+                "a1_address": "B4",
+                "before": "120",
+                "after": "118"
+              }
+            ],
+            "formula_error_cells": [],
+            "declares_currency_amounts": false,
+            "file_checksum": "c1a7...",
+            "checksum_algorithm": "SHA-256",
+            "export_mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "handover_statement": "Zone Summary (zone_summary), Q3 Frequency (q3_frequency) and Q5 Ratings (q5_ratings) are present in the requested order with editable tables.",
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null,
+            "saved_at": "2026-07-21T18:40:00Z",
+            "saved_at_local": "2026-07-21T11:40:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "Draft fails the editable-handover spec: STALE_RESULT_SET, NAMED_RANGE_MISSING. No version was minted; run check_handover for detail.",
+              "status": "FAILED_PRECONDITION",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_workbook_draft",
+      "goal": "Open the writable draft the analyst edits: either the first draft with the three brief-committed sheets laid out in order, or a new draft cloned from a saved version when a revised result set must be carried into a new workbook version.",
+      "behavior": "Refuses when a draft is already open (discard it first) or when the brief version is not mirrored. With based_on_version omitted it creates the Workbook on first use and lays out exactly the brief's required_sheets at their committed indexes, writing each sheet's header_row into row 1 and setting grid 1000 rows by 26 columns and frozen_row_count 1. With based_on_version set it copies that saved version's cells, number formats, bindings, named ranges and protections into a fresh draft with draft_based_on_version set, so only the affected cells need rewriting. Returns the workbook root with sheets in index order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case to open a draft for, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Mirrored brief version the draft is built against.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Saved workbook version to clone cells, bindings and named ranges from; omit for the first draft.",
+          "nullable": true,
+          "name": "based_on_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_reference": "WB-CVT-2026-07",
+            "case_reference": "CVT-2026-07",
+            "title": "CVT-2026-07 Workbook",
+            "locale": "en_US",
+            "time_zone": "America/Los_Angeles",
+            "auto_recalc": "ON_CHANGE",
+            "brief_version": 2,
+            "draft_open": true,
+            "draft_based_on_version": null,
+            "draft_opened_at": "2026-07-20T16:12:00Z",
+            "latest_saved_version_number": null,
+            "sheets": [
+              {
+                "sheet_id": 0,
+                "title": "Zone Summary",
+                "index": 0,
+                "row_count": 1000,
+                "column_count": 26,
+                "frozen_row_count": 1,
+                "table_name": "zone_summary",
+                "header_labels": [
+                  "Zone code",
+                  "Usable responses",
+                  "Base count",
+                  "Mean Q5 rating"
+                ],
+                "editable": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "A draft is already open for workbook WB-CVT-2026-07; save or discard it before starting another.",
+              "status": "FAILED_PRECONDITION",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_range",
+      "goal": "Write values and real formulas into an A1 rectangle of a committed sheet, so the client receives live editable cells rather than flattened numbers; also the path that repairs a mis-keyed cell before saving.",
+      "behavior": "Requires an open draft. The sheet title must be one of the three committed titles and the rectangle must lie inside the 1000x26 grid. values is a ROWS-major array of arrays matching the rectangle size, and each cell is written as text, number or formula according to value_input_option: with USER_ENTERED a string starting with = is stored as a FORMULA (formula text kept, evaluated on read), with RAW it is stored literally as TEXT. number_format_type applies to every written cell and must be one of TEXT, NUMBER, PERCENT, DATE, TIME, DATE_TIME, SCIENTIFIC; CURRENCY is refused. Writing over a cell replaces its previous raw input and, when the overwritten cell was part of a binding, removes that binding so the figure must be re-cited. Returns the updated range, counts and, for formula cells, their computed values and any error values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose open draft is written, e.g. CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target tab: Zone Summary, Q3 Frequency or Q5 Ratings.",
+          "name": "sheet_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target rectangle such as A2:D4; the sheet prefix may be included.",
+          "name": "a1_range",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "ROWS-major rows of inputs matching the rectangle; with USER_ENTERED a string starting with = is stored as a live formula.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "values",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USER_ENTERED (default) parses a leading = as a formula; RAW stores every input literally as text.",
+          "enum": [
+            "RAW",
+            "USER_ENTERED"
+          ],
+          "name": "value_input_option",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TEXT, NUMBER, PERCENT, DATE, TIME, DATE_TIME or SCIENTIFIC; defaults to NUMBER for numbers and formulas and TEXT otherwise.",
+          "nullable": true,
+          "name": "number_format_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sheet_title": "Zone Summary",
+            "updated_range": "Zone Summary!D2:D4",
+            "updated_rows": 3,
+            "updated_columns": 1,
+            "updated_cells": 3,
+            "number_format_type": "NUMBER",
+            "cells": [
+              {
+                "a1_address": "D2",
+                "kind": "FORMULA",
+                "formula": "AVERAGE('Q5 Ratings'!C2:C4)",
+                "computed_value": "3.4",
+                "error_value": null
+              },
+              {
+                "a1_address": "D3",
+                "kind": "NUMBER",
+                "formula": null,
+                "computed_value": "3.4",
+                "error_value": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Number format CURRENCY is not permitted: the study holds counts, percentages and 1-5 rating means only.",
+              "status": "INVALID_ARGUMENT",
+              "field": "number_format_type"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

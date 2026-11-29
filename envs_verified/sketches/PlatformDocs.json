@@ -1,0 +1,1059 @@
+{
+  "name": "PlatformDocs",
+  "description": "Juniper Hosting's versioned migration-guide documentation library, worked by its documentation librarian: numbered, dated, supersedable guide versions with source URL, publication instant, effective window, coded withdrawal state and machine-readable requirement lines that a web studio coordinator pins into a site-migration case.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Guide",
+      "role": "Stable identity of the single documentation product Juniper Hosting publishes for site migrations; every numbered version hangs under it and it carries the pointers that say which version is current and whether a draft is open.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at library creation with guide_slug `migrate` and the canonical URL fixed by the shared facts. Never created or deleted by a tool. get_guide reads it; publish_version moves current_version_number to the newly published version and clears open_draft_version_number; withdraw_version sets current_version_number to null when the withdrawn version was current; reinstate_version restores current_version_number; create_draft_version and discard_draft_version set and clear open_draft_version_number.",
+      "fields": [
+        {
+          "name": "guide_slug",
+          "type": "string",
+          "description": "Stable identifier of the guide; always `migrate` in this library."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Human title: \"Migration guide: moving a site onto Juniper Hosting\"."
+        },
+        {
+          "name": "canonical_url",
+          "type": "string",
+          "description": "Published address of the current version, https://docs.juniperhost.net/migrate; also the base for a non-current version's archived address."
+        },
+        {
+          "name": "publisher",
+          "type": "string",
+          "description": "Organization that states the requirements: \"Juniper Hosting\"."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Version the library currently stands behind (4 at opening); null after the current version is withdrawn and until a replacement is published or the withdrawal is reinstated."
+        },
+        {
+          "name": "open_draft_version_number",
+          "type": "integer",
+          "description": "The one draft number being edited; null when no draft is open. Discarding a draft clears it and releases the number."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the guide was first published, 2026-01-12T17:00:00Z."
+        }
+      ]
+    },
+    {
+      "name": "GuideVersion",
+      "role": "One numbered, dated snapshot of the guide whose header, source URL, effective window and requirement lines a studio coordinator pins into a migration case; the pair guide_slug + version_number is the only citable identity.",
+      "visibility": "direct",
+      "lifecycle": "create_draft_version creates it as the single `draft` at the next free number; update_draft_version amends only the draft; publish_version server-stamps published_at and content_digest, sets it `current` and marks the prior current version `superseded`; discard_draft_version deletes a draft and releases the number; withdraw_version turns a published version into `withdrawn` and stamps withdrawn_at; reinstate_version returns a mistakenly withdrawn ex-current version to `current`. Published content is immutable — corrections are a new numbered version, a coded withdrawal, or a reinstatement. get_version, list_versions and check_version_standing read it; list_version_events audits it.",
+      "fields": [
+        {
+          "name": "guide_slug",
+          "type": "string",
+          "description": "Guide the version belongs to; `migrate`."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Positive, contiguous per guide (1..N). A draft holds the next free number and releases it when discarded."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed set: draft, current, superseded, withdrawn. At most one current and at most one draft exist at any time; the library never falls back to an older version when the current one is withdrawn."
+        },
+        {
+          "name": "source_url",
+          "type": "string",
+          "description": "Derived, not caller-set: null while draft, the guide canonical URL while current, and https://docs.juniperhost.net/migrate/v{n} once superseded or withdrawn. This is the source URL a coordinator notes beside the publication date."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Server-stamped UTC instant of publication, never an operator input and null while draft; 2026-06-30T00:00:00Z for version 4. It is the date a downstream acceptance check compares against the performed change."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Inclusive UTC instant from which the version's requirements apply; required before publication, may be backdated but not dated more than 300 seconds after the current clock."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Exclusive UTC instant after which the version is no longer effective; null means open-ended and is the value on every opening version."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Short statement of what changed versus the superseded version; frozen at publication."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Highest-numbered published version that existed when this one was published, else null; frozen at publication."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Number of the later version that replaced this one, set when that version is published; null while current or when nothing replaced it. Retained on a withdrawn version so its replacement stays readable."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Server-stamped UTC instant of withdrawal; populated only while state is withdrawn."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Closed code from withdraw_version: incorrect_nameservers, incorrect_network, incorrect_ttl, unsafe_instructions, superseded_in_error, wrong_audience, legal_or_policy, other. Populated only while withdrawn."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Librarian's free-text explanation stored with the withdrawal and shown on every later read of the version."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "64-character lowercase hex SHA-256 over the frozen header and requirement lines, computed at publication so a pinned version's content can be shown unchanged; null while draft."
+        },
+        {
+          "name": "requirements",
+          "type": "object",
+          "description": "Frozen requirement lines, nested on read: target_nameservers (array of exactly 2 lowercase FQDNs, compared as an unordered set), serving_network (IPv4 CIDR with prefix, stored in network-address form), serving_network_holder (organization the network must be registered to), delegation_ttl_seconds (positive integer seconds), save_ahead_minimum_seconds (integer seconds, >= delegation_ttl_seconds), requirement_notes (ordered human-readable lines, not compared)."
+        },
+        {
+          "name": "withdrawn_while_current",
+          "type": "boolean",
+          "description": "Internal flag set when the withdrawal removed the guide's current pointer; consumed by reinstate_version to decide whether reinstatement is permitted. Not returned by any read."
+        }
+      ]
+    },
+    {
+      "name": "VersionEvent",
+      "role": "Append-only audit of what the librarian did to a version and when, so a withdrawal-then-repin path can be reconstructed and a superseded or withdrawn version's history stays readable.",
+      "visibility": "indirect",
+      "lifecycle": "Written only as a side effect of create_draft_version (draft_created), update_draft_version (draft_updated), discard_draft_version (draft_discarded), publish_version (published, plus superseded for the replaced version), withdraw_version (withdrawn) and reinstate_version (reinstated). Read through list_version_events; never updated or deleted, and it survives the deletion of a discarded draft.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Opaque identifier of the event, e.g. evt_0007, unique and increasing in occurrence order."
+        },
+        {
+          "name": "guide_slug",
+          "type": "string",
+          "description": "Guide the event concerns; `migrate`."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version the event concerns; a discarded draft keeps its event even though the draft record is gone."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Closed set: draft_created, draft_updated, draft_discarded, published, superseded, withdrawn, reinstated."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Server-clock UTC instant of the action."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The single operator this library serves: \"documentation_librarian\"."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Text carried from the action: the change summary on a draft, the withdrawal note on a withdrawal, the reinstatement note on a reinstatement, otherwise null."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Withdrawal reason code on a withdrawn event; null for every other event type."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_version_standing",
+      "goal": "The re-pin read: tell a coordinator whether the version their migration case pinned still stands at a given instant and, if not, exactly what replaced or retired it, in one round trip with the requirement lines needed to restate the change record.",
+      "behavior": "Evaluates one version at as_of (default: the current clock) and returns stands (true only for state current inside its effective window), standing_code and the evidence a coordinator needs to re-pin. Standing priority: draft, withdrawn, superseded, then not_yet_effective or expired when outside the effective window, then current. A withdrawn version reports withdrawal_reason_code, withdrawn_at and replacement_version_number; a superseded one reports replacement_version_number. Also returns the guide's current_version_number, so a coordinator sees `no_current_version` when the pinned current version was withdrawn and nothing replaced it. Pure read at the supplied instant: records nothing and changes no state. Refuses an unknown version number with unknown_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The pinned version to evaluate, as pinned in a migration case's change record.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTC instant (ISO 8601 with Z) at which standing is evaluated; omit to use the current clock.",
+          "nullable": true,
+          "name": "as_of",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 4,
+            "as_of": "2026-07-20T16:00:00Z",
+            "stands": true,
+            "standing_code": "current",
+            "state": "current",
+            "source_url": "https://docs.juniperhost.net/migrate",
+            "published_at": "2026-06-30T00:00:00Z",
+            "effective_from": "2026-06-30T00:00:00Z",
+            "effective_to": null,
+            "replacement_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "guide_current_version_number": 4,
+            "content_digest": "9f2c...e41a",
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 7200,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "no version 9 exists for guide migrate",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_draft_version",
+      "goal": "Stage the next numbered version of the migration guide as the single open draft, optionally prefilled from an existing version, so the librarian can prepare a correction or replacement before any coordinator can pin it.",
+      "behavior": "Preconditions: no draft is open (guide.open_draft_version_number is null). Creates a version at the next free number (highest published number + 1, or 1 when the guide has no versions) with state draft, published_at null, source_url null, content_digest null, effective_from/effective_to null, and no withdrawal fields; sets guide.open_draft_version_number. When copy_from_version_number is given, its change_summary-independent header fields and all five typed requirement lines plus requirement_notes are copied from that version (a withdrawn or superseded source is copyable) and the copy is then editable only through update_draft_version. Records a draft_created event. Returns the new draft record with requirements (null-valued where copied from nothing). Refuses with draft_already_open naming the open number, or unknown_version when the copy source does not exist — nothing is created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Short statement of what this version changes versus the version it will supersede; may be corrected later with update_draft_version.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional existing version whose requirement lines prefill the draft; omit to start with empty requirement lines.",
+          "nullable": true,
+          "name": "copy_from_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 5,
+            "state": "draft",
+            "source_url": null,
+            "published_at": null,
+            "effective_from": null,
+            "effective_to": null,
+            "change_summary": "Correct the save-ahead requirement to three TTLs.",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": null,
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 7200,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_already_open",
+              "message": "version 5 is already an open draft; amend or discard it first",
+              "field": "copy_from_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft_version",
+      "goal": "Throw away the open draft so a mistaken staging attempt leaves no gap in the numbered chain and the next attempt reuses the same number.",
+      "behavior": "Preconditions: version_number exists and is the open draft. Deletes the draft record and clears guide.open_draft_version_number; the freed number is reused by the next create_draft_version, so published numbers stay contiguous. Records a draft_discarded event that survives the deletion (the audit keeps the number, actor and instant). Returns the discarded number, the released number, the guide's open_draft_version_number (null) and current_version_number. Refuses a published version with version_immutable, an unknown number with unknown_version, and a version that is not a draft with not_a_draft — nothing is deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The open draft's number to delete; it must equal get_guide's open_draft_version_number.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "discarded_version_number": 5,
+            "released_version_number": 5,
+            "open_draft_version_number": null,
+            "current_version_number": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_draft",
+              "message": "version 4 is current and cannot be discarded; withdraw it instead",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_guide",
+      "goal": "Read the migration guide's identity and pointers so a studio coordinator knows which version the library currently stands behind and whether a draft is in progress before pinning anything into a migration case.",
+      "behavior": "Returns the single guide record: guide_slug `migrate`, title, canonical_url, publisher, created_at, current_version_number (4 at opening; null when the current version has been withdrawn and not replaced or reinstated) and open_draft_version_number (null at opening). Read-only; never creates or mutates. Takes no parameters and cannot fail.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "title": "Migration guide: moving a site onto Juniper Hosting",
+            "canonical_url": "https://docs.juniperhost.net/migrate",
+            "publisher": "Juniper Hosting",
+            "current_version_number": 4,
+            "open_draft_version_number": null,
+            "created_at": "2026-01-12T17:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give a coordinator the closed catalogs and comparison conventions they must apply when checking the documentation pin — states, standing codes, withdrawal reasons, requirement-line codes with units, and how nameservers and the network are compared.",
+      "behavior": "Returns the library's static reference data: guide_slug and canonical_url; version_states (draft, current, superseded, withdrawn); standing_codes (current, superseded, withdrawn, not_yet_effective, expired, draft, no_current_version); withdrawal_reason_codes (incorrect_nameservers, incorrect_network, incorrect_ttl, unsafe_instructions, superseded_in_error, wrong_audience, legal_or_policy, other); requirement_line_codes with unit and comparison convention; and conventions stating that instants are UTC with Z, that published_at is server-stamped, that requirement lines are frozen per version, that nameservers compare as a lowercase unordered set of exactly two FQDNs and the network as IPv4 CIDR, and that a studio's cutover window is stated in local Pacific time by the peer desk and not stored here. Read-only and constant; takes no parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "canonical_url": "https://docs.juniperhost.net/migrate",
+            "version_states": [
+              "draft",
+              "current",
+              "superseded",
+              "withdrawn"
+            ],
+            "standing_codes": [
+              "current",
+              "superseded",
+              "withdrawn",
+              "not_yet_effective",
+              "expired",
+              "draft",
+              "no_current_version"
+            ],
+            "withdrawal_reason_codes": [
+              "incorrect_nameservers",
+              "incorrect_network",
+              "incorrect_ttl",
+              "unsafe_instructions",
+              "superseded_in_error",
+              "wrong_audience",
+              "legal_or_policy",
+              "other"
+            ],
+            "requirement_line_codes": [
+              {
+                "code": "target_nameservers",
+                "type": "array of 2 FQDNs",
+                "unit": "hostnames",
+                "comparison": "lowercase, trailing dot stripped, unordered set"
+              },
+              {
+                "code": "serving_network",
+                "type": "string",
+                "unit": "IPv4 CIDR",
+                "comparison": "network-address form, prefix required"
+              },
+              {
+                "code": "serving_network_holder",
+                "type": "string",
+                "unit": "organization name",
+                "comparison": "exact"
+              },
+              {
+                "code": "delegation_ttl_seconds",
+                "type": "integer",
+                "unit": "seconds",
+                "comparison": "exact"
+              },
+              {
+                "code": "save_ahead_minimum_seconds",
+                "type": "integer",
+                "unit": "seconds",
+                "comparison": "minimum elapsed interval, must be >= delegation_ttl_seconds"
+              },
+              {
+                "code": "requirement_notes",
+                "type": "array of strings",
+                "unit": "text lines",
+                "comparison": "not compared"
+              }
+            ],
+            "conventions": [
+              "All instants are UTC ISO 8601 with Z; a cutover window stated in local Pacific time by a peer desk is not stored here.",
+              "published_at is server-stamped at publication and is never an operator input.",
+              "Requirement lines are frozen per version; a published version's content never changes."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_version",
+      "goal": "Read one exact numbered version with its frozen header and complete requirement lines — the read a coordinator copies into a migration case's documentation pin, and the read that shows why a non-current version no longer stands.",
+      "behavior": "Returns guide_slug, version_number, state, source_url (null while draft, the canonical URL while current, https://docs.juniperhost.net/migrate/v{n} once superseded or withdrawn), published_at (null while draft), effective_from, effective_to, change_summary, supersedes_version_number, superseded_by_version_number, withdrawn_at, withdrawal_reason_code, withdrawal_note, content_digest and the requirements object. Withdrawn and superseded versions stay fully readable after withdrawal. Refuses an unknown version number with unknown_version; a draft is readable but shows published_at and content_digest as null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Numbered version to read, from list_versions or get_guide's current_version_number.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 3,
+            "state": "withdrawn",
+            "source_url": "https://docs.juniperhost.net/migrate/v3",
+            "published_at": "2026-04-15T18:00:00Z",
+            "effective_from": "2026-04-15T18:00:00Z",
+            "effective_to": null,
+            "change_summary": "Added the save-ahead requirement line.",
+            "supersedes_version_number": 2,
+            "superseded_by_version_number": 4,
+            "withdrawn_at": "2026-06-24T21:10:00Z",
+            "withdrawal_reason_code": "incorrect_network",
+            "withdrawal_note": "Named the wrong serving network for the Juniper edge.",
+            "content_digest": "3ab7...0c9d",
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "203.0.113.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 3600,
+              "requirement_notes": [
+                "Save the delegation well ahead of verification."
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "no version 9 exists for guide migrate",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_events",
+      "goal": "Reconstruct what happened to a version — staged, amended, discarded, published, superseded, withdrawn or reinstated — so a withdrawal-then-repin path and its timing can be shown to a coordinator or the client.",
+      "behavior": "Returns append-only events in occurrence order (oldest first), paginated. Optional version_number filter restricts to one number, including a discarded draft whose record is gone but whose events remain; a number with no events returns an empty results array. Each row carries event_reference, guide_slug, version_number, event_type, occurred_at (server clock), actor, note and reason_code. Never mutates. limit defaults to 50 (1-100); offset defaults to 0; next_offset is the offset of the next page or null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version number to restrict the audit to, including a discarded draft whose record is gone; omit to list every event.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 3,
+            "limit": 50,
+            "offset": 0,
+            "next_offset": null,
+            "results": [
+              {
+                "event_reference": "evt_0011",
+                "guide_slug": "migrate",
+                "version_number": 4,
+                "event_type": "published",
+                "occurred_at": "2026-06-30T00:00:00Z",
+                "actor": "documentation_librarian",
+                "note": "Names the Juniper nameserver pair and the 198.51.100.0/24 serving network.",
+                "reason_code": null
+              },
+              {
+                "event_reference": "evt_0012",
+                "guide_slug": "migrate",
+                "version_number": 3,
+                "event_type": "superseded",
+                "occurred_at": "2026-06-30T00:00:00Z",
+                "actor": "documentation_librarian",
+                "note": null,
+                "reason_code": null
+              },
+              {
+                "event_reference": "evt_0013",
+                "guide_slug": "migrate",
+                "version_number": 4,
+                "event_type": "withdrawn",
+                "occurred_at": "2026-07-20T16:12:40Z",
+                "actor": "documentation_librarian",
+                "note": "ns2 is being renamed; pins must move to the replacement version.",
+                "reason_code": "incorrect_nameservers"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_versions",
+      "goal": "Answer which numbered version is current, which are superseded and which are withdrawn, with each version's source URL, publication instant and supersession links, so a coordinator can pick the version to pin or spot that the guide has no current version.",
+      "behavior": "Returns the numbered chain, highest version number first, paginated. Each row carries the full header and the frozen requirements. Optional state filter accepts exactly draft, current, superseded or withdrawn and refuses any other code with unknown_state_code. Optional usable_as_of keeps only versions whose effective window contains that instant (effective_from <= as_of < effective_to, or effective_to null); it is a pure window test and does not change any state or standing. limit defaults to 20 (1-100); offset defaults to 0; next_offset is the offset of the next page or null. Versions 4, 3, 2 and 1 are seeded; a discarded draft number disappears from the chain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional state filter; one of draft, current, superseded, withdrawn.",
+          "enum": [
+            "draft",
+            "current",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional UTC instant (ISO 8601 with Z); keeps only versions whose effective window contains that instant (effective_from <= as_of < effective_to).",
+          "nullable": true,
+          "name": "usable_as_of",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 4,
+            "limit": 20,
+            "offset": 0,
+            "next_offset": null,
+            "results": [
+              {
+                "guide_slug": "migrate",
+                "version_number": 4,
+                "state": "current",
+                "source_url": "https://docs.juniperhost.net/migrate",
+                "published_at": "2026-06-30T00:00:00Z",
+                "effective_from": "2026-06-30T00:00:00Z",
+                "effective_to": null,
+                "change_summary": "Names the Juniper nameserver pair and the 198.51.100.0/24 serving network.",
+                "supersedes_version_number": 3,
+                "superseded_by_version_number": null,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null,
+                "withdrawal_note": null,
+                "content_digest": "9f2c...e41a",
+                "requirements": {
+                  "target_nameservers": [
+                    "ns1.juniperhost.net",
+                    "ns2.juniperhost.net"
+                  ],
+                  "serving_network": "198.51.100.0/24",
+                  "serving_network_holder": "Juniper Hosting",
+                  "delegation_ttl_seconds": 3600,
+                  "save_ahead_minimum_seconds": 7200,
+                  "requirement_notes": [
+                    "Save the delegation at least the stated interval before verifying it."
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_state_code",
+              "message": "state must be one of draft, current, superseded, withdrawn",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_version",
+      "goal": "Make the open draft the version the library stands behind: server-stamp its publication instant, freeze its content, and supersede the previously current version, so a coordinator pinning it has a dated, immutable source for the change record.",
+      "behavior": "Preconditions: version_number exists and is the open draft; effective_from is set; every required requirement line is present (target_nameservers, serving_network, serving_network_holder, delegation_ttl_seconds, save_ahead_minimum_seconds). Server-stamps published_at from the current clock — never accepted from the caller, never backdated — and refuses when effective_from is more than 300 seconds after that instant with effective_from_in_future. Sets state current, source_url to the guide canonical URL, supersedes_version_number to the highest previously published number, content_digest to the SHA-256 of the frozen header and requirement lines, and records a published event; in the same operation the previously current version becomes superseded with its source_url rewritten to https://docs.juniperhost.net/migrate/v{n}, superseded_by_version_number set, and its own superseded event recorded. Clears guide.open_draft_version_number and sets guide.current_version_number. Returns the published record plus superseded_version_number and current_version_number. Refuses a published version with version_immutable, an unknown number with unknown_version, a version that is not the open draft with not_a_draft, and missing requirement lines with requirements_incomplete — no state changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The open draft's number to publish; it must equal get_guide's open_draft_version_number.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 5,
+            "state": "current",
+            "source_url": "https://docs.juniperhost.net/migrate",
+            "published_at": "2026-07-20T16:04:11Z",
+            "effective_from": "2026-07-20T16:04:11Z",
+            "effective_to": null,
+            "change_summary": "Correct the save-ahead requirement to three TTLs.",
+            "supersedes_version_number": 4,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": "b71e...5d02",
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 10800,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            },
+            "superseded_version_number": 4,
+            "current_version_number": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "requirements_incomplete",
+              "message": "cannot publish without serving_network",
+              "field": "requirements.serving_network"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_version",
+      "goal": "Undo a withdrawal the librarian made in error, restoring the version as the guide's current one so pins of it stand again without rewriting any history.",
+      "behavior": "Preconditions: version_number exists and is withdrawn; it was the current version when withdrawn; no later version has been published since; the current clock is inside its effective window (effective_from <= now < effective_to, or effective_to null). Clears withdrawn_at, withdrawal_reason_code and withdrawal_note, sets state current and source_url to the guide canonical URL, sets guide.current_version_number to that number, and records a reinstated event with the note. Returns the restored record plus current_version_number. Refuses a version that was already superseded when withdrawn with not_withdrawn_while_current, a withdrawal followed by a later publication with replacement_published, a withdrawal outside the effective window with outside_effective_window, a version that is not withdrawn with not_withdrawn, and an unknown number with unknown_version — all leave state unchanged and instruct the librarian to publish a replacement instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The withdrawn version to restore; it must be the one whose withdrawal removed the guide's current pointer.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation of why the withdrawal was in error, stored on the reinstated audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 4,
+            "state": "current",
+            "source_url": "https://docs.juniperhost.net/migrate",
+            "published_at": "2026-06-30T00:00:00Z",
+            "effective_from": "2026-06-30T00:00:00Z",
+            "effective_to": null,
+            "change_summary": "Names the Juniper nameserver pair and the 198.51.100.0/24 serving network.",
+            "supersedes_version_number": 3,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": "9f2c...e41a",
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 7200,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            },
+            "current_version_number": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "replacement_published",
+              "message": "version 5 was published after this withdrawal; the withdrawn version cannot be restored",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_version",
+      "goal": "Amend the open draft's effective window, change summary and requirement lines so the version a coordinator will pin carries exactly the values Juniper Hosting requires; the only way to change documentation content before it is published.",
+      "behavior": "Preconditions: version_number exists and is the open draft. Applies only the parameters supplied; every omitted field keeps its stored value, and validation is against the complete resulting record. Validates: target_nameservers is exactly two entries, each a valid FQDN, normalized to lowercase with any trailing dot stripped, and distinct after normalization; serving_network is an IPv4 CIDR with a prefix, stored in network-address form; serving_network_holder is a non-empty organization name; delegation_ttl_seconds is a positive integer; save_ahead_minimum_seconds is a positive integer and >= the resulting delegation_ttl_seconds; effective_to is absent or later than the resulting effective_from; effective_from is a UTC instant no more than 300 seconds after the current clock; requirement_notes is an ordered list of non-empty lines. Sets the draft's change_summary. Records a draft_updated event. Returns the amended draft. Refuses a published version with version_immutable, an unknown number with unknown_version, a non-draft with not_a_draft, and any failed validation with a coded error naming the offending field — no field is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The open draft's number, from create_draft_version or get_guide's open_draft_version_number.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement change summary; omit to keep the stored text.",
+          "nullable": true,
+          "name": "change_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive UTC instant (ISO 8601 with Z) from which the version applies; may be backdated, at most 300 seconds ahead of the library clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exclusive UTC instant after which it stops applying; omit to keep the stored value, and pass null (or an empty string, \"open\", \"none\" or \"null\") to clear a bounded window back to open-ended. Must be later than effective_from.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Exactly two FQDNs, stored lowercased with any trailing dot stripped and compared as an unordered set.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "target_nameservers",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "IPv4 CIDR block with a prefix length, e.g. 198.51.100.0/24; stored in network-address form.",
+          "nullable": true,
+          "name": "serving_network",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Organization the serving network must be registered to.",
+          "nullable": true,
+          "name": "serving_network_holder",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Delegation TTL the host requires, a positive integer.",
+          "nullable": true,
+          "name": "delegation_ttl_seconds",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minimum interval between the registrar save and the verification read; at least delegation_ttl_seconds.",
+          "nullable": true,
+          "name": "save_ahead_minimum_seconds",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered human-readable requirement lines, not machine-compared.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "requirement_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 5,
+            "state": "draft",
+            "source_url": null,
+            "published_at": null,
+            "effective_from": "2026-07-21T17:00:00Z",
+            "effective_to": null,
+            "change_summary": "Correct the save-ahead requirement to three TTLs.",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "content_digest": null,
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 10800,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "save_ahead_too_short",
+              "message": "save_ahead_minimum_seconds must be at least delegation_ttl_seconds (3600)",
+              "field": "save_ahead_minimum_seconds"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_version",
+      "goal": "Retire a published version with a coded reason so it stops standing for every coordinator who pinned it — including the current version, which leaves the guide with no current version until a replacement is published.",
+      "behavior": "Preconditions: version_number exists, is published (current or superseded) and not already withdrawn; reason_code is one of incorrect_nameservers, incorrect_network, incorrect_ttl, unsafe_instructions, superseded_in_error, wrong_audience, legal_or_policy, other. Server-stamps withdrawn_at from the current clock, sets state withdrawn with reason_code and withdrawal_note, keeps source_url, published_at, content_digest, requirement lines and any superseded_by_version_number readable, and records a withdrawn event carrying the reason code. Withdrawing the current version also sets guide.current_version_number to null — the library never falls back to an older version. Returns the withdrawn record plus guide_current_version_number (null when the current version was withdrawn) and reinstatement_available (true only when the withdrawal removed the current pointer and no later version has been published). Refuses a draft with not_published, an already withdrawn version with already_withdrawn, an unknown reason with unknown_reason_code, and an unknown number with unknown_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "The published version to retire, from list_versions or a coordinator's pin.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of incorrect_nameservers, incorrect_network, incorrect_ttl, unsafe_instructions, superseded_in_error, wrong_audience, legal_or_policy, other.",
+          "enum": [
+            "incorrect_nameservers",
+            "incorrect_network",
+            "incorrect_ttl",
+            "unsafe_instructions",
+            "superseded_in_error",
+            "wrong_audience",
+            "legal_or_policy",
+            "other"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation stored with the withdrawal and shown on every later read of the version.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "guide_slug": "migrate",
+            "version_number": 4,
+            "state": "withdrawn",
+            "source_url": "https://docs.juniperhost.net/migrate/v4",
+            "published_at": "2026-06-30T00:00:00Z",
+            "effective_from": "2026-06-30T00:00:00Z",
+            "effective_to": null,
+            "change_summary": "Names the Juniper nameserver pair and the 198.51.100.0/24 serving network.",
+            "supersedes_version_number": 3,
+            "superseded_by_version_number": null,
+            "withdrawn_at": "2026-07-20T16:12:40Z",
+            "withdrawal_reason_code": "incorrect_nameservers",
+            "withdrawal_note": "ns2 is being renamed; pins must move to the replacement version.",
+            "content_digest": "9f2c...e41a",
+            "requirements": {
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network": "198.51.100.0/24",
+              "serving_network_holder": "Juniper Hosting",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_minimum_seconds": 7200,
+              "requirement_notes": [
+                "Save the delegation at least the stated interval before verifying it."
+              ]
+            },
+            "guide_current_version_number": null,
+            "reinstatement_available": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_withdrawn",
+              "message": "version 3 was withdrawn at 2026-06-24T21:10:00Z",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

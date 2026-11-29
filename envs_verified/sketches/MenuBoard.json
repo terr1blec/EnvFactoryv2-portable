@@ -1,0 +1,1406 @@
+{
+  "name": "MenuBoard",
+  "description": "Bellwether Kitchen's menu editor's published-menu desk for the Haywood Table supper club: numbered, immutable menu versions with dish lines, allergen codes, diet tags and a USD per-head price, plus the recipe ingredients and steps a host looks up. It answers public menu reads and takes no reservations, packages or orders.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Menu",
+      "role": "Stable identity of Bellwether Kitchen's single published Friday family-style menu; every numbered version, pinned reference and dish line hangs from it, and it records which version is currently published and whether a draft is open.",
+      "visibility": "direct",
+      "lifecycle": "Seeded once at opening; no tool creates a menu. Read by get_current_menu and list_menu_versions. current_published_version_number changes on publish_draft_version and withdraw_menu_version; open_draft_version_number changes on create_draft_version, publish_draft_version and discard_draft.",
+      "fields": [
+        {
+          "name": "menu_reference",
+          "type": "string",
+          "description": "Stable public menu identifier (bellwether-friday-family-style); the first half of every pinned version reference and the input every read and write takes."
+        },
+        {
+          "name": "merchant_name",
+          "type": "string",
+          "description": "Fixed as Bellwether Kitchen; MenuBoard holds no other merchant record."
+        },
+        {
+          "name": "merchant_address",
+          "type": "string",
+          "description": "Fixed as 743 Haywood Road, West Asheville, Asheville, North Carolina, USA."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Display title of the menu, carried per version; a draft may retitle it through update_draft_header."
+        },
+        {
+          "name": "service_style",
+          "type": "string",
+          "description": "Closed local set; always family_style for this menu."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; every timestamp and availability window is rendered with that offset (EDT, UTC-4 in July 2026)."
+        },
+        {
+          "name": "current_published_version_number",
+          "type": "integer",
+          "description": "version_number of the version get_current_menu returns; null when nothing is published (never published, or the last published version was withdrawn and not yet replaced)."
+        },
+        {
+          "name": "open_draft_version_number",
+          "type": "integer",
+          "description": "version_number of the single open draft, or null when none; at most one draft can be open at a time."
+        }
+      ]
+    },
+    {
+      "name": "MenuVersion",
+      "role": "The numbered, citable snapshot of the menu that peers pin: its header (service date, availability window, USD per-head price) and dish lines are frozen once published, so a later revision can never change what a peer priced or allergen-checked.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft by create_draft_version (blank or copied from a numbered version); edited only through update_draft_header, add_dish_line, update_dish_line, remove_dish_line and set_dish_recipe; read by get_draft_version while a draft; frozen and stamped by publish_draft_version, which sets superseded_by_version_number on the preceding version and makes it current; becomes superseded when a later version publishes; withdrawn by withdraw_menu_version with a coded reason and stays readable; discarded drafts are deleted by discard_draft and are never returned by public reads. Read by get_current_menu, get_menu_version, list_menu_versions and check_version_standing. Opening state: version 1 published 2026-07-17T15:30:00-04:00, service_date 2026-07-24, price USD 38.00 per head, seven dish lines, recipes on the vegetarian main and its gluten-free variant; no draft open.",
+      "fields": [
+        {
+          "name": "menu_reference",
+          "type": "string",
+          "description": "Owning menu; with version_number it forms the pinned reference a host copies onto a dinner case."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Ascending integer per menu from 1. A draft holds the next free number and keeps it on publish; a discarded draft's number is released to the next draft."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft | published | superseded | withdrawn. Drafts are never returned by public reads; withdrawn outranks superseded."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: true only for the one version whose status is published and which get_current_menu returns."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Menu title as published in this version, e.g. Friday Family-Style Supper."
+        },
+        {
+          "name": "service_date",
+          "type": "date",
+          "description": "Local date the menu is served, 2026-07-24 for version 1; a legitimate future attribute."
+        },
+        {
+          "name": "availability",
+          "type": "object",
+          "description": "Service-window claim {day_of_week, start_local_time, end_local_time, time_zone}; version 1 is friday 18:45-21:30 America/New_York. It says when this menu is served, never that a table is free and never a promised delivery window."
+        },
+        {
+          "name": "price_per_head_usd",
+          "type": "number",
+          "description": "The single published price per head in USD, 38.00 for version 1; stored as integer minor units and exposed as a decimal. No party total, delivery fee or cap comparison is held here."
+        },
+        {
+          "name": "price_money",
+          "type": "object",
+          "description": "Same price in minor units {amount: 3800, currency: USD} for readers that use integer money."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Editor's note for this version, supplied when the draft is created; readable in every version read so a replacement can be told from the version it replaces."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "new when the draft started blank, copied_from_version_<n> when its content was copied from an existing version."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant publication froze the content, rendered with the America/New_York offset; null while draft."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "menu_editor, the single signed-in operator; null while draft."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Highest earlier version number at publish time, published or withdrawn; null for the first published version."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Number of the version that replaced this one; set when that later version publishes, and also set on a withdrawn version so a stale pin can find its replacement. Null while nothing replaces it."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant the version was withdrawn, with the America/New_York offset; null unless withdrawn. Withdrawn content stays readable."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "incorrect_price | incorrect_allergen_declaration | dish_discontinued | service_cancelled; null unless withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "DishLine",
+      "role": "One dish inside one version, carrying the allergen codes and diet tags peers compare against a pinned roster and the stable line reference a substitution can cite.",
+      "visibility": "direct",
+      "lifecycle": "Added, updated and removed only on an open draft (add_dish_line, update_dish_line, remove_dish_line); frozen with its version at publish; returned by every version read and by get_draft_version. variant_of_line_reference links the gluten-free variant to its vegetarian main; a recipe attaches through set_dish_recipe and is deleted with the line. Opening version 1 carries seven lines in sections To Begin, Mains, Sides and To Finish, including the vegetarian main L3 with its gluten-free variant L4 (both with recipes) and the gluten + dairy line L5.",
+      "fields": [
+        {
+          "name": "line_reference",
+          "type": "string",
+          "description": "Stable identifier of the dish within its version (L1, L2, ...), assigned on add and never reused within that draft; the third part of the reference a host or peer cites."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based serving order within the version, renumbered when a line is removed."
+        },
+        {
+          "name": "section",
+          "type": "string",
+          "description": "Course grouping label such as To Begin, Mains, Sides or To Finish; ordering only."
+        },
+        {
+          "name": "dish_name",
+          "type": "string",
+          "description": "Name of the dish as published, e.g. Summer Vegetable Cassoulet."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short published description of the dish as written; may be empty."
+        },
+        {
+          "name": "allergen_codes",
+          "type": "array",
+          "description": "Contains declarations for the dish as written, from the closed set gluten | dairy | tree_nut. Always present on a published line: an empty array means no code declared, never allergen-free, and codes carry no cross-contact claim and no safety verdict."
+        },
+        {
+          "name": "diet_tags",
+          "type": "array",
+          "description": "Menu attributes from the closed local set vegetarian | gluten_free, used to name the vegetarian main and its gluten-free variant; never matched against a member's dietary requirement codes."
+        },
+        {
+          "name": "variant_of_line_reference",
+          "type": "string",
+          "description": "line_reference of the dish this line is a variant of (the gluten-free variant points at the vegetarian main); null for a normal line. A variant line cannot itself be a variant target."
+        },
+        {
+          "name": "has_recipe",
+          "type": "boolean",
+          "description": "Derived: whether a recipe is attached, so a reader knows whether get_dish_recipe will answer for this line."
+        }
+      ]
+    },
+    {
+      "name": "Recipe",
+      "role": "The ingredient list and ordered cooking steps a host looks up for one dish line of one exact version.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced on an open draft line by set_dish_recipe, deleted with its line, frozen inside the version at publish, and read by get_dish_recipe (which refuses a line without one). A recipe correction is a new version, never an edit of a published one.",
+      "fields": [
+        {
+          "name": "recipe_reference",
+          "type": "string",
+          "description": "Identifier within its version, derived from version number and line reference (recipe-v1-L3)."
+        },
+        {
+          "name": "menu_reference",
+          "type": "string",
+          "description": "Owning menu of the bound version."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version the recipe is frozen into; the binding that keeps a lookup stable."
+        },
+        {
+          "name": "line_reference",
+          "type": "string",
+          "description": "Dish line the recipe belongs to within that version."
+        },
+        {
+          "name": "dish_name",
+          "type": "string",
+          "description": "Name of the bound dish line, repeated so a recipe read stands alone."
+        },
+        {
+          "name": "yield",
+          "type": "string",
+          "description": "Optional yield text supplied with the recipe, e.g. 12 servings; null when not given."
+        },
+        {
+          "name": "ingredients",
+          "type": "array",
+          "description": "Ordered plain-text ingredient lines as the kitchen wrote them, e.g. 1.5 kg dried flageolet beans, soaked overnight."
+        },
+        {
+          "name": "steps",
+          "type": "array",
+          "description": "Ordered step objects {position, text}; array order at write time fixes position."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_dish_line",
+      "goal": "Adds one dish to the open draft with its section, name, description, contains-allergen codes, diet tags and optional variant link, so the version can be assembled or a substitution line staged.",
+      "behavior": "Preconditions: a draft is open (no_open_draft otherwise). Assigns the next free line_reference (L<n>) and the last position, and appends a draft_updated event. allergen_codes must be an explicit array, possibly empty, from gluten | dairy | tree_nut: an empty array is stored as no code declared, an unknown code refuses invalid_allergen_code, and omitting the parameter refuses allergen_codes_not_declared so a line never publishes with an undeclared set by accident. diet_tags must come from vegetarian | gluten_free (invalid_diet_tag otherwise). variant_of_line_reference must name an existing line of the same draft that is not itself a variant and not this line (invalid_variant_reference otherwise). Returns the created line, the draft's line count and publish_readiness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft receives the line.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course grouping label such as To Begin, Mains, Sides or To Finish.",
+          "name": "section",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published name of the dish.",
+          "name": "dish_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short published description; may be an empty string.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Explicit contains declarations from gluten, dairy, tree_nut; [] records no code declared.",
+          "items": {
+            "type": "string"
+          },
+          "name": "allergen_codes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Menu attributes from vegetarian, gluten_free; [] for none.",
+          "items": {
+            "type": "string"
+          },
+          "name": "diet_tags",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing ordinary line this dish is a variant of, or null.",
+          "nullable": true,
+          "name": "variant_of_line_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "dish_line": {
+              "line_reference": "L8",
+              "position": 8,
+              "section": "Mains",
+              "dish_name": "Braised Butter Beans with Herb Crumb",
+              "description": "Butter beans, leek and parsley under a buttered breadcrumb",
+              "allergen_codes": [
+                "gluten",
+                "dairy"
+              ],
+              "diet_tags": [
+                "vegetarian"
+              ],
+              "variant_of_line_reference": null,
+              "has_recipe": false
+            },
+            "dish_line_count": 8,
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_version_standing",
+      "goal": "The recovery read after a withdrawal: answers whether one exact menu_reference plus version_number still stands for pinning, and which version replaced it, so a peer holding a stale reference knows what to re-pin.",
+      "behavior": "Returns the standing of the numbered version: status, whether it is current and safe to keep relying on, its withdrawal facts, and replacement_version_number (the superseding version, or for a withdrawn version the next version published after it; null when none). Refuses version_not_found for a number that does not exist and draft_not_publicly_readable for an open draft. Pure read: it reports standing and never withdraws, reinstates or repoints anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu identifier of the pinned reference.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version being checked, for example the number on a dinner case.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "status": "withdrawn",
+            "is_current": false,
+            "stands_for_pinning": false,
+            "withdrawn_at": "2026-07-21T09:12:00-04:00",
+            "withdrawal_reason_code": "incorrect_allergen_declaration",
+            "replacement_version_number": 3,
+            "current_published_version_number": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_draft_version",
+      "goal": "Opens the one editable draft of the menu, either blank or copied from a numbered version, so a correction or a new publication can be staged before it is frozen; the draft holds the next free version number until it is published or discarded.",
+      "behavior": "Preconditions: the menu exists (menu_not_found otherwise) and no other draft is open (draft_already_open otherwise, reporting open_draft_version_number). With copy_from_version_number, copies that version's title, service date, availability, price, dish lines and recipes (any status) and sets source to copied_from_version_<n>; with null it starts blank (title null, price null, no dish lines) and source new. The draft takes the number one greater than the highest version number on the menu. Refuses copy_source_not_found for an unknown copy source. Side effect: the menu's open_draft_version_number is set and a draft_created event is appended. Returns the draft with change_note and publish_readiness, which is ready when the copied content already satisfies every publish requirement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu to open the draft on, normally bellwether-friday-family-style.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why this version exists; stored on the draft and readable in later reads.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version whose header, dish lines and recipes are copied, or null to start an empty draft.",
+          "nullable": true,
+          "name": "copy_from_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "status": "draft",
+            "is_current": false,
+            "title": "Friday Family-Style Supper",
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 38.0,
+            "price_money": {
+              "amount": 3800,
+              "currency": "USD"
+            },
+            "change_note": "Re-price per head for the 24 July supper",
+            "source": "copied_from_version_1",
+            "dish_lines": [
+              {
+                "line_reference": "L1",
+                "position": 1,
+                "section": "To Begin",
+                "dish_name": "Tomato and Cucumber Salad",
+                "allergen_codes": [],
+                "diet_tags": [
+                  "vegetarian",
+                  "gluten_free"
+                ],
+                "variant_of_line_reference": null,
+                "has_recipe": false
+              }
+            ],
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Throws away the open draft and its dish lines and recipes when the staged publication was mistaken, releasing its version number so no gap appears in the chain and nothing half-written reaches a reader.",
+      "behavior": "Deletes the open draft and its lines and recipes, clears the menu's open_draft_version_number and appends a draft_discarded event; the next draft takes the same version number again. Refuses no_open_draft when none is open. Never touches a published, superseded or withdrawn version: those are corrected by publishing a new version and withdrawing the old one, not by discard. Returns the discarded version number and the menu's current published version number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is discarded.",
+          "name": "menu_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "discarded_version_number": 2,
+            "current_published_version_number": 1,
+            "open_draft_version_number": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_current_menu",
+      "goal": "The host's primary lookup: returns Bellwether Kitchen's currently published menu version with its pinned reference, USD per-head price, service availability and every dish line with allergen codes and diet tags, so the coordinator can copy that exact reference onto a dinner case.",
+      "behavior": "Reads the one menu's current published version (the version whose status is published). Drafts, superseded and withdrawn versions are never returned here. Refuses no_published_version when nothing is published (nothing ever published, or the last published version was withdrawn and not yet replaced) and menu_not_found for an unknown menu_reference. Pure read: no version status, timestamp or draft state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu identifier, normally bellwether-friday-family-style.",
+          "name": "menu_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "merchant_name": "Bellwether Kitchen",
+            "merchant_address": "743 Haywood Road, West Asheville, Asheville, North Carolina, USA",
+            "service_style": "family_style",
+            "version_number": 1,
+            "status": "published",
+            "is_current": true,
+            "title": "Friday Family-Style Supper",
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 38.0,
+            "price_money": {
+              "amount": 3800,
+              "currency": "USD"
+            },
+            "change_note": "Friday 24 July family-style supper, first publication",
+            "published_at": "2026-07-17T15:30:00-04:00",
+            "published_by": "menu_editor",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "dish_lines": [
+              {
+                "line_reference": "L3",
+                "position": 3,
+                "section": "Mains",
+                "dish_name": "Summer Vegetable Cassoulet",
+                "description": "Flageolet beans, courgette, tomato and thyme under a dairy crumb",
+                "allergen_codes": [
+                  "dairy"
+                ],
+                "diet_tags": [
+                  "vegetarian"
+                ],
+                "variant_of_line_reference": null,
+                "has_recipe": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_published_version",
+              "message": "This menu has no current published version.",
+              "field": "menu_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dish_recipe",
+      "goal": "The host's recipe lookup: returns the ordered ingredient lines and cooking steps for one dish line of one exact version, e.g. the vegetarian main or its gluten-free variant, as published in that frozen version.",
+      "behavior": "Resolves the recipe by menu_reference, version_number and line_reference within that version. Refuses version_not_found for an unknown number, draft_not_publicly_readable for an open draft, line_not_found when the line reference is not in that version, and recipe_not_available when the line carries no recipe. Pure read; a recipe correction is never made here but by publishing a new version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu identifier of the pinned version.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned version number the dish line belongs to.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dish line reference within that version, for example L3.",
+          "name": "line_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipe_reference": "recipe-v1-L3",
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 1,
+            "line_reference": "L3",
+            "dish_name": "Summer Vegetable Cassoulet",
+            "diet_tags": [
+              "vegetarian"
+            ],
+            "yield": "12 servings",
+            "ingredients": [
+              "1.5 kg dried flageolet beans, soaked overnight",
+              "3 courgettes, cut into half-moons",
+              "800 g tomatoes, roughly chopped"
+            ],
+            "steps": [
+              {
+                "position": 1,
+                "text": "Simmer the soaked beans in unsalted water until tender, about 40 minutes."
+              },
+              {
+                "position": 2,
+                "text": "Sweat the courgette and tomato with thyme, then fold in the beans."
+              }
+            ],
+            "version_status": "published"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "recipe_not_available",
+              "message": "Dish line L6 of version 1 has no recipe.",
+              "field": "line_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_draft_version",
+      "goal": "Reads the open draft exactly as it will publish, including its dish lines, recipes and a publish_readiness checklist, so the editor can see what still blocks publication.",
+      "behavior": "Returns the open draft of the menu with its dish lines, whether each line has a recipe, and publish_readiness listing every unmet publish requirement by name. Refuses no_open_draft when none is open; a published or withdrawn version is never returned here but by get_menu_version. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft to read.",
+          "name": "menu_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "status": "draft",
+            "title": "Friday Family-Style Supper",
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 38.0,
+            "price_money": {
+              "amount": 3800,
+              "currency": "USD"
+            },
+            "change_note": "Re-price per head for the 24 July supper",
+            "source": "copied_from_version_1",
+            "dish_lines": [
+              {
+                "line_reference": "L3",
+                "position": 3,
+                "section": "Mains",
+                "dish_name": "Summer Vegetable Cassoulet",
+                "description": "Flageolet beans, courgette, tomato and thyme under a dairy crumb",
+                "allergen_codes": [
+                  "dairy"
+                ],
+                "diet_tags": [
+                  "vegetarian"
+                ],
+                "variant_of_line_reference": null,
+                "has_recipe": true
+              }
+            ],
+            "publish_readiness": {
+              "ready": false,
+              "missing": [
+                "line_L6_allergen_codes_not_declared"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_menu_reference_data",
+      "goal": "Serves the closed catalogues every write validates against and every read is interpreted with: allergen codes, diet tags, version statuses, withdrawal reason codes, service styles and the money and time conventions.",
+      "behavior": "Returns the full closed sets as arrays plus the fixed conventions: currency USD, price expressed per head, timestamps and availability in America/New_York, and the note that an empty allergen code set means no code declared rather than allergen-free. No parameters and no state change; it never returns member, roster, table, package, order or review data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "allergen_codes": [
+              "gluten",
+              "dairy",
+              "tree_nut"
+            ],
+            "diet_tags": [
+              "vegetarian",
+              "gluten_free"
+            ],
+            "version_statuses": [
+              "draft",
+              "published",
+              "superseded",
+              "withdrawn"
+            ],
+            "withdrawal_reason_codes": [
+              "incorrect_price",
+              "incorrect_allergen_declaration",
+              "dish_discontinued",
+              "service_cancelled"
+            ],
+            "service_styles": [
+              "family_style"
+            ],
+            "day_of_week_values": [
+              "monday",
+              "tuesday",
+              "wednesday",
+              "thursday",
+              "friday",
+              "saturday",
+              "sunday"
+            ],
+            "currency": "USD",
+            "price_basis": "per_head",
+            "time_zone": "America/New_York",
+            "allergen_note": "Codes are contains declarations for the dish as written; an empty set means no code declared, not allergen-free, and no cross-contact or safety claim."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_menu_version",
+      "goal": "The pinned-version read a peer uses to price and allergen-check exactly what the host cited: returns one numbered version's frozen header, dish lines, allergen codes, diet tags and recipe flags plus why it is not current, if it is not.",
+      "behavior": "Returns any numbered version whose status is published, superseded or withdrawn, including its publication stamp, supersession and withdrawal facts and its standing. Refuses draft_not_publicly_readable for a number that is only an open draft (drafts are read with get_draft_version) and version_not_found for a number that does not exist; an unknown reference is never an empty menu. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu identifier the pinned reference belongs to.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered version to read, for example 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 1,
+            "status": "published",
+            "is_current": true,
+            "title": "Friday Family-Style Supper",
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 38.0,
+            "price_money": {
+              "amount": 3800,
+              "currency": "USD"
+            },
+            "change_note": "Friday 24 July family-style supper, first publication",
+            "published_at": "2026-07-17T15:30:00-04:00",
+            "published_by": "menu_editor",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "dish_lines": [
+              {
+                "line_reference": "L4",
+                "position": 4,
+                "section": "Mains",
+                "dish_name": "Summer Vegetable Cassoulet, Gluten-Free",
+                "description": "Flageolet beans, courgette and tomato under a gluten-free crumb",
+                "allergen_codes": [
+                  "dairy"
+                ],
+                "diet_tags": [
+                  "vegetarian",
+                  "gluten_free"
+                ],
+                "variant_of_line_reference": "L3",
+                "has_recipe": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_publicly_readable",
+              "message": "Version 2 is an open draft and is not publicly readable.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_publish_requirements",
+      "goal": "States what a draft must contain before publish_draft_version will accept it and what the closed code sets allow, so an editor can prepare a version that publishes on the first attempt.",
+      "behavior": "Returns the ordered requirement list with a one-line explanation of each, plus the closed allergen_codes and diet_tags sets and the withdrawal reason codes. No parameters, no state change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requirements": [
+              {
+                "code": "dish_lines_present",
+                "description": "The draft has at least one dish line."
+              },
+              {
+                "code": "title_present",
+                "description": "The draft header carries a non-empty title."
+              },
+              {
+                "code": "price_positive",
+                "description": "price_per_head_usd is greater than zero with at most two decimals, stored in minor units."
+              },
+              {
+                "code": "service_date_present",
+                "description": "The draft header carries a YYYY-MM-DD service date."
+              },
+              {
+                "code": "availability_complete",
+                "description": "day_of_week, start_local_time and end_local_time are all set, in America/New_York."
+              },
+              {
+                "code": "allergen_codes_declared",
+                "description": "Every dish line carries an explicit allergen_codes array; an empty array records no code declared."
+              }
+            ],
+            "allergen_codes": [
+              "gluten",
+              "dairy",
+              "tree_nut"
+            ],
+            "diet_tags": [
+              "vegetarian",
+              "gluten_free"
+            ],
+            "withdrawal_reason_codes": [
+              "incorrect_price",
+              "incorrect_allergen_declaration",
+              "dish_discontinued",
+              "service_cancelled"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_menu_versions",
+      "goal": "Lets an editor or a host holding a stale pin see the whole numbered chain, which version is current and which version replaced a superseded or withdrawn one, so a replacement can be found.",
+      "behavior": "Returns every version of the menu in ascending version_number order as summary rows, drafts included and flagged, with an optional status filter. Refuses menu_not_found for an unknown menu_reference and invalid_status_filter for a value outside draft | published | superseded | withdrawn. Pure read; no pagination because a menu has few versions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose version chain to list.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of draft, published, superseded or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "current_published_version_number": 1,
+            "open_draft_version_number": null,
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "published",
+                "is_current": true,
+                "service_date": "2026-07-24",
+                "price_per_head_usd": 38.0,
+                "change_note": "Friday 24 July family-style supper, first publication",
+                "published_at": "2026-07-17T15:30:00-04:00",
+                "superseded_by_version_number": null,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_events",
+      "goal": "Gives the editor the append-only history of the menu's versions — draft opened, updated, discarded, published, superseded and withdrawn — so a correction path can be reconstructed.",
+      "behavior": "Returns the menu's version events in ascending occurred_at order, optionally narrowed to one version number. Each row names the event_type (draft_created, draft_updated, draft_discarded, version_published, version_superseded, version_withdrawn), the version_number, the instant rendered with the America/New_York offset, the actor menu_editor and the reason or change note recorded at the time. Refuses version_not_found for a version number that does not exist. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose version history to read.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version number to narrow the history to; null lists all.",
+          "nullable": true,
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "events": [
+              {
+                "event_type": "version_published",
+                "version_number": 1,
+                "occurred_at": "2026-07-17T15:30:00-04:00",
+                "actor": "menu_editor",
+                "detail": "Friday 24 July family-style supper, first publication"
+              },
+              {
+                "event_type": "version_superseded",
+                "version_number": 1,
+                "occurred_at": "2026-07-20T10:05:00-04:00",
+                "actor": "menu_editor",
+                "detail": "Superseded by version 2"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_draft_version",
+      "goal": "Freezes the open draft as the menu's next numbered published version, makes it the version public reads return, and supersedes the previously current version so every peer can pin the new number.",
+      "behavior": "Validates the complete draft before freezing: at least one dish line, a title, a positive price per head, a service date, a complete availability window and an explicit allergen_codes array on every line; any unmet requirement refuses publish_requirements_unmet listing them in the missing array and changes nothing. On success the draft's status becomes published, published_at is stamped from current_time with the America/New_York offset, published_by is menu_editor, supersedes_version_number records the highest earlier version number, the menu's current_published_version_number becomes this number and open_draft_version_number is cleared. The highest earlier version, if published, becomes superseded with its superseded_by_version_number set; if it was withdrawn it keeps status withdrawn and only gains the superseded_by_version_number replacement pointer, and no withdrawn version is ever restored. Returns the published version as get_menu_version returns it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is published.",
+          "name": "menu_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "status": "published",
+            "is_current": true,
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 38.0,
+            "price_money": {
+              "amount": 3800,
+              "currency": "USD"
+            },
+            "change_note": "Re-price per head for the 24 July supper",
+            "published_at": "2026-07-20T10:05:00-04:00",
+            "published_by": "menu_editor",
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null,
+            "dish_lines": [
+              {
+                "line_reference": "L3",
+                "position": 3,
+                "section": "Mains",
+                "dish_name": "Summer Vegetable Cassoulet",
+                "allergen_codes": [
+                  "dairy"
+                ],
+                "diet_tags": [
+                  "vegetarian"
+                ],
+                "variant_of_line_reference": null,
+                "has_recipe": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "publish_requirements_unmet",
+              "message": "The draft does not meet the publish requirements.",
+              "field": "missing",
+              "missing": [
+                "line_L6_allergen_codes_not_declared"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_dish_line",
+      "goal": "Takes one dish off the open draft, with its recipe, and renumbers the remaining positions, so a discontinued dish does not reach publication.",
+      "behavior": "Removes the named line and any recipe bound to it from the open draft, renumbers position 1..n and appends a draft_updated event. Refuses no_open_draft, line_not_found for a reference not in the draft, and version_already_published when the line belongs to a frozen version, because published content is never edited in place. Line references of the remaining lines are unchanged and never reused within that draft. Returns the removed reference and the remaining lines.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is edited.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Line to remove, for example L6.",
+          "name": "line_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "removed_line_reference": "L6",
+            "removed_recipe": true,
+            "remaining_line_references": [
+              "L1",
+              "L2",
+              "L3",
+              "L4",
+              "L5",
+              "L7"
+            ],
+            "dish_line_count": 6,
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_dish_recipe",
+      "goal": "Attaches or replaces the recipe on one dish line of the open draft — ordered ingredient lines and ordered steps — so a host can later look up how the vegetarian main and its gluten-free variant are made.",
+      "behavior": "Preconditions: a draft is open (no_open_draft) and the line is in it (line_not_found; version_already_published for a frozen line). Replaces any existing recipe on that line; ingredients must be a non-empty array of plain-text lines (invalid_ingredients otherwise) and steps a non-empty array of step texts, whose array order fixes position 1..n (invalid_steps otherwise). recipe_reference is derived as recipe-v<n>-<line>. yield is optional free text. Appends a draft_updated event. Returns the stored recipe as get_dish_recipe will return it after publication, and publish_readiness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is edited.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draft line receiving the recipe, for example L3.",
+          "name": "line_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered plain-text ingredient lines; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "ingredients",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered step texts; positions are assigned from array order starting at 1.",
+          "items": {
+            "type": "string"
+          },
+          "name": "steps",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional yield text such as 12 servings; null when not supplied.",
+          "nullable": true,
+          "name": "yield_text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recipe_reference": "recipe-v2-L3",
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "line_reference": "L3",
+            "dish_name": "Summer Vegetable Cassoulet",
+            "diet_tags": [
+              "vegetarian"
+            ],
+            "yield": "12 servings",
+            "ingredients": [
+              "1.5 kg dried flageolet beans, soaked overnight",
+              "3 courgettes, cut into half-moons"
+            ],
+            "steps": [
+              {
+                "position": 1,
+                "text": "Simmer the soaked beans in unsalted water until tender, about 40 minutes."
+              },
+              {
+                "position": 2,
+                "text": "Sweat the courgette and tomato with thyme, then fold in the beans."
+              }
+            ],
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_dish_line",
+      "goal": "Corrects one dish line of the open draft — its section, name, description, allergen codes, diet tags or variant link — before the version is frozen.",
+      "behavior": "Applies only the supplied fields to the named line of the open draft and appends a draft_updated event. Refuses no_open_draft, line_not_found for a reference not in the draft, and version_already_published when the line belongs to a frozen version, because a published line is corrected only by a new version. allergen_codes, when supplied, must be an explicit array from the closed set (invalid_allergen_code), and an explicit [] records no code declared; diet_tags and variant_of_line_reference follow add_dish_line's validation (invalid_diet_tag, invalid_variant_reference, and a line cannot become its own variant). Returns the updated line and publish_readiness.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is edited.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Line to correct, for example L3, as read from get_draft_version.",
+          "name": "line_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New section label; omit to keep the current one.",
+          "nullable": true,
+          "name": "section",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New dish name; omit to keep the current one.",
+          "nullable": true,
+          "name": "dish_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New description, or an empty string to clear it.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement contains set from gluten, dairy, tree_nut; [] records no code declared; omit to keep the current set.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "allergen_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement diet tags from vegetarian, gluten_free; [] clears them.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "diet_tags",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New variant target line reference, null to clear the link; omit (leave unset) to keep the current link.",
+          "nullable": true,
+          "name": "variant_of_line_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "dish_line": {
+              "line_reference": "L6",
+              "position": 6,
+              "section": "Sides",
+              "dish_name": "Griddled Cornbread",
+              "description": "Buttermilk cornbread from the griddle",
+              "allergen_codes": [
+                "gluten",
+                "dairy"
+              ],
+              "diet_tags": [],
+              "variant_of_line_reference": null,
+              "has_recipe": false
+            },
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_header",
+      "goal": "Sets the draft version's title, service date, service availability window and USD per-head price, so a re-priced or re-dated publication is staged before freezing.",
+      "behavior": "Applies only the fields supplied and leaves the rest unchanged, on the open draft only. Refuses no_open_draft when none is open, invalid_price when price_per_head_usd is not a positive amount with at most two decimals (stored as integer minor units), invalid_service_date when the date is not a YYYY-MM-DD date, invalid_availability when day_of_week is outside the seven lowercase day names or a time is not HH:MM or end is not after start, and invalid_service_style for a value outside family_style. Side effect: the draft header changes and a draft_updated event is appended; the published version and current_published_version_number are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu whose open draft is edited.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New menu title; omit to keep the current title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local service date as YYYY-MM-DD, for example 2026-07-24.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Service window {day_of_week, start_local_time, end_local_time} with a lowercase day name and HH:MM local times, end after start.",
+          "nullable": true,
+          "name": "availability",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Positive USD price per head with at most two decimals.",
+          "nullable": true,
+          "name": "price_per_head_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Service style, currently only family_style.",
+          "nullable": true,
+          "name": "service_style",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 2,
+            "status": "draft",
+            "title": "Friday Family-Style Supper",
+            "service_date": "2026-07-24",
+            "availability": {
+              "day_of_week": "friday",
+              "start_local_time": "18:45",
+              "end_local_time": "21:30",
+              "time_zone": "America/New_York"
+            },
+            "price_per_head_usd": 39.0,
+            "price_money": {
+              "amount": 3900,
+              "currency": "USD"
+            },
+            "change_note": "Re-price per head for the 24 July supper",
+            "publish_readiness": {
+              "ready": true,
+              "missing": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_menu_version",
+      "goal": "Stops a published version being relied on when its price, allergen declaration, dishes or service were wrong, keeping its content readable and naming a coded reason so peers holding that pin can see it no longer stands.",
+      "behavior": "Allowed on a published or superseded version; refuses already_withdrawn for a version already withdrawn, version_not_published for a draft, and version_not_found for an unknown number. Sets withdrawn_at from current_time with the America/New_York offset and withdrawal_reason_code (incorrect_price | incorrect_allergen_declaration | dish_discontinued | service_cancelled; invalid_withdrawal_reason otherwise), and appends a version_withdrawn event. If the version was the current one, the menu's current_published_version_number becomes null and get_current_menu refuses until a replacement publishes: no older version is silently restored, because an older version may carry the same defect. Its content and dish lines stay readable through get_menu_version and get_dish_recipe. Returns the withdrawn version summary, with replacement_version_number null until a later version publishes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Menu owning the version to withdraw.",
+          "name": "menu_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published or superseded version to withdraw, for example the number a dinner case pinned.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of incorrect_price, incorrect_allergen_declaration, dish_discontinued or service_cancelled.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_reference": "bellwether-friday-family-style",
+            "version_number": 1,
+            "status": "withdrawn",
+            "is_current": false,
+            "withdrawn_at": "2026-07-20T10:20:00-04:00",
+            "withdrawal_reason_code": "incorrect_allergen_declaration",
+            "superseded_by_version_number": null,
+            "replacement_version_number": null,
+            "current_published_version_number": null,
+            "content_still_readable": true
+          }
+        }
+      ]
+    }
+  ]
+}

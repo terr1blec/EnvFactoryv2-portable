@@ -1,0 +1,2495 @@
+{
+  "name": "AcceptanceDesk",
+  "description": "The account manager's acceptance desk at Blue Heron Web Studio: it mirrors one website-migration case and the five evidence kinds from the studio's other desks, refuses to assemble a numbered acceptance record when any citation is missing, void or out of order, sends the record to the client, and records the client's own accept or coded revision decision for the coordinator to mirror.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseHandover",
+      "role": "The desk's local mirror of one CutoverDesk migration case: the only case identity every citation is bound to, plus the hostname evidence must match, the client recipient, the acceptance due instant and the five required evidence kinds.",
+      "visibility": "direct",
+      "lifecycle": "Created or refreshed by mirror_case_handover from the coordinator's case (the coordinator supplies case_reference and hostname); read by get_case and list_cases; consumed by every evidence-mirror tool, check_acceptance_readiness, assemble_acceptance_record, send_acceptance_record and record_client_decision. Re-mirroring the same case_reference updates this record rather than creating a second case identity, and is refused while any acceptance record for the case stands in DRAFT, SENT, ACCEPTED or REVISION_REQUESTED.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CutoverDesk case identifier supplied by the migration coordinator; the only case identity used in citations, versioning and the handoff payload."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Client public hostname normalized to lowercase; every evidence mirror and the render capture must name exactly this hostname."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client business name as recorded on the coordinator's case, e.g. Copper Kettle Coffee."
+        },
+        {
+          "name": "client_owner_name",
+          "type": "string",
+          "description": "Client owner who signs the decision, e.g. Marisol Reyes; copied into an assembled acceptance record as client_recipient_name."
+        },
+        {
+          "name": "client_recipient_email",
+          "type": "string",
+          "description": "Email address the acceptance record is sent to; the only delivery channel this desk uses is EMAIL."
+        },
+        {
+          "name": "source_host",
+          "type": "string",
+          "description": "Host the site is moving from, as recorded on the coordinator's case."
+        },
+        {
+          "name": "target_host",
+          "type": "string",
+          "description": "Managed host the site is moving to, e.g. Juniper Hosting."
+        },
+        {
+          "name": "required_evidence_kinds",
+          "type": "array",
+          "description": "Must be exactly domain-delegation, hosting-documentation, rendered-page, public-record and form-return in any order; anything else is refused at mirror time."
+        },
+        {
+          "name": "client_acceptance_due_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the client's decision is due, taken from the coordinator's case, never invented here; a later signed_at sets accepted_late on the decision."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the most recent mirror of this case."
+        }
+      ]
+    },
+    {
+      "name": "DocumentationEvidence",
+      "role": "Mirror of the Juniper Hosting migration-guide version the coordinator pinned: the source URL and publication date the hosting-documentation citation needs, plus the target nameserver pair, serving network, TTL and save-ahead requirement the change and the domain check are judged against.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_documentation_evidence; re-recording the same documentation_pin_id updates the mirror in place (a re-read that finds the version withdrawn or superseded changes doc_standing_at_read), while a different pin id supersedes the previous mirror. Consumed by check_acceptance_readiness and snapshotted into an assembled AcceptanceRecord; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "documentation_pin_id",
+          "type": "string",
+          "description": "PlatformDocs version identifier the coordinator pinned, e.g. migrate-v4; the hosting-documentation citation reference."
+        },
+        {
+          "name": "doc_version_label",
+          "type": "string",
+          "description": "Human version label of the pinned guide, e.g. \"4\"."
+        },
+        {
+          "name": "doc_source_url",
+          "type": "string",
+          "description": "Source URL of the pinned guide, e.g. https://docs.juniperhost.net/migrate."
+        },
+        {
+          "name": "doc_published_at",
+          "type": "string",
+          "description": "RFC 3339 UTC publication instant; must be strictly before the standing change's changed_at to be citable."
+        },
+        {
+          "name": "doc_standing_at_read",
+          "type": "string",
+          "description": "Standing observed when the pin was mirrored: current, withdrawn or superseded; anything but current blocks readiness with DOC_NOT_CURRENT."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Optional RFC 3339 UTC start of the version's effective window as reported by PlatformDocs; null when the guide states none."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Optional RFC 3339 UTC end of the version's effective window; null when open-ended."
+        },
+        {
+          "name": "documented_nameserver_pair",
+          "type": "array",
+          "description": "Target nameserver FQDNs the guide requires; compared as a lowercase set against the change's saved nameservers and the check's documented pair."
+        },
+        {
+          "name": "documented_network",
+          "type": "string",
+          "description": "Serving network in CIDR form, e.g. 198.51.100.0/24, that the domain check must confirm in public registry records."
+        },
+        {
+          "name": "ttl_seconds",
+          "type": "integer",
+          "description": "Delegation TTL in seconds the guide requires, e.g. 3600."
+        },
+        {
+          "name": "save_ahead_seconds",
+          "type": "integer",
+          "description": "Seconds the guide requires the delegation to be saved before it is verified; the post-change read must be at least this long after changed_at."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded (a newer pin replaced it) or void (retired through retire_evidence_mirror); only a current mirror is citable."
+        },
+        {
+          "name": "superseded_by_pin_id",
+          "type": "string",
+          "description": "documentation_pin_id that replaced this one; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, PEER_VOIDED or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded or refreshed."
+        }
+      ]
+    },
+    {
+      "name": "ChangeEvidence",
+      "role": "Mirror of the coordinator's performed cutover change: which documentation pin the plan rested on, who saved the delegation, when, and which nameserver pair was actually saved; the thing the domain check must confirm.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_change_evidence after the coordinator saves the delegation; re-recording the same change_id updates in place, a different change_id supersedes the previous mirror (a re-pin or a second cutover restates the change). Consumed by check_acceptance_readiness and cited as cited_change_id on an assembled AcceptanceRecord; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "CutoverDesk performed-change identifier; the cited_change_id handed to the coordinator's desk."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the delegation was saved; the domain check's post-change read and the guide's publication must order against it."
+        },
+        {
+          "name": "operator_name",
+          "type": "string",
+          "description": "Studio operator who saved the delegation, as recorded on the coordinator's change record."
+        },
+        {
+          "name": "saved_nameservers",
+          "type": "array",
+          "description": "Nameserver FQDNs actually saved at the registrar, stored lowercase and compared as a set."
+        },
+        {
+          "name": "documentation_pin_id",
+          "type": "string",
+          "description": "The documentation pin the change was planned against; must equal the case's current pin or readiness reports CHANGE_PIN_MISMATCH."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded (a restated change replaced it) or void; only the current change may be cited."
+        },
+        {
+          "name": "superseded_by_change_id",
+          "type": "string",
+          "description": "change_id that restated this change; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, PEER_VOIDED or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "matches_documented_pair",
+          "type": "boolean",
+          "description": "Derived on read: true when saved_nameservers equals the current documentation mirror's documented_nameserver_pair as a lowercase set."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded."
+        }
+      ]
+    },
+    {
+      "name": "DomainCheckEvidence",
+      "role": "Mirror of DomainDesk's citable check: the pre-change and post-change public delegation reads side by side, the documented pair and network it was judged against, and the post-change checked-as-of instant that gates the two studio observations.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_domain_check_evidence from the technical coordinator's check reference; re-recording the same check_reference refreshes its verdicts, a different check_reference supersedes the earlier mirror. Consumed by check_acceptance_readiness, supplies the domain-delegation citation, and its post_change_checked_as_of is the ordering gate for the render capture and the form return; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "check_reference",
+          "type": "string",
+          "description": "DomainDesk domain check identifier; the domain-delegation citation reference."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Hostname the check was made for, lowercase; must equal the case hostname."
+        },
+        {
+          "name": "documentation_pin_id",
+          "type": "string",
+          "description": "Documentation pin the check was made against; must equal the case's current pin or readiness reports CHECK_PIN_MISMATCH."
+        },
+        {
+          "name": "documented_nameserver_pair",
+          "type": "array",
+          "description": "Nameserver FQDNs the check compared the delegation against, stored lowercase; must equal the current documentation pair as a set."
+        },
+        {
+          "name": "documented_network",
+          "type": "string",
+          "description": "CIDR the check confirmed in public registry records, e.g. 198.51.100.0/24; must equal the current documentation mirror's documented_network."
+        },
+        {
+          "name": "network_registrant_name",
+          "type": "string",
+          "description": "Registered organization the coordinator read for the network, e.g. Juniper Hosting; recorded for audit, not re-derived here."
+        },
+        {
+          "name": "pre_change_read_reference",
+          "type": "string",
+          "description": "Public registry read reference for the pre-change standing."
+        },
+        {
+          "name": "post_change_read_reference",
+          "type": "string",
+          "description": "Public registry read reference for the post-change read; null when only the pre-change read exists."
+        },
+        {
+          "name": "post_change_checked_as_of",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the post-change delegation was read; null while the check is pre-only."
+        },
+        {
+          "name": "completeness",
+          "type": "string",
+          "description": "pre-and-post or pre-only; pre-only blocks readiness with CHECK_INCOMPLETE."
+        },
+        {
+          "name": "delegation_verdict",
+          "type": "string",
+          "description": "match or mismatch between the post-change delegation and the documented pair; mismatch blocks readiness with DELEGATION_MISMATCH."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded or void; only a current, citable check may be cited."
+        },
+        {
+          "name": "superseded_by_check_reference",
+          "type": "string",
+          "description": "check_reference that replaced this one; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, PEER_VOIDED or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded."
+        }
+      ]
+    },
+    {
+      "name": "RenderCaptureEvidence",
+      "role": "Mirror of RenderCheck's current rendered-page capture: the dated observation of the public page at the case hostname that must follow the domain check's post-change instant.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_render_capture_evidence from the editor's capture reference; re-recording the same capture_reference updates in place, a different capture_reference supersedes the earlier capture and stales any form return exercised against it. Supplies the rendered-page citation; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "RenderCheck capture identifier; the rendered-page citation reference."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Hostname of the captured page, lowercase; must equal the case hostname."
+        },
+        {
+          "name": "page_path",
+          "type": "string",
+          "description": "Path captured on the hostname, e.g. / or /visit; the exact page later form evidence must be exercised against."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "RFC 3339 UTC capture instant; must be later than the cited domain check's post_change_checked_as_of."
+        },
+        {
+          "name": "follows_check_reference",
+          "type": "string",
+          "description": "check_reference the capture states it followed; must equal the cited domain check."
+        },
+        {
+          "name": "follows_checked_as_of",
+          "type": "string",
+          "description": "The checked-as-of instant the editor recorded on the capture; must equal the cited check's post_change_checked_as_of."
+        },
+        {
+          "name": "http_status",
+          "type": "integer",
+          "description": "HTTP status code of the capture; only a 2xx response is citable."
+        },
+        {
+          "name": "final_url",
+          "type": "string",
+          "description": "Final URL after redirects; its host must be the case hostname."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Rendered page title."
+        },
+        {
+          "name": "headings",
+          "type": "array",
+          "description": "Main headings in rendered order."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Number of assets observed on the rendered page."
+        },
+        {
+          "name": "snapshot_checksum",
+          "type": "string",
+          "description": "64-character lowercase hex SHA-256 over the capture; only comparable with another capture of the same page."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded (a retake replaced it) or void; only a current capture may be cited."
+        },
+        {
+          "name": "retaken_by_capture_reference",
+          "type": "string",
+          "description": "capture_reference of the retake that superseded this capture; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, EVIDENCE_RETAKEN or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded."
+        }
+      ]
+    },
+    {
+      "name": "PublicRecordEvidence",
+      "role": "Mirror of the one named public record the editor extracted from a capture, with its field values exactly as rendered; supplies the public-record citation and must stay bound to the capture checksum it was read off.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_public_record_evidence from the editor's extraction reference; re-recording the same extraction_reference updates in place, a different extraction_reference supersedes the earlier one. Supplies the public-record citation; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "extraction_reference",
+          "type": "string",
+          "description": "RenderCheck extraction identifier; the public-record citation reference."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Capture the record was read off; must equal the cited rendered-page capture."
+        },
+        {
+          "name": "capture_checksum",
+          "type": "string",
+          "description": "SHA-256 checksum of that capture as recorded at extraction; must equal the cited capture's snapshot_checksum."
+        },
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "Catalogue value naming the record kind, e.g. store_visit_record; the required rendered field keys depend on it."
+        },
+        {
+          "name": "record_label",
+          "type": "string",
+          "description": "Human label of the extracted record, e.g. Hillside store visit record."
+        },
+        {
+          "name": "fields",
+          "type": "object",
+          "description": "Verbatim rendered field values keyed by rendered field name; for store_visit_record at least address and hours, both non-empty."
+        },
+        {
+          "name": "extracted_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of extraction; must not be earlier than the capture's captured_at."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded or void; only a current extraction may be cited."
+        },
+        {
+          "name": "superseded_by_extraction_reference",
+          "type": "string",
+          "description": "extraction_reference that replaced this one; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, EVIDENCE_RETAKEN or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded."
+        }
+      ]
+    },
+    {
+      "name": "FormReturnEvidence",
+      "role": "Mirror of the tester's exercise of the client's ordinary web form against a captured page: whether a record was returned, its submission reference and acknowledgement, or the observed error.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_form_return_evidence from FormCheck's result; re-recording the same form_check_reference updates in place, a different reference supersedes the earlier mirror. Supplies the form-return citation and is staled when the case's capture is retaken; voidable through retire_evidence_mirror.",
+      "fields": [
+        {
+          "name": "form_check_reference",
+          "type": "string",
+          "description": "FormCheck reference for the test exercise; the form-return citation reference."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Capture the form was exercised against; must equal the cited rendered-page capture or readiness reports FORM_AGAINST_STALE_CAPTURE."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "returned_record, no_record or observed_error; only returned_record is citable."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Reference the client's form returned for the test submission; required when outcome is returned_record."
+        },
+        {
+          "name": "acknowledgement_text",
+          "type": "string",
+          "description": "Acknowledgement text returned by the form; must be non-empty when a record was returned."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the returned record was received; must be later than the cited check's post_change_checked_as_of."
+        },
+        {
+          "name": "test_marked",
+          "type": "boolean",
+          "description": "True when the message field declared the submission a studio test so the client can tell it from customer mail."
+        },
+        {
+          "name": "observed_error",
+          "type": "string",
+          "description": "Error text observed when no usable record came back; null otherwise."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current, superseded or void; only a current result may be cited."
+        },
+        {
+          "name": "superseded_by_form_check_reference",
+          "type": "string",
+          "description": "form_check_reference that replaced this one; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, EVIDENCE_RETAKEN or CLIENT_DISPUTED when retired; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant this mirror was last recorded."
+        }
+      ]
+    },
+    {
+      "name": "AcceptanceRecord",
+      "role": "The numbered client-acceptance artefact for a case: a frozen snapshot of the five citations with their instants, the standing it has reached, and the client's own signed decision with disputed kinds for a revision request; the only thing the coordinator's desk mirrors to close or reopen the case.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by assemble_acceptance_record, moved to SENT by send_acceptance_record, to ACCEPTED or REVISION_REQUESTED by record_client_decision, to WITHDRAWN by withdraw_acceptance_record, and to SUPERSEDED when a replacement version is sent; decision identity and signing instant are repaired in place by correct_client_decision with before/after audit entries. Read by get_acceptance_record, list_acceptance_records and get_acceptance_standing_payload. Versions are never edited after a decision except through correct_client_decision, and never deleted.",
+      "fields": [
+        {
+          "name": "acceptance_reference",
+          "type": "string",
+          "description": "Numbered artefact identity, ACC-<case_reference>-v<version_number>."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case this record belongs to; the only case identity used in citations and handoff."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based version within the case, one greater than the highest existing version; never reused."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "DRAFT, SENT, ACCEPTED, REVISION_REQUESTED, SUPERSEDED or WITHDRAWN; only ACCEPTED closes the case downstream."
+        },
+        {
+          "name": "citations",
+          "type": "object",
+          "description": "Frozen snapshot keyed by the five evidence kinds, each {reference, instant, label}; hosting-documentation label carries the version label, domain-delegation label carries the delegation verdict."
+        },
+        {
+          "name": "cited_change_id",
+          "type": "string",
+          "description": "The performed change the record cites; handed to the coordinator's desk verbatim."
+        },
+        {
+          "name": "cited_documentation_pin_id",
+          "type": "string",
+          "description": "The documentation pin the record cites; handed to the coordinator's desk verbatim."
+        },
+        {
+          "name": "client_recipient_name",
+          "type": "string",
+          "description": "Client owner name copied from the case handover at assembly; the only acceptable signer identity owner."
+        },
+        {
+          "name": "client_recipient_email",
+          "type": "string",
+          "description": "Email address the record was sent to; the sole delivery channel is EMAIL."
+        },
+        {
+          "name": "assembled_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the draft was assembled; never later than sent_at."
+        },
+        {
+          "name": "assembled_by",
+          "type": "string",
+          "description": "Fixed desk label account-manager; the desk serves one signed-in operator and takes no persona parameter."
+        },
+        {
+          "name": "sent_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the record was sent to the client; null while DRAFT."
+        },
+        {
+          "name": "decision",
+          "type": "object",
+          "description": "Null until the client decides, then {outcome, signer_name, signer_role, signer_email, signed_at, decision_evidence_reference, disputed_evidence_kinds, note}."
+        },
+        {
+          "name": "accepted_late",
+          "type": "boolean",
+          "description": "Derived from decision.signed_at against the case's client_acceptance_due_at; true when signed after the due instant. Readable so the coordinator can derive the same lateness."
+        },
+        {
+          "name": "supersedes_acceptance_reference",
+          "type": "string",
+          "description": "Withdrawn earlier version this record replaces; null for a first version."
+        },
+        {
+          "name": "superseded_by_acceptance_reference",
+          "type": "string",
+          "description": "Replacement version recorded when this record was superseded; null otherwise."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG_CASE, EVIDENCE_RETAKEN, EVIDENCE_RESTATED, DOCUMENTATION_REPINNED, CLIENT_DISPUTED, SIGNER_ERROR, SUPERSEDED_BY_REISSUE or RECORDED_IN_ERROR when withdrawn; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of withdrawal; null otherwise."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only before/after audit entries from correct_client_decision: {field, before, after, corrected_at}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "assemble_acceptance_record",
+      "goal": "Creates the next numbered acceptance record as a DRAFT from the case's current five citations, freezing each reference and instant plus the cited change and documentation pin, so the client can be sent one numbered package.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED). Re-runs the full readiness evaluation; on any finding refuses READINESS_FAILED with the coded findings and creates nothing. Refuses RECORD_UNRESOLVED when the case holds an acceptance record in DRAFT or SENT, or in REVISION_REQUESTED (withdraw or discard it first) and ACCEPTED (the case is already accepted). Assigns version_number one greater than the highest existing version for the case and acceptance_reference ACC-<case_reference>-v<version_number>; never reuses a version. Snapshots citations keyed by the five kinds with each reference, instant and label, plus cited_change_id and cited_documentation_pin_id; copies client_recipient_name and client_recipient_email from the handover; stamps assembled_at with the desk's current instant and assembled_by account-manager; sets standing DRAFT and supersedes_acceptance_reference to the withdrawn version it replaces when one exists. Does not send anything. Returns the DRAFT record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to assemble the acceptance record for, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "version_number": 1,
+            "standing": "DRAFT",
+            "citations": {
+              "domain-delegation": {
+                "reference": "DC-CKC-2026-0714",
+                "instant": "2026-07-20T23:15:00Z",
+                "label": "match, pre RDAP-D-88121 / post RDAP-D-88240"
+              },
+              "hosting-documentation": {
+                "reference": "migrate-v4",
+                "instant": "2026-06-30T17:00:00Z",
+                "label": "Juniper Hosting migration guide v4, current"
+              },
+              "rendered-page": {
+                "reference": "RC-CKC-0714-a",
+                "instant": "2026-07-20T23:40:00Z",
+                "label": "/ 200 https://copperkettlecoffee.com/ sha256 9f2c41ab7d3e58c0a6b1d9f4e27c8b3a5d6e0f1c2b3a4d5e6f708192a3b4c5d"
+              },
+              "public-record": {
+                "reference": "PR-CKC-0714-a",
+                "instant": "2026-07-20T23:42:00Z",
+                "label": "Hillside store visit record"
+              },
+              "form-return": {
+                "reference": "FC-CKC-0714-a",
+                "instant": "2026-07-20T23:52:00Z",
+                "label": "WEB-2026-0720-4417"
+              }
+            },
+            "cited_change_id": "CHG-CKC-0714-1",
+            "cited_documentation_pin_id": "migrate-v4",
+            "client_recipient_name": "Marisol Reyes",
+            "client_recipient_email": "marisol@copperkettlecoffee.com",
+            "assembled_at": "2026-07-20T23:58:00Z",
+            "assembled_by": "account-manager",
+            "sent_at": null,
+            "decision": null,
+            "accepted_late": false,
+            "supersedes_acceptance_reference": null,
+            "superseded_by_acceptance_reference": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "READINESS_FAILED",
+              "message": "Case CKC-2026-0714 is not ready: DELEGATION_MISMATCH (domain-delegation), FORM_NOT_RETURNED (form-return).",
+              "field": "case_reference",
+              "findings": [
+                {
+                  "code": "DELEGATION_MISMATCH",
+                  "evidence_kind": "domain-delegation"
+                },
+                {
+                  "code": "FORM_NOT_RETURNED",
+                  "evidence_kind": "form-return"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_acceptance_readiness",
+      "goal": "Runs the desk's evidence check over a case without creating anything, so the operator learns exactly which evidence kinds are missing, void, mismatched, future-stamped or out of order before attempting to assemble — the path that names the failing kinds when the post-change delegation still shows the old host.",
+      "behavior": "Read-only; never creates, sends or mutates an acceptance record and never alters a mirror. Evaluates the case's five current mirrors against the case handover, the desk's current instant and each other: EVIDENCE_MISSING when a kind has no mirror, EVIDENCE_VOID when its state is void or superseded, EVIDENCE_FUTURE_STAMPED when any citation instant is later than the current instant, DOC_NOT_CURRENT unless doc_standing_at_read is current, DOC_NOT_BEFORE_CHANGE unless doc_published_at is strictly before the standing change's changed_at, CHANGE_PIN_MISMATCH or CHECK_PIN_MISMATCH when a pin differs from the case's current documentation mirror, CHECK_INCOMPLETE unless the check is pre-and-post, SAVE_AHEAD_NOT_ELAPSED when post_change_checked_as_of is earlier than changed_at plus the guide's save_ahead_seconds, DELEGATION_MISMATCH when the verdict is mismatch or the documented pair differs from saved_nameservers as a lowercase set, CAPTURE_BEFORE_CHECK when captured_at is not later than post_change_checked_as_of, CAPTURE_NOT_CURRENT when the capture is not current or follows_check_reference differs, CAPTURE_NOT_SUCCESSFUL when http_status is outside 200-299 or the final_url host differs from the case hostname, RECORD_NOT_ON_CAPTURE when the extraction's capture or checksum differs from the cited capture, RECORD_FIELDS_MISSING when required rendered keys are empty, FORM_NOT_RETURNED unless outcome is returned_record with a submission reference, acknowledgement text and received_at later than post_change_checked_as_of, and FORM_AGAINST_STALE_CAPTURE when the form was exercised against a capture other than the cited one. Returns ready plus every coded finding with the evidence kind it names.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to evaluate, obtained from list_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "ready": false,
+            "checked_at": "2026-07-20T23:58:00Z",
+            "evidence_kinds": [
+              "domain-delegation",
+              "hosting-documentation",
+              "rendered-page",
+              "public-record",
+              "form-return"
+            ],
+            "findings": [
+              {
+                "code": "DELEGATION_MISMATCH",
+                "evidence_kind": "domain-delegation",
+                "reference": "DC-CKC-2026-0714",
+                "detail": "post-change read still shows the old nameservers"
+              },
+              {
+                "code": "CAPTURE_NOT_SUCCESSFUL",
+                "evidence_kind": "rendered-page",
+                "reference": "RC-CKC-0714-a",
+                "detail": "final_url host ns1.oldsharedhost.example is not copperkettlecoffee.com"
+              },
+              {
+                "code": "FORM_NOT_RETURNED",
+                "evidence_kind": "form-return",
+                "reference": "FC-CKC-0714-a",
+                "detail": "no returned record; form acknowledged nothing"
+              }
+            ],
+            "finding_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_MIRRORED",
+              "message": "No case CKC-2026-0799 has been mirrored into this desk.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_client_decision",
+      "goal": "Repairs a mis-keyed signer identity, signer email or signing instant on a decided acceptance record with before/after audit, so a transcription fix does not require forging a new client decision.",
+      "behavior": "Precondition: the acceptance_reference exists (ACCEPTANCE_NOT_FOUND) and carries a decision (NO_DECISION_RECORDED). Accepts any of signer_name, signer_role, signer_email, signed_at, decision_evidence_reference; omitted parameters leave the stored value unchanged, and at least one must be supplied (MISSING_FIELD). Refuses OUTCOME_IMMUTABLE when the requested change would alter outcome or disputed_evidence_kinds — the wrong decision is handled by withdrawing the record and recording the client's actual decision against a fresh version. Re-applies the decision rules to the resulting values: STUDIO_SIGNER for a non-client role or a studio operator name, SIGNED_BEFORE_SENT, SIGNED_BEFORE_EVIDENCE and FUTURE_INSTANT for the new signed_at. Appends one corrections entry per changed field with field, before, after and corrected_at, recomputes accepted_late, and leaves standing unchanged. Returns the corrected record with its corrections trail.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decided acceptance reference to correct.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client signer name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "signer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected role, CLIENT_OWNER or CLIENT_DELEGATE; omit to leave unchanged.",
+          "enum": [
+            "CLIENT_OWNER",
+            "CLIENT_DELEGATE",
+            null
+          ],
+          "nullable": true,
+          "name": "signer_role",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client signer email; omit to leave unchanged.",
+          "nullable": true,
+          "name": "signer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected RFC 3339 UTC signing instant; omit to leave unchanged.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "signed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client reply reference; omit to leave unchanged.",
+          "nullable": true,
+          "name": "decision_evidence_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "standing": "ACCEPTED",
+            "decision": {
+              "outcome": "ACCEPTED",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "CLIENT_OWNER",
+              "signer_email": "marisol@copperkettlecoffee.com",
+              "signed_at": "2026-07-21T00:31:00Z",
+              "decision_evidence_reference": "mail-2026-0721-reyes-01",
+              "disputed_evidence_kinds": [],
+              "note": "Looks right — thanks."
+            },
+            "accepted_late": false,
+            "corrections": [
+              {
+                "field": "signed_at",
+                "before": "2026-07-21T00:24:00Z",
+                "after": "2026-07-21T00:31:00Z",
+                "corrected_at": "2026-07-21T00:40:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OUTCOME_IMMUTABLE",
+              "message": "outcome and disputed_evidence_kinds cannot be corrected; withdraw the record and record the client's actual decision against a new version.",
+              "field": "outcome"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_acceptance_draft",
+      "goal": "Drops a never-sent DRAFT so a corrected package can be assembled, without consuming a version number or leaving a sent record behind.",
+      "behavior": "Precondition: the acceptance_reference exists for the case (ACCEPTANCE_NOT_FOUND) and stands DRAFT (INVALID_STANDING — a SENT, ACCEPTED, REVISION_REQUESTED or SUPERSEDED record is withdrawn instead). Deletes the draft record so its version number is free again; no client was ever contacted. Returns the discarded reference and the next version number that assembly will use.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft reference from list_acceptance_records.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "discarded": true,
+            "next_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STANDING",
+              "message": "ACC-CKC-2026-0714-v1 stands SENT; withdraw it with a reason instead of discarding.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_acceptance_record",
+      "goal": "Full readback of one numbered acceptance record — frozen citations with instants, decision, corrections trail, supersession and withdrawal — so the operator can verify exactly what the client was sent and what was decided.",
+      "behavior": "Read-only. Returns the record with every field including citations keyed by the five kinds (reference, instant, label), cited_change_id, cited_documentation_pin_id, recipient, assembled/sent instants, decision object or null, accepted_late, supersession links, withdrawal reason and instant, and the corrections trail. Refuses ACCEPTANCE_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Acceptance reference from list_acceptance_records.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "version_number": 1,
+            "standing": "ACCEPTED",
+            "citations": {
+              "domain-delegation": {
+                "reference": "DC-CKC-2026-0714",
+                "instant": "2026-07-20T23:15:00Z",
+                "label": "match"
+              },
+              "hosting-documentation": {
+                "reference": "migrate-v4",
+                "instant": "2026-06-30T17:00:00Z",
+                "label": "migration guide v4, current"
+              },
+              "rendered-page": {
+                "reference": "RC-CKC-0714-a",
+                "instant": "2026-07-20T23:40:00Z",
+                "label": "/ 200 https://copperkettlecoffee.com/"
+              },
+              "public-record": {
+                "reference": "PR-CKC-0714-a",
+                "instant": "2026-07-20T23:42:00Z",
+                "label": "Hillside store visit record"
+              },
+              "form-return": {
+                "reference": "FC-CKC-0714-a",
+                "instant": "2026-07-20T23:52:00Z",
+                "label": "WEB-2026-0720-4417"
+              }
+            },
+            "cited_change_id": "CHG-CKC-0714-1",
+            "cited_documentation_pin_id": "migrate-v4",
+            "client_recipient_name": "Marisol Reyes",
+            "client_recipient_email": "marisol@copperkettlecoffee.com",
+            "assembled_at": "2026-07-20T23:58:00Z",
+            "assembled_by": "account-manager",
+            "sent_at": "2026-07-20T23:59:00Z",
+            "decision": {
+              "outcome": "ACCEPTED",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "CLIENT_OWNER",
+              "signer_email": "marisol@copperkettlecoffee.com",
+              "signed_at": "2026-07-21T00:24:00Z",
+              "decision_evidence_reference": "mail-2026-0721-reyes-01",
+              "disputed_evidence_kinds": [],
+              "note": "Looks right — thanks."
+            },
+            "accepted_late": false,
+            "supersedes_acceptance_reference": null,
+            "superseded_by_acceptance_reference": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "corrections": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ACCEPTANCE_NOT_FOUND",
+              "message": "No acceptance record ACC-CKC-2026-0714-v9 exists.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_acceptance_standing_payload",
+      "goal": "Exposes the exact payload the coordinator's CutoverDesk record_acceptance_standing consumes, so the account manager can hand the standing over without translation and the case closes as migrated and accepted.",
+      "behavior": "Read-only. Requires the record to have been sent (sent_at non-null); refuses DRAFT_NOT_SENT for a draft. Returns exactly the peer contract keys: case_reference, acceptance_reference, standing, signer_name, signer_role, signed_at, cited_change_id, cited_documentation_pin_id, cited_evidence and disputed_evidence_kinds. cited_evidence is an object keyed by the five evidence kinds, each {reference, instant, label}. signer_name, signer_role and signed_at are null while no decision exists (a withdrawn or superseded record without a decision); disputed_evidence_kinds is empty except for a REVISION_REQUESTED standing. Lateness is not a key — CutoverDesk derives it from signed_at against the case due instant, so accepted_late is returned beside the payload for reference only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent or decided acceptance reference to hand over.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload": {
+              "case_reference": "CKC-2026-0714",
+              "acceptance_reference": "ACC-CKC-2026-0714-v1",
+              "standing": "ACCEPTED",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "CLIENT_OWNER",
+              "signed_at": "2026-07-21T00:24:00Z",
+              "cited_change_id": "CHG-CKC-2026-0714-1",
+              "cited_documentation_pin_id": "migrate-v4",
+              "cited_evidence": {
+                "domain-delegation": {
+                  "reference": "DC-CKC-2026-0714",
+                  "instant": "2026-07-20T23:15:00Z",
+                  "label": "match"
+                },
+                "hosting-documentation": {
+                  "reference": "migrate-v4",
+                  "instant": "2026-06-30T17:00:00Z",
+                  "label": "migration guide v4, current"
+                },
+                "rendered-page": {
+                  "reference": "RC-CKC-0714-a",
+                  "instant": "2026-07-20T23:40:00Z",
+                  "label": "/ 200 https://copperkettlecoffee.com/"
+                },
+                "public-record": {
+                  "reference": "PR-CKC-0714-a",
+                  "instant": "2026-07-20T23:42:00Z",
+                  "label": "Hillside store visit record"
+                },
+                "form-return": {
+                  "reference": "FC-CKC-0714-a",
+                  "instant": "2026-07-20T23:52:00Z",
+                  "label": "WEB-2026-0720-4417"
+                }
+              },
+              "disputed_evidence_kinds": []
+            },
+            "accepted_late": false,
+            "client_acceptance_due_at": "2026-07-21T06:59:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_SENT",
+              "message": "ACC-CKC-2026-0714-v1 is still DRAFT; send it before handing over a standing.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Full readback of one mirrored case and every evidence mirror held against it, so the operator can see which peer reference is current before assembling or troubleshooting a refusal.",
+      "behavior": "Read-only. Returns the CaseHandover plus each of the five evidence mirrors in full (state, void_reason_code, supersession links, instants) and the acceptance versions for the case with their standings. Refuses CASE_NOT_MIRRORED when the case_reference has never been mirrored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identity to read, from list_cases or the coordinator's case.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CKC-2026-0714",
+              "hostname": "copperkettlecoffee.com",
+              "client_owner_name": "Marisol Reyes",
+              "client_acceptance_due_at": "2026-07-21T06:59:00Z",
+              "required_evidence_kinds": [
+                "domain-delegation",
+                "hosting-documentation",
+                "rendered-page",
+                "public-record",
+                "form-return"
+              ],
+              "mirrored_at": "2026-07-20T22:35:00Z"
+            },
+            "documentation": {
+              "documentation_pin_id": "migrate-v4",
+              "doc_version_label": "4",
+              "doc_source_url": "https://docs.juniperhost.net/migrate",
+              "doc_published_at": "2026-06-30T17:00:00Z",
+              "doc_standing_at_read": "current",
+              "documented_nameserver_pair": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "documented_network": "198.51.100.0/24",
+              "ttl_seconds": 3600,
+              "save_ahead_seconds": 7200,
+              "state": "current"
+            },
+            "change": {
+              "change_id": "CHG-CKC-0714-1",
+              "changed_at": "2026-07-20T21:10:00Z",
+              "operator_name": "Dana Whitfield",
+              "saved_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "documentation_pin_id": "migrate-v4",
+              "matches_documented_pair": true,
+              "state": "current"
+            },
+            "domain_check": null,
+            "render_capture": null,
+            "public_record": null,
+            "form_return": null,
+            "acceptances": [
+              {
+                "acceptance_reference": "ACC-CKC-2026-0714-v1",
+                "version_number": 1,
+                "standing": "SENT",
+                "sent_at": "2026-07-20T23:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_MIRRORED",
+              "message": "No case CKC-2026-0799 has been mirrored into this desk.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_acceptance_records",
+      "goal": "Lists a case's acceptance versions with their standings, signers and supersession links so the operator can see which version is current before sending, deciding or withdrawing.",
+      "behavior": "Read-only. Requires case_reference (CASE_NOT_MIRRORED when never mirrored). Returns records newest version first, each with acceptance_reference, version_number, standing, assembled_at, sent_at, decision outcome/signer/signed_at when present, accepted_late, supersession and withdrawal fields. Optional standing filter accepts one of DRAFT, SENT, ACCEPTED, REVISION_REQUESTED, SUPERSEDED, WITHDRAWN (INVALID_STANDING otherwise). Returns at most limit records, default 20.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose acceptance versions to list.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: DRAFT, SENT, ACCEPTED, REVISION_REQUESTED, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "DRAFT",
+            "SENT",
+            "ACCEPTED",
+            "REVISION_REQUESTED",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum records returned; defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "records": [
+              {
+                "acceptance_reference": "ACC-CKC-2026-0714-v2",
+                "version_number": 2,
+                "standing": "SENT",
+                "assembled_at": "2026-07-21T00:20:00Z",
+                "sent_at": "2026-07-21T00:22:00Z",
+                "decision": null,
+                "accepted_late": false,
+                "supersedes_acceptance_reference": "ACC-CKC-2026-0714-v1",
+                "superseded_by_acceptance_reference": null,
+                "withdrawal_reason_code": null
+              },
+              {
+                "acceptance_reference": "ACC-CKC-2026-0714-v1",
+                "version_number": 1,
+                "standing": "SUPERSEDED",
+                "assembled_at": "2026-07-20T23:58:00Z",
+                "sent_at": "2026-07-20T23:59:00Z",
+                "decision": null,
+                "accepted_late": false,
+                "supersedes_acceptance_reference": null,
+                "superseded_by_acceptance_reference": "ACC-CKC-2026-0714-v2",
+                "withdrawal_reason_code": "EVIDENCE_RETAKEN"
+              }
+            ],
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Discovery route for the mirrored cases: lets the operator find the case_reference and hostname of every case this desk holds before recording evidence, checking readiness or reading acceptance versions.",
+      "behavior": "Read-only. Returns all mirrored CaseHandover records newest first, each with the current mirror state of the five evidence kinds (present/absent plus reference and state) and the latest acceptance version with its standing. Optional case_reference and hostname filters match case-insensitively as substrings. Empty result returns an empty array, never an error. Returns at most limit records, default 20.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-reference filter, matched case-insensitively as a substring.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional hostname filter, matched case-insensitively as a substring.",
+          "nullable": true,
+          "name": "hostname",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum number of cases returned; defaults to 20.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_reference": "CKC-2026-0714",
+                "hostname": "copperkettlecoffee.com",
+                "client_name": "Copper Kettle Coffee",
+                "client_acceptance_due_at": "2026-07-21T06:59:00Z",
+                "evidence": {
+                  "domain-delegation": {
+                    "present": true,
+                    "reference": "DC-CKC-2026-0714",
+                    "state": "current"
+                  },
+                  "hosting-documentation": {
+                    "present": true,
+                    "reference": "migrate-v4",
+                    "state": "current"
+                  },
+                  "rendered-page": {
+                    "present": false,
+                    "reference": null,
+                    "state": null
+                  },
+                  "public-record": {
+                    "present": false,
+                    "reference": null,
+                    "state": null
+                  },
+                  "form-return": {
+                    "present": false,
+                    "reference": null,
+                    "state": null
+                  }
+                },
+                "latest_acceptance": {
+                  "acceptance_reference": "ACC-CKC-2026-0714-v1",
+                  "version_number": 1,
+                  "standing": "SENT"
+                }
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Reads the desk's closed catalogues so the operator can pick valid evidence kinds, finding codes, standings, decision outcomes, signer roles and withdrawal reason codes before calling another tool.",
+      "behavior": "Read-only. Returns the closed catalogues: evidence_kinds (the five shared kinds with the instant each citation carries), readiness_finding_codes, acceptance_standings, decision_outcomes, signer_roles, withdrawal_reason_codes, void_reason_codes, and the delivery channel (EMAIL). Optional catalogue filter returns only the named catalogue; an unknown name refuses UNKNOWN_CATALOGUE.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalogue name: evidence_kinds, readiness_finding_codes, acceptance_standings, decision_outcomes, signer_roles, withdrawal_reason_codes, void_reason_codes or delivery_channels.",
+          "nullable": true,
+          "name": "catalogue",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_kinds": [
+              {
+                "kind": "domain-delegation",
+                "citation_instant": "post_change_checked_as_of"
+              },
+              {
+                "kind": "hosting-documentation",
+                "citation_instant": "doc_published_at"
+              },
+              {
+                "kind": "rendered-page",
+                "citation_instant": "captured_at"
+              },
+              {
+                "kind": "public-record",
+                "citation_instant": "extracted_at"
+              },
+              {
+                "kind": "form-return",
+                "citation_instant": "received_at"
+              }
+            ],
+            "readiness_finding_codes": [
+              "CASE_NOT_MIRRORED",
+              "EVIDENCE_MISSING",
+              "EVIDENCE_VOID",
+              "EVIDENCE_FUTURE_STAMPED",
+              "DOC_NOT_CURRENT",
+              "DOC_NOT_BEFORE_CHANGE",
+              "CHANGE_PIN_MISMATCH",
+              "CHECK_PIN_MISMATCH",
+              "CHECK_INCOMPLETE",
+              "SAVE_AHEAD_NOT_ELAPSED",
+              "DELEGATION_MISMATCH",
+              "CAPTURE_BEFORE_CHECK",
+              "CAPTURE_NOT_CURRENT",
+              "CAPTURE_NOT_SUCCESSFUL",
+              "RECORD_NOT_ON_CAPTURE",
+              "RECORD_FIELDS_MISSING",
+              "FORM_NOT_RETURNED",
+              "FORM_AGAINST_STALE_CAPTURE"
+            ],
+            "acceptance_standings": [
+              "DRAFT",
+              "SENT",
+              "ACCEPTED",
+              "REVISION_REQUESTED",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "decision_outcomes": [
+              "ACCEPTED",
+              "REVISION_REQUESTED"
+            ],
+            "signer_roles": [
+              "CLIENT_OWNER",
+              "CLIENT_DELEGATE"
+            ],
+            "withdrawal_reason_codes": [
+              "WRONG_CASE",
+              "EVIDENCE_RETAKEN",
+              "EVIDENCE_RESTATED",
+              "DOCUMENTATION_REPINNED",
+              "CLIENT_DISPUTED",
+              "SIGNER_ERROR",
+              "SUPERSEDED_BY_REISSUE",
+              "RECORDED_IN_ERROR"
+            ],
+            "void_reason_codes": [
+              "WRONG_CASE",
+              "RECORDED_IN_ERROR",
+              "PEER_VOIDED",
+              "EVIDENCE_RETAKEN",
+              "CLIENT_DISPUTED"
+            ],
+            "delivery_channels": [
+              "EMAIL"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_CATALOGUE",
+              "message": "Catalogue \"evidence_type\" is not one this desk exposes.",
+              "field": "catalogue"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_case_handover",
+      "goal": "Files the migration coordinator's CutoverDesk case into this desk so every later citation, readiness check, acceptance version and handoff payload is bound to one case identity and hostname; the case_reference and hostname come from the coordinator's case.",
+      "behavior": "Precondition: none for a first mirror. Validates that required_evidence_kinds contains exactly the five shared kinds domain-delegation, hosting-documentation, rendered-page, public-record and form-return (any order, no duplicates, nothing else); otherwise refuses INVALID_EVIDENCE_KINDS naming the offending entry. Lowercases hostname. Creates the CaseHandover for a new case_reference, or refreshes the descriptive fields and mirrored_at when the same case_reference is mirrored again (no second case identity is created). Refuses CASE_HAS_STANDING_RECORD when a hostname change is requested while the case holds an acceptance record in DRAFT, SENT, ACCEPTED or REVISION_REQUESTED; withdraw that record first. Refuses MISSING_FIELD for an empty case_reference or hostname. Returns the stored CaseHandover.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CutoverDesk case identifier; the sole case identity used downstream.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client public hostname, stored lowercase; every evidence mirror must match it.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business name, e.g. Copper Kettle Coffee.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client owner who will sign the decision, e.g. Marisol Reyes.",
+          "name": "client_owner_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email the acceptance record is sent to; the channel is EMAIL.",
+          "name": "client_recipient_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Host the site moves from.",
+          "name": "source_host",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Managed host the site moves to, e.g. Juniper Hosting.",
+          "name": "target_host",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly the five shared kinds, any order, no duplicates.",
+          "items": {
+            "type": "string"
+          },
+          "name": "required_evidence_kinds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC instant the client's decision is due.",
+          "format": "date-time",
+          "name": "client_acceptance_due_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "hostname": "copperkettlecoffee.com",
+            "client_name": "Copper Kettle Coffee",
+            "client_owner_name": "Marisol Reyes",
+            "client_recipient_email": "marisol@copperkettlecoffee.com",
+            "source_host": "Old Shared Host",
+            "target_host": "Juniper Hosting",
+            "required_evidence_kinds": [
+              "domain-delegation",
+              "hosting-documentation",
+              "rendered-page",
+              "public-record",
+              "form-return"
+            ],
+            "client_acceptance_due_at": "2026-07-21T06:59:00Z",
+            "mirrored_at": "2026-07-20T22:35:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_HAS_STANDING_RECORD",
+              "message": "Case CKC-2026-0714 holds acceptance record ACC-CKC-2026-0714-v1 in standing SENT; withdraw it before changing the hostname.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_change_evidence",
+      "goal": "Mirrors the coordinator's performed cutover change so the desk can judge whether the public delegation confirms it: the instant saved, the operator, the nameserver pair actually saved and the documentation pin the plan rested on.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED) and the named documentation pin already recorded for the case (DOCUMENTATION_PIN_NOT_RECORDED). Refuses INVALID_NAMESERVER_PAIR on an empty pair, FUTURE_INSTANT when changed_at is later than the desk's current instant, and MISSING_FIELD for an empty operator name. saved_nameservers are lowercased and de-duplicated. Recording the same change_id refreshes in place; a different change_id supersedes the previous change, which keeps state superseded and superseded_by_change_id, so only the standing change can be cited. Does not re-derive the pair match: matches_documented_pair is computed on read against the case's current documentation mirror. Returns the stored ChangeEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the change belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CutoverDesk performed-change identifier; becomes cited_change_id.",
+          "name": "change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC instant the delegation was saved at the registrar.",
+          "format": "date-time",
+          "name": "changed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Studio operator who saved the delegation.",
+          "name": "operator_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Nameserver FQDNs actually saved, stored lowercase as a set.",
+          "items": {
+            "type": "string"
+          },
+          "name": "saved_nameservers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pin the change was planned against; must already be recorded.",
+          "name": "documentation_pin_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "change_id": "CHG-CKC-0714-1",
+            "changed_at": "2026-07-20T21:10:00Z",
+            "operator_name": "Dana Whitfield",
+            "saved_nameservers": [
+              "ns1.juniperhost.net",
+              "ns2.juniperhost.net"
+            ],
+            "documentation_pin_id": "migrate-v4",
+            "matches_documented_pair": true,
+            "state": "current",
+            "superseded_by_change_id": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T22:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOCUMENTATION_PIN_NOT_RECORDED",
+              "message": "Documentation pin migrate-v5 is not recorded for case CKC-2026-0714; record the pinned version first.",
+              "field": "documentation_pin_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_client_decision",
+      "goal": "Records the client's own acceptance or coded revision request against a sent acceptance record with the signer, signing instant and the client reply it was read from, so the coordinator's desk can mirror the standing and close or reopen the case.",
+      "behavior": "Precondition: the acceptance_reference exists for the case (ACCEPTANCE_NOT_FOUND) and stands SENT (INVALID_STANDING). Refuses INVALID_OUTCOME unless outcome is ACCEPTED or REVISION_REQUESTED; refuses STUDIO_SIGNER when signer_role is not CLIENT_OWNER or CLIENT_DELEGATE, or when signer_name matches the record's studio assembler or a known studio operator name (Dana Whitfield, account manager) — staff record the decision but never make it. Refuses SIGNED_BEFORE_SENT when signed_at is earlier than sent_at; refuses SIGNED_BEFORE_EVIDENCE when signed_at is earlier than any cited instant; refuses FUTURE_INSTANT when signed_at is later than the desk's current instant. REVISION_REQUESTED requires at least one disputed_evidence_kinds entry, each one of the five kinds (DISPUTED_KIND_REQUIRED); ACCEPTED requires that list empty. Requires non-empty decision_evidence_reference naming the client's own reply or acknowledgement. Sets standing to the outcome, stores the decision object, and sets accepted_late when signed_at is later than the case's client_acceptance_due_at (accepted, not refused). A revision request marks those kinds disputed for the case without voiding any peer record, and blocks assembling a new version until each disputed kind has a fresh current mirror. Returns the decided record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent reference the client is deciding on.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED or REVISION_REQUESTED.",
+          "enum": [
+            "ACCEPTED",
+            "REVISION_REQUESTED"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client person who signed, e.g. Marisol Reyes or her named delegate; a studio operator name is refused.",
+          "name": "signer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLIENT_OWNER or CLIENT_DELEGATE; studio roles are refused.",
+          "enum": [
+            "CLIENT_OWNER",
+            "CLIENT_DELEGATE"
+          ],
+          "name": "signer_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email address of the client signer.",
+          "name": "signer_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC signing instant, not earlier than sent_at or any cited instant and not later than the desk's current instant.",
+          "format": "date-time",
+          "name": "signed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the client's own reply the decision was read from, e.g. a reply message id.",
+          "name": "decision_evidence_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "For REVISION_REQUESTED, the evidence kinds the client disputes; must be empty for ACCEPTED.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "domain-delegation",
+              "hosting-documentation",
+              "rendered-page",
+              "public-record",
+              "form-return"
+            ]
+          },
+          "name": "disputed_evidence_kinds",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note transcribed from the client reply.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "version_number": 1,
+            "standing": "ACCEPTED",
+            "sent_at": "2026-07-20T23:59:00Z",
+            "decision": {
+              "outcome": "ACCEPTED",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "CLIENT_OWNER",
+              "signer_email": "marisol@copperkettlecoffee.com",
+              "signed_at": "2026-07-21T00:24:00Z",
+              "decision_evidence_reference": "mail-2026-0721-reyes-01",
+              "disputed_evidence_kinds": [],
+              "note": "Looks right — thanks."
+            },
+            "accepted_late": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STUDIO_SIGNER",
+              "message": "signer_role STUDIO_COORDINATOR cannot sign; only CLIENT_OWNER or CLIENT_DELEGATE may decide.",
+              "field": "signer_role"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_documentation_evidence",
+      "goal": "Mirrors the Juniper Hosting migration-guide version the coordinator pinned on the case so the hosting-documentation citation has a source URL, publication date and current/withdrawn standing, and so the change and domain check can be judged against the guide's nameserver pair, network, TTL and save-ahead requirement.",
+      "behavior": "Precondition: the case must already be mirrored (CASE_NOT_MIRRORED). Refuses INVALID_STANDING unless doc_standing_at_read is current, withdrawn or superseded; refuses INVALID_NETWORK unless documented_network is a CIDR containing '/'; refuses INVALID_NAMESERVER_PAIR when the pair is empty; refuses INVALID_TTL or INVALID_SAVE_AHEAD for non-positive TTL or negative save-ahead; refuses FUTURE_INSTANT when doc_published_at is later than the desk's current instant. Recording the same documentation_pin_id for the case refreshes that mirror in place (a re-read that finds it withdrawn changes doc_standing_at_read and blocks readiness); a different pin id supersedes the previous mirror, which keeps state superseded and superseded_by_pin_id. Never contacts PlatformDocs. Returns the stored DocumentationEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the pin belongs to, from list_cases or the coordinator's case.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PlatformDocs version identifier, e.g. migrate-v4.",
+          "name": "documentation_pin_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human version label, e.g. \"4\".",
+          "name": "doc_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source URL of the pinned guide.",
+          "name": "doc_source_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC publication instant from PlatformDocs.",
+          "format": "date-time",
+          "name": "doc_published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current, withdrawn or superseded; only current is citable.",
+          "enum": [
+            "current",
+            "withdrawn",
+            "superseded"
+          ],
+          "name": "doc_standing_at_read",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Target nameserver FQDNs, stored lowercase as a set.",
+          "items": {
+            "type": "string"
+          },
+          "name": "documented_nameserver_pair",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Serving network in CIDR form, e.g. 198.51.100.0/24.",
+          "name": "documented_network",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Delegation TTL in seconds the guide requires.",
+          "name": "ttl_seconds",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Seconds the guide requires before the delegation is verified.",
+          "name": "save_ahead_seconds",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC start of the version's effective window.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional RFC 3339 UTC end of the effective window.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "documentation_pin_id": "migrate-v4",
+            "doc_version_label": "4",
+            "doc_source_url": "https://docs.juniperhost.net/migrate",
+            "doc_published_at": "2026-06-30T17:00:00Z",
+            "doc_standing_at_read": "current",
+            "effective_from": null,
+            "effective_to": null,
+            "documented_nameserver_pair": [
+              "ns1.juniperhost.net",
+              "ns2.juniperhost.net"
+            ],
+            "documented_network": "198.51.100.0/24",
+            "ttl_seconds": 3600,
+            "save_ahead_seconds": 7200,
+            "state": "current",
+            "superseded_by_pin_id": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T22:38:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_NETWORK",
+              "message": "documented_network must be CIDR such as 198.51.100.0/24.",
+              "field": "documented_network"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_domain_check_evidence",
+      "goal": "Mirrors DomainDesk's citable domain check so the domain-delegation citation and the ordering gate for the two studio observations exist locally: the pre-change and post-change reads, the pair and network judged, the delegation verdict and the post-change checked-as-of instant.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED) and the named documentation pin recorded for the case (DOCUMENTATION_PIN_NOT_RECORDED). Refuses HOSTNAME_MISMATCH when hostname differs from the case hostname after lowercasing; refuses INVALID_VERDICT unless delegation_verdict is match or mismatch; refuses INVALID_COMPLETENESS unless completeness is pre-and-post or pre-only; refuses INCOMPLETE_CHECK_FIELDS when completeness is pre-and-post without post_change_read_reference and post_change_checked_as_of, or pre-only with either supplied (pre-only stores both as null and verdict as the supplied value only when it is null). Refuses FUTURE_INSTANT when post_change_checked_as_of is later than the desk's current instant. Refuses DELEGATION_PAIR_MISMATCH when the supplied documented_nameserver_pair differs from the case's current documentation mirror as a lowercase set, or CHECK_NETWORK_MISMATCH when documented_network differs from the current mirror. Recording the same check_reference refreshes in place; a different check_reference supersedes the earlier mirror. Returns the stored DomainCheckEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the check belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DomainDesk check identifier; becomes the domain-delegation citation.",
+          "name": "check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hostname the check was made for; must equal the case hostname.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pin the check was made against.",
+          "name": "documentation_pin_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Pair the check compared the delegation against.",
+          "items": {
+            "type": "string"
+          },
+          "name": "documented_nameserver_pair",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CIDR confirmed in public registry records, e.g. 198.51.100.0/24.",
+          "name": "documented_network",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered organization read for the network.",
+          "name": "network_registrant_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public registry read reference for the pre-change standing.",
+          "name": "pre_change_read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pre-and-post or pre-only.",
+          "enum": [
+            "pre-and-post",
+            "pre-only"
+          ],
+          "name": "completeness",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Post-change read reference; required for pre-and-post.",
+          "nullable": true,
+          "name": "post_change_read_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 UTC instant of the post-change read; gates the render capture and form return.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "post_change_checked_as_of",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "match or mismatch on the post-change delegation.",
+          "enum": [
+            "match",
+            "mismatch",
+            null
+          ],
+          "nullable": true,
+          "name": "delegation_verdict",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "check_reference": "DC-CKC-2026-0714",
+            "hostname": "copperkettlecoffee.com",
+            "documentation_pin_id": "migrate-v4",
+            "documented_nameserver_pair": [
+              "ns1.juniperhost.net",
+              "ns2.juniperhost.net"
+            ],
+            "documented_network": "198.51.100.0/24",
+            "network_registrant_name": "Juniper Hosting",
+            "pre_change_read_reference": "RDAP-D-88121",
+            "post_change_read_reference": "RDAP-D-88240",
+            "post_change_checked_as_of": "2026-07-20T23:15:00Z",
+            "completeness": "pre-and-post",
+            "delegation_verdict": "match",
+            "state": "current",
+            "superseded_by_check_reference": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T23:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOSTNAME_MISMATCH",
+              "message": "Check hostname shop.copperkettlecoffee.com does not match case hostname copperkettlecoffee.com.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_form_return_evidence",
+      "goal": "Mirrors the tester's exercise of the client's ordinary web form against a captured page so the form-return citation exists with its submission reference, acknowledgement text and received instant, or records the absence of a returned record with the observed error.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED). Refuses INVALID_OUTCOME unless outcome is returned_record, no_record or observed_error. For returned_record requires non-empty submission_reference, acknowledgement_text and received_at (MISSING_FIELD); for no_record or observed_error requires non-empty observed_error and stores submission_reference, acknowledgement_text and received_at as null. Refuses FUTURE_INSTANT when received_at is later than the desk's current instant. Recording the same form_check_reference refreshes in place; a different reference supersedes the earlier mirror. Records the attempt even when no record came back, so the failed outcome stays readable; does not judge ordering or capture staleness here. Returns the stored FormReturnEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the form exercise belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FormCheck reference; becomes the form-return citation.",
+          "name": "form_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Capture the form was exercised against.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "returned_record, no_record or observed_error.",
+          "enum": [
+            "returned_record",
+            "no_record",
+            "observed_error"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when the message field declared the submission a studio test.",
+          "name": "test_marked",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference the form returned; required for returned_record.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Acknowledgement text returned; required for returned_record.",
+          "nullable": true,
+          "name": "acknowledgement_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 UTC instant the record was received; required for returned_record.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Error text observed; required for no_record or observed_error.",
+          "nullable": true,
+          "name": "observed_error",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "form_check_reference": "FC-CKC-0714-a",
+            "capture_reference": "RC-CKC-0714-a",
+            "outcome": "returned_record",
+            "submission_reference": "WEB-2026-0720-4417",
+            "acknowledgement_text": "Thanks — your message has been received and we will reply within one business day.",
+            "received_at": "2026-07-20T23:52:00Z",
+            "test_marked": true,
+            "observed_error": null,
+            "state": "current",
+            "superseded_by_form_check_reference": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T23:54:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_FIELD",
+              "message": "returned_record requires submission_reference, acknowledgement_text and received_at.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_public_record_evidence",
+      "goal": "Mirrors the one named public record the editor extracted from a capture, with its rendered field values, so the public-record citation exists and is provably bound to the capture checksum it was read off.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED). Refuses INVALID_RECORD_TYPE unless record_type is store_visit_record, contact_record or location_hours_record; refuses INVALID_FIELDS unless fields is an object of string values, and RECORD_FIELDS_MISSING when a store_visit_record or location_hours_record lacks non-empty address or hours; refuses FUTURE_INSTANT when extracted_at is later than the desk's current instant. Recording the same extraction_reference refreshes in place; a different extraction_reference supersedes the earlier one. Does not verify the checksum against the capture here; check_acceptance_readiness reports RECORD_NOT_ON_CAPTURE when the bound capture or checksum no longer matches the cited capture. Returns the stored PublicRecordEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the extraction belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RenderCheck extraction identifier; becomes the public-record citation.",
+          "name": "extraction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Capture the record was read off.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "64-character hex SHA-256 of that capture as recorded at extraction.",
+          "name": "capture_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "store_visit_record, contact_record or location_hours_record.",
+          "enum": [
+            "store_visit_record",
+            "contact_record",
+            "location_hours_record"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human label, e.g. Hillside store visit record.",
+          "name": "record_label",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Verbatim rendered field values keyed by rendered field name; store_visit_record and location_hours_record need non-empty address and hours.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "fields",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC extraction instant, not earlier than the capture instant.",
+          "format": "date-time",
+          "name": "extracted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "extraction_reference": "PR-CKC-0714-a",
+            "capture_reference": "RC-CKC-0714-a",
+            "capture_checksum": "9f2c41ab7d3e58c0a6b1d9f4e27c8b3a5d6e0f1c2b3a4d5e6f708192a3b4c5d",
+            "record_type": "store_visit_record",
+            "record_label": "Hillside store visit record",
+            "fields": {
+              "address": "1420 Hillside Ave, Bellingham, WA 98225",
+              "hours": "Mon–Fri 07:00–17:00, Sat 08:00–14:00"
+            },
+            "extracted_at": "2026-07-20T23:42:00Z",
+            "state": "current",
+            "superseded_by_extraction_reference": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T23:46:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_FIELDS_MISSING",
+              "message": "store_visit_record requires non-empty address and hours as rendered.",
+              "field": "fields"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_render_capture_evidence",
+      "goal": "Mirrors RenderCheck's rendered-page capture so the rendered-page citation exists with its capture instant, HTTP status, final URL, title, headings, asset count and SHA-256 snapshot checksum, and so the page the form must be exercised against is named locally.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED). Refuses HOSTNAME_MISMATCH when hostname differs from the case hostname after lowercasing; refuses INVALID_CHECKSUM unless snapshot_checksum is 64 hexadecimal characters (stored lowercase); refuses INVALID_HTTP_STATUS outside 100-599; refuses INVALID_ASSET_COUNT for a negative count; refuses FUTURE_INSTANT when captured_at is later than the desk's current instant. Recording the same capture_reference refreshes in place; a different capture_reference supersedes the earlier capture (state superseded, retaken_by_capture_reference set), which stales any form return exercised against it. Does not judge ordering against the domain check: that is check_acceptance_readiness. Returns the stored RenderCaptureEvidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the capture belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RenderCheck capture identifier; becomes the rendered-page citation.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hostname of the captured page; must equal the case hostname.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path captured on the hostname, e.g. / or /visit.",
+          "name": "page_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RFC 3339 UTC capture instant; must be later than the cited check instant.",
+          "format": "date-time",
+          "name": "captured_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Domain check reference the capture states it followed.",
+          "name": "follows_check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Checked-as-of instant the editor recorded on the capture.",
+          "format": "date-time",
+          "name": "follows_checked_as_of",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "HTTP status observed, e.g. 200.",
+          "name": "http_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Final URL after redirects; its host must be the case hostname.",
+          "name": "final_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Rendered page title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Main headings in rendered order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "headings",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of assets observed on the rendered page.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "64-character hex SHA-256 over the capture.",
+          "name": "snapshot_checksum",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "capture_reference": "RC-CKC-0714-a",
+            "hostname": "copperkettlecoffee.com",
+            "page_path": "/",
+            "captured_at": "2026-07-20T23:40:00Z",
+            "follows_check_reference": "DC-CKC-2026-0714",
+            "follows_checked_as_of": "2026-07-20T23:15:00Z",
+            "http_status": 200,
+            "final_url": "https://copperkettlecoffee.com/",
+            "title": "Copper Kettle Coffee — Bellingham",
+            "headings": [
+              "Copper Kettle Coffee",
+              "Visit us in Hillside"
+            ],
+            "asset_count": 14,
+            "snapshot_checksum": "9f2c41ab7d3e58c0a6b1d9f4e27c8b3a5d6e0f1c2b3a4d5e6f708192a3b4c5d",
+            "state": "current",
+            "retaken_by_capture_reference": null,
+            "void_reason_code": null,
+            "recorded_at": "2026-07-20T23:45:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CHECKSUM",
+              "message": "snapshot_checksum must be a 64-character hex SHA-256 digest.",
+              "field": "snapshot_checksum"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_evidence_mirror",
+      "goal": "Retires a mirror recorded against the wrong case, read wrongly, or voided at its owning desk, so it can no longer be cited while the earlier record stays readable with its void reason.",
+      "behavior": "Precondition: case mirrored (CASE_NOT_MIRRORED) and the named evidence kind has a current mirror. evidence_kind is one of the five shared kinds. Refuses INVALID_VOID_REASON unless void_reason_code is WRONG_CASE, RECORDED_IN_ERROR, PEER_VOIDED, EVIDENCE_RETAKEN or CLIENT_DISPUTED. Sets state void, void_reason_code and recorded_at on that mirror; nothing is deleted. Refuses RECORD_HAS_STANDING_DECISION when the case holds an ACCEPTED record citing that mirror, because an accepted record's citations are not edited: withdraw that record with a coded reason and assemble a replacement version instead. Refuses DRAFT_IN_FLIGHT only when the case holds a DRAFT record, which must be discarded first. Returns the retired mirror plus the affected acceptance references.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case holding the mirror to retire.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "domain-delegation, hosting-documentation, rendered-page, public-record or form-return.",
+          "enum": [
+            "domain-delegation",
+            "hosting-documentation",
+            "rendered-page",
+            "public-record",
+            "form-return"
+          ],
+          "name": "evidence_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_CASE, RECORDED_IN_ERROR, PEER_VOIDED, EVIDENCE_RETAKEN or CLIENT_DISPUTED.",
+          "enum": [
+            "WRONG_CASE",
+            "RECORDED_IN_ERROR",
+            "PEER_VOIDED",
+            "EVIDENCE_RETAKEN",
+            "CLIENT_DISPUTED"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CKC-2026-0714",
+            "evidence_kind": "rendered-page",
+            "retired_reference": "RC-CKC-0714-a",
+            "state": "void",
+            "void_reason_code": "EVIDENCE_RETAKEN",
+            "recorded_at": "2026-07-21T00:10:00Z",
+            "affected_acceptances": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_HAS_STANDING_DECISION",
+              "message": "Acceptance ACC-CKC-2026-0714-v1 is ACCEPTED and cites RC-CKC-0714-a; withdraw the record instead of voiding its citation.",
+              "field": "evidence_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_acceptance_record",
+      "goal": "Sends a complete DRAFT acceptance record to the client recipient over EMAIL and stamps sent_at, so the client can accept or request revisions against those observations.",
+      "behavior": "Precondition: the acceptance_reference exists for the case (ACCEPTANCE_NOT_FOUND) and stands DRAFT (INVALID_STANDING). Re-runs the full readiness evaluation at send time, because evidence may have been retaken since assembly; on any finding refuses READINESS_FAILED and leaves the record DRAFT. Refuses CITATION_DRIFT when a frozen citation no longer matches the case's current mirror reference (the draft must be discarded and reassembled). Stamps sent_at with the desk's current instant, sets standing SENT, records the delivery channel EMAIL in the returned summary, and links any replacement chain: when the record has supersedes_acceptance_reference, the replaced record becomes SUPERSEDED with superseded_by_acceptance_reference set to this reference. Returns the SENT record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft reference from assemble_acceptance_record.",
+          "name": "acceptance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "version_number": 1,
+            "standing": "SENT",
+            "sent_at": "2026-07-20T23:59:00Z",
+            "delivery_channel": "EMAIL",
+            "delivered_to": "marisol@copperkettlecoffee.com",
+            "supersedes_acceptance_reference": null,
+            "superseded_acceptance_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CITATION_DRIFT",
+              "message": "Frozen rendered-page citation RC-CKC-0714-a no longer matches the case's current capture RC-CKC-0714-b; discard and reassemble.",
+              "field": "acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_acceptance_record",
+      "goal": "Retires a sent or decided acceptance record whose citation went stale, whose case mirror was wrong, or whose version is being reissued, so the coordinator's desk stops standing on it while the record stays readable.",
+      "behavior": "Precondition: the acceptance_reference exists (ACCEPTANCE_NOT_FOUND) and stands SENT, ACCEPTED or REVISION_REQUESTED (INVALID_STANDING — a DRAFT is discarded instead, and an already WITHDRAWN or SUPERSEDED record is returned unchanged with an ALREADY_RETIRED note rather than refused). Refuses INVALID_WITHDRAWAL_REASON unless withdrawal_reason_code is WRONG_CASE, EVIDENCE_RETAKEN, EVIDENCE_RESTATED, DOCUMENTATION_REPINNED, CLIENT_DISPUTED, SIGNER_ERROR, SUPERSEDED_BY_REISSUE or RECORDED_IN_ERROR. Sets standing WITHDRAWN, withdrawal_reason_code and withdrawn_at; nothing is deleted and the frozen citations, decision and corrections remain readable. A withdrawal after acceptance means the case no longer stands accepted, so the coordinator's mirror stops standing; a withdrawal of a revision-requested record clears the case's unresolved-decision block so a fresh version can be assembled once each disputed kind has a current mirror. Returns the withdrawn record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sent or decided reference to withdraw.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_CASE, EVIDENCE_RETAKEN, EVIDENCE_RESTATED, DOCUMENTATION_REPINNED, CLIENT_DISPUTED, SIGNER_ERROR, SUPERSEDED_BY_REISSUE or RECORDED_IN_ERROR.",
+          "enum": [
+            "WRONG_CASE",
+            "EVIDENCE_RETAKEN",
+            "EVIDENCE_RESTATED",
+            "DOCUMENTATION_REPINNED",
+            "CLIENT_DISPUTED",
+            "SIGNER_ERROR",
+            "SUPERSEDED_BY_REISSUE",
+            "RECORDED_IN_ERROR"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "acceptance_reference": "ACC-CKC-2026-0714-v1",
+            "case_reference": "CKC-2026-0714",
+            "version_number": 1,
+            "standing": "WITHDRAWN",
+            "withdrawal_reason_code": "EVIDENCE_RETAKEN",
+            "withdrawn_at": "2026-07-21T00:12:00Z",
+            "decision": null,
+            "citations": {
+              "rendered-page": {
+                "reference": "RC-CKC-0714-a",
+                "instant": "2026-07-20T23:40:00Z",
+                "label": "/ 200 https://copperkettlecoffee.com/"
+              }
+            },
+            "case_standing": {
+              "case_reference": "CKC-2026-0714",
+              "standing": "WITHDRAWN",
+              "accepted": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_WITHDRAWAL_REASON",
+              "message": "REASON_OTHER is not a coded withdrawal reason this desk accepts.",
+              "field": "withdrawal_reason_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

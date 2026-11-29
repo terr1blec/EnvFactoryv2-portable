@@ -1,0 +1,2834 @@
+{
+  "name": "DataShelf",
+  "description": "The data steward's source-file and table registry at Bellwether Data Workshop in Duluth: it mirrors the brief's case facts, registers each delivered client folder with per-file SHA-256 inventory lines, documents the tables and columns inside those files, and publishes numbered dataset versions that supersede earlier ones when a corrected file arrives.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseReference",
+      "role": "The steward's local mirror of the engagement brief facts used to check deliveries and publications; it is not the owner of the case reference and never reissues it.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_case_reference from the BriefDesk-issued case reference; read by list_case_references; amended by correct_case_reference with a revision increment and audit event; consumed by register_delivery_folder, save_table_inventory and publish_dataset_version for expected-table and code-set checks. A correction never alters an already published snapshot.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Opaque case identifier issued by BriefDesk; unique across DataShelf and cited by folders, inventories, versions and events. DataShelf mirrors it and never reissues it."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client organization named on the brief, e.g. Halverson Freight."
+        },
+        {
+          "name": "analysis_window_start",
+          "type": "string",
+          "description": "Inclusive first calendar date of the analysis window, YYYY-MM-DD."
+        },
+        {
+          "name": "analysis_window_end",
+          "type": "string",
+          "description": "Inclusive last calendar date of the analysis window, YYYY-MM-DD."
+        },
+        {
+          "name": "expected_terminals",
+          "type": "array",
+          "description": "Terminal codes the brief places in scope, e.g. [\"DUL\",\"SUP\",\"CLQ\"]; the reference set for columns declaring case_code_set \"terminals\"."
+        },
+        {
+          "name": "expected_reason_codes",
+          "type": "array",
+          "description": "Exception reason codes the brief allows, including the empty string for the client's blank rows; the reference set for columns declaring case_code_set \"reason_codes\"."
+        },
+        {
+          "name": "expected_tables",
+          "type": "array",
+          "description": "Table names the brief expects; publication refuses when one has no inventory entry."
+        },
+        {
+          "name": "deliverable_formats",
+          "type": "array",
+          "description": "Deliverable format codes the brief commits to, e.g. [\"XLSX\",\"PDF\"]; read back by the delivery lead."
+        },
+        {
+          "name": "deliverable_due_at",
+          "type": "string",
+          "description": "ISO 8601 instant with offset when the deliverable is due, e.g. 2026-07-24T17:00:00-05:00; a future attribute, never processed early."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time when the mirror was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time on the latest correction."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each correct_case_reference call."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryFolder",
+      "role": "One client export registered against exactly one case, carrying the manifest-level facts and the registered/withdrawn lifecycle for that delivery.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_delivery_folder with its SourceEntry lines; read by list_delivery_folders and list_source_entries; closed by withdraw_delivery_folder while no version from it is published (versions already withdrawn do not block). Withdrawal keeps every file readable and blocks any new table sourced from that folder.",
+      "fields": [
+        {
+          "name": "folder_reference",
+          "type": "string",
+          "description": "Local identifier `dlf_` plus 10 lowercase hex characters, allocated by register_delivery_folder."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CaseReference this delivery is registered against."
+        },
+        {
+          "name": "source_folder_name",
+          "type": "string",
+          "description": "Name of the delivered folder as it arrived, e.g. halverson_q2_2026."
+        },
+        {
+          "name": "storage_path",
+          "type": "string",
+          "description": "Workshop storage location of the delivered folder; an opaque path, not a URL."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 instant when the export arrived, supplied by the steward and not later than current_time."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time when DataShelf registered the folder."
+        },
+        {
+          "name": "delivery_method",
+          "type": "string",
+          "description": "Closed code from get_reference_catalog, e.g. CLIENT_UPLOAD."
+        },
+        {
+          "name": "entry_count",
+          "type": "integer",
+          "description": "Number of inventory lines, folders plus files."
+        },
+        {
+          "name": "file_count",
+          "type": "integer",
+          "description": "Number of registered file entries, recomputed on correction, replacement and voiding."
+        },
+        {
+          "name": "total_bytes",
+          "type": "integer",
+          "description": "Sum of size_bytes over registered file entries, recomputed on every change."
+        },
+        {
+          "name": "folder_manifest_digest",
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 over the sorted `relative_path|sha256|size_bytes` lines of the registered file entries, recomputed on every change."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "registered or withdrawn; withdrawal requires that no version from the folder is still published."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Null unless withdrawn; WRONG_CASE, WRONG_CLIENT, DUPLICATE_DELIVERY or STRAY_FOLDER."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Null unless withdrawn; the steward's stated reason, readable afterwards."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Null unless withdrawn; ISO 8601 instant stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "SourceEntry",
+      "role": "One inventory line per path inside a delivered folder, carrying the registered file evidence, role, checksum, observed values and replacement/void history.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_delivery_folder; read by list_source_entries and verify_source_checksum; corrected by correct_source_file before any version cites it; replaced by replace_source_file, which marks the old entry replaced and creates a new registered entry with replaces_entry_id; voided by void_source_file while uncited. Only registered entries may source an inventory table.",
+      "fields": [
+        {
+          "name": "source_entry_id",
+          "type": "string",
+          "description": "Local identifier `src_` plus 10 lowercase hex characters; used by inventory, version snapshots and verification."
+        },
+        {
+          "name": "folder_reference",
+          "type": "string",
+          "description": "DeliveryFolder containing this entry."
+        },
+        {
+          "name": "relative_path",
+          "type": "string",
+          "description": "POSIX path relative to the delivered folder, no leading slash; unique among live entries and retained on replaced/voided history."
+        },
+        {
+          "name": "entry_kind",
+          "type": "string",
+          "description": "folder or file."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "File name for file entries; null for folders."
+        },
+        {
+          "name": "media_type",
+          "type": "string",
+          "description": "Media type for files, e.g. text/csv; null for folders."
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Format code for files, e.g. csv; null for folders."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size in bytes; null for folders."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 recorded for a file; null for folders. This is the citable checksum, never a quoted object-store ETag."
+        },
+        {
+          "name": "data_row_count",
+          "type": "integer",
+          "description": "Observed data rows excluding the header; null for folders or when not observed."
+        },
+        {
+          "name": "has_header",
+          "type": "boolean",
+          "description": "Whether the file has a header row; null for folders."
+        },
+        {
+          "name": "delimiter",
+          "type": "string",
+          "description": "Field delimiter for delimited text files; null otherwise."
+        },
+        {
+          "name": "encoding",
+          "type": "string",
+          "description": "Text encoding, e.g. utf-8; null for binary or folder entries."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "table_source, reference_master, readme, schema or unexpected; null for folders. Unexpected files are excluded from tables."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "registered, replaced or voided; only registered files may source an inventory table."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 instant the file arrived, not later than current_time."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped when the entry was registered or created as a replacement."
+        },
+        {
+          "name": "replaces_entry_id",
+          "type": "string",
+          "description": "Null for a first registration; the prior entry's id when this entry replaces or re-registers a path."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Null unless voided; one of the void reason codes."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Null unless voided; the steward's stated reason, readable afterwards."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Null unless voided; ISO 8601 instant stamped from current_time."
+        },
+        {
+          "name": "observed_values",
+          "type": "object",
+          "description": "Optional map of column name to the distinct literal string values observed in that column (empty string records a blank); drives the registration code-set check and the publication conformance checks, and stays readable afterwards."
+        }
+      ]
+    },
+    {
+      "name": "TableInventory",
+      "role": "The steward's mutable working description of one table found in a delivered file, including its ordered column documentation, before a version freezes it.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced wholesale by save_table_inventory per folder; read by get_table_inventory; validated and frozen into VersionTableSnapshot by publish_dataset_version. Mutable until publication; an empty save clears the draft.",
+      "fields": [
+        {
+          "name": "folder_reference",
+          "type": "string",
+          "description": "DeliveryFolder whose working inventory this table belongs to."
+        },
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Table name, e.g. shipments, stops or terminals; unique within the folder's working inventory."
+        },
+        {
+          "name": "source_entry_id",
+          "type": "string",
+          "description": "Registered SourceEntry the table was cut from."
+        },
+        {
+          "name": "source_sha256",
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 the steward recorded for the source file at inventory time; publication compares it with the registered file."
+        },
+        {
+          "name": "table_kind",
+          "type": "string",
+          "description": "event_table, master_table or lookup_table."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Data rows the steward counted in the source file; publication compares it with the file's data_row_count."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Number of ordered ColumnDefinition entries."
+        },
+        {
+          "name": "primary_key",
+          "type": "array",
+          "description": "Ordered column names forming the primary key; may be empty."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text steward note about the table, readable in the inventory and version snapshot."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time on the latest save_table_inventory call."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Ordered ColumnDefinition objects, position 1..n, each with position, name, data_type, unit, missing_values, allowed_values, case_code_set, required, description, observed_value_count, observed_blank_count."
+        }
+      ]
+    },
+    {
+      "name": "DatasetVersion",
+      "role": "The citable, immutable, numbered snapshot of one folder's inventory that QueryBench pins and ReportDesk names.",
+      "visibility": "direct",
+      "lifecycle": "Created by publish_dataset_version, which allocates the next number per case and freezes the inventory; read by get_dataset_version and list_dataset_versions; marked superseded when a later publication names it; withdrawn by withdraw_dataset_version while it is the case's published version. Never edited after publication.",
+      "fields": [
+        {
+          "name": "version_reference",
+          "type": "string",
+          "description": "Local opaque stable identifier `dsv_` plus 10 lowercase hex characters; the value QueryBench pins and ReportDesk names."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1, 2, 3, ... per case, allocated at publication and never reused."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case this version belongs to."
+        },
+        {
+          "name": "folder_reference",
+          "type": "string",
+          "description": "DeliveryFolder the version was published from."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published, superseded or withdrawn. At most one version per case is published; superseded and withdrawn versions stay readable."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time at publication."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Always data_steward; the operator this desk serves."
+        },
+        {
+          "name": "supersedes_version_reference",
+          "type": "string",
+          "description": "Null for the first version; the predecessor this version replaced at publication."
+        },
+        {
+          "name": "superseded_by_version_reference",
+          "type": "string",
+          "description": "Null unless status is superseded; the successor that replaced it."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Null unless superseded; CLIENT_CORRECTION, STEWARD_CORRECTION, SCHEMA_CORRECTION, WRONG_FILE_SUPPLIED or SCOPE_CHANGE."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "Null unless superseded; ISO 8601 instant stamped from current_time when the successor was published."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "The steward's stated note for the publication, e.g. which files changed."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Null unless withdrawn; PUBLISHED_IN_ERROR, WRONG_FOLDER, CHECKSUM_MISMATCH or UNREADABLE_FILE."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Null unless withdrawn; the steward's stated reason, readable afterwards."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Null unless withdrawn; ISO 8601 instant stamped from current_time."
+        },
+        {
+          "name": "table_count",
+          "type": "integer",
+          "description": "Number of frozen table snapshots."
+        },
+        {
+          "name": "total_row_count",
+          "type": "integer",
+          "description": "Sum of frozen table row counts."
+        },
+        {
+          "name": "manifest_digest",
+          "type": "string",
+          "description": "Lowercase 64-hex SHA-256 over the sorted `table_name|relative_path|sha256|row_count` lines of the frozen snapshots."
+        },
+        {
+          "name": "input_status",
+          "type": "string",
+          "description": "Computed read, never stored: current when every cited source entry is still registered with the frozen sha256, otherwise stale_input."
+        }
+      ]
+    },
+    {
+      "name": "VersionTableSnapshot",
+      "role": "The frozen per-version copy of one table's path, checksum, row count and ordered column manifest, so a result set can never be mistaken for the same query on another version.",
+      "visibility": "indirect",
+      "lifecycle": "Created only inside publish_dataset_version from the working TableInventory; read as the `tables` array of get_dataset_version and list_dataset_versions; never mutated afterwards.",
+      "fields": [
+        {
+          "name": "table_name",
+          "type": "string",
+          "description": "Frozen table name."
+        },
+        {
+          "name": "table_kind",
+          "type": "string",
+          "description": "event_table, master_table or lookup_table."
+        },
+        {
+          "name": "source_entry_id",
+          "type": "string",
+          "description": "Registered source entry the table was cut from; used to compute the version's input_status."
+        },
+        {
+          "name": "relative_path",
+          "type": "string",
+          "description": "Frozen POSIX path of the source file within the delivered folder."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Frozen lowercase 64-hex SHA-256 of the source file, as registered at publication."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Frozen data row count."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Number of frozen column definitions."
+        },
+        {
+          "name": "primary_key",
+          "type": "array",
+          "description": "Frozen ordered primary-key column names; may be empty."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Frozen steward note for the table."
+        },
+        {
+          "name": "columns",
+          "type": "array",
+          "description": "Frozen ordered column manifest: position, name, data_type, unit, missing_values, allowed_values, case_code_set, required, description, observed_value_count, observed_blank_count."
+        }
+      ]
+    },
+    {
+      "name": "VersionEvent",
+      "role": "Append-only audit of every registration, correction, inventory save, publication, supersession and withdrawal, so the steward can show what changed when.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating DataShelf tool; read by list_version_events filtered by case, folder, version, event type or instant range. Never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local identifier `evt_` plus 10 lowercase hex characters, in append order."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "case_reference_recorded, case_reference_corrected, folder_registered, folder_withdrawn, file_corrected, file_replaced, file_voided, inventory_saved, version_published, version_superseded or version_withdrawn."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "folder_reference",
+          "type": "string",
+          "description": "Folder involved, or null for case-reference events."
+        },
+        {
+          "name": "version_reference",
+          "type": "string",
+          "description": "Version involved, or null for folder-level events."
+        },
+        {
+          "name": "source_entry_id",
+          "type": "string",
+          "description": "Source entry involved, or null."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO 8601 instant stamped from current_time."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Always data_steward."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied on the call, or null when the operation takes none."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "The supplied note, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names this event changed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_case_reference",
+      "goal": "Fixes a mistyped window, client, code set, expected table list, deliverable format or due instant on the mirrored brief before or after a version is published.",
+      "behavior": "Requires an existing case_reference and at least one supplied field; omitted fields keep their stored values. Increments revision, stamps updated_at from current_time and appends a case_reference_corrected VersionEvent. Because published snapshots are immutable, removing a reason code or terminal that a published version already froze is accepted but reported in warnings and changes nothing in that version. Refuses an unknown case_reference, an inverted window and a call with no fields to change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case to correct.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement client name; omit to keep the stored value.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement inclusive start date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "analysis_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement inclusive end date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "analysis_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement terminal code list; omit to keep the stored list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "expected_terminals",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement reason code list, \"\" still meaning the blank rows.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "expected_reason_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement expected table name list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "expected_tables",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement deliverable format list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "deliverable_formats",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ISO 8601 due instant with offset.",
+          "nullable": true,
+          "name": "deliverable_due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the mirror was corrected; stored on the audit event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HF-Q2-2026",
+            "client_name": "Halverson Freight",
+            "analysis_window_start": "2026-04-01",
+            "analysis_window_end": "2026-06-30",
+            "expected_terminals": [
+              "DUL",
+              "SUP",
+              "CLQ"
+            ],
+            "expected_reason_codes": [
+              "WX",
+              "DRV",
+              "DOCK",
+              "MECH",
+              "CUST",
+              ""
+            ],
+            "expected_tables": [
+              "shipments",
+              "stops",
+              "terminals"
+            ],
+            "deliverable_formats": [
+              "XLSX",
+              "PDF"
+            ],
+            "deliverable_due_at": "2026-07-24T17:00:00-05:00",
+            "revision": 2,
+            "recorded_at": "2026-07-20T14:12:00+00:00",
+            "updated_at": "2026-07-20T15:40:00+00:00",
+            "warnings": [
+              "Code WX removed from the mirror; version dsv_3f9a1c2b07 still documents it and is unchanged."
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "no_changes",
+              "message": "Supply at least one field to correct.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_source_file",
+      "goal": "Fixes a mistyped path, size, media type, checksum, row count, encoding, role, received instant or observed values on a registered file before any published version cites it, so a known-wrong fact is never carried into a citable snapshot.",
+      "behavior": "Requires an existing registered file entry in the folder and at least one field to change; omitted fields keep their stored values. Validates the new values like registration (sha256 64 lowercase hex, size_bytes >= 0, data_row_count >= 0, received_at not later than current_time, role from the catalog). Refuses once the entry is cited by any published or superseded version with file_cited_by_published_version; the supported path is replace_source_file plus a new version. Refuses a sha256 already held by another registered entry in the folder as duplicate_checksum, and a relative_path already used by a live entry as duplicate_relative_path. Recomputes the folder's entry_count, file_count, total_bytes and folder_manifest_digest and appends a file_corrected VersionEvent listing the changed fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder holding the entry.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered file entry to correct, from list_source_entries.",
+          "name": "source_entry_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected POSIX path within the folder.",
+          "nullable": true,
+          "name": "relative_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected media type, e.g. text/csv.",
+          "nullable": true,
+          "name": "media_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected format code, e.g. csv.",
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected file size in bytes, 0 or greater.",
+          "nullable": true,
+          "name": "size_bytes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected SHA-256, 64 lowercase hex characters.",
+          "nullable": true,
+          "name": "sha256",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected observed data row count, header excluded.",
+          "nullable": true,
+          "name": "data_row_count",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Corrected header flag.",
+          "nullable": true,
+          "name": "has_header",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected field delimiter.",
+          "nullable": true,
+          "name": "delimiter",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected text encoding, e.g. utf-8.",
+          "nullable": true,
+          "name": "encoding",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected role: table_source, reference_master, readme, schema or unexpected.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected arrival instant with offset, not later than the desk clock.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Corrected map of column name to distinct literal strings; replaces the stored map.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "observed_values",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the entry was corrected; stored on the audit event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_entry_id": "src_5b0d7c19aa",
+            "folder_reference": "dlf_2c81be0a44",
+            "relative_path": "shipments.csv",
+            "entry_kind": "file",
+            "media_type": "text/csv",
+            "format": "csv",
+            "size_bytes": 184223,
+            "sha256": "6f1c…9ab4",
+            "data_row_count": 1840,
+            "has_header": true,
+            "delimiter": ",",
+            "encoding": "utf-8",
+            "role": "table_source",
+            "status": "registered",
+            "received_at": "2026-07-20T13:12:00+00:00",
+            "registered_at": "2026-07-20T14:21:00+00:00",
+            "replaces_entry_id": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "observed_values": {
+              "terminal_code": [
+                "DUL",
+                "SUP",
+                "CLQ"
+              ],
+              "reason_code": [
+                "WX",
+                "DRV",
+                "DOCK",
+                "MECH",
+                "CUST",
+                ""
+              ]
+            },
+            "changed_fields": [
+              "sha256"
+            ],
+            "folder": {
+              "folder_manifest_digest": "b0c4d2a1e8f5…",
+              "file_count": 4,
+              "total_bytes": 291447
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "file_cited_by_published_version",
+              "message": "Entry src_5b0d7c19aa is cited by version dsv_3f9a1c2b07; replace the file and publish a corrected version instead.",
+              "field": "source_entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dataset_version",
+      "goal": "Serves the citable version read QueryBench performs: the pinned version reference, its status and supersession links, computed input_status, and the frozen per-table paths, checksums and ordered column manifest.",
+      "behavior": "Pure read by version_reference, which may be a published, superseded or withdrawn version — all stay readable. input_status is computed at read time from the cited entries and is never stored: current when every cited entry is still registered with the frozen sha256, stale_input otherwise. The version's own statuses, counts and column facts never change after publication. Refuses unknown_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Dataset version to read, e.g. dsv_3f9a1c2b07, from publish_dataset_version or list_dataset_versions.",
+          "name": "version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "dsv_3f9a1c2b07",
+            "version_number": 1,
+            "case_reference": "HF-Q2-2026",
+            "folder_reference": "dlf_2c81be0a44",
+            "status": "superseded",
+            "published_at": "2026-07-20T14:52:00+00:00",
+            "published_by": "data_steward",
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": "dsv_84ce20b611",
+            "supersession_reason_code": "CLIENT_CORRECTION",
+            "superseded_at": "2026-07-21T15:36:00+00:00",
+            "note": "Initial publication of the Q2 export.",
+            "table_count": 3,
+            "total_row_count": 2412,
+            "manifest_digest": "c3d18e60f7a2…",
+            "input_status": "stale_input",
+            "tables": [
+              {
+                "table_name": "shipments",
+                "table_kind": "event_table",
+                "source_entry_id": "src_5b0d7c19aa",
+                "relative_path": "shipments.csv",
+                "sha256": "6f1c…9ab4",
+                "row_count": 1840,
+                "column_count": 6,
+                "primary_key": [
+                  "shipment_id"
+                ],
+                "note": "One row per shipment.",
+                "columns": [
+                  {
+                    "position": 2,
+                    "name": "terminal_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": [
+                      "DUL",
+                      "SUP",
+                      "CLQ"
+                    ],
+                    "case_code_set": "terminals",
+                    "required": true,
+                    "description": "Crossdock terminal code.",
+                    "observed_value_count": 3,
+                    "observed_blank_count": 0
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_version",
+              "message": "No dataset version dsv_0000000000 exists.",
+              "field": "version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_catalog",
+      "goal": "Gives the steward every closed vocabulary and convention DataShelf accepts before she registers a folder or documents a column, so no caller guesses a type, unit, role, status or reason code.",
+      "behavior": "Pure read with no preconditions and no state change. Returns the column data-type catalog, the unit catalog with what each unit measures, the default missing-value convention, file roles, delivery methods, folder/file/version statuses, supersession reason codes, version and folder withdrawal reason codes, void reason codes, the case code-set selectors, the checksum algorithm and hex form, the identifier prefixes and the list pagination limits. Never returns file bytes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data_types": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "date",
+              "datetime",
+              "year",
+              "any"
+            ],
+            "units": [
+              {
+                "code": "min",
+                "measures": "duration"
+              },
+              {
+                "code": "h",
+                "measures": "duration"
+              },
+              {
+                "code": "lb",
+                "measures": "mass"
+              },
+              {
+                "code": "kg",
+                "measures": "mass"
+              },
+              {
+                "code": "mi",
+                "measures": "distance"
+              },
+              {
+                "code": "km",
+                "measures": "distance"
+              },
+              {
+                "code": "count",
+                "measures": "dimensionless"
+              },
+              {
+                "code": "USD",
+                "measures": "money"
+              }
+            ],
+            "missing_values_default": [
+              ""
+            ],
+            "file_roles": [
+              "table_source",
+              "reference_master",
+              "readme",
+              "schema",
+              "unexpected"
+            ],
+            "delivery_methods": [
+              "CLIENT_UPLOAD",
+              "CLIENT_EMAIL",
+              "SHARED_LINK",
+              "PHYSICAL_MEDIA"
+            ],
+            "folder_statuses": [
+              "registered",
+              "withdrawn"
+            ],
+            "entry_statuses": [
+              "registered",
+              "replaced",
+              "voided"
+            ],
+            "version_statuses": [
+              "published",
+              "superseded",
+              "withdrawn"
+            ],
+            "input_statuses": [
+              "current",
+              "stale_input"
+            ],
+            "case_code_sets": [
+              "terminals",
+              "reason_codes"
+            ],
+            "supersession_reason_codes": [
+              "CLIENT_CORRECTION",
+              "STEWARD_CORRECTION",
+              "SCHEMA_CORRECTION",
+              "WRONG_FILE_SUPPLIED",
+              "SCOPE_CHANGE"
+            ],
+            "version_withdrawal_reason_codes": [
+              "PUBLISHED_IN_ERROR",
+              "WRONG_FOLDER",
+              "CHECKSUM_MISMATCH",
+              "UNREADABLE_FILE"
+            ],
+            "folder_withdrawal_reason_codes": [
+              "WRONG_CASE",
+              "WRONG_CLIENT",
+              "DUPLICATE_DELIVERY",
+              "STRAY_FOLDER"
+            ],
+            "void_reason_codes": [
+              "STRAY_FILE",
+              "REGISTERED_IN_ERROR",
+              "UNREADABLE_FILE",
+              "WRONG_CHECKSUM",
+              "SUPERSEDED_BY_REPLACEMENT"
+            ],
+            "checksum": {
+              "algorithm": "sha256",
+              "hex": "lowercase, 64 characters, computed over file bytes",
+              "not_accepted": "quoted MD5 ETag from object storage"
+            },
+            "identifier_prefixes": {
+              "case_reference": "mirrored opaque string",
+              "folder": "dlf_",
+              "source_entry": "src_",
+              "dataset_version": "dsv_",
+              "event": "evt_"
+            },
+            "pagination": {
+              "limit_default": 50,
+              "limit_max": 200,
+              "offset_default": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "internal_error",
+              "message": "The reference catalog could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_table_inventory",
+      "goal": "Reads back the steward's working inventory for one folder so she can confirm what will be frozen, or correct a type, unit, blank or allowed-value declaration before publication.",
+      "behavior": "Pure read by folder_reference. Returns the working tables with their derived source_sha256, ordered columns and saved_at, plus the folder's current published version reference when one exists. An unsaved folder returns an empty tables array with total_row_count 0 rather than a refusal. Refuses unknown_folder.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder whose working inventory to read.",
+          "name": "folder_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "folder_reference": "dlf_2c81be0a44",
+            "case_reference": "HF-Q2-2026",
+            "saved_at": "2026-07-20T14:44:00+00:00",
+            "table_count": 3,
+            "total_row_count": 1840,
+            "current_version_reference": null,
+            "tables": [
+              {
+                "table_name": "shipments",
+                "source_entry_id": "src_5b0d7c19aa",
+                "source_sha256": "6f1c…9ab4",
+                "table_kind": "event_table",
+                "row_count": 1840,
+                "column_count": 6,
+                "primary_key": [
+                  "shipment_id"
+                ],
+                "note": "One row per shipment.",
+                "columns": [
+                  {
+                    "position": 3,
+                    "name": "reason_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": [
+                      "WX",
+                      "DRV",
+                      "DOCK",
+                      "MECH",
+                      "CUST"
+                    ],
+                    "case_code_set": "reason_codes",
+                    "required": false,
+                    "description": "Exception reason; blank rows are the client's undocumented slice.",
+                    "observed_value_count": 5,
+                    "observed_blank_count": 213
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_folder",
+              "message": "No delivery folder dlf_0000000000 exists.",
+              "field": "folder_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_references",
+      "goal": "Lets the steward and downstream desks identify the same case in DataShelf and read the brief facts a folder, inventory or version is checked against.",
+      "behavior": "Pure read, newest first. Optional case_reference filters to one mirror and returns it as the single item. Returns full CaseReference objects including expected code sets and the deliverable commitment; unknown filter values return an empty page rather than a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case reference to read; omit to list every mirrored case.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "case_reference": "HF-Q2-2026",
+                "client_name": "Halverson Freight",
+                "analysis_window_start": "2026-04-01",
+                "analysis_window_end": "2026-06-30",
+                "expected_terminals": [
+                  "DUL",
+                  "SUP",
+                  "CLQ"
+                ],
+                "expected_reason_codes": [
+                  "WX",
+                  "DRV",
+                  "DOCK",
+                  "MECH",
+                  "CUST",
+                  ""
+                ],
+                "expected_tables": [
+                  "shipments",
+                  "stops",
+                  "terminals"
+                ],
+                "deliverable_formats": [
+                  "XLSX",
+                  "PDF"
+                ],
+                "deliverable_due_at": "2026-07-24T17:00:00-05:00",
+                "revision": 1,
+                "recorded_at": "2026-07-20T14:12:00+00:00",
+                "updated_at": "2026-07-20T14:12:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 200 and offset must be 0 or greater.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dataset_versions",
+      "goal": "Shows per case, newest first, what replaced what: each version's number, status, row totals, predecessor and successor links and computed input_status, so an operator can find the current version to query.",
+      "behavior": "Pure read, newest version first. Optional case_reference, status and folder_reference filters. Each item carries the version summary plus input_status computed at read time, and the response names the case's current_version_reference. Unknown filter values return an empty page. Withdrawn versions are listed for audit and never counted as current.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case reference to filter by.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional delivery folder to filter by.",
+          "nullable": true,
+          "name": "folder_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: published, superseded or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "version_reference": "dsv_84ce20b611",
+                "version_number": 2,
+                "case_reference": "HF-Q2-2026",
+                "folder_reference": "dlf_2c81be0a44",
+                "status": "published",
+                "published_at": "2026-07-21T15:36:00+00:00",
+                "supersedes_version_reference": "dsv_3f9a1c2b07",
+                "superseded_by_version_reference": null,
+                "supersession_reason_code": null,
+                "table_count": 3,
+                "total_row_count": 2412,
+                "manifest_digest": "0a5f7c92be31…",
+                "input_status": "current"
+              },
+              {
+                "version_reference": "dsv_3f9a1c2b07",
+                "version_number": 1,
+                "case_reference": "HF-Q2-2026",
+                "folder_reference": "dlf_2c81be0a44",
+                "status": "superseded",
+                "published_at": "2026-07-20T14:52:00+00:00",
+                "supersedes_version_reference": null,
+                "superseded_by_version_reference": "dsv_84ce20b611",
+                "supersession_reason_code": "CLIENT_CORRECTION",
+                "table_count": 3,
+                "total_row_count": 2412,
+                "manifest_digest": "c3d18e60f7a2…",
+                "input_status": "stale_input"
+              }
+            ],
+            "current_version_reference": "dsv_84ce20b611",
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 200 and offset must be 0 or greater.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_folders",
+      "goal": "Shows which folders are registered against a case, their checksummed manifest facts and current dataset version, so the steward and downstream desks can find the folder to inventory, replace files in or verify.",
+      "behavior": "Pure read, newest first. Optional case_reference and status filters. Each item carries the folder facts plus current_version_reference, the case's published version published from this folder (null when none). Returns an empty page rather than a refusal for an unknown case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case reference to filter by.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: registered or withdrawn.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "folder_reference": "dlf_2c81be0a44",
+                "case_reference": "HF-Q2-2026",
+                "source_folder_name": "halverson_q2_2026",
+                "storage_path": "intake/halverson_q2_2026",
+                "received_at": "2026-07-20T13:12:00+00:00",
+                "registered_at": "2026-07-20T14:21:00+00:00",
+                "delivery_method": "CLIENT_UPLOAD",
+                "entry_count": 5,
+                "file_count": 4,
+                "total_bytes": 291447,
+                "folder_manifest_digest": "b0c4d2a1e8f5…",
+                "status": "registered",
+                "withdrawal_reason_code": null,
+                "current_version_reference": "dsv_3f9a1c2b07"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 200 and offset must be 0 or greater.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_source_entries",
+      "goal": "Reads the registered inventory lines of one folder with their roles, checksums, observed values and replacement or void history, so the steward can pick the entry to correct, replace, void or inventory.",
+      "behavior": "Pure read by folder_reference, ordered by relative_path. By default only entries with status registered are returned; include_history also returns replaced and voided lines so the evidence chain stays readable. Unknown folder_reference is refused. Entries are never deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder whose entries to read.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Also return replaced and voided entries; defaults to false.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "source_entry_id": "src_5b0d7c19aa",
+                "folder_reference": "dlf_2c81be0a44",
+                "relative_path": "shipments.csv",
+                "entry_kind": "file",
+                "file_name": "shipments.csv",
+                "media_type": "text/csv",
+                "format": "csv",
+                "size_bytes": 184223,
+                "sha256": "6f1c…9ab4",
+                "data_row_count": 1840,
+                "has_header": true,
+                "delimiter": ",",
+                "encoding": "utf-8",
+                "role": "table_source",
+                "status": "registered",
+                "received_at": "2026-07-20T13:12:00+00:00",
+                "registered_at": "2026-07-20T14:21:00+00:00",
+                "replaces_entry_id": null,
+                "void_reason_code": null,
+                "void_note": null,
+                "observed_values": {
+                  "terminal_code": [
+                    "DUL",
+                    "SUP",
+                    "CLQ"
+                  ],
+                  "reason_code": [
+                    "WX",
+                    "DRV",
+                    "DOCK",
+                    "MECH",
+                    "CUST",
+                    ""
+                  ]
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_folder",
+              "message": "No delivery folder dlf_0000000000 exists.",
+              "field": "folder_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_events",
+      "goal": "Shows the append-only audit of what the steward registered, corrected, inventoried, published, superseded or withdrew, so a corrected input and its supersession can be evidenced on the same case reference.",
+      "behavior": "Pure read in append order, newest first. Optional filters: case_reference, folder_reference, version_reference, event_type and an at_or_after / at_before instant range (inclusive lower, exclusive upper). Every mutating DataShelf tool appends exactly one event with actor data_steward; events are never edited or deleted. Unknown filter values return an empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact case reference filter.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional delivery folder filter.",
+          "nullable": true,
+          "name": "folder_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional dataset version filter.",
+          "nullable": true,
+          "name": "version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional event type, e.g. folder_registered, file_replaced, inventory_saved, version_published, version_superseded or version_withdrawn.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 instant with offset; events stamped at or after it are returned.",
+          "nullable": true,
+          "name": "at_or_after",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 instant with offset; events stamped before it are returned.",
+          "nullable": true,
+          "name": "at_before",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "evt_71c4d90a5b",
+                "event_type": "version_superseded",
+                "case_reference": "HF-Q2-2026",
+                "folder_reference": "dlf_2c81be0a44",
+                "version_reference": "dsv_3f9a1c2b07",
+                "source_entry_id": null,
+                "at": "2026-07-21T15:36:00+00:00",
+                "actor": "data_steward",
+                "reason_code": "CLIENT_CORRECTION",
+                "note": "Version 2 published from the corrected shipments.csv.",
+                "changed_fields": [
+                  "status",
+                  "superseded_by_version_reference",
+                  "supersession_reason_code"
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "has_more": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 200 and offset must be 0 or greater.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_dataset_version",
+      "goal": "Freezes the folder's working inventory into the next numbered, immutable dataset version that QueryBench pins and ReportDesk names, and marks the named predecessor superseded with a stated reason when a corrected input has arrived.",
+      "behavior": "Requires a registered folder (folder_withdrawn otherwise) with a non-empty working inventory. Validates the complete resulting record before allocating anything: every table's source entry must be registered in that folder (table_source_file_not_registered), its source_sha256 must equal the registered file's sha256 and its row_count must equal that file's data_row_count when one was recorded (file_checksum_mismatch; the row-count comparison is skipped when the file's data_row_count is null), every table name in the mirrored expected_tables must be inventoried (expected_table_missing), column names must be unique (duplicate_column_name), each column needs a catalog type (column_without_type) and numeric columns a catalog unit (numeric_column_without_unit), declared allowed_values on a case_code_set column must sit inside the mirror's set (code_outside_case_set), and every observed literal recorded on the source entry must appear in the column's allowed_values or missing_values and, where case_code_set is set, in the mirror's set (undeclared_observed_value, code_outside_case_set). On success it allocates the case's next version_number and a new version_reference, stamps published_at from current_time, freezes VersionTableSnapshots, computes table_count, total_row_count and manifest_digest, and appends a version_published event plus a version_superseded event for the predecessor. When the case already has a published version, supersedes_version_reference is required (current_version_not_superseded otherwise); it must belong to this case (case_mismatch), be that case's current published version (supersedes_not_current) and not be withdrawn, and a supersession_reason_code is then required. The predecessor becomes superseded with superseded_by_version_reference, the reason code and a superseded_at instant and stays readable. Nothing in a published snapshot is ever edited afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder whose working inventory is frozen into the new version.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The case's current published version this one replaces; omit only when the case has no published version.",
+          "nullable": true,
+          "name": "supersedes_version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required with a supersedes reference: CLIENT_CORRECTION, STEWARD_CORRECTION, SCHEMA_CORRECTION, WRONG_FILE_SUPPLIED or SCOPE_CHANGE.",
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What changed in this version, e.g. shipments.csv replaced after Superior rows were recoded; stored on the version and readable by downstream desks.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "dsv_3f9a1c2b07",
+            "version_number": 1,
+            "case_reference": "HF-Q2-2026",
+            "folder_reference": "dlf_2c81be0a44",
+            "status": "published",
+            "published_at": "2026-07-20T14:52:00+00:00",
+            "published_by": "data_steward",
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": null,
+            "supersession_reason_code": null,
+            "note": "Initial publication of the Q2 export.",
+            "table_count": 3,
+            "total_row_count": 2412,
+            "manifest_digest": "c3d18e60f7a2…",
+            "input_status": "current",
+            "tables": [
+              {
+                "table_name": "shipments",
+                "table_kind": "event_table",
+                "source_entry_id": "src_5b0d7c19aa",
+                "relative_path": "shipments.csv",
+                "sha256": "6f1c…9ab4",
+                "row_count": 1840,
+                "column_count": 6,
+                "primary_key": [
+                  "shipment_id"
+                ],
+                "note": "One row per shipment.",
+                "columns": [
+                  {
+                    "position": 3,
+                    "name": "reason_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": [
+                      "WX",
+                      "DRV",
+                      "DOCK",
+                      "MECH",
+                      "CUST"
+                    ],
+                    "case_code_set": "reason_codes",
+                    "required": false,
+                    "description": "Exception reason; blank rows are the client's undocumented slice.",
+                    "observed_value_count": 5,
+                    "observed_blank_count": 213
+                  },
+                  {
+                    "position": 4,
+                    "name": "dwell_minutes",
+                    "data_type": "integer",
+                    "unit": "min",
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": null,
+                    "case_code_set": null,
+                    "required": true,
+                    "description": "Crossdock dwell in source minutes.",
+                    "observed_value_count": 1840,
+                    "observed_blank_count": 0
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "expected_table_missing",
+              "message": "The case expects table terminals but the working inventory has no entry for it.",
+              "field": "folder_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_case_reference",
+      "goal": "Mirrors the engagement manager's brief facts so registration and publication can check a delivered folder against the case instead of discovering a mismatch at delivery.",
+      "behavior": "Requires a non-blank case_reference that is not already mirrored, a window with start on or before end, at least one expected terminal and at least one expected table. Creates the CaseReference with revision 1 and stamps recorded_at/updated_at from current_time, appending a case_reference_recorded VersionEvent. The empty string is a legal member of expected_reason_codes and documents the client's blank rows. Future deliverable_due_at values are stored as given. Refuses a blank or duplicate case_reference (correct the existing mirror instead) and an inverted window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case reference exactly as issued by BriefDesk; DataShelf mirrors it and never reissues it. Must not already be mirrored.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client organization named on the brief, e.g. Halverson Freight.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive first date of the analysis window, YYYY-MM-DD.",
+          "name": "analysis_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last date of the analysis window, YYYY-MM-DD.",
+          "name": "analysis_window_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Terminal codes in scope, e.g. [\"DUL\",\"SUP\",\"CLQ\"]; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "expected_terminals",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Allowed reason codes, including \"\" for the client's blank rows.",
+          "items": {
+            "type": "string"
+          },
+          "name": "expected_reason_codes",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Table names the brief expects; at least one.",
+          "items": {
+            "type": "string"
+          },
+          "name": "expected_tables",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Deliverable format codes, e.g. [\"XLSX\",\"PDF\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "deliverable_formats",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset the deliverable is due, e.g. 2026-07-24T17:00:00-05:00; stored as a future attribute and never processed early.",
+          "name": "deliverable_due_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "HF-Q2-2026",
+            "client_name": "Halverson Freight",
+            "analysis_window_start": "2026-04-01",
+            "analysis_window_end": "2026-06-30",
+            "expected_terminals": [
+              "DUL",
+              "SUP",
+              "CLQ"
+            ],
+            "expected_reason_codes": [
+              "WX",
+              "DRV",
+              "DOCK",
+              "MECH",
+              "CUST",
+              ""
+            ],
+            "expected_tables": [
+              "shipments",
+              "stops",
+              "terminals"
+            ],
+            "deliverable_formats": [
+              "XLSX",
+              "PDF"
+            ],
+            "deliverable_due_at": "2026-07-24T17:00:00-05:00",
+            "revision": 1,
+            "recorded_at": "2026-07-20T14:12:00+00:00",
+            "updated_at": "2026-07-20T14:12:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "duplicate_case_reference",
+              "message": "That case reference is already mirrored; correct the existing record instead.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_delivery_folder",
+      "goal": "Registers the client's delivered export against the mirrored case, creating the folder record and one checksummed inventory line per subfolder and file, and immediately reports stray files, missing expected tables and observed code values outside the brief.",
+      "behavior": "Requires an existing CaseReference, a non-empty entries list, unique relative_path values, size_bytes >= 0, data_row_count >= 0 when supplied, each file sha256 exactly 64 lowercase hex characters, and a received_at with offset not later than current_time. Creates the DeliveryFolder (folder_reference, entry/file counts, total_bytes, folder_manifest_digest computed over sorted `relative_path|sha256|size_bytes` lines of the file entries) and one SourceEntry per line with status registered and the folder's received_at, appends a folder_registered VersionEvent. Folders use entry_kind folder with null file fields. Nothing is refused for a stray file: it is stored with the role the steward gave it (normally unexpected) and excluded from tables. The response's checks name the expected tables whose `<table_name>.csv` is present and absent, the entries whose role is unexpected, and any observed_values for a terminal_code or reason_code column outside the mirror's code set. Refuses unknown_case_reference, duplicate_relative_path, invalid_sha256, invalid_size, invalid_row_count, received_at_in_future and empty_manifest.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored case the export belongs to; must exist in DataShelf.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivered folder name as it arrived, e.g. halverson_q2_2026.",
+          "name": "source_folder_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque workshop storage location of the folder, not a URL.",
+          "name": "storage_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset when the export arrived, not later than the desk clock; applied to every file entry registered in this call.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of CLIENT_UPLOAD, CLIENT_EMAIL, SHARED_LINK, PHYSICAL_MEDIA.",
+          "name": "delivery_method",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Inventory lines, at least one. Each item: relative_path (POSIX, no leading slash), entry_kind (\"folder\" or \"file\"), media_type, format, size_bytes (0 or greater for a file), sha256 (64 lowercase hex for a file), data_row_count (0 or greater or null), has_header, delimiter, encoding, role (table_source, reference_master, readme, schema or unexpected; null for folders) and observed_values (column name to the list of distinct literal strings observed, \"\" recording a blank).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "entries",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "folder_reference": "dlf_2c81be0a44",
+            "case_reference": "HF-Q2-2026",
+            "source_folder_name": "halverson_q2_2026",
+            "storage_path": "intake/halverson_q2_2026",
+            "received_at": "2026-07-20T13:12:00+00:00",
+            "registered_at": "2026-07-20T14:21:00+00:00",
+            "delivery_method": "CLIENT_UPLOAD",
+            "entry_count": 5,
+            "file_count": 4,
+            "total_bytes": 291447,
+            "folder_manifest_digest": "b0c4d2a1e8f5…",
+            "status": "registered",
+            "entries": [
+              {
+                "source_entry_id": "src_5b0d7c19aa",
+                "relative_path": "shipments.csv",
+                "entry_kind": "file",
+                "file_name": "shipments.csv",
+                "media_type": "text/csv",
+                "format": "csv",
+                "size_bytes": 184223,
+                "sha256": "6f1c…9ab4",
+                "data_row_count": 1840,
+                "has_header": true,
+                "delimiter": ",",
+                "encoding": "utf-8",
+                "role": "table_source",
+                "status": "registered",
+                "received_at": "2026-07-20T13:12:00+00:00",
+                "replaces_entry_id": null,
+                "observed_values": {
+                  "terminal_code": [
+                    "DUL",
+                    "SUP",
+                    "CLQ"
+                  ],
+                  "reason_code": [
+                    "WX",
+                    "DRV",
+                    "DOCK",
+                    "MECH",
+                    "CUST",
+                    ""
+                  ]
+                }
+              }
+            ],
+            "checks": {
+              "expected_files_present": [
+                "shipments",
+                "stops",
+                "terminals"
+              ],
+              "missing_expected_files": [],
+              "unexpected_files": [
+                "archive/notes.txt"
+              ],
+              "code_values_outside_case_set": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "unknown_case_reference",
+              "message": "No mirrored case reference HF-Q2-2025 exists; record it first.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_source_file",
+      "goal": "Records a corrected input arriving inside the same delivered folder: the previous file becomes replaced evidence and a new registered entry with a new checksum and arrival instant takes its place, so a superseding version can be published.",
+      "behavior": "Requires a DeliveryFolder with status registered and a registered file entry at relative_path in it. Refuses no_change when the supplied sha256 equals the current entry's, entry_not_registered when the current entry at that path is replaced or voided (register the path fresh instead), invalid_sha256, invalid_size, invalid_row_count and received_at_in_future; also refuses a sha256 already held by another registered entry in the folder as duplicate_checksum and a received_at earlier than the replaced entry's received_at as received_before_previous. Marks the previous entry status replaced and creates a new registered SourceEntry with replaces_entry_id pointing at it, received_at from the call, registered_at from current_time, and the role, media type, format, header, delimiter and encoding of the previous entry unless supplied. Recomputes the folder's counts, total_bytes and folder_manifest_digest and appends a file_replaced VersionEvent with the reason code. Any version citing the previous entry keeps its frozen snapshot and now reads input_status stale_input; the response lists those version references.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder containing the delivered file.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path of the file being corrected, e.g. shipments.csv.",
+          "name": "relative_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 of the corrected file bytes, 64 lowercase hex characters; must differ from the current entry's.",
+          "name": "sha256",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Size of the corrected file in bytes, 0 or greater.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset when the corrected file arrived; not later than the desk clock and not earlier than the replaced file's arrival.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the file was replaced: CLIENT_CORRECTION, STEWARD_CORRECTION, WRONG_FILE_SUPPLIED, RE_EXPORT or UNREADABLE_FILE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Observed data rows in the corrected file, header excluded.",
+          "nullable": true,
+          "name": "data_row_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Media type; inherits the previous entry's value when omitted.",
+          "nullable": true,
+          "name": "media_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Format code; inherits the previous entry's value when omitted.",
+          "nullable": true,
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Header flag; inherits the previous entry's value when omitted.",
+          "nullable": true,
+          "name": "has_header",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Field delimiter; inherits the previous entry's value when omitted.",
+          "nullable": true,
+          "name": "delimiter",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Text encoding; inherits the previous entry's value when omitted.",
+          "nullable": true,
+          "name": "encoding",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "table_source, reference_master, readme, schema or unexpected; inherits the previous entry's role when omitted.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Map of column name to distinct literal strings in the corrected file, \"\" recording a blank. Omitted means no observation is recorded, and publication then skips the observed-value comparison for those columns.",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "observed_values",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the correction changes, e.g. Superior shipments recoded from DUL to SUP; stored on the audit event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "replaced_entry": {
+              "source_entry_id": "src_5b0d7c19aa",
+              "relative_path": "shipments.csv",
+              "status": "replaced",
+              "sha256": "6f1c…9ab4"
+            },
+            "source_entry": {
+              "source_entry_id": "src_9a41d0e7c3",
+              "folder_reference": "dlf_2c81be0a44",
+              "relative_path": "shipments.csv",
+              "entry_kind": "file",
+              "media_type": "text/csv",
+              "format": "csv",
+              "size_bytes": 185902,
+              "sha256": "1d77…4ce0",
+              "data_row_count": 1840,
+              "has_header": true,
+              "delimiter": ",",
+              "encoding": "utf-8",
+              "role": "table_source",
+              "status": "registered",
+              "received_at": "2026-07-21T15:05:00+00:00",
+              "registered_at": "2026-07-21T15:20:00+00:00",
+              "replaces_entry_id": "src_5b0d7c19aa",
+              "observed_values": {
+                "terminal_code": [
+                  "DUL",
+                  "SUP",
+                  "CLQ"
+                ],
+                "reason_code": [
+                  "WX",
+                  "DRV",
+                  "DOCK",
+                  "MECH",
+                  "CUST",
+                  ""
+                ]
+              }
+            },
+            "reason_code": "CLIENT_CORRECTION",
+            "affected_version_references": [
+              "dsv_3f9a1c2b07"
+            ],
+            "folder": {
+              "folder_manifest_digest": "7e10b93c04aa…",
+              "file_count": 4,
+              "total_bytes": 293126
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "no_change",
+              "message": "The supplied sha256 equals the current entry's checksum.",
+              "field": "sha256"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_table_inventory",
+      "goal": "Records or corrects the steward's working table and column documentation for a delivered folder, including types, units, documented blanks, allowed values and row counts, before a version freezes it.",
+      "behavior": "Requires an existing registered DeliveryFolder (folder_withdrawn once it is withdrawn, unknown_folder otherwise) and a tables array that is the folder's complete working inventory: the supplied array replaces what was stored, and an empty array discards the draft. Each table requires a unique table_name, a table_kind, a source_entry_id of a registered entry in that folder, a non-negative row_count and at least one column; source_sha256 is derived from the source entry and never supplied. Columns are ordered by array position (position 1..n) and require a unique name, a data_type from the catalog, a unit from the unit catalog for integer and number types, missing_values defaulting to [\"\"], an optional allowed_values list, an optional case_code_set of terminals or reason_codes, and optional description, observed_value_count and observed_blank_count. primary_key entries must be column names of that table. Stamps saved_at from current_time and appends an inventory_saved VersionEvent. Nothing saved here is visible to QueryBench until publish_dataset_version runs. Refuses table_source_file_not_registered, duplicate_table_name, duplicate_column_name, column_without_type, unknown_type, numeric_column_without_unit, unknown_unit and invalid_primary_key.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder whose working inventory is being saved.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete working inventory. Each item: table_name, source_entry_id (a registered entry in this folder), table_kind (event_table, master_table or lookup_table), row_count (0 or greater), primary_key (list of column names, may be empty), note, and columns (at least one). Each column: name, data_type from the catalog, unit (required for integer and number), missing_values (defaults to [\"\"]), allowed_values, case_code_set (terminals or reason_codes), required, description, observed_value_count, observed_blank_count.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "tables",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the inventory was saved or corrected; stored on the audit event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "folder_reference": "dlf_2c81be0a44",
+            "case_reference": "HF-Q2-2026",
+            "saved_at": "2026-07-20T14:44:00+00:00",
+            "table_count": 3,
+            "total_row_count": 1840,
+            "tables": [
+              {
+                "table_name": "shipments",
+                "source_entry_id": "src_5b0d7c19aa",
+                "source_sha256": "6f1c…9ab4",
+                "table_kind": "event_table",
+                "row_count": 1840,
+                "column_count": 6,
+                "primary_key": [
+                  "shipment_id"
+                ],
+                "note": "One row per shipment.",
+                "columns": [
+                  {
+                    "position": 1,
+                    "name": "shipment_id",
+                    "data_type": "string",
+                    "unit": null,
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": null,
+                    "case_code_set": null,
+                    "required": true,
+                    "description": "Client shipment identifier.",
+                    "observed_value_count": 1840,
+                    "observed_blank_count": 0
+                  },
+                  {
+                    "position": 3,
+                    "name": "reason_code",
+                    "data_type": "string",
+                    "unit": null,
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": [
+                      "WX",
+                      "DRV",
+                      "DOCK",
+                      "MECH",
+                      "CUST"
+                    ],
+                    "case_code_set": "reason_codes",
+                    "required": false,
+                    "description": "Exception reason; blank rows are the client's undocumented slice.",
+                    "observed_value_count": 5,
+                    "observed_blank_count": 213
+                  },
+                  {
+                    "position": 4,
+                    "name": "dwell_minutes",
+                    "data_type": "integer",
+                    "unit": "min",
+                    "missing_values": [
+                      ""
+                    ],
+                    "allowed_values": null,
+                    "case_code_set": null,
+                    "required": true,
+                    "description": "Crossdock dwell in source minutes.",
+                    "observed_value_count": 1840,
+                    "observed_blank_count": 0
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "numeric_column_without_unit",
+              "message": "Column dwell_minutes has numeric type integer and needs a unit from the unit catalog.",
+              "field": "tables[0].columns[3].unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_source_checksum",
+      "goal": "Confirms the recorded SHA-256 and live status of the evidence behind a table, either by folder and path or by version and table, so the steward can vouch that a claimed corrected file is what a version cites.",
+      "behavior": "Pure read in exactly one of two modes: (folder_reference + relative_path) or (version_reference + table_name). In path mode it returns the live registered entry at that path, or the most recent replaced or voided entry there when no live one exists, with its status and replacement id. Refuses invalid_selector when neither or both modes are given, unknown_entry when the folder has no entry at that path, and unknown_table when the version has no such table. Returns the recorded sha256 with the algorithm and hex form, whether the entry is registered, replaced or voided, the replacement entry id when one exists, the citing version references, and whether the newest citing version is the case's current version. Never computes a hash from bytes and never serves file content.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Delivery folder for path mode.",
+          "nullable": true,
+          "name": "folder_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Path inside the folder for path mode, e.g. shipments.csv.",
+          "nullable": true,
+          "name": "relative_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Dataset version for table mode.",
+          "nullable": true,
+          "name": "version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Table name inside that version, e.g. shipments.",
+          "nullable": true,
+          "name": "table_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mode": "path",
+            "folder_reference": "dlf_2c81be0a44",
+            "relative_path": "shipments.csv",
+            "source_entry_id": "src_9a41d0e7c3",
+            "algorithm": "sha256",
+            "sha256": "1d77…4ce0",
+            "entry_status": "registered",
+            "replaced_by_entry_id": null,
+            "void_reason_code": null,
+            "citing_version_references": [
+              "dsv_3f9a1c2b07"
+            ],
+            "current_version_reference": "dsv_3f9a1c2b07",
+            "cites_current_version": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_selector",
+              "message": "Supply either folder_reference with relative_path, or version_reference with table_name.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_source_file",
+      "goal": "Retires a stray or wrongly registered file from a folder while keeping its record readable, and makes any version that cited it read stale_input so nobody treats the old evidence as current.",
+      "behavior": "Requires an existing entry with status registered in an existing folder; sets status voided with the reason code, note and voided instant stamped from current_time, appends a file_voided VersionEvent, and recomputes the folder's counts and manifest digest. Voided entries stay readable through list_source_entries with include_history and can never source a table again; the path may be registered fresh by a later registration or replacement. Versions citing the voided entry keep their frozen snapshot and read input_status stale_input; the response lists them. Refuses entry_not_registered for an already replaced or voided entry and unknown_entry for a bad identifier.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder holding the entry.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered entry to retire, from list_source_entries.",
+          "name": "source_entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "STRAY_FILE, REGISTERED_IN_ERROR, UNREADABLE_FILE, WRONG_CHECKSUM or SUPERSEDED_BY_REPLACEMENT.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the file is retired; stays readable on the record.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "source_entry_id": "src_c07e2b5d18",
+            "folder_reference": "dlf_2c81be0a44",
+            "relative_path": "archive/notes.txt",
+            "entry_kind": "file",
+            "role": "unexpected",
+            "status": "voided",
+            "void_reason_code": "STRAY_FILE",
+            "void_note": "Traffic manager's scratch note, not part of the export.",
+            "voided_at": "2026-07-20T15:02:00+00:00",
+            "affected_version_references": [],
+            "folder": {
+              "folder_manifest_digest": "b0c4d2a1e8f5…",
+              "file_count": 3,
+              "total_bytes": 289110
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "entry_not_registered",
+              "message": "Entry src_c07e2b5d18 is already voided.",
+              "field": "source_entry_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_dataset_version",
+      "goal": "Retires a published version that must never be cited — wrong folder, published in error, unreadable file — without naming a replacement, so the case can be republished cleanly while the withdrawn version stays readable for audit.",
+      "behavior": "Requires an existing version with status published. Sets status withdrawn with the reason code, note and withdrawn_at stamped from current_time, appends a version_withdrawn VersionEvent, and leaves every frozen table snapshot and column manifest readable through get_dataset_version. After withdrawal the case has no published version, so a later publish_dataset_version may omit supersedes_version_reference; version numbers still increase and are never reused. Refuses version_not_published for a superseded or already withdrawn version, and unknown_version for a bad reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published version to withdraw, from list_dataset_versions.",
+          "name": "version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PUBLISHED_IN_ERROR, WRONG_FOLDER, CHECKSUM_MISMATCH or UNREADABLE_FILE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the version must never be cited; stays readable on the record.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "dsv_3f9a1c2b07",
+            "version_number": 1,
+            "case_reference": "HF-Q2-2026",
+            "folder_reference": "dlf_2c81be0a44",
+            "status": "withdrawn",
+            "withdrawal_reason_code": "WRONG_FOLDER",
+            "withdrawal_note": "Registered the prior quarter's export; the Q2 folder is dlf_77ab10c9de.",
+            "withdrawn_at": "2026-07-20T15:30:00+00:00",
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": null,
+            "table_count": 3,
+            "total_row_count": 2412,
+            "input_status": "current"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "version_not_published",
+              "message": "Version dsv_3f9a1c2b07 is superseded; withdraw the successor instead.",
+              "field": "version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_delivery_folder",
+      "goal": "Closes a folder registered against the wrong case or client, or a duplicate delivery, before anything has been published from it, so later stewards do not inventory or publish from the wrong folder.",
+      "behavior": "Requires an existing folder with status registered and no DatasetVersion published from it in any status. Sets status withdrawn with the reason code, note and withdrawn_at stamped from current_time and appends a folder_withdrawn VersionEvent; every entry stays readable through list_source_entries and no entry may source a new table. Refuses published_version_exists once any version cites the folder (withdraw those versions first), and folder_already_withdrawn for a second call.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Delivery folder to close, from list_delivery_folders.",
+          "name": "folder_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_CASE, WRONG_CLIENT, DUPLICATE_DELIVERY or STRAY_FOLDER.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the folder is closed; stays readable on the record.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "folder_reference": "dlf_5d02af7b31",
+            "case_reference": "HF-Q2-2026",
+            "source_folder_name": "halverson_q1_2026",
+            "storage_path": "intake/halverson_q1_2026",
+            "status": "withdrawn",
+            "withdrawal_reason_code": "DUPLICATE_DELIVERY",
+            "withdrawal_note": "Prior-quarter export uploaded twice; keeping dlf_2c81be0a44.",
+            "withdrawn_at": "2026-07-20T15:44:00+00:00",
+            "entry_count": 4,
+            "file_count": 3,
+            "total_bytes": 240118,
+            "published_version_references": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "published_version_exists",
+              "message": "Folder dlf_2c81be0a44 has published version dsv_3f9a1c2b07; withdraw that version first.",
+              "field": "folder_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

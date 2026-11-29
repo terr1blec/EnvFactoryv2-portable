@@ -1,0 +1,1721 @@
+{
+  "name": "CampaignBoard",
+  "description": "Camino Media's campaign plan and report desk, where the account manager publishes numbered media plan versions (flight window, USD allocation per channel code, source-code mapping, attribution window, allowed conversion types, pinned audience snapshot) and issues numbered campaign report versions aggregating channel spend beside accepted conversions.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CampaignPlanVersion",
+      "role": "The account manager's numbered media plan for one client campaign. It fixes the flight window, USD allocation per channel code, source-code-to-channel mapping, attribution window, allowed conversion type codes, and the pinned AudienceBook snapshot version that buyers and the report workflow cite.",
+      "visibility": "direct",
+      "lifecycle": "Created as a draft by create_campaign_plan_draft, revised by update_campaign_plan_draft while still draft, published by publish_campaign_plan as the next immutable numbered version, and retired by withdraw_campaign_plan or by a later publish that marks it superseded. Read by list_campaign_plans and get_campaign_plan; get_effective_plan selects the published version governing a report date; issue_campaign_report cites it. The opening world holds exactly one published version, number 1 (PLAN-RGO-TRAIL26-0001, issued 2026-07-15T14:05:00-06:00): RGO-TRAIL26 for Rio Grande Outfitters, flight 2026-07-20..2026-08-16 inclusive, USD 18,000.00 allocated PAID_SEARCH 8000.00 / PAID_SOCIAL 6000.00 / LOCAL_RADIO 4000.00, source codes TRAIL-SEARCH / TRAIL-SOCIAL / TRAIL-RADIO mapped one per channel code, 30-day LAST_TOUCH attribution, allowed LEAD_SUBMIT and PURCHASE, pinning AudienceBook snapshot SNP-RGO-0003.",
+      "fields": [
+        {
+          "name": "plan_version_id",
+          "type": "string",
+          "description": "Opaque plan version ID; drafts use PLAN-DRAFT-nnnn and published versions use PLAN-{campaign_code}-nnnn."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Client-facing campaign code, e.g. RGO-TRAIL26; key for plan numbering and report aggregation."
+        },
+        {
+          "name": "client_organization",
+          "type": "string",
+          "description": "Client organization, e.g. Rio Grande Outfitters."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic published version number per campaign_code; null while the status is draft."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, published, superseded, or withdrawn. Published versions are immutable; a later publish supersedes the prior published version; withdrawal requires that no issued (non-voided) report version cites this plan."
+        },
+        {
+          "name": "flight_start_date",
+          "type": "string",
+          "description": "Inclusive first local calendar date of the flight in America/Denver, format YYYY-MM-DD."
+        },
+        {
+          "name": "flight_end_date",
+          "type": "string",
+          "description": "Inclusive last local calendar date of the flight in America/Denver, format YYYY-MM-DD."
+        },
+        {
+          "name": "total_budget_usd",
+          "type": "number",
+          "description": "Whole-flight planned budget in USD with two decimals; must equal the sum of allocation usd_amount values."
+        },
+        {
+          "name": "allocations",
+          "type": "array",
+          "description": "Exactly one line per channel code in {PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO}; each line is {channel_code: string, usd_amount: number with two decimals}, non-negative, summing to total_budget_usd."
+        },
+        {
+          "name": "source_code_map",
+          "type": "array",
+          "description": "Mapping lines {source_code: string, channel_code: string}; exactly one source code per channel code in the closed set, each source code appearing once."
+        },
+        {
+          "name": "attribution_window_days",
+          "type": "integer",
+          "description": "Click-through attribution window in days, 0-90; the opening plan uses 30."
+        },
+        {
+          "name": "attribution_model",
+          "type": "string",
+          "description": "Fixed LAST_TOUCH for every plan."
+        },
+        {
+          "name": "allowed_conversion_type_codes",
+          "type": "array",
+          "description": "Non-empty subset of {LEAD_SUBMIT, PURCHASE}; the opening plan allows both."
+        },
+        {
+          "name": "pinned_audience_snapshot_reference",
+          "type": "string",
+          "description": "Reference of the AudienceSnapshot version pinned by this plan, e.g. SNP-RGO-0003."
+        },
+        {
+          "name": "pinned_audience_snapshot_version_number",
+          "type": "integer",
+          "description": "Snapshot version number copied from the pinned AudienceSnapshot."
+        },
+        {
+          "name": "pinned_audience_member_count",
+          "type": "integer",
+          "description": "Member count copied from the pinned AudienceSnapshot at pin time."
+        },
+        {
+          "name": "pinned_audience_channel_contactable_counts",
+          "type": "object",
+          "description": "Object keyed by channel code with integer contactable counts copied from the pinned AudienceSnapshot."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset when published; null while draft."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version number of the later published plan that superseded this version; null otherwise."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "America/Denver date-time when a later publish superseded this version; null otherwise."
+        },
+        {
+          "name": "supersession_reason",
+          "type": "string",
+          "description": "Reason recorded on the superseded version when a later plan version replaced it; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "America/Denver date-time when withdrawn; null otherwise."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason supplied when the version was withdrawn; null otherwise."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "America/Denver date-time when the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "America/Denver date-time of the last draft update."
+        }
+      ]
+    },
+    {
+      "name": "CampaignReportVersion",
+      "role": "The account manager's numbered, immutable report for one campaign and one local report date. It copies MediaDesk channel spend and ConversionDesk accepted conversions into channel lines and totals, cites the effective plan version, and keeps every earlier or voided version readable.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_campaign_report as the next version number for its campaign_code and report_date, then read by list_campaign_reports and get_campaign_report. A later issue for the same date creates a new version and never edits the earlier one. void_campaign_report marks a version voided with a reason while preserving its stored lines and totals; the highest non-voided version stands as current for the date. The opening world holds report version 1 for RGO-TRAIL26 on 2026-07-20, issued 2026-07-20T08:45:00-06:00 citing plan version 1 and snapshot SNP-RGO-0003, with spend PAID_SEARCH 182.45 / PAID_SOCIAL 140.10 / LOCAL_RADIO 95.00 and zero conversions.",
+      "fields": [
+        {
+          "name": "report_version_id",
+          "type": "string",
+          "description": "Opaque report version ID, e.g. RPT-RGO-TRAIL26-2026-07-20-0001."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Campaign code the report covers."
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "Local calendar date in America/Denver, format YYYY-MM-DD."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic report version number per campaign_code and report_date, starting at 1 and never reused, including after a void."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued or voided; voided versions remain readable with their original lines and totals."
+        },
+        {
+          "name": "plan_version_cited",
+          "type": "string",
+          "description": "plan_version_id of the effective published plan version at issue time."
+        },
+        {
+          "name": "plan_version_number_cited",
+          "type": "integer",
+          "description": "version_number of the cited plan version."
+        },
+        {
+          "name": "pinned_audience_snapshot_reference_cited",
+          "type": "string",
+          "description": "Snapshot reference pinned by the cited plan version at issue time."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset when the report version was issued."
+        },
+        {
+          "name": "issue_reason",
+          "type": "string",
+          "description": "Reason the account manager stated for this issue, e.g. a refresh after a conversion or a corrected channel read; null when none was supplied."
+        },
+        {
+          "name": "channel_lines",
+          "type": "array",
+          "description": "Exactly one line per channel code in the cited plan. Each line is {channel_code, account_reference, tracking_source_code, channel_read_reference, usd_spend, accepted_lead_submit_count, accepted_purchase_count, accepted_conversion_count, accepted_conversion_usd, voided_conversion_references: string[]}."
+        },
+        {
+          "name": "conversion_lines",
+          "type": "array",
+          "description": "One line per counted accepted conversion: {conversion_reference, conversion_type_code, usd_value, attributed_channel_code, attributed_campaign_code, pinned_audience_snapshot_reference, acceptance_receipt_reference}. Duplicate, rejected and voided entries are not counted here."
+        },
+        {
+          "name": "total_usd_spend",
+          "type": "number",
+          "description": "Sum of channel-line usd_spend, in USD with two decimals."
+        },
+        {
+          "name": "total_accepted_conversion_count",
+          "type": "integer",
+          "description": "Sum of accepted LEAD_SUBMIT and PURCHASE conversions across channel lines."
+        },
+        {
+          "name": "total_accepted_lead_submit_count",
+          "type": "integer",
+          "description": "Sum of accepted LEAD_SUBMIT conversions across channel lines."
+        },
+        {
+          "name": "total_accepted_purchase_count",
+          "type": "integer",
+          "description": "Sum of accepted PURCHASE conversions across channel lines."
+        },
+        {
+          "name": "total_accepted_conversion_usd",
+          "type": "number",
+          "description": "Sum of accepted conversion USD values across channel lines, with two decimals."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "America/Denver date-time when voided; null for an issued report."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason supplied when voided; null for an issued report."
+        }
+      ]
+    },
+    {
+      "name": "AudienceSnapshot",
+      "role": "A numbered audience snapshot version issued by the AudienceBook desk. A plan pins one snapshot reference and copies its member and per-channel contactable counts; snapshot corrections (such as a PAID_SOCIAL opt-out recorded after issue) force a new snapshot and a new plan version rather than editing a published plan.",
+      "visibility": "indirect",
+      "lifecycle": "Issued, reissued and withdrawn by the AudienceBook desk outside this environment; read here by list_audience_snapshots, cited by pinned_audience_snapshot_reference on a plan draft, and copied onto the plan at draft creation and update. Only a snapshot with status issued can be pinned; a draft snapshot or unknown reference is refused at pin time. A plan whose pinned snapshot later becomes withdrawn is excluded from effective-plan selection for future report dates. Opening world: SNP-RGO-0003 issued 2026-07-15T10:20:00-06:00 for RGO-TRAIL26 with 1480 members and contactable counts PAID_SEARCH 1205, PAID_SOCIAL 1102, LOCAL_RADIO 980; SNP-RGO-0004 is still a draft with no counts.",
+      "fields": [
+        {
+          "name": "snapshot_reference",
+          "type": "string",
+          "description": "Snapshot version reference issued by the audience desk, e.g. SNP-RGO-0003; the value a plan pins."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Campaign code the snapshot was issued for; a plan may only pin a snapshot issued for its own campaign code."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Snapshot version number, monotonically increasing per campaign code."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, issued, or withdrawn; only issued snapshots are pinnable and cited by published plans."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset when issued; null while draft."
+        },
+        {
+          "name": "member_count",
+          "type": "integer",
+          "description": "Total audience members in the snapshot; null while draft."
+        },
+        {
+          "name": "channel_contactable_counts",
+          "type": "object",
+          "description": "Object keyed by channel code with the integer contactable count per channel at issue; null while draft."
+        }
+      ]
+    },
+    {
+      "name": "ChannelAccount",
+      "role": "A MediaDesk-owned channel account linked to one campaign code and one channel code, carrying the tracking source code and dated USD spend that report channel lines copy. CampaignBoard never enters or edits spend.",
+      "visibility": "indirect",
+      "lifecycle": "Linked, funded and corrected by the media buyer outside this environment; read here by list_channel_accounts and get_channel_day_read; copied onto every report channel line for the report date. A buyer spend correction requires a new report version, not an edit of an issued one. Opening world: ADS-884201 / PAID_SEARCH / TRAIL-SEARCH, ADS-884202 / PAID_SOCIAL / TRAIL-SOCIAL and ADS-884203 / LOCAL_RADIO / TRAIL-RADIO, all funded for RGO-TRAIL26 with 2026-07-20 spend of USD 182.45, 140.10 and 95.00.",
+      "fields": [
+        {
+          "name": "account_reference",
+          "type": "string",
+          "description": "Channel account reference owned by MediaDesk, e.g. ADS-884201; cited on report channel lines."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Campaign code the account is linked to."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "One of PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO; a report needs one account per channel code in the plan."
+        },
+        {
+          "name": "tracking_source_code",
+          "type": "string",
+          "description": "Tracking source code the account delivers, e.g. TRAIL-SEARCH; copied onto report channel lines."
+        },
+        {
+          "name": "currency_code",
+          "type": "string",
+          "description": "Always USD; all spend and conversion values are USD with two decimals."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "funded or paused; the opening accounts are all funded."
+        },
+        {
+          "name": "daily_spend",
+          "type": "array",
+          "description": "Dated spend lines {spend_date: YYYY-MM-DD in America/Denver, usd_spend: number with two decimals}; a report date with no spend line makes the report unavailable."
+        }
+      ]
+    },
+    {
+      "name": "ConversionReceipt",
+      "role": "A ConversionDesk-owned conversion ledger entry. Report conversion lines count only entries with status accepted, and a later void removes the entry from the next report version's totals while listing its reference under the channel's voided set.",
+      "visibility": "indirect",
+      "lifecycle": "Created, corrected and voided by the tracking specialist outside this environment; read here by list_accepted_conversions and consumed by issue_campaign_report for the campaign and conversion date. Duplicate and rejected submissions never appear as accepted entries. Opening world: the ledger is empty, so the 2026-07-20 report counts zero conversions.",
+      "fields": [
+        {
+          "name": "conversion_reference",
+          "type": "string",
+          "description": "Conversion reference assigned by the tracking desk; cited on report conversion lines and in voided_conversion_references."
+        },
+        {
+          "name": "client_order_reference",
+          "type": "string",
+          "description": "Client order reference the conversion belongs to; one conversion per order and conversion type code."
+        },
+        {
+          "name": "conversion_type_code",
+          "type": "string",
+          "description": "LEAD_SUBMIT or PURCHASE; must be in the cited plan's allowed_conversion_type_codes to be counted."
+        },
+        {
+          "name": "conversion_date",
+          "type": "string",
+          "description": "Local America/Denver date of the conversion event, YYYY-MM-DD; scopes the receipt to a report date."
+        },
+        {
+          "name": "conversion_event_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset of the underlying lead or purchase event."
+        },
+        {
+          "name": "usd_value",
+          "type": "number",
+          "description": "Conversion value in USD with two decimals; 0.00 for a LEAD_SUBMIT without value."
+        },
+        {
+          "name": "attributed_channel_code",
+          "type": "string",
+          "description": "Channel code the tracking desk attributed, one of the closed channel codes; must match a channel code in the cited plan to be counted."
+        },
+        {
+          "name": "attributed_campaign_code",
+          "type": "string",
+          "description": "Campaign code the tracking desk attributed, e.g. RGO-TRAIL26."
+        },
+        {
+          "name": "pinned_audience_snapshot_reference",
+          "type": "string",
+          "description": "Audience snapshot reference the tracking desk attributed the conversion to; copied onto the report conversion line."
+        },
+        {
+          "name": "acceptance_receipt_reference",
+          "type": "string",
+          "description": "Channel receipt reference for the accepted submission, e.g. RCPT-ADS-884201-0001; copied onto the report conversion line."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "accepted or voided; only accepted entries are counted, voided entries appear only in a channel line's voided_conversion_references."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset when the channel accepted the submission."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "America/Denver date-time with offset when the entry was voided; null while accepted."
+        }
+      ]
+    },
+    {
+      "name": "IssuedDocument",
+      "role": "Internal numbering registry that guarantees plan version numbers per campaign code and report version numbers per campaign code and report date are issued in increasing order and never reused, including after a void.",
+      "visibility": "internal",
+      "lifecycle": "Incremented only by publish_campaign_plan and issue_campaign_report; never exposed by a tool; a voided report version keeps its number, so the next issue for the same date takes the next number.",
+      "fields": [
+        {
+          "name": "document_kind",
+          "type": "string",
+          "description": "plan or report; selects which sequence is being tracked."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Campaign code the sequence belongs to."
+        },
+        {
+          "name": "report_date",
+          "type": "string",
+          "description": "Report date for report sequences, YYYY-MM-DD; null for plan sequences."
+        },
+        {
+          "name": "last_version_number",
+          "type": "integer",
+          "description": "Highest version number already issued in this sequence; the next issue takes this value plus one."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_campaign_plan_draft",
+      "goal": "Start a new plan version for a campaign — the path for a corrected allocation, mapping, flight window or a newly pinned audience snapshot — without touching any published version.",
+      "behavior": "Creates a draft plan version (status draft, version_number null) for campaign_code and returns it. Validates the whole record: flight_start_date not after flight_end_date; allocations covering exactly PAID_SEARCH, PAID_SOCIAL and LOCAL_RADIO once each with non-negative two-decimal usd_amount summing to total_budget_usd; total_budget_usd greater than zero; source_code_map giving each closed channel code exactly one source code and no source code twice; attribution_window_days 0-90 (attribution_model is fixed to LAST_TOUCH and is not a parameter); allowed_conversion_type_codes a non-empty subset of {LEAD_SUBMIT, PURCHASE}; pinned_audience_snapshot_reference naming an AudienceSnapshot with status issued for the same campaign_code (a draft snapshot, a snapshot for another campaign or an unknown reference is refused). Invalid input refuses and creates nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client-facing campaign code the plan governs, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client organization the campaign runs for.",
+          "name": "client_organization",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive first flight date in America/Denver, YYYY-MM-DD.",
+          "name": "flight_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive last flight date in America/Denver, YYYY-MM-DD; not before the start.",
+          "name": "flight_end_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Whole-flight planned budget in USD, two decimals; must equal the allocation sum.",
+          "name": "total_budget_usd",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {channel_code, usd_amount} with exactly one non-negative line per PAID_SEARCH, PAID_SOCIAL and LOCAL_RADIO.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "allocations",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of {source_code, channel_code} mapping exactly one source code per channel code, with no source code repeated.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "source_code_map",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Click-through attribution window in days, 0-90 inclusive.",
+          "name": "attribution_window_days",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of [\"LEAD_SUBMIT\", \"PURCHASE\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "allowed_conversion_type_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "An issued AudienceSnapshot for this campaign_code, from list_audience_snapshots, e.g. SNP-RGO-0003.",
+          "name": "pinned_audience_snapshot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_version_id": "PLAN-DRAFT-0001",
+            "campaign_code": "RGO-TRAIL26",
+            "client_organization": "Rio Grande Outfitters",
+            "version_number": null,
+            "status": "draft",
+            "flight_start_date": "2026-07-20",
+            "flight_end_date": "2026-08-16",
+            "total_budget_usd": 18000.0,
+            "allocations": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "usd_amount": 8000.0
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "usd_amount": 6000.0
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "usd_amount": 4000.0
+              }
+            ],
+            "source_code_map": [
+              {
+                "source_code": "TRAIL-SEARCH",
+                "channel_code": "PAID_SEARCH"
+              },
+              {
+                "source_code": "TRAIL-SOCIAL",
+                "channel_code": "PAID_SOCIAL"
+              },
+              {
+                "source_code": "TRAIL-RADIO",
+                "channel_code": "LOCAL_RADIO"
+              }
+            ],
+            "attribution_window_days": 30,
+            "attribution_model": "LAST_TOUCH",
+            "allowed_conversion_type_codes": [
+              "LEAD_SUBMIT",
+              "PURCHASE"
+            ],
+            "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+            "pinned_audience_snapshot_version_number": 3,
+            "pinned_audience_member_count": 1480,
+            "pinned_audience_channel_contactable_counts": {
+              "PAID_SEARCH": 1205,
+              "PAID_SOCIAL": 1102,
+              "LOCAL_RADIO": 980
+            },
+            "created_at": "2026-07-20T09:04:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "snapshot_not_issuable",
+              "message": "The pinned snapshot SNP-RGO-0004 has status draft; only an issued snapshot for RGO-TRAIL26 can be pinned.",
+              "field": "pinned_audience_snapshot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign_plan",
+      "goal": "Read one plan version in full — flight window, USD allocation lines, source-code map, attribution window, allowed conversion types and pinned snapshot counts — so the media buyer and the report workflow can act on it.",
+      "behavior": "Returns the complete plan version record including allocations, source_code_map, pinned snapshot reference, snapshot version number, member count and per-channel contactable counts, and any supersession or withdrawal metadata. Refuses an unknown plan_version_id. Pure read, no state change; the opening published version 1 is readable this way at any time, including after it is superseded.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Plan version ID from list_campaign_plans or a plan create/publish result, e.g. PLAN-RGO-TRAIL26-0001.",
+          "name": "plan_version_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_version_id": "PLAN-RGO-TRAIL26-0001",
+            "campaign_code": "RGO-TRAIL26",
+            "client_organization": "Rio Grande Outfitters",
+            "version_number": 1,
+            "status": "published",
+            "flight_start_date": "2026-07-20",
+            "flight_end_date": "2026-08-16",
+            "total_budget_usd": 18000.0,
+            "allocations": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "usd_amount": 8000.0
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "usd_amount": 6000.0
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "usd_amount": 4000.0
+              }
+            ],
+            "source_code_map": [
+              {
+                "source_code": "TRAIL-SEARCH",
+                "channel_code": "PAID_SEARCH"
+              },
+              {
+                "source_code": "TRAIL-SOCIAL",
+                "channel_code": "PAID_SOCIAL"
+              },
+              {
+                "source_code": "TRAIL-RADIO",
+                "channel_code": "LOCAL_RADIO"
+              }
+            ],
+            "attribution_window_days": 30,
+            "attribution_model": "LAST_TOUCH",
+            "allowed_conversion_type_codes": [
+              "LEAD_SUBMIT",
+              "PURCHASE"
+            ],
+            "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+            "pinned_audience_snapshot_version_number": 3,
+            "pinned_audience_member_count": 1480,
+            "pinned_audience_channel_contactable_counts": {
+              "PAID_SEARCH": 1205,
+              "PAID_SOCIAL": 1102,
+              "LOCAL_RADIO": 980
+            },
+            "issued_at": "2026-07-15T14:05:00-06:00",
+            "superseded_by_version_number": null,
+            "withdrawn_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "plan_not_found",
+              "message": "No campaign plan version matches that plan_version_id.",
+              "field": "plan_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign_report",
+      "goal": "Read one report version in full — channel lines with spend and counts, counted conversion lines with their attribution, voided references and totals — so the account manager can quote the sale on the right channel and verify an earlier version stayed unchanged.",
+      "behavior": "Returns the complete report version, including every channel line, every counted conversion line and all totals. When version_number is omitted, returns the highest-numbered non-voided version for that campaign and report date (the current one); if every version for the date is voided it returns the highest-numbered voided version and its void_reason. Refuses an unknown campaign/date/version combination. Pure read, no state change; stored lines and totals are never recomputed at read time.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code of the report, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Denver report date, format YYYY-MM-DD.",
+          "name": "report_date",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific report version number to read; omit for the highest non-voided version on that date.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_version_id": "RPT-RGO-TRAIL26-2026-07-20-0001",
+            "campaign_code": "RGO-TRAIL26",
+            "report_date": "2026-07-20",
+            "version_number": 1,
+            "status": "issued",
+            "plan_version_cited": "PLAN-RGO-TRAIL26-0001",
+            "plan_version_number_cited": 1,
+            "pinned_audience_snapshot_reference_cited": "SNP-RGO-0003",
+            "issued_at": "2026-07-20T08:45:00-06:00",
+            "issue_reason": null,
+            "channel_lines": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "account_reference": "ADS-884201",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "channel_read_reference": "MEDIAREAD-ADS-884201-2026-07-20",
+                "usd_spend": 182.45,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 0,
+                "accepted_conversion_count": 0,
+                "accepted_conversion_usd": 0.0,
+                "voided_conversion_references": []
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "account_reference": "ADS-884202",
+                "tracking_source_code": "TRAIL-SOCIAL",
+                "channel_read_reference": "MEDIAREAD-ADS-884202-2026-07-20",
+                "usd_spend": 140.1,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 0,
+                "accepted_conversion_count": 0,
+                "accepted_conversion_usd": 0.0,
+                "voided_conversion_references": []
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "account_reference": "ADS-884203",
+                "tracking_source_code": "TRAIL-RADIO",
+                "channel_read_reference": "MEDIAREAD-ADS-884203-2026-07-20",
+                "usd_spend": 95.0,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 0,
+                "accepted_conversion_count": 0,
+                "accepted_conversion_usd": 0.0,
+                "voided_conversion_references": []
+              }
+            ],
+            "conversion_lines": [],
+            "total_usd_spend": 417.55,
+            "total_accepted_conversion_count": 0,
+            "total_accepted_lead_submit_count": 0,
+            "total_accepted_purchase_count": 0,
+            "total_accepted_conversion_usd": 0.0,
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_version_not_found",
+              "message": "No report version 3 exists for RGO-TRAIL26 on 2026-07-20.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_channel_day_read",
+      "goal": "Read the buyer's authoritative spend and channel read for one account on one date, so the account manager can confirm the exact figure and read reference a report version will copy.",
+      "behavior": "Returns one account's read for the requested date: account_reference, channel_code, tracking_source_code, channel_read_reference (the reference a report cites), usd_spend and currency_code. Refuses an unknown account or a date with no spend line for that account, which is also what makes a report unavailable for that date. Pure read; no caller-supplied figure is accepted or stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Channel account reference from list_channel_accounts, e.g. ADS-884201.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Denver date to read spend for, format YYYY-MM-DD.",
+          "name": "spend_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "account_reference": "ADS-884201",
+            "campaign_code": "RGO-TRAIL26",
+            "channel_code": "PAID_SEARCH",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "channel_read_reference": "MEDIAREAD-ADS-884201-2026-07-20",
+            "spend_date": "2026-07-20",
+            "usd_spend": 182.45,
+            "currency_code": "USD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_channel_read",
+              "message": "Channel account ADS-884201 has no spend line for 2026-07-19.",
+              "field": "spend_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_effective_plan",
+      "goal": "Resolve which published plan version governs a given report date, so the account manager can confirm the flight window, allocation, mapping and pinned snapshot that a report must cite before issuing it.",
+      "behavior": "Selects the highest-numbered published plan version for campaign_code whose inclusive flight window covers report_date, that has not been withdrawn, and whose pinned audience snapshot is still issued (a withdrawn pinned snapshot makes a plan non-current). Returns that plan version in the same shape as get_campaign_plan plus resolved_report_date. If no plan qualifies, refuses with no_effective_plan and changes nothing. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code to resolve, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Denver calendar date the report will cover, format YYYY-MM-DD; flight bounds are inclusive.",
+          "name": "report_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "resolved_report_date": "2026-07-20",
+            "plan_version_id": "PLAN-RGO-TRAIL26-0001",
+            "campaign_code": "RGO-TRAIL26",
+            "version_number": 1,
+            "status": "published",
+            "flight_start_date": "2026-07-20",
+            "flight_end_date": "2026-08-16",
+            "total_budget_usd": 18000.0,
+            "allocations": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "usd_amount": 8000.0
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "usd_amount": 6000.0
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "usd_amount": 4000.0
+              }
+            ],
+            "attribution_window_days": 30,
+            "allowed_conversion_type_codes": [
+              "LEAD_SUBMIT",
+              "PURCHASE"
+            ],
+            "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+            "pinned_audience_channel_contactable_counts": {
+              "PAID_SEARCH": 1205,
+              "PAID_SOCIAL": 1102,
+              "LOCAL_RADIO": 980
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_effective_plan",
+              "message": "No published, non-withdrawn plan version with an issued pinned snapshot covers 2026-08-20 for RGO-TRAIL26.",
+              "field": "report_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_campaign_report",
+      "goal": "Issue the next numbered report version for a campaign and local report date, aggregating the buyer's channel spend and the tracking desk's accepted conversions under the effective plan, so today's report can show the counted purchase beside the channel that produced it.",
+      "behavior": "Resolves the effective published plan version for report_date (highest published, non-withdrawn version whose inclusive flight window covers the date and whose pinned snapshot is still issued); refuses with no_effective_plan when none exists, changing nothing. Requires a MediaDesk read for report_date on every channel code in that plan and refuses with missing_channel_read for the first missing one, issuing nothing rather than a partial report. Copies each channel's account_reference, tracking_source_code, channel_read_reference and usd_spend from that read. Counts only ConversionDesk entries with status accepted whose conversion_date equals report_date, whose conversion_type_code is in the plan's allowed set and whose attributed_channel_code is a plan channel code; duplicate or rejected submissions never appear, and accepted entries attributed to a channel code outside the plan are not counted. Lists voided entries for that date under their channel's voided_conversion_references without counting them. Assigns the next version number for (campaign_code, report_date), stores the version immutably with totals, and returns it. A repeat issue for the same date is legitimate and creates a new version; a request naming its own spend or conversion figures is not supported because no such parameters exist.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code to report on, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Denver calendar date to report, format YYYY-MM-DD; must fall inside the effective plan's inclusive flight window.",
+          "name": "report_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated reason for this issue, e.g. refreshing after the first accepted conversion or after a corrected channel read; stored as issue_reason.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_version_id": "RPT-RGO-TRAIL26-2026-07-20-0002",
+            "campaign_code": "RGO-TRAIL26",
+            "report_date": "2026-07-20",
+            "version_number": 2,
+            "status": "issued",
+            "plan_version_cited": "PLAN-RGO-TRAIL26-0001",
+            "plan_version_number_cited": 1,
+            "pinned_audience_snapshot_reference_cited": "SNP-RGO-0003",
+            "issued_at": "2026-07-20T09:52:00-06:00",
+            "issue_reason": "Refresh after the first accepted purchase conversion.",
+            "channel_lines": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "account_reference": "ADS-884201",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "channel_read_reference": "MEDIAREAD-ADS-884201-2026-07-20",
+                "usd_spend": 182.45,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 1,
+                "accepted_conversion_count": 1,
+                "accepted_conversion_usd": 214.6,
+                "voided_conversion_references": []
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "account_reference": "ADS-884202",
+                "tracking_source_code": "TRAIL-SOCIAL",
+                "channel_read_reference": "MEDIAREAD-ADS-884202-2026-07-20",
+                "usd_spend": 140.1,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 0,
+                "accepted_conversion_count": 0,
+                "accepted_conversion_usd": 0.0,
+                "voided_conversion_references": []
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "account_reference": "ADS-884203",
+                "tracking_source_code": "TRAIL-RADIO",
+                "channel_read_reference": "MEDIAREAD-ADS-884203-2026-07-20",
+                "usd_spend": 95.0,
+                "accepted_lead_submit_count": 0,
+                "accepted_purchase_count": 0,
+                "accepted_conversion_count": 0,
+                "accepted_conversion_usd": 0.0,
+                "voided_conversion_references": []
+              }
+            ],
+            "conversion_lines": [
+              {
+                "conversion_reference": "CNV-RGO-TRAIL26-0001",
+                "conversion_type_code": "PURCHASE",
+                "usd_value": 214.6,
+                "attributed_channel_code": "PAID_SEARCH",
+                "attributed_campaign_code": "RGO-TRAIL26",
+                "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+                "acceptance_receipt_reference": "RCPT-ADS-884201-0001"
+              }
+            ],
+            "total_usd_spend": 417.55,
+            "total_accepted_conversion_count": 1,
+            "total_accepted_lead_submit_count": 0,
+            "total_accepted_purchase_count": 1,
+            "total_accepted_conversion_usd": 214.6
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_channel_read",
+              "message": "No MediaDesk spend read for LOCAL_RADIO on 2026-07-20; no report version was issued.",
+              "field": "report_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_accepted_conversions",
+      "goal": "Read the ConversionDesk ledger for a campaign and conversion date so the account manager can confirm which accepted conversions a report will count and which voided references will be listed.",
+      "behavior": "Returns ledger entries for the campaign whose conversion_date equals conversion_date, newest first, including status accepted or voided and the attribution fields (attributed_channel_code, attributed_campaign_code, pinned_audience_snapshot_reference, acceptance_receipt_reference). Only accepted entries are counted by issue_campaign_report; voided entries surface only in a channel line's voided_conversion_references. Optional status filter. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code the conversions were attributed to, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local America/Denver conversion date, format YYYY-MM-DD.",
+          "name": "conversion_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: accepted or voided; omit to return both.",
+          "enum": [
+            "accepted",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_code": "RGO-TRAIL26",
+            "conversion_date": "2026-07-20",
+            "count": 1,
+            "conversions": [
+              {
+                "conversion_reference": "CNV-RGO-TRAIL26-0001",
+                "client_order_reference": "RGO-ORD-10042",
+                "conversion_type_code": "PURCHASE",
+                "conversion_date": "2026-07-20",
+                "conversion_event_at": "2026-07-20T08:47:00-06:00",
+                "usd_value": 214.6,
+                "attributed_channel_code": "PAID_SEARCH",
+                "attributed_campaign_code": "RGO-TRAIL26",
+                "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+                "acceptance_receipt_reference": "RCPT-ADS-884201-0001",
+                "status": "accepted",
+                "accepted_at": "2026-07-20T09:41:00-06:00",
+                "voided_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be accepted or voided.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audience_snapshots",
+      "goal": "Discover the audience snapshot versions the AudienceBook desk has issued for a campaign so the account manager can pin the correct numbered version and see the member and per-channel contactable counts a plan will carry.",
+      "behavior": "Returns snapshot versions newest version number first, optionally filtered by campaign_code and status. Each row carries snapshot_reference, campaign_code, version_number, status, issued_at, member_count and channel_contactable_counts (null while draft). Only status issued snapshots may be pinned by create_campaign_plan_draft or update_campaign_plan_draft; the counts are read-only here and never edited. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign code whose snapshots to list, e.g. RGO-TRAIL26; omit for all campaigns.",
+          "nullable": true,
+          "name": "campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: draft, issued or withdrawn; omit to return every status.",
+          "enum": [
+            "draft",
+            "issued",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "snapshots": [
+              {
+                "snapshot_reference": "SNP-RGO-0003",
+                "campaign_code": "RGO-TRAIL26",
+                "version_number": 3,
+                "status": "issued",
+                "issued_at": "2026-07-15T10:20:00-06:00",
+                "member_count": 1480,
+                "channel_contactable_counts": {
+                  "PAID_SEARCH": 1205,
+                  "PAID_SOCIAL": 1102,
+                  "LOCAL_RADIO": 980
+                }
+              },
+              {
+                "snapshot_reference": "SNP-RGO-0004",
+                "campaign_code": "RGO-TRAIL26",
+                "version_number": 4,
+                "status": "draft",
+                "issued_at": null,
+                "member_count": null,
+                "channel_contactable_counts": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be one of draft, issued, withdrawn.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_plans",
+      "goal": "Discover the campaign plan versions the account manager owns for a campaign code, including the currently published version and any draft or retired versions, so a later publish, update or withdraw can name a plan_version_id.",
+      "behavior": "Returns plan versions newest version number first; drafts (version_number null) first in creation order. Optional campaign_code narrows the list; when omitted every campaign's plans are returned. Drafts are included unless include_drafts is false. Each row carries the plan header fields but not the allocation, source-map or pinned-count detail, which get_campaign_plan returns. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign code to list plans for, e.g. RGO-TRAIL26; omit for all campaigns.",
+          "nullable": true,
+          "name": "campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether draft (unpublished) plan versions are included; defaults to true.",
+          "nullable": true,
+          "name": "include_drafts",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum number of plan versions to return, 1-100; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_code": "RGO-TRAIL26",
+            "count": 1,
+            "plans": [
+              {
+                "plan_version_id": "PLAN-RGO-TRAIL26-0001",
+                "campaign_code": "RGO-TRAIL26",
+                "client_organization": "Rio Grande Outfitters",
+                "version_number": 1,
+                "status": "published",
+                "flight_start_date": "2026-07-20",
+                "flight_end_date": "2026-08-16",
+                "total_budget_usd": 18000.0,
+                "attribution_window_days": 30,
+                "attribution_model": "LAST_TOUCH",
+                "allowed_conversion_type_codes": [
+                  "LEAD_SUBMIT",
+                  "PURCHASE"
+                ],
+                "pinned_audience_snapshot_reference": "SNP-RGO-0003",
+                "issued_at": "2026-07-15T14:05:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_limit",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_reports",
+      "goal": "Discover the report versions that exist for a campaign or a single report date, including earlier and voided versions, so the account manager can compare a zero-conversion version with a later refresh and name a report_version_id to void.",
+      "behavior": "Returns report versions for campaign_code, newest report_date first and highest version number first within a date, optionally narrowed by report_date and status. Rows carry header, totals and cited plan/snapshot but not the full channel and conversion lines, which get_campaign_report returns. Every version ever issued stays listed, including voided ones. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code whose report versions to list, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional local date filter, YYYY-MM-DD; omit to list every date for the campaign.",
+          "nullable": true,
+          "name": "report_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: issued or voided; omit to return both.",
+          "enum": [
+            "issued",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum number of report versions to return, 1-100; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_code": "RGO-TRAIL26",
+            "count": 2,
+            "report_versions": [
+              {
+                "report_version_id": "RPT-RGO-TRAIL26-2026-07-20-0002",
+                "report_date": "2026-07-20",
+                "version_number": 2,
+                "status": "issued",
+                "plan_version_number_cited": 1,
+                "pinned_audience_snapshot_reference_cited": "SNP-RGO-0003",
+                "issued_at": "2026-07-20T09:52:00-06:00",
+                "total_usd_spend": 417.55,
+                "total_accepted_conversion_count": 1,
+                "total_accepted_conversion_usd": 214.6
+              },
+              {
+                "report_version_id": "RPT-RGO-TRAIL26-2026-07-20-0001",
+                "report_date": "2026-07-20",
+                "version_number": 1,
+                "status": "issued",
+                "plan_version_number_cited": 1,
+                "pinned_audience_snapshot_reference_cited": "SNP-RGO-0003",
+                "issued_at": "2026-07-20T08:45:00-06:00",
+                "total_usd_spend": 417.55,
+                "total_accepted_conversion_count": 0,
+                "total_accepted_conversion_usd": 0.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be issued or voided.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_channel_accounts",
+      "goal": "See which MediaDesk channel accounts are linked to a campaign, with their channel code, tracking source code, funding status and dated USD spend, so the account manager knows which channel lines a report must carry and can cite the buyer's read.",
+      "behavior": "Returns MediaDesk's channel account read for the campaign, optionally narrowed by channel code, including each account's dated daily_spend lines. The account manager never enters or edits spend; a correction must come from the buyer and then appear in a new report version. If a channel code in the campaign plan has no account for the report date, issue_campaign_report refuses. Pure read, no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Campaign code the accounts are linked to, e.g. RGO-TRAIL26.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO; omit to return all three.",
+          "enum": [
+            "PAID_SEARCH",
+            "PAID_SOCIAL",
+            "LOCAL_RADIO",
+            null
+          ],
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_code": "RGO-TRAIL26",
+            "count": 3,
+            "accounts": [
+              {
+                "account_reference": "ADS-884201",
+                "campaign_code": "RGO-TRAIL26",
+                "channel_code": "PAID_SEARCH",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "currency_code": "USD",
+                "status": "funded",
+                "daily_spend": [
+                  {
+                    "spend_date": "2026-07-20",
+                    "usd_spend": 182.45
+                  }
+                ]
+              },
+              {
+                "account_reference": "ADS-884202",
+                "channel_code": "PAID_SOCIAL",
+                "tracking_source_code": "TRAIL-SOCIAL",
+                "status": "funded",
+                "daily_spend": [
+                  {
+                    "spend_date": "2026-07-20",
+                    "usd_spend": 140.1
+                  }
+                ]
+              },
+              {
+                "account_reference": "ADS-884203",
+                "channel_code": "LOCAL_RADIO",
+                "tracking_source_code": "TRAIL-RADIO",
+                "status": "funded",
+                "daily_spend": [
+                  {
+                    "spend_date": "2026-07-20",
+                    "usd_spend": 95.0
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_channel_code",
+              "message": "channel_code must be one of PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO.",
+              "field": "channel_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_campaign_plan",
+      "goal": "Issue the draft as the next immutable numbered plan version so the buyer, the audience desk and the report workflow can cite it, and retire the version it replaces.",
+      "behavior": "Requires a draft whose pinned snapshot still has status issued and whose stored record still satisfies every allocation, mapping, window and conversion-type rule. Assigns the next version number for the campaign, sets status published and issued_at from the current clock in America/Denver, and marks the previously published version for that campaign superseded with superseded_by_version_number, superseded_at and the supplied reason; earlier superseded versions stay readable. Refuses a non-draft plan, a withdrawn pinned snapshot, or an invalid stored record, changing nothing. Returns the published plan version and the superseded version id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft plan version ID to publish, e.g. PLAN-DRAFT-0001.",
+          "name": "plan_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason this version replaces the prior published one, recorded on the superseded version, e.g. a corrected allocation or a newly pinned snapshot; omit when there is no prior.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_version_id": "PLAN-RGO-TRAIL26-0002",
+            "campaign_code": "RGO-TRAIL26",
+            "version_number": 2,
+            "status": "published",
+            "flight_start_date": "2026-07-20",
+            "flight_end_date": "2026-08-16",
+            "total_budget_usd": 18000.0,
+            "allocations": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "usd_amount": 8200.0
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "usd_amount": 5800.0
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "usd_amount": 4000.0
+              }
+            ],
+            "attribution_window_days": 30,
+            "attribution_model": "LAST_TOUCH",
+            "allowed_conversion_type_codes": [
+              "LEAD_SUBMIT",
+              "PURCHASE"
+            ],
+            "pinned_audience_snapshot_reference": "SNP-RGO-0004",
+            "pinned_audience_member_count": 1462,
+            "issued_at": "2026-07-20T09:25:00-06:00",
+            "superseded_plan_version_id": "PLAN-RGO-TRAIL26-0001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "snapshot_not_issuable",
+              "message": "The pinned snapshot SNP-RGO-0004 is no longer issued; pin an issued snapshot before publishing.",
+              "field": "pinned_audience_snapshot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_campaign_plan_draft",
+      "goal": "Correct or extend an unpublished plan draft — a mis-keyed allocation, mapping, window, conversion-type set or a newly issued audience snapshot — before it is published, without touching any published version.",
+      "behavior": "Applies only the supplied fields to a plan version whose status is draft, then re-validates the complete resulting record with the same rules as create_campaign_plan_draft (allocations replace the whole array; source_code_map replaces the whole array; total_budget_usd must equal the allocation sum; the pinned snapshot must be issued for the same campaign code). Refuses a published, superseded or withdrawn plan version, and refuses invalid input leaving the draft completely unchanged. Returns the updated draft; the change is later observable through get_campaign_plan.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft plan version ID, e.g. PLAN-DRAFT-0001.",
+          "name": "plan_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New inclusive first flight date, YYYY-MM-DD; omit to keep the current value.",
+          "nullable": true,
+          "name": "flight_start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New inclusive last flight date, YYYY-MM-DD; omit to keep the current value.",
+          "nullable": true,
+          "name": "flight_end_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "New whole-flight budget in USD; must equal the resulting allocation sum.",
+          "nullable": true,
+          "name": "total_budget_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement allocation array of {channel_code, usd_amount}; omit to keep the lines.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "allocations",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement array of {source_code, channel_code}; omit to keep the map.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "source_code_map",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New attribution window in days, 0-90; omit to keep the current value.",
+          "nullable": true,
+          "name": "attribution_window_days",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement non-empty subset of [\"LEAD_SUBMIT\", \"PURCHASE\"].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "allowed_conversion_type_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New issued AudienceSnapshot reference for this campaign_code.",
+          "nullable": true,
+          "name": "pinned_audience_snapshot_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_version_id": "PLAN-DRAFT-0001",
+            "campaign_code": "RGO-TRAIL26",
+            "version_number": null,
+            "status": "draft",
+            "allocations": [
+              {
+                "channel_code": "PAID_SEARCH",
+                "usd_amount": 8200.0
+              },
+              {
+                "channel_code": "PAID_SOCIAL",
+                "usd_amount": 5800.0
+              },
+              {
+                "channel_code": "LOCAL_RADIO",
+                "usd_amount": 4000.0
+              }
+            ],
+            "total_budget_usd": 18000.0,
+            "pinned_audience_snapshot_reference": "SNP-RGO-0004",
+            "pinned_audience_member_count": 1462,
+            "updated_at": "2026-07-20T09:20:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "plan_not_draft",
+              "message": "Plan version PLAN-RGO-TRAIL26-0001 is published and cannot be edited; create a new draft instead.",
+              "field": "plan_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_campaign_report",
+      "goal": "Retire a report version issued for the wrong campaign or wrong report date, or superseded by a correction, while keeping its stored lines and totals readable for the audit trail.",
+      "behavior": "Requires an issued report version and a stated reason. Sets status voided with voided_at from the current clock and void_reason; channel lines, conversion lines and totals are preserved unchanged and the version number is never reused, so the next issue for that date takes the following number. Voiding does not delete or reissue anything else: the highest remaining non-voided version stands as current for the date, and a replacement is produced by calling issue_campaign_report again. Refuses an unknown report_version_id or a version that is already voided, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Report version ID to void, from list_campaign_reports or an issue result, e.g. RPT-RGO-TRAIL26-2026-07-20-0002.",
+          "name": "report_version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for the void, stored as void_reason, e.g. issued for the wrong report date.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "report_version_id": "RPT-RGO-TRAIL26-2026-07-20-0002",
+            "campaign_code": "RGO-TRAIL26",
+            "report_date": "2026-07-20",
+            "version_number": 2,
+            "status": "voided",
+            "voided_at": "2026-07-20T10:14:00-06:00",
+            "void_reason": "Issued before the corrected PAID_SOCIAL read arrived.",
+            "total_usd_spend": 417.55,
+            "total_accepted_conversion_count": 1,
+            "current_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_already_voided",
+              "message": "Report version RPT-RGO-TRAIL26-2026-07-20-0002 is already voided.",
+              "field": "report_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_campaign_plan",
+      "goal": "Retire a published plan version created in error (wrong campaign, wrong client, wrong flight) so it no longer governs future report dates, while every version it superseded and any report citing it stay readable.",
+      "behavior": "Requires a published or superseded plan version and a stated reason. Refuses when any non-voided report version cites the plan version, when the version is already withdrawn, or when it is still a draft (correct or abandon a draft instead). Sets status withdrawn with withdrawn_at from the current clock and withdrawal_reason; the record, its allocations, mapping and pinned counts remain readable. Reports already issued citing it are not reissued automatically; a later report date resolves through get_effective_plan to the highest published version whose flight window still covers it, and if none remains, no new report can be issued until a new plan is published.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published or superseded plan version ID, e.g. PLAN-RGO-TRAIL26-0002.",
+          "name": "plan_version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated reason for the withdrawal, stored on the version, e.g. wrong client campaign.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_version_id": "PLAN-RGO-TRAIL26-0002",
+            "campaign_code": "RGO-TRAIL26",
+            "version_number": 2,
+            "status": "withdrawn",
+            "withdrawn_at": "2026-07-20T10:02:00-06:00",
+            "withdrawal_reason": "Created for the wrong client campaign.",
+            "cited_by_report_versions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "plan_cited_by_report",
+              "message": "Report version RPT-RGO-TRAIL26-2026-07-20-0001 cites this plan version; void that report first.",
+              "field": "plan_version_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

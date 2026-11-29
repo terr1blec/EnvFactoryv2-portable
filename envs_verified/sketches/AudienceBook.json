@@ -1,0 +1,1954 @@
+{
+  "name": "AudienceBook",
+  "description": "Camino Media's audience register: the audience manager maintains client audiences, member contacts with hashed email identifiers, per-channel consent decisions, opt-outs and suppressions, reads per-channel contactability, and issues the numbered immutable snapshot versions a campaign plan pins and the media buyer targets.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Audience",
+      "role": "A named local audience Camino Media maintains for one client organization; the container that membership and snapshot versions hang off and that the media buyer targets.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_audience; name, description and status are corrected or changed by update_audience. Status ARCHIVED blocks add_audience_members and issue_audience_snapshot while existing memberships, consent records and issued snapshots stay readable; update_audience may return it to ACTIVE. The opening register holds one ACTIVE audience for Rio Grande Outfitters whose active members carry mixed consent across the three channel codes.",
+      "fields": [
+        {
+          "name": "audience_reference",
+          "type": "string",
+          "description": "Minted stable identifier in the form AUD-0001; supplied to every membership, contactability and snapshot tool."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name of the audience; must be unique among ACTIVE audiences of the same client_organization."
+        },
+        {
+          "name": "client_organization",
+          "type": "string",
+          "description": "Client the audience belongs to, e.g. Rio Grande Outfitters."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Free-text purpose of the audience; may be null and is replaced by update_audience."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or ARCHIVED; ARCHIVED closes the audience to new membership and new snapshot issues."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the audience was registered, ISO-8601 with Z."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last accepted update_audience call."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "The person-level record keyed by the normalised email, so per-channel consent and suppressions follow the person across every audience instead of one list.",
+      "visibility": "indirect",
+      "lifecycle": "Minted implicitly by add_audience_members on the first sighting of a normalised email and reused for every later membership carrying that email; never deleted and never merged. Read through get_membership, list_audience_members and every consent, suppression and contactability tool.",
+      "fields": [
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Stable person key in the form CON-000031; the identifier record_consent_decision and record_suppression are keyed on."
+        },
+        {
+          "name": "normalized_email",
+          "type": "string",
+          "description": "Email trimmed and lower-cased; the matching key for duplicate detection and for person identity."
+        },
+        {
+          "name": "email_sha256",
+          "type": "string",
+          "description": "Lower-case hex SHA-256 of normalized_email, the value a customer-file audience upload would carry."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Name supplied with the first membership of this contact; may be null."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional phone supplied with the first membership of this contact; may be null."
+        },
+        {
+          "name": "first_seen_at",
+          "type": "string",
+          "description": "UTC instant the contact was first minted by a membership add."
+        }
+      ]
+    },
+    {
+      "name": "AudienceMember",
+      "role": "One contact's membership in one audience; the row whose status and email decide whether the contact can be counted for that audience in any contactability read or snapshot.",
+      "visibility": "direct",
+      "lifecycle": "Created ACTIVE by add_audience_members, which refuses a second ACTIVE row with the same normalised email in the same audience. Moved to WITHDRAWN by withdraw_membership and to VOIDED by void_membership when the row itself was wrong; the corrected email is then added as a new row by add_audience_members. Rows are never deleted. Read by list_audience_members and get_membership and consumed by get_contactability, get_audience_contactability and issue_audience_snapshot.",
+      "fields": [
+        {
+          "name": "membership_reference",
+          "type": "string",
+          "description": "Minted identifier in the form MEM-000124; the handle for withdraw_membership, void_membership and get_membership."
+        },
+        {
+          "name": "audience_reference",
+          "type": "string",
+          "description": "Audience this row belongs to."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Person this row enrols; the same contact may hold rows in several audiences."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email exactly as supplied on the add call, kept for transcription audit beside the contact's normalized_email."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or VOIDED; only ACTIVE rows can be contactable."
+        },
+        {
+          "name": "added_at",
+          "type": "string",
+          "description": "UTC instant the row became ACTIVE; point-in-time snapshot reads include the row only from this instant."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdraw_membership, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant of void_membership, or null; a voided row is excluded from every snapshot issued after the void."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason text captured on withdraw_membership or void_membership, or null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "ConsentDecision",
+      "role": "Append-only per-contact per-channel permission ledger with provenance; the record that makes a contact contactable or not on PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_consent_decision as GRANTED or WITHDRAWN with both an effective_at and the recorded_at the manager keyed it; retired by void_consent_decision without deletion. The governing decision for a contact and channel at an instant is the latest non-voided decision with effective_at at or before that instant, ties broken by recorded_at then insertion order. Read by list_consent_decisions, get_membership and every contactability read and snapshot issue.",
+      "fields": [
+        {
+          "name": "consent_reference",
+          "type": "string",
+          "description": "Minted identifier in the form CSN-000042; the handle for void_consent_decision and the reference contactability reads cite."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Person the decision belongs to; consent is per person, not per audience."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "One of PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "GRANTED or WITHDRAWN; an absent record means no permission on that channel."
+        },
+        {
+          "name": "basis_code",
+          "type": "string",
+          "description": "FORM_SUBMISSION, PURCHASE_AUTHORIZATION, VERBAL_STATEMENT, IMPORTED_LIST or CLIENT_INSTRUCTION."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Provenance the manager relies on; mandatory for GRANTED, may be null for WITHDRAWN."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "UTC instant the decision takes effect for point-in-time reads; may predate recorded_at for a late-keyed opt-out and may never be in the future."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the manager keyed the decision; set from the environment clock, never caller-supplied."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional operator note, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the decision was voided, or null; a voided decision governs nothing."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason given to void_consent_decision, or null."
+        }
+      ]
+    },
+    {
+      "name": "Suppression",
+      "role": "A manager-recorded block that overrides consent for one channel or all channels, kept distinct from a consent withdrawal.",
+      "visibility": "direct",
+      "lifecycle": "Recorded ACTIVE by record_suppression with scope, reason code, evidence and effective instant; ended by lift_suppression. Any ACTIVE suppression with effective_at at or before a read instant blocks its scope there; lifting never restores consent. Read by get_membership and every contactability read and snapshot issue.",
+      "fields": [
+        {
+          "name": "suppression_reference",
+          "type": "string",
+          "description": "Minted identifier in the form SUP-000007; the handle for lift_suppression."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Person suppressed."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "A single channel code (PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO) or ALL_CHANNELS."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "CUSTOMER_COMPLAINT, HARD_BOUNCE, WRONG_RECIPIENT, LEGAL_HOLD, DECEASED or CLIENT_INSTRUCTION."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Provenance for the suppression; mandatory."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "UTC instant the block applies from; may never be in the future."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the manager keyed the suppression, set from the environment clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or LIFTED; only ACTIVE blocks contactability."
+        },
+        {
+          "name": "lifted_at",
+          "type": "string",
+          "description": "UTC instant of lift_suppression, or null."
+        },
+        {
+          "name": "lift_reason",
+          "type": "string",
+          "description": "Reason given to lift_suppression, or null."
+        },
+        {
+          "name": "lift_evidence_reference",
+          "type": "string",
+          "description": "Evidence for the lift; mandatory when reason_code is LEGAL_HOLD or DECEASED."
+        }
+      ]
+    },
+    {
+      "name": "AudienceSnapshot",
+      "role": "An immutable numbered issue of one audience's membership and per-channel contactable counts for one campaign code; the record CampaignBoard pins and the media buyer targets.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_audience_snapshot, which computes the counts once from the facts effective at the requested as_of instant, mints the snapshot_reference for a new audience plus campaign_code series and takes version_number one above the series maximum, and marks the series' previous ISSUED version SUPERSEDED. Read by get_audience_snapshot and list_audience_snapshots; withdrawn by withdraw_audience_snapshot only when the issue itself was wrong, with a reason and no replacement minted. Never recomputed or edited; superseded and withdrawn versions stay readable. The opening register already holds version 1 for RGO-TRAIL26 issued 2026-07-15, which still carries the contact whose PAID_SOCIAL opt-out effective 2026-07-17 has not yet been keyed.",
+      "fields": [
+        {
+          "name": "snapshot_reference",
+          "type": "string",
+          "description": "Series identifier in the form SNP-000002, one series per audience plus campaign_code pair."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Increases by one per snapshot_reference and is never reused; paired with snapshot_reference this is what CampaignBoard pins."
+        },
+        {
+          "name": "campaign_code",
+          "type": "string",
+          "description": "Operator-supplied campaign code the issue is scoped to, e.g. RGO-TRAIL26; AudienceBook keeps no campaign registry and does not validate it."
+        },
+        {
+          "name": "audience_reference",
+          "type": "string",
+          "description": "Audience the issue was computed from."
+        },
+        {
+          "name": "as_of_instant",
+          "type": "string",
+          "description": "UTC instant the counts were fixed against; defaults to the environment clock at issue and may never be in the future."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the version was minted."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN; supersession does not invalidate a version a plan already pinned."
+        },
+        {
+          "name": "member_count",
+          "type": "integer",
+          "description": "Memberships ACTIVE at as_of_instant, counted regardless of consent."
+        },
+        {
+          "name": "channel_contactable_counts",
+          "type": "object",
+          "description": "Object keyed by every channel code PAID_SEARCH, PAID_SOCIAL and LOCAL_RADIO, zeros included, counting members contactable on that channel at as_of_instant."
+        },
+        {
+          "name": "contactable_on_any_channel_count",
+          "type": "integer",
+          "description": "Members contactable on at least one channel code at as_of_instant."
+        },
+        {
+          "name": "exclusion_counts",
+          "type": "object",
+          "description": "Object keyed by WITHDRAWN_MEMBERSHIP, MISSING_IDENTIFIER, SUPPRESSED, CONSENT_WITHDRAWN and NO_CONSENT; each membership at as_of_instant is assigned to exactly one bucket by that priority order and members contactable on at least one channel fall in none."
+        },
+        {
+          "name": "content_checksum",
+          "type": "string",
+          "description": "SHA-256 hex over the ordered list of included contact references, a local immutability device never sent to CampaignBoard."
+        },
+        {
+          "name": "included_contact_references",
+          "type": "array",
+          "description": "Ordered contact references that made up member_count; returned only by get_audience_snapshot."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version of the same series this issue replaced, or null for the first issue."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Later version of the same series that superseded this one, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdraw_audience_snapshot, or null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason the version was withdrawn, or null."
+        }
+      ]
+    },
+    {
+      "name": "AudienceEvent",
+      "role": "Append-only trail of consequential register writes, used to audit membership, consent, suppression and snapshot history.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool in the same call as its effect and never edited; read by list_audience_events filtered by audience, contact, event type or occurrence window.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Minted identifier in the form EVT-000101."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "AUDIENCE_CREATED, AUDIENCE_UPDATED, MEMBERS_ADDED, MEMBERSHIP_WITHDRAWN, MEMBERSHIP_VOIDED, CONSENT_RECORDED, CONSENT_VOIDED, SUPPRESSION_RECORDED, SUPPRESSION_LIFTED, SNAPSHOT_ISSUED or SNAPSHOT_WITHDRAWN."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant the write happened."
+        },
+        {
+          "name": "audience_reference",
+          "type": "string",
+          "description": "Audience in scope, or null for person-level consent and suppression events."
+        },
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Contact in scope, or null for audience-level events."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Identifier of the record the event created or changed, e.g. MEM-000124 or CSN-000042."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line description of the change, including the reason or the version number where applicable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_audience_members",
+      "goal": "Enrols contacts into an audience from the manager's customer file, minting or reusing the person-level contact so consent and suppressions follow them across audiences.",
+      "behavior": "Preconditions: the audience exists and is ACTIVE (otherwise the whole call is refused atomically); members holds 1-500 rows, each with a non-empty email. The call always succeeds as a batch and reports per-row outcomes: a row is refused with MALFORMED_EMAIL when the trimmed lower-cased email is not a single @-address, DUPLICATE_ACTIVE_EMAIL when that normalised email already holds an ACTIVE membership in this audience, and DUPLICATE_IN_REQUEST when it repeats an earlier accepted row of the same call. Accepted rows reuse an existing contact with the same normalised email or mint CON-nnnnnn, store email as supplied plus normalized_email and email_sha256, and create an ACTIVE membership MEM-nnnnnn with added_at from the environment clock; a new contact's display_name and phone come from this first row. Writes a MEMBERS_ADDED event. Returns num_received, num_accepted, num_refused, accepted rows and invalid_entry_samples.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target audience from list_audiences; must be ACTIVE.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1-500 objects, each with email (required, string) plus optional display_name and phone strings.",
+          "items": {
+            "type": "object"
+          },
+          "name": "members",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audience_reference": "AUD-0001",
+            "num_received": 2,
+            "num_accepted": 1,
+            "num_refused": 1,
+            "accepted": [
+              {
+                "membership_reference": "MEM-000124",
+                "contact_reference": "CON-000031",
+                "email": "Marisol.Quintana@Example.com",
+                "normalized_email": "marisol.quintana@example.com",
+                "email_sha256": "3f0a1c9d5b7e42a8c6d1f0b9e8a7c6d5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e9",
+                "display_name": "Marisol Quintana",
+                "status": "ACTIVE",
+                "added_at": "2026-07-20T15:00:00Z"
+              }
+            ],
+            "invalid_entry_samples": [
+              {
+                "index": 1,
+                "email": "marisol.quintana@example.com",
+                "reason_code": "DUPLICATE_ACTIVE_EMAIL",
+                "message": "An ACTIVE membership with this normalised email already exists in the audience."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_ARCHIVED",
+              "message": "No membership may be added to an ARCHIVED audience.",
+              "field": "audience_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_audience",
+      "goal": "Registers a new client audience in the register so membership, consent checks and numbered snapshots have a container the media buyer can target.",
+      "behavior": "Preconditions: name and client_organization are non-empty. Mints audience_reference AUD-nnnn with status ACTIVE and created_at/updated_at from the environment clock. Refuses a name already used by an ACTIVE audience of the same client_organization, returning the refusal envelope and writing nothing. Writes an AUDIENCE_CREATED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Display name of the audience.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client the audience is maintained for.",
+          "name": "client_organization",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text purpose; stored as null when omitted.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audience_reference": "AUD-0002",
+            "name": "Fall Gear Preview",
+            "client_organization": "Rio Grande Outfitters",
+            "description": null,
+            "status": "ACTIVE",
+            "created_at": "2026-07-20T15:00:00Z",
+            "updated_at": "2026-07-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_NAME_TAKEN",
+              "message": "An ACTIVE audience with this name already exists for the client.",
+              "field": "name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_audience_contactability",
+      "goal": "Answers for a whole audience how many members are contactable on each channel code at a stated instant, with the exclusion breakdown, so the manager can preview exactly what a snapshot issue will contain.",
+      "behavior": "Pure read, no state change. Preconditions: the audience exists. Evaluates every membership at as_of_instant, which defaults to the current instant and may not be in the future. Returns member_count (ACTIVE memberships at that instant regardless of consent), channel_contactable_counts keyed by all three channel codes with zeros included, contactable_on_any_channel_count, and exclusion_counts keyed by WITHDRAWN_MEMBERSHIP, MISSING_IDENTIFIER, SUPPRESSED, CONSENT_WITHDRAWN and NO_CONSENT where each non-contactable membership is counted once in the first matching bucket by that priority. Applying this read at the instant used by issue_audience_snapshot yields the same numbers.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audience to summarise, from list_audiences.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant to evaluate at; defaults to now and may not be in the future.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audience_reference": "AUD-0001",
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "member_count": 6,
+            "channel_contactable_counts": {
+              "PAID_SEARCH": 5,
+              "PAID_SOCIAL": 4,
+              "LOCAL_RADIO": 3
+            },
+            "contactable_on_any_channel_count": 5,
+            "exclusion_counts": {
+              "WITHDRAWN_MEMBERSHIP": 0,
+              "MISSING_IDENTIFIER": 0,
+              "SUPPRESSED": 0,
+              "CONSENT_WITHDRAWN": 1,
+              "NO_CONSENT": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_NOT_FOUND",
+              "message": "No audience with this reference.",
+              "field": "audience_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_audience_snapshot",
+      "goal": "Reads one numbered snapshot version in full, including the ordered included contacts and every count, so the manager can confirm exactly what a pinned version contained and CampaignBoard can copy its counts.",
+      "behavior": "Pure read, no state change. Preconditions: the snapshot_reference and version_number identify an issued version. Returns the full record with audience_reference, campaign_code, as_of_instant, issued_at, status, member_count, channel_contactable_counts for all three channel codes, contactable_on_any_channel_count, exclusion_counts, content_checksum, included_contact_references, supersedes_version_number, superseded_by_version_number and any withdrawal fields. Superseded and withdrawn versions are returned unchanged, so a plan's pinned version stays readable after a newer issue. Omitting version_number reads the series' latest version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Snapshot series, from list_audiences latest_snapshots or issue_audience_snapshot.",
+          "name": "snapshot_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the latest version of the series.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_reference": "SNP-000001",
+            "version_number": 1,
+            "campaign_code": "RGO-TRAIL26",
+            "audience_reference": "AUD-0001",
+            "as_of_instant": "2026-07-15T16:20:00Z",
+            "issued_at": "2026-07-15T16:20:00Z",
+            "status": "SUPERSEDED",
+            "member_count": 6,
+            "channel_contactable_counts": {
+              "PAID_SEARCH": 5,
+              "PAID_SOCIAL": 5,
+              "LOCAL_RADIO": 3
+            },
+            "contactable_on_any_channel_count": 5,
+            "exclusion_counts": {
+              "WITHDRAWN_MEMBERSHIP": 0,
+              "MISSING_IDENTIFIER": 0,
+              "SUPPRESSED": 0,
+              "CONSENT_WITHDRAWN": 0,
+              "NO_CONSENT": 1
+            },
+            "content_checksum": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+            "included_contact_references": [
+              "CON-000004",
+              "CON-000011",
+              "CON-000012",
+              "CON-000017",
+              "CON-000021",
+              "CON-000025"
+            ],
+            "supersedes_version_number": null,
+            "superseded_by_version_number": 2,
+            "withdrawn_at": null,
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SNAPSHOT_VERSION_NOT_FOUND",
+              "message": "No such version in this snapshot series.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contactability",
+      "goal": "Answers whether one contact may be targeted on each channel code at a stated instant, naming every exclusion reason and the responsible consent and suppression references, so the buyer and the manager can check one person.",
+      "behavior": "Pure read, no state change. Preconditions: the contact exists and audience_reference names an audience. Evaluates at as_of_instant, which defaults to the current instant and may not be in the future. For each channel code the response reports contactable, the reason_code when not (WITHDRAWN_MEMBERSHIP, MISSING_IDENTIFIER, SUPPRESSED, CONSENT_WITHDRAWN or NO_CONSENT, tested in that order), the governing non-voided consent reference and status or null when none exists, and the blocking suppression reference or null. Also reports membership_status for the audience.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audience the membership is tested in.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact to evaluate.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant to evaluate at; defaults to now and may not be in the future.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audience_reference": "AUD-0001",
+            "contact_reference": "CON-000004",
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "membership_status": "ACTIVE",
+            "channels": {
+              "PAID_SEARCH": {
+                "contactable": true,
+                "reason_code": null,
+                "governing_consent_reference": "CSN-000019",
+                "governing_consent_status": "GRANTED",
+                "blocking_suppression_reference": null
+              },
+              "PAID_SOCIAL": {
+                "contactable": false,
+                "reason_code": "CONSENT_WITHDRAWN",
+                "governing_consent_reference": "CSN-000044",
+                "governing_consent_status": "WITHDRAWN",
+                "blocking_suppression_reference": null
+              },
+              "LOCAL_RADIO": {
+                "contactable": true,
+                "reason_code": null,
+                "governing_consent_reference": "CSN-000023",
+                "governing_consent_status": "GRANTED",
+                "blocking_suppression_reference": null
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONTACT_NOT_FOUND",
+              "message": "No contact with this reference.",
+              "field": "contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_membership",
+      "goal": "Reads one membership with the contact's full consent ledger, suppressions and per-channel contactability, so a wrong row or a consent question can be settled from one record before correcting it.",
+      "behavior": "Pure read, no state change. Returns the membership row, the contact fields (normalized_email, email_sha256, display_name, phone, first_seen_at), every consent decision ever recorded for that contact ordered by effective_at then recorded_at with its voided flag and whether it governs at as_of_instant, every suppression for the contact with its status and scope, and a per-channel contactability block naming the governing consent reference and the blocking suppression reference. as_of_instant defaults to the current instant and may not be in the future.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Membership to read, from list_audience_members.",
+          "name": "membership_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant for governing consent and contactability; defaults to the current instant.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "membership": {
+              "membership_reference": "MEM-000118",
+              "audience_reference": "AUD-0001",
+              "contact_reference": "CON-000004",
+              "email": "dana.whitfield@example.com",
+              "status": "ACTIVE",
+              "added_at": "2026-07-13T17:05:00Z",
+              "withdrawn_at": null,
+              "voided_at": null,
+              "status_reason": null
+            },
+            "contact": {
+              "contact_reference": "CON-000004",
+              "normalized_email": "dana.whitfield@example.com",
+              "email_sha256": "9b1d2f7a4c6e8b0d2f4a6c8e0b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2c4e6b8d",
+              "display_name": "Dana Whitfield",
+              "phone": null,
+              "first_seen_at": "2026-07-13T17:05:00Z"
+            },
+            "consent_decisions": [
+              {
+                "consent_reference": "CSN-000021",
+                "channel_code": "PAID_SOCIAL",
+                "status": "GRANTED",
+                "basis_code": "IMPORTED_LIST",
+                "evidence_reference": "RG-IMPORT-2026-07-13",
+                "effective_at": "2026-07-13T17:05:00Z",
+                "recorded_at": "2026-07-13T17:05:00Z",
+                "voided_at": null,
+                "is_governing": true
+              }
+            ],
+            "suppressions": [],
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "contactability": {
+              "PAID_SEARCH": {
+                "contactable": true,
+                "reason_code": null,
+                "governing_consent_reference": "CSN-000019",
+                "governing_consent_status": "GRANTED",
+                "blocking_suppression_reference": null
+              },
+              "PAID_SOCIAL": {
+                "contactable": true,
+                "reason_code": null,
+                "governing_consent_reference": "CSN-000021",
+                "governing_consent_status": "GRANTED",
+                "blocking_suppression_reference": null
+              },
+              "LOCAL_RADIO": {
+                "contactable": true,
+                "reason_code": null,
+                "governing_consent_reference": "CSN-000023",
+                "governing_consent_status": "GRANTED",
+                "blocking_suppression_reference": null
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBERSHIP_NOT_FOUND",
+              "message": "No membership with this reference.",
+              "field": "membership_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies every closed catalogue value and the current clock reading the audience manager needs before keying a membership, consent, suppression or snapshot call.",
+      "behavior": "Pure read, no state change. Returns the closed catalogues for channel codes, consent statuses, consent basis codes, suppression scopes and reason codes, membership, audience and snapshot statuses, exclusion bucket codes and per-row add refusal codes, plus the environment current instant and the America/Denver offset in force. Values outside these catalogues are refused by the write tools that consume them.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_instant": "2026-07-20T15:00:00Z",
+            "time_zone": "America/Denver",
+            "utc_offset": "-06:00",
+            "channel_codes": [
+              "PAID_SEARCH",
+              "PAID_SOCIAL",
+              "LOCAL_RADIO"
+            ],
+            "consent_statuses": [
+              "GRANTED",
+              "WITHDRAWN"
+            ],
+            "consent_basis_codes": [
+              "FORM_SUBMISSION",
+              "PURCHASE_AUTHORIZATION",
+              "VERBAL_STATEMENT",
+              "IMPORTED_LIST",
+              "CLIENT_INSTRUCTION"
+            ],
+            "suppression_scopes": [
+              "PAID_SEARCH",
+              "PAID_SOCIAL",
+              "LOCAL_RADIO",
+              "ALL_CHANNELS"
+            ],
+            "suppression_reason_codes": [
+              "CUSTOMER_COMPLAINT",
+              "HARD_BOUNCE",
+              "WRONG_RECIPIENT",
+              "LEGAL_HOLD",
+              "DECEASED",
+              "CLIENT_INSTRUCTION"
+            ],
+            "membership_statuses": [
+              "ACTIVE",
+              "WITHDRAWN",
+              "VOIDED"
+            ],
+            "audience_statuses": [
+              "ACTIVE",
+              "ARCHIVED"
+            ],
+            "snapshot_statuses": [
+              "ISSUED",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "exclusion_bucket_codes": [
+              "WITHDRAWN_MEMBERSHIP",
+              "MISSING_IDENTIFIER",
+              "SUPPRESSED",
+              "CONSENT_WITHDRAWN",
+              "NO_CONSENT"
+            ],
+            "invalid_entry_reason_codes": [
+              "MALFORMED_EMAIL",
+              "DUPLICATE_ACTIVE_EMAIL",
+              "DUPLICATE_IN_REQUEST"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REFERENCE_DATA_UNAVAILABLE",
+              "message": "Reference data could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_audience_snapshot",
+      "goal": "Issues the next numbered, immutable snapshot version for an audience and campaign code, producing the exact member and per-channel contactable counts CampaignBoard pins and the buyer targets.",
+      "behavior": "Preconditions: the audience exists and is ACTIVE; campaign_code is non-empty; as_of_instant defaults to the current instant and may not be in the future. Finds or mints the series snapshot_reference for this audience plus campaign_code pair, takes version_number one above the series maximum, computes member_count, channel_contactable_counts (all three channel codes, zeros included), contactable_on_any_channel_count, exclusion_counts, the ordered included contact references and the content checksum once from the facts effective at as_of_instant, and stores them. Marks the series' previous ISSUED version SUPERSEDED and records superseded_by_version_number; earlier versions are never recomputed, edited or un-issued, and any plan that pinned one still cites it. Writes a SNAPSHOT_ISSUED event. Refuses an ARCHIVED audience, a blank campaign code or a future as_of_instant, writing nothing and leaving the series unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audience to snapshot; must be ACTIVE.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign code the issue is scoped to, e.g. RGO-TRAIL26; stored as supplied and not validated against any campaign registry.",
+          "name": "campaign_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant the counts are fixed against; defaults to the current instant and may not be in the future.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_reference": "SNP-000001",
+            "version_number": 2,
+            "campaign_code": "RGO-TRAIL26",
+            "audience_reference": "AUD-0001",
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "issued_at": "2026-07-20T15:00:00Z",
+            "status": "ISSUED",
+            "member_count": 6,
+            "channel_contactable_counts": {
+              "PAID_SEARCH": 5,
+              "PAID_SOCIAL": 4,
+              "LOCAL_RADIO": 3
+            },
+            "contactable_on_any_channel_count": 5,
+            "exclusion_counts": {
+              "WITHDRAWN_MEMBERSHIP": 0,
+              "MISSING_IDENTIFIER": 0,
+              "SUPPRESSED": 0,
+              "CONSENT_WITHDRAWN": 1,
+              "NO_CONSENT": 0
+            },
+            "content_checksum": "6b3f0c1d9a7e5b2d4f8a0c6e2b4d8f0a1c3e5b7d9f0a2c4e6b8d0f2a4c6e8b1d",
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_ARCHIVED",
+              "message": "No snapshot may be issued for an ARCHIVED audience.",
+              "field": "audience_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lift_suppression",
+      "goal": "Ends an active suppression once the reason is resolved, without restoring any consent, so a lifted contact is still non-contactable unless a GRANTED decision governs.",
+      "behavior": "Preconditions: the suppression exists and is ACTIVE; lift_reason is non-empty; lift_evidence_reference is mandatory when reason_code is LEGAL_HOLD or DECEASED. Sets status LIFTED with lifted_at from the environment clock and stores lift_reason and lift_evidence_reference; the block stops applying from lifted_at for forward reads and already-issued snapshots keep their own content. Consent decisions are untouched, so a contact with no GRANTED decision remains non-contactable on that channel with reason_code NO_CONSENT. Writes a SUPPRESSION_LIFTED event. Refuses with nothing written for an already LIFTED suppression or a missing mandatory lift evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Suppression to lift, from get_membership or record_suppression.",
+          "name": "suppression_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the block no longer applies, stored as lift_reason.",
+          "name": "lift_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Evidence for the lift; mandatory when the suppression reason is LEGAL_HOLD or DECEASED.",
+          "nullable": true,
+          "name": "lift_evidence_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "suppression_reference": "SUP-000007",
+            "contact_reference": "CON-000004",
+            "scope": "ALL_CHANNELS",
+            "reason_code": "CUSTOMER_COMPLAINT",
+            "evidence_reference": "TICKET-8842",
+            "effective_at": "2026-07-19T18:00:00Z",
+            "recorded_at": "2026-07-20T15:00:00Z",
+            "status": "LIFTED",
+            "lifted_at": "2026-07-20T15:00:00Z",
+            "lift_reason": "Complaint withdrawn by customer.",
+            "lift_evidence_reference": "TICKET-8842-CLOSED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LIFT_EVIDENCE_REQUIRED",
+              "message": "A LEGAL_HOLD or DECEASED suppression requires lift_evidence_reference.",
+              "field": "lift_evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audience_events",
+      "goal": "Reads the append-only trail of register writes by audience, contact, event type or occurrence window, so a correction or snapshot issue can be audited against the records it changed.",
+      "behavior": "Pure read, no state change. Returns events ordered by occurred_at then insertion order. Filters by exact audience_reference, contact_reference and event_type, and by occurred_from/occurred_to as inclusive UTC bounds; omitted filters are not applied. Unknown event_type values return an empty page. limit defaults to 50, offset to 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact audience filter.",
+          "nullable": true,
+          "name": "audience_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact contact filter.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional event type, e.g. MEMBERS_ADDED, CONSENT_RECORDED, SUPPRESSION_RECORDED or SNAPSHOT_ISSUED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on occurred_at, UTC ISO-8601.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on occurred_at, UTC ISO-8601.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_reference": "EVT-000101",
+                "event_type": "SNAPSHOT_ISSUED",
+                "occurred_at": "2026-07-15T16:20:00Z",
+                "audience_reference": "AUD-0001",
+                "contact_reference": null,
+                "subject_reference": "SNP-000001",
+                "summary": "Issued version 1 for RGO-TRAIL26 at 2026-07-15T16:20:00Z."
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_TIME_RANGE",
+              "message": "occurred_to must not precede occurred_from.",
+              "field": "occurred_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audience_members",
+      "goal": "Lists an audience's memberships with each contact's per-channel contactability at an as-of instant, so the manager can find the rows to correct and check who is still targetable.",
+      "behavior": "Pure read, no state change. Returns memberships of one audience ordered by membership_reference. status defaults to ACTIVE; pass WITHDRAWN or VOIDED for historical rows. channel_code plus contactable (true/false) filters rows by their computed contactability at as_of_instant, which defaults to the current instant and may not be in the future. Each row reports the membership fields, the contact's display_name, and contactable_channels and suppressed_channels computed at that instant. limit defaults to 50, offset to 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audience to list memberships for.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Membership status filter, ACTIVE, WITHDRAWN or VOIDED; defaults to ACTIVE.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO to test.",
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Used with channel_code: true keeps contactable rows, false the rest.",
+          "nullable": true,
+          "name": "contactable",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant for the computation; defaults to now and may not be in the future.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "membership_reference": "MEM-000118",
+                "audience_reference": "AUD-0001",
+                "contact_reference": "CON-000004",
+                "email": "dana.whitfield@example.com",
+                "normalized_email": "dana.whitfield@example.com",
+                "display_name": "Dana Whitfield",
+                "status": "ACTIVE",
+                "added_at": "2026-07-13T17:05:00Z",
+                "withdrawn_at": null,
+                "voided_at": null,
+                "status_reason": null,
+                "contactable_channels": [
+                  "PAID_SEARCH",
+                  "PAID_SOCIAL",
+                  "LOCAL_RADIO"
+                ],
+                "suppressed_channels": []
+              }
+            ],
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "total": 6,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AUDIENCE_NOT_FOUND",
+              "message": "No audience with this reference.",
+              "field": "audience_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audience_snapshots",
+      "goal": "Lists snapshot versions by audience, campaign code and status, so the manager can find the series to issue against and show that superseded or withdrawn versions remain readable.",
+      "behavior": "Pure read, no state change. Returns snapshot versions ordered by campaign_code then version_number. Filters by exact audience_reference, campaign_code and status (ISSUED, SUPERSEDED or WITHDRAWN); omitted filters are not applied. Each row carries the header fields and counts but not included_contact_references, which get_audience_snapshot returns. limit defaults to 50, offset to 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact audience filter.",
+          "nullable": true,
+          "name": "audience_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact campaign code filter, e.g. RGO-TRAIL26.",
+          "nullable": true,
+          "name": "campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional status filter, ISSUED, SUPERSEDED or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "snapshot_reference": "SNP-000001",
+                "version_number": 2,
+                "campaign_code": "RGO-TRAIL26",
+                "audience_reference": "AUD-0001",
+                "as_of_instant": "2026-07-20T15:00:00Z",
+                "issued_at": "2026-07-20T15:00:00Z",
+                "status": "ISSUED",
+                "member_count": 6,
+                "channel_contactable_counts": {
+                  "PAID_SEARCH": 5,
+                  "PAID_SOCIAL": 4,
+                  "LOCAL_RADIO": 3
+                },
+                "contactable_on_any_channel_count": 5,
+                "exclusion_counts": {
+                  "WITHDRAWN_MEMBERSHIP": 0,
+                  "MISSING_IDENTIFIER": 0,
+                  "SUPPRESSED": 0,
+                  "CONSENT_WITHDRAWN": 1,
+                  "NO_CONSENT": 0
+                },
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "withdrawn_at": null,
+                "withdrawal_reason": null
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be ISSUED, SUPERSEDED or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_audiences",
+      "goal": "Discovers the audiences in the register and the latest snapshot version of each campaign series, so the manager knows which audience_reference to read, add members to or issue a snapshot for.",
+      "behavior": "Pure read, no state change. Returns audiences ordered by audience_reference with their latest snapshot version per campaign series, so a caller can cite an existing (snapshot_reference, version_number) pair before issuing. Filters by status and by exact client_organization; limit defaults to 50 and offset to 0. Unknown filter values return an empty page rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional audience status filter, ACTIVE or ARCHIVED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact client filter, e.g. Rio Grande Outfitters.",
+          "nullable": true,
+          "name": "client_organization",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "audience_reference": "AUD-0001",
+                "name": "Trail Days 2026 — Santa Fe outdoor enthusiasts",
+                "client_organization": "Rio Grande Outfitters",
+                "description": "Store customers and event sign-ups opted in to Trail Days messaging.",
+                "status": "ACTIVE",
+                "created_at": "2026-07-10T16:00:00Z",
+                "updated_at": "2026-07-10T16:00:00Z",
+                "active_member_count": 6,
+                "latest_snapshots": [
+                  {
+                    "campaign_code": "RGO-TRAIL26",
+                    "snapshot_reference": "SNP-000001",
+                    "version_number": 1,
+                    "status": "ISSUED",
+                    "issued_at": "2026-07-15T16:20:00Z"
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_consent_decisions",
+      "goal": "Reads the append-only consent ledger for a contact, audience or channel, including superseded, voided and late-recorded decisions, so a permission question can be answered from evidence.",
+      "behavior": "Pure read, no state change. Returns consent decisions ordered by contact_reference, channel_code, effective_at then recorded_at. Filters by exact contact_reference, channel_code, and audience_reference (which resolves to the contacts holding any membership in that audience); omit a filter to leave it unapplied. as_of_instant, defaulting to the current instant, additionally marks each row governing or not at that instant. Voided rows are included with their void fields so the withdrawal history stays readable. limit defaults to 50, offset to 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact contact filter.",
+          "nullable": true,
+          "name": "contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional audience filter: only contacts holding a membership in that audience are returned.",
+          "nullable": true,
+          "name": "audience_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional channel filter, PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant used to flag the governing decision; defaults to the current instant.",
+          "nullable": true,
+          "name": "as_of_instant",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "consent_reference": "CSN-000021",
+                "contact_reference": "CON-000004",
+                "channel_code": "PAID_SOCIAL",
+                "status": "GRANTED",
+                "basis_code": "IMPORTED_LIST",
+                "evidence_reference": "RG-IMPORT-2026-07-13",
+                "effective_at": "2026-07-13T17:05:00Z",
+                "recorded_at": "2026-07-13T17:05:00Z",
+                "voided_at": null,
+                "void_reason": null,
+                "is_governing": false
+              },
+              {
+                "consent_reference": "CSN-000044",
+                "contact_reference": "CON-000004",
+                "channel_code": "PAID_SOCIAL",
+                "status": "WITHDRAWN",
+                "basis_code": "FORM_SUBMISSION",
+                "evidence_reference": "OPT-OUT-2026-07-17-0093",
+                "effective_at": "2026-07-17T21:40:00Z",
+                "recorded_at": "2026-07-20T15:00:00Z",
+                "voided_at": null,
+                "void_reason": null,
+                "is_governing": true
+              }
+            ],
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_CHANNEL_CODE",
+              "message": "channel_code must be PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+              "field": "channel_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consent_decision",
+      "goal": "Appends a per-contact per-channel GRANTED or WITHDRAWN decision with its provenance, including a late-keyed opt-out whose effective instant predates today, so contactability reflects the person's real permission.",
+      "behavior": "Preconditions: the contact exists; channel_code is PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO; status is GRANTED or WITHDRAWN; basis_code is from the closed catalogue; effective_at is a UTC ISO-8601 instant not later than the current instant; a GRANTED decision requires a non-empty evidence_reference and a WITHDRAWN decision may omit it. Appends a decision CSN-nnnnnn with recorded_at from the environment clock, so a 17 July opt-out keyed today is valid from 17 July for forward reads while an already-issued snapshot keeps its own content. The prior decision stays readable and unmodified; consent is keyed on the contact, so the decision governs that channel in every audience the contact belongs to. Writes a CONSENT_RECORDED event. Refuses with nothing written when the basis or channel is outside the catalogue, when effective_at is in the future, or when a GRANTED decision carries no evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Person the decision belongs to, from get_membership.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID_SEARCH, PAID_SOCIAL or LOCAL_RADIO.",
+          "name": "channel_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GRANTED to permit contact on the channel, WITHDRAWN to end it.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FORM_SUBMISSION, PURCHASE_AUTHORIZATION, VERBAL_STATEMENT, IMPORTED_LIST or CLIENT_INSTRUCTION.",
+          "name": "basis_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the decision takes effect; not in the future.",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provenance the decision rests on; mandatory for GRANTED.",
+          "nullable": true,
+          "name": "evidence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note; stored as null when omitted.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_reference": "CSN-000044",
+            "contact_reference": "CON-000004",
+            "channel_code": "PAID_SOCIAL",
+            "status": "WITHDRAWN",
+            "basis_code": "FORM_SUBMISSION",
+            "evidence_reference": "OPT-OUT-2026-07-17-0093",
+            "effective_at": "2026-07-17T21:40:00Z",
+            "recorded_at": "2026-07-20T15:00:00Z",
+            "note": "Opt-out keyed from the 17 July unsubscribe confirmation.",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_REQUIRED",
+              "message": "A GRANTED decision requires an evidence_reference.",
+              "field": "evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_suppression",
+      "goal": "Blocks a contact on one channel or all channels for a complaint, bounce, legal hold or similar reason, overriding any consent until the suppression is lifted.",
+      "behavior": "Preconditions: the contact exists; scope is a channel code or ALL_CHANNELS; reason_code is from the closed catalogue; evidence_reference is non-empty; effective_at is a UTC ISO-8601 instant not later than the current instant. Creates an ACTIVE suppression SUP-nnnnnn with recorded_at from the environment clock; from effective_at the contact is non-contactable in every audience on that scope even where a GRANTED decision governs, and the consent ledger is left untouched. Writes a SUPPRESSION_RECORDED event. Refuses with nothing written for an unknown scope, reason code or missing evidence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Person to suppress, from get_membership.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAID_SEARCH, PAID_SOCIAL, LOCAL_RADIO or ALL_CHANNELS.",
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CUSTOMER_COMPLAINT, HARD_BOUNCE, WRONG_RECIPIENT, LEGAL_HOLD, DECEASED or CLIENT_INSTRUCTION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provenance for the suppression; mandatory.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the block applies from; not in the future.",
+          "name": "effective_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "suppression_reference": "SUP-000007",
+            "contact_reference": "CON-000004",
+            "scope": "ALL_CHANNELS",
+            "reason_code": "CUSTOMER_COMPLAINT",
+            "evidence_reference": "TICKET-8842",
+            "effective_at": "2026-07-19T18:00:00Z",
+            "recorded_at": "2026-07-20T15:00:00Z",
+            "status": "ACTIVE",
+            "lifted_at": null,
+            "lift_reason": null,
+            "lift_evidence_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_REASON_CODE",
+              "message": "reason_code is not in the suppression reason catalogue.",
+              "field": "reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_audience",
+      "goal": "Corrects an audience's name or description, or archives and reactivates it, so stale naming is fixed and an archived audience stops accepting members and snapshots.",
+      "behavior": "Preconditions: the audience exists; at least one of name, description, status is supplied. Replaces only the supplied fields and stamps updated_at from the environment clock. Status ARCHIVED blocks add_audience_members and issue_audience_snapshot for this audience while every existing membership, consent record and issued snapshot stays readable; status ACTIVE reopens it. Refuses a name collision with another ACTIVE audience of the same client. Writes an AUDIENCE_UPDATED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Audience to change, from list_audiences.",
+          "name": "audience_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement display name; omit to keep the current name.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement description; empty string clears it; omit to keep it.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement status, ACTIVE or ARCHIVED; omit to keep it.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "audience_reference": "AUD-0001",
+            "name": "Trail Days 2026 — Santa Fe outdoor enthusiasts",
+            "client_organization": "Rio Grande Outfitters",
+            "description": "Store customers and event sign-ups opted in to Trail Days messaging.",
+            "status": "ARCHIVED",
+            "created_at": "2026-07-10T16:00:00Z",
+            "updated_at": "2026-07-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGES",
+              "message": "Supply at least one of name, description or status.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_consent_decision",
+      "goal": "Retires a consent decision keyed against the wrong contact, channel or statement, so a mistaken entry stops governing without deleting the ledger entry.",
+      "behavior": "Preconditions: the decision exists and is not already voided. Sets voided_at from the environment clock and stores void_reason; the decision stops governing immediately and the previous non-voided decision again governs its channel from that previous decision's own effective_at. The voided row stays readable in list_consent_decisions and get_membership. A corrected permission is then keyed as a fresh record_consent_decision; voiding never restores a withdrawal by itself. Writes a CONSENT_VOIDED event. Refuses an already voided decision, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision to void, from list_consent_decisions or get_membership.",
+          "name": "consent_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the decision is wrong, stored as void_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_reference": "CSN-000038",
+            "contact_reference": "CON-000011",
+            "channel_code": "PAID_SEARCH",
+            "status": "GRANTED",
+            "basis_code": "IMPORTED_LIST",
+            "evidence_reference": "RG-IMPORT-2026-07-13",
+            "effective_at": "2026-07-13T17:05:00Z",
+            "recorded_at": "2026-07-13T17:05:00Z",
+            "voided_at": "2026-07-20T15:00:00Z",
+            "void_reason": "Keyed to the wrong contact; re-keyed under CON-000012."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CONSENT_ALREADY_VOIDED",
+              "message": "This consent decision is already voided.",
+              "field": "consent_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_membership",
+      "goal": "Retires a membership row that was keyed wrongly — wrong email or wrong person — so it stops counting, before the corrected row is added under the right email.",
+      "behavior": "Preconditions: the membership exists and is not already VOIDED. Sets status VOIDED with voided_at from the environment clock and the reason in status_reason; the row is excluded from every snapshot whose as_of_instant is at or after voided_at and stays readable, including in earlier snapshots. Voiding frees the normalised email so add_audience_members accepts the corrected row; the corrected email is a separate add and is never a rename of this row. Writes a MEMBERSHIP_VOIDED event. Refuses an already VOIDED row, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Row to retire, from list_audience_members.",
+          "name": "membership_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the row is wrong, stored as status_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "membership_reference": "MEM-000120",
+            "audience_reference": "AUD-0001",
+            "contact_reference": "CON-000017",
+            "email": "j.ortiz@example.con",
+            "status": "VOIDED",
+            "added_at": "2026-07-13T17:05:00Z",
+            "withdrawn_at": null,
+            "voided_at": "2026-07-20T15:00:00Z",
+            "status_reason": "Email mistyped at import; corrected row added."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBERSHIP_ALREADY_VOIDED",
+              "message": "This membership is already VOIDED.",
+              "field": "membership_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_audience_snapshot",
+      "goal": "Marks a snapshot version wrong — wrong audience, wrong campaign code, or a fact already effective at its as_of instant that the issue omitted — while keeping it readable and leaving the replacement to a separate new issue.",
+      "behavior": "Preconditions: the version exists and is not already WITHDRAWN; reason is non-empty. Sets status WITHDRAWN with withdrawn_at from the environment clock and stores withdrawal_reason; member and channel counts, included contacts and checksum are untouched and the version stays readable through get_audience_snapshot and list_audience_snapshots. No replacement version is minted here: the corrected content is produced by a later issue_audience_snapshot, which takes the next version number. A plan that pinned the withdrawn version now cites a stale pin; the re-pin obligation sits with CampaignBoard, and the withdrawal and standing are served from this register. Writes a SNAPSHOT_WITHDRAWN event. Refuses an already withdrawn version, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Snapshot series containing the version to withdraw.",
+          "name": "snapshot_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the issue was wrong, stored as withdrawal_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "snapshot_reference": "SNP-000001",
+            "version_number": 2,
+            "campaign_code": "RGO-TRAIL26",
+            "audience_reference": "AUD-0001",
+            "as_of_instant": "2026-07-20T15:00:00Z",
+            "issued_at": "2026-07-20T15:00:00Z",
+            "status": "WITHDRAWN",
+            "member_count": 6,
+            "channel_contactable_counts": {
+              "PAID_SEARCH": 5,
+              "PAID_SOCIAL": 4,
+              "LOCAL_RADIO": 3
+            },
+            "contactable_on_any_channel_count": 5,
+            "exclusion_counts": {
+              "WITHDRAWN_MEMBERSHIP": 0,
+              "MISSING_IDENTIFIER": 0,
+              "SUPPRESSED": 0,
+              "CONSENT_WITHDRAWN": 1,
+              "NO_CONSENT": 0
+            },
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null,
+            "withdrawn_at": "2026-07-20T15:00:00Z",
+            "withdrawal_reason": "Issued with as_of_instant after an opt-out that was keyed late and omitted."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SNAPSHOT_ALREADY_WITHDRAWN",
+              "message": "This snapshot version is already WITHDRAWN.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_membership",
+      "goal": "Ends a contact's membership in one audience when they ask to leave the list, keeping the row readable so earlier snapshots still reflect it.",
+      "behavior": "Preconditions: the membership exists and is ACTIVE. Sets status WITHDRAWN with withdrawn_at from the environment clock and the supplied reason in status_reason; the row is excluded from member_count and from every snapshot whose as_of_instant is at or after withdrawn_at, and stays visible in earlier snapshots and in list_audience_members. Withdrawing membership does not touch the contact's per-channel consent, which governs every other audience. Writes a MEMBERSHIP_WITHDRAWN event. Refuses an already WITHDRAWN or VOIDED row, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Membership to withdraw, from list_audience_members.",
+          "name": "membership_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the membership ended, stored as status_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "membership_reference": "MEM-000119",
+            "audience_reference": "AUD-0001",
+            "contact_reference": "CON-000011",
+            "email": "t.romero@example.com",
+            "status": "WITHDRAWN",
+            "added_at": "2026-07-13T17:05:00Z",
+            "withdrawn_at": "2026-07-20T15:00:00Z",
+            "voided_at": null,
+            "status_reason": "Customer asked to leave the list."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MEMBERSHIP_NOT_ACTIVE",
+              "message": "Only an ACTIVE membership can be withdrawn.",
+              "field": "membership_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

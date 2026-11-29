@@ -1,0 +1,1870 @@
+{
+  "name": "SupperDesk",
+  "description": "The Haywood Table coordinator's dinner-case desk for a West Asheville supper club: opens one Friday dinner case, pins a ClubRoster roster version to derive headcount, dietary counts and the USD per-head cap, shortlists merchants against the dining guide, cites a published menu version, records the reservations host's answer, the prepaid package acceptance and the delivery estimate, order and substitutions, then records the single confirmed arrangement and the post-visit review.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DinnerCase"
+    },
+    {
+      "name": "RosterPin"
+    },
+    {
+      "name": "MerchantShortlistEntry"
+    },
+    {
+      "name": "MenuCitation"
+    },
+    {
+      "name": "TableReference"
+    },
+    {
+      "name": "PackageAcceptance"
+    },
+    {
+      "name": "DeliveryRecord"
+    },
+    {
+      "name": "ConfirmedArrangement"
+    },
+    {
+      "name": "VisitReviewSubmission"
+    },
+    {
+      "name": "CaseEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "choose_merchant",
+      "goal": "Marks one shortlisted merchant as the case's chosen merchant after the review comparison and sets aside the previously chosen one; the chosen merchant is the only source of table, package, delivery and menu records for the case.",
+      "behavior": "Requires the case and a shortlist entry for merchant_reference, otherwise refused with code not_found. The named entry becomes chosen and any other chosen entry becomes set_aside; the case chosen_merchant_reference is updated. If the chosen merchant actually changes, references belonging to the previous merchant are retired: the active or blocked arrangement becomes superseded with status_reason merchant_changed, active table answers, package acceptances and delivery records from the previous merchant become superseded, the active menu citation becomes superseded with no replacement so current_menu_version_reference is null, and the case returns to unconfirmed. All retired records remain readable. Re-choosing the already chosen merchant is a no-op returning current state. A merchant_change event is appended only when the merchant changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose shortlist decision changes.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shortlist entry to choose, as recorded by record_merchant_profile.",
+          "name": "merchant_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "chosen_merchant_reference": "MCH-BELLWETHER",
+              "current_menu_version_reference": null,
+              "current_arrangement_reference": null
+            },
+            "shortlist": [
+              {
+                "merchant_reference": "MCH-BELLWETHER",
+                "shortlist_status": "chosen"
+              },
+              {
+                "merchant_reference": "MCH-SOUTHERN-LARDER",
+                "shortlist_status": "set_aside"
+              },
+              {
+                "merchant_reference": "MCH-CEDAR-RUN",
+                "shortlist_status": "set_aside"
+              }
+            ],
+            "superseded_arrangement_reference": null,
+            "superseded_menu_version_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "merchant_reference is not on this case's shortlist",
+              "field": "merchant_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cite_menu_version",
+      "goal": "Cites one published MenuBoard menu version on the case, copying its dish lines with allergen codes, its per-head price and the recipes for the vegetarian main and gluten-free variant, so every later price and allergen check is judged against that exact version.",
+      "behavior": "Requires a chosen merchant that publishes the named version and a version already published at current_time, otherwise refused with code not_found. Copies version number, published_at, service day, per_head_price_usd, dish lines (dish_name, course, allergen_codes from gluten, dairy, tree_nut, is_vegetarian) and recipes from the shipped menu versions; caller-supplied prices or allergen codes are not accepted. The new citation becomes active and the previous one superseded with superseded_by_reference set. Any package acceptance or delivery record whose menu_version_reference differs becomes stale_menu_version, and an active or blocked arrangement is superseded with status_reason menu_recited, returning the case to unconfirmed; all stay readable. Citing the already active version is a no-op returning the current citation. A menu_cited event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case receiving the citation.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Menu version reference from get_reference_data's menu_versions.",
+          "name": "menu_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "menu_citation": {
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "version_number": 4,
+              "published_at": "2026-07-15T13:00:00Z",
+              "service_day": "Friday",
+              "per_head_price_usd": 38.0,
+              "dish_lines": [
+                {
+                  "dish_name": "Summer vegetable gratin (vegetarian main)",
+                  "course": "main",
+                  "allergen_codes": [
+                    "gluten",
+                    "dairy"
+                  ],
+                  "is_vegetarian": true
+                }
+              ],
+              "recipes": [
+                {
+                  "dish_name": "Summer vegetable gratin, gluten-free variant",
+                  "ingredients": [
+                    "yellow squash 1.2 kg",
+                    "rice-flour crumb 150 g"
+                  ],
+                  "steps": [
+                    "Top with rice-flour crumb and bake at 200C for 30 minutes"
+                  ]
+                }
+              ],
+              "cited_at": "2026-07-20T14:25:00Z",
+              "status": "active",
+              "superseded_by_reference": null
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "current_menu_version_reference": "MENU-BK-FRI-v4",
+              "case_status": "unconfirmed"
+            },
+            "superseded_menu_version_reference": null,
+            "stale_package_acceptances": [],
+            "stale_delivery_records": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no published menu version with that reference for the chosen merchant",
+              "field": "menu_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_arrangement",
+      "goal": "Records the single confirmed arrangement on the case from an accepted table reservation, a package acceptance or a delivery order, deriving the per-head cost, party total, copied voucher terms and dietary coverage result, and moving the case to confirmed or blocked_by_dietary_conflict.",
+      "behavior": "Preconditions: the case exists, has a chosen merchant and no arrangement whose status is active or blocked_by_dietary_conflict (otherwise refused with code arrangement_exists; withdraw that one first). arrangement_type must be table_reservation, prepaid_package or delivery_order. table_reservation requires an active accepted table answer and records per_head_cost_usd null, party_total_usd null, voucher_terms null and dietary_coverage_check not_applicable, since a reservation carries no menu price. prepaid_package requires an active package acceptance whose menu_version_reference equals the case's active citation and whose seated_reservation_reference matches the active accepted table answer, and copies per_head_usd, party_total_usd and voucher_terms; a missing, superseded or stale acceptance is refused with code menu_unavailable. delivery_order requires an active order of kind order whose menu_version_reference equals the active citation; an estimate or a superseded order is refused with code menu_unavailable. Over-budget amounts (per head above cap_per_head_usd or party total above cap_party_total_usd) are refused with code over_budget; a delivery window not fully inside the case window is refused with code outside_delivery_window. Dietary coverage is then evaluated: for prepaid_package over all dish lines of the cited version, for delivery_order over order lines minus substituted dishes plus replacement dishes, each requirement code with a non-zero pinned count must be satisfied (a vegetarian line present, a line without gluten present, no line carrying tree_nut); unsatisfied codes store the arrangement with status blocked_by_dietary_conflict and case_status blocked_by_dietary_conflict with the arrangement readable, otherwise the arrangement is active and the case confirmed. Refusals store nothing and leave the case unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case being settled.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "table_reservation, prepaid_package or delivery_order.",
+          "enum": [
+            "table_reservation",
+            "prepaid_package",
+            "delivery_order"
+          ],
+          "name": "arrangement_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Accepted reservation reference; table_reservation and prepaid_package only.",
+          "nullable": true,
+          "name": "reservation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Package acceptance reference; prepaid_package only.",
+          "nullable": true,
+          "name": "package_acceptance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Delivery order reference; delivery_order only.",
+          "nullable": true,
+          "name": "delivery_order_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "arrangement": {
+              "arrangement_reference": "ARR-0001",
+              "case_reference": "CASE-2026-0724",
+              "arrangement_type": "prepaid_package",
+              "merchant_reference": "MCH-BELLWETHER",
+              "per_head_cost_usd": 42.0,
+              "party_total_usd": 504.0,
+              "reservation_reference": "RSV-88214",
+              "package_acceptance_reference": "PKG-ACC-3310",
+              "delivery_order_reference": null,
+              "voucher_terms": {
+                "valid_date": "2026-07-24",
+                "transferable_times": 1,
+                "cancellable_until_local": "2026-07-22 17:00",
+                "service_included": true
+              },
+              "dietary_coverage_check": {
+                "status": "covered",
+                "conflict_requirement_codes": [],
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "served_dish_names": [
+                  "Sourdough and cultured butter",
+                  "Summer vegetable gratin (vegetarian main)",
+                  "Summer vegetable gratin, gluten-free variant"
+                ]
+              },
+              "status": "active",
+              "status_reason": null,
+              "confirmed_at": "2026-07-20T15:10:00Z",
+              "status_changed_at": "2026-07-20T15:10:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "confirmed",
+              "current_arrangement_reference": "ARR-0001",
+              "headcount": 12,
+              "cap_per_head_usd": 45.0,
+              "cap_party_total_usd": 540.0
+            }
+          }
+        },
+        {
+          "label": "blocked_by_dietary_conflict",
+          "writes": true,
+          "return": {
+            "arrangement": {
+              "arrangement_reference": "ARR-0002",
+              "case_reference": "CASE-2026-0724",
+              "arrangement_type": "delivery_order",
+              "merchant_reference": "MCH-BELLWETHER",
+              "per_head_cost_usd": 42.0,
+              "party_total_usd": 504.0,
+              "reservation_reference": null,
+              "package_acceptance_reference": null,
+              "delivery_order_reference": "DEL-ORD-5120",
+              "voucher_terms": null,
+              "dietary_coverage_check": {
+                "status": "conflict",
+                "conflict_requirement_codes": [
+                  "gluten_free"
+                ],
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "served_dish_names": [
+                  "Sourdough and cultured butter",
+                  "Wild mushroom and ricotta tart",
+                  "Buttermilk fried chicken",
+                  "Cornmeal-crusted trout",
+                  "Stone fruit crostata"
+                ]
+              },
+              "status": "blocked_by_dietary_conflict",
+              "status_reason": "dietary_conflict",
+              "confirmed_at": "2026-07-20T15:45:00Z",
+              "status_changed_at": "2026-07-20T15:45:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "blocked_by_dietary_conflict",
+              "current_arrangement_reference": "ARR-0002"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "over_budget",
+              "message": "party total 588.00 exceeds the case cap of 540.00",
+              "field": "package_acceptance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dinner_case",
+      "goal": "Reads one dinner case end to end - derived party constraints, active and superseded roster pins, shortlist comparison, menu citation, table answers, package acceptances, delivery records, arrangements and the published visit review - so the coordinator can verify every reference before and after confirming.",
+      "behavior": "Pure read keyed by case_reference; never changes state or expires anything. Returns the case header with derived headcount, cap_per_head_usd, cap_party_total_usd and dietary_requirement_counts, the active roster pin plus superseded pins with their replacement references, every shortlist entry with its comparison facts and shortlist_status, the active menu citation with dish lines and recipes plus superseded citations, every table answer, package acceptance and delivery record with its status, every arrangement with status and status_reason, and the visit review. Package voucher terms include cancellable_until_local and a derived cancellable_until_utc. Unknown case_reference is refused with code not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case identifier from open_dinner_case or list_dinner_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "dinner_date": "2026-07-24",
+              "window_start_local": "18:45",
+              "window_end_local": "21:30",
+              "target_seating_time_local": "19:00",
+              "time_zone": "America/New_York",
+              "case_status": "confirmed",
+              "headcount": 12,
+              "cap_per_head_usd": 45.0,
+              "cap_party_total_usd": 540.0,
+              "dietary_requirement_counts": {
+                "vegetarian": 3,
+                "gluten_free": 2,
+                "tree_nut_allergy": 1
+              },
+              "pinned_roster_version_reference": "ROSTER-2026-07-24-v1",
+              "current_menu_version_reference": "MENU-BK-FRI-v4",
+              "chosen_merchant_reference": "MCH-BELLWETHER",
+              "current_arrangement_reference": "ARR-0001",
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T15:10:00Z"
+            },
+            "roster_pins": [
+              {
+                "roster_version_reference": "ROSTER-2026-07-24-v1",
+                "attending_count": 12,
+                "minimum_ceiling_usd": 45.0,
+                "requirement_counts": {
+                  "vegetarian": 3,
+                  "gluten_free": 2,
+                  "tree_nut_allergy": 1
+                },
+                "pinned_at": "2026-07-20T14:00:00Z",
+                "status": "active",
+                "superseded_by_reference": null
+              }
+            ],
+            "shortlist": [
+              {
+                "merchant_reference": "MCH-BELLWETHER",
+                "display_name": "Bellwether Kitchen",
+                "neighbourhood": "West Asheville",
+                "delivery_coverage": "within 5 km of Haywood Road",
+                "delivery_fee_usd": 12.0,
+                "delivery_radius_km": 5.0,
+                "rating": 4.6,
+                "review_count": 118,
+                "review_visit_dates": [
+                  "2026-06-12"
+                ],
+                "profile_read_at": "2026-07-20T14:20:00Z",
+                "profile_source_version": "MI-2026-07-18.3",
+                "shortlist_status": "chosen"
+              }
+            ],
+            "menu_citation": {
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "version_number": 4,
+              "published_at": "2026-07-15T13:00:00Z",
+              "service_day": "Friday",
+              "per_head_price_usd": 38.0,
+              "dish_lines": [
+                {
+                  "dish_name": "Sourdough and cultured butter",
+                  "course": "bread",
+                  "allergen_codes": [
+                    "gluten",
+                    "dairy"
+                  ],
+                  "is_vegetarian": true
+                }
+              ],
+              "recipes": [
+                {
+                  "dish_name": "Summer vegetable gratin (vegetarian main)",
+                  "ingredients": [
+                    "summer squash"
+                  ],
+                  "steps": [
+                    "Roast until tender"
+                  ]
+                }
+              ],
+              "cited_at": "2026-07-20T14:25:00Z",
+              "status": "active",
+              "superseded_by_reference": null
+            },
+            "table_answers": [
+              {
+                "reservation_reference": "RSV-88214",
+                "merchant_reference": "MCH-BELLWETHER",
+                "service_date": "2026-07-24",
+                "seating_time_local": "19:00",
+                "party_size": 12,
+                "room": "private room, seats exactly 12",
+                "outcome": "accepted",
+                "refusal_reason_code": null,
+                "status": "active",
+                "recorded_at": "2026-07-20T14:40:00Z"
+              }
+            ],
+            "package_acceptances": [
+              {
+                "acceptance_reference": "PKG-ACC-3310",
+                "package_offer_reference": "PKG-BK-FRI",
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "headcount": 12,
+                "per_head_usd": 42.0,
+                "party_total_usd": 504.0,
+                "voucher_terms": {
+                  "valid_date": "2026-07-24",
+                  "transferable_times": 1,
+                  "cancellable_until_local": "2026-07-22 17:00",
+                  "cancellable_until_utc": "2026-07-22T21:00:00Z",
+                  "service_included": true
+                },
+                "seated_reservation_reference": "RSV-88214",
+                "status": "active",
+                "recorded_at": "2026-07-20T15:00:00Z"
+              }
+            ],
+            "delivery_records": [
+              {
+                "delivery_reference": "DEL-EST-5077",
+                "kind": "estimate",
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "delivery_address": "743 Haywood Road, West Asheville",
+                "headcount": 12,
+                "delivery_fee_usd": 12.0,
+                "subtotal_usd": 456.0,
+                "amount_owed_usd": 468.0,
+                "window_start_local": "19:15",
+                "window_end_local": "19:45",
+                "substitutions": [],
+                "payment_state": null,
+                "order_status": null,
+                "status": "active",
+                "recorded_at": "2026-07-20T14:50:00Z"
+              }
+            ],
+            "arrangements": [
+              {
+                "arrangement_reference": "ARR-0001",
+                "arrangement_type": "prepaid_package",
+                "merchant_reference": "MCH-BELLWETHER",
+                "per_head_cost_usd": 42.0,
+                "party_total_usd": 504.0,
+                "reservation_reference": "RSV-88214",
+                "package_acceptance_reference": "PKG-ACC-3310",
+                "delivery_order_reference": null,
+                "voucher_terms": {
+                  "valid_date": "2026-07-24",
+                  "transferable_times": 1,
+                  "cancellable_until_local": "2026-07-22 17:00",
+                  "service_included": true
+                },
+                "dietary_coverage_check": {
+                  "status": "covered",
+                  "conflict_requirement_codes": [],
+                  "menu_version_reference": "MENU-BK-FRI-v4",
+                  "served_dish_names": [
+                    "Sourdough and cultured butter"
+                  ]
+                },
+                "status": "active",
+                "status_reason": null,
+                "confirmed_at": "2026-07-20T15:10:00Z",
+                "status_changed_at": "2026-07-20T15:10:00Z"
+              }
+            ],
+            "visit_review": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no dinner case with that case_reference",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns the closed code sets, the single clock, and the shipped reference records the coordinator reads before transcribing anything: the dining guide's merchant profiles for comparison, Bellwether Kitchen's published menu versions with dish lines and recipes, the prepaid package offers with voucher terms, and the ClubRoster roster version issued for the 24 July dinner.",
+      "behavior": "Pure read, no parameters, no state change. Returns current_time, the time zone and its UTC offset on the dinner date, the closed code sets, merchants (reference, display name, address, neighbourhood, cuisine, delivery coverage statement, delivery fee USD, delivery radius km, rating on a 1-5 scale, review count, review visit dates, profile source version), menu_versions (reference, version number, published_at, service day, per-head price USD, dish lines with allergen codes and vegetarian flag, recipes with ingredients and steps), package_offers (offer reference, merchant reference, menu version reference, per-head USD, minimum headcount, voucher terms) and roster_versions (reference, issued_at, attending count and members with person reference, dietary requirement codes and per-dinner ceiling USD).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time": "2026-07-20T14:00:00+00:00",
+            "time_zone": "America/New_York",
+            "utc_offset_on_dinner_date": "-04:00",
+            "dietary_requirement_codes": [
+              "vegetarian",
+              "gluten_free",
+              "tree_nut_allergy"
+            ],
+            "allergen_codes": [
+              "gluten",
+              "dairy",
+              "tree_nut"
+            ],
+            "arrangement_types": [
+              "table_reservation",
+              "prepaid_package",
+              "delivery_order"
+            ],
+            "refusal_reason_codes": [
+              "no_table_for_party",
+              "menu_unavailable",
+              "outside_delivery_window",
+              "over_budget"
+            ],
+            "case_statuses": [
+              "unconfirmed",
+              "confirmed",
+              "blocked_by_dietary_conflict"
+            ],
+            "merchants": [
+              {
+                "merchant_reference": "MCH-BELLWETHER",
+                "display_name": "Bellwether Kitchen",
+                "street_address": "743 Haywood Road",
+                "neighbourhood": "West Asheville",
+                "cuisine": "New American family-style",
+                "delivery_coverage": "within 5 km of Haywood Road",
+                "delivery_fee_usd": 12.0,
+                "delivery_radius_km": 5.0,
+                "rating": 4.6,
+                "review_count": 118,
+                "review_visit_dates": [
+                  "2026-05-29",
+                  "2026-06-12",
+                  "2026-07-03"
+                ],
+                "profile_source_version": "MI-2026-07-18.3"
+              }
+            ],
+            "menu_versions": [
+              {
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "version_number": 4,
+                "published_at": "2026-07-15T13:00:00Z",
+                "service_day": "Friday",
+                "per_head_price_usd": 38.0,
+                "dish_lines": [
+                  {
+                    "dish_name": "Summer vegetable gratin, gluten-free variant",
+                    "course": "main",
+                    "allergen_codes": [
+                      "dairy"
+                    ],
+                    "is_vegetarian": true
+                  }
+                ],
+                "recipes": [
+                  {
+                    "dish_name": "Summer vegetable gratin, gluten-free variant",
+                    "ingredients": [
+                      "yellow squash 1.2 kg",
+                      "rice-flour crumb 150 g"
+                    ],
+                    "steps": [
+                      "Top with rice-flour crumb and bake at 200C for 30 minutes"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "package_offers": [
+              {
+                "package_offer_reference": "PKG-BK-FRI",
+                "merchant_reference": "MCH-BELLWETHER",
+                "menu_version_reference": "MENU-BK-FRI-v4",
+                "per_head_usd": 42.0,
+                "minimum_headcount": 8,
+                "voucher_terms": {
+                  "valid_date": "2026-07-24",
+                  "transferable_times": 1,
+                  "cancellable_until_local": "2026-07-22 17:00",
+                  "service_included": true
+                }
+              }
+            ],
+            "roster_versions": [
+              {
+                "roster_version_reference": "ROSTER-2026-07-24-v1",
+                "issued_at": "2026-07-19T18:00:00Z",
+                "attending_count": 12,
+                "members": [
+                  {
+                    "person_reference": "HT-M-0005",
+                    "dietary_requirement_codes": [
+                      "vegetarian",
+                      "tree_nut_allergy"
+                    ],
+                    "per_dinner_ceiling_usd": 45.0
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_events",
+      "goal": "Lists the append-only event trail for a dinner case so the coordinator can see every pin, citation, table answer, acceptance, delivery change, confirmation, supersession, withdrawal and published review with its local time and reason code.",
+      "behavior": "Pure read keyed by case_reference, returned oldest first with limit and offset. Each event carries event_reference, event_type, at in UTC, at_local in America/New_York, reason_code, changed_fields and note. Unknown case_reference is refused with code not_found. Reads never append or modify events.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose events are read.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "items": [
+              {
+                "event_reference": "EVT-0007",
+                "event_type": "arrangement_confirmed",
+                "at": "2026-07-20T15:10:00Z",
+                "at_local": "2026-07-20 11:10",
+                "reason_code": null,
+                "changed_fields": [
+                  "case_status",
+                  "current_arrangement_reference"
+                ],
+                "note": "ARR-0001 prepaid_package"
+              },
+              {
+                "event_reference": "EVT-0008",
+                "event_type": "arrangement_superseded",
+                "at": "2026-07-21T13:00:00Z",
+                "at_local": "2026-07-21 09:00",
+                "reason_code": "roster_repinned",
+                "changed_fields": [
+                  "case_status",
+                  "current_arrangement_reference"
+                ],
+                "note": "ARR-0001 superseded by ROSTER-2026-07-24-v2"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no dinner case with that case_reference",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dinner_cases",
+      "goal": "Lists dinner cases by status, dinner date or chosen merchant so the coordinator can find the case she is working and see which dinners are still unconfirmed.",
+      "behavior": "Pure read with optional filters combined with AND: case_status, dinner_date and merchant_reference. Returns a paginated list newest dinner_date first with total count and each case's compact header. An unknown case_status value is refused with code invalid_request; a filter matching nothing returns an empty items array with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "unconfirmed, confirmed or blocked_by_dietary_conflict.",
+          "nullable": true,
+          "name": "case_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Service date as YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "dinner_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Chosen merchant reference, e.g. MCH-BELLWETHER.",
+          "nullable": true,
+          "name": "merchant_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of cases to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "items": [
+              {
+                "case_reference": "CASE-2026-0724",
+                "dinner_date": "2026-07-24",
+                "window_start_local": "18:45",
+                "window_end_local": "21:30",
+                "headcount": 12,
+                "cap_per_head_usd": 45.0,
+                "case_status": "confirmed",
+                "chosen_merchant_reference": "MCH-BELLWETHER",
+                "current_arrangement_reference": "ARR-0001"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "case_status must be one of unconfirmed, confirmed, blocked_by_dietary_conflict",
+              "field": "case_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_dinner_case",
+      "goal": "Opens the one dinner case for a supper-club dinner and pins the ClubRoster roster version it rests on, deriving headcount, per-head cap, party cap and dietary requirement counts from that roster; the returned case_reference is the identifier every later tool uses.",
+      "behavior": "Requires a dinner date on or after the current local date, window_start_local earlier than window_end_local, a target seating time inside the window, at least one roster member, dietary codes drawn only from vegetarian, gluten_free and tree_nut_allergy, positive per_dinner_ceiling_usd on every member, and roster_issued_at not later than current_time. Headcount, cap_per_head_usd, cap_party_total_usd and dietary_requirement_counts are derived from roster_members and cannot be supplied: headcount is the number of members, cap_per_head_usd the lowest member ceiling, cap_party_total_usd that cap multiplied by headcount. The case opens unconfirmed with no menu citation, no chosen merchant and no arrangement; an active RosterPin is created and a case_opened event appended. Invalid input is refused with code invalid_request and nothing is stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Service date in America/New_York as YYYY-MM-DD.",
+          "format": "date",
+          "name": "dinner_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start in 24-hour HH:MM local.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end in HH:MM local, later than the start.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested seating time in HH:MM local, inside the window.",
+          "name": "target_seating_time_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ClubRoster roster version reference for this dinner.",
+          "name": "roster_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC date-time the roster version was issued; not later than now.",
+          "format": "date-time",
+          "name": "roster_issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Attending members, each with person_reference, dietary_requirement_codes (vegetarian, gluten_free, tree_nut_allergy) and per_dinner_ceiling_usd; the party size is this array's length.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "name": "roster_members",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "dinner_date": "2026-07-24",
+              "window_start_local": "18:45",
+              "window_end_local": "21:30",
+              "target_seating_time_local": "19:00",
+              "time_zone": "America/New_York",
+              "case_status": "unconfirmed",
+              "headcount": 12,
+              "cap_per_head_usd": 45.0,
+              "cap_party_total_usd": 540.0,
+              "dietary_requirement_counts": {
+                "vegetarian": 3,
+                "gluten_free": 2,
+                "tree_nut_allergy": 1
+              },
+              "pinned_roster_version_reference": "ROSTER-2026-07-24-v1",
+              "current_menu_version_reference": null,
+              "chosen_merchant_reference": null,
+              "current_arrangement_reference": null,
+              "created_at": "2026-07-20T14:00:00Z",
+              "updated_at": "2026-07-20T14:00:00Z"
+            },
+            "roster_pin": {
+              "roster_version_reference": "ROSTER-2026-07-24-v1",
+              "issued_at": "2026-07-19T18:00:00Z",
+              "attending_count": 12,
+              "members": [
+                {
+                  "person_reference": "HT-M-0005",
+                  "dietary_requirement_codes": [
+                    "vegetarian",
+                    "tree_nut_allergy"
+                  ],
+                  "per_dinner_ceiling_usd": 45.0
+                }
+              ],
+              "minimum_ceiling_usd": 45.0,
+              "requirement_counts": {
+                "vegetarian": 3,
+                "gluten_free": 2,
+                "tree_nut_allergy": 1
+              },
+              "pinned_at": "2026-07-20T14:00:00Z",
+              "status": "active",
+              "superseded_by_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "roster_issued_at is later than the current time",
+              "field": "roster_issued_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_estimate",
+      "goal": "Records the delivery expediter's priced comparison for the same cited menu version, address and headcount - amount owed including the delivery fee and the promised window - as an estimate that can never confirm the case.",
+      "behavior": "Requires a chosen merchant, an active menu citation and a delivery address; the chosen merchant must publish delivery coverage with a radius greater than zero, otherwise refused with code outside_delivery_window. Headcount, subtotal (headcount multiplied by the cited per-head price), delivery fee (the chosen merchant's published per-order fee) and the item lines are derived, not supplied; only the expediter's estimate reference, address and promised window are transcribed. The record is stored with kind estimate, null payment_state and null order_status, becoming active while an earlier estimate on the case becomes superseded. The window is stored as transcribed even if it falls outside the case window; confirm_arrangement applies that check. A delivery_recorded event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case receiving the estimate.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference issued by the delivery expediter.",
+          "name": "estimate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery address as quoted, e.g. 743 Haywood Road, West Asheville.",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Promised window start in HH:MM local, e.g. 19:15.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Promised window end in HH:MM local, e.g. 19:45.",
+          "name": "window_end_local",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_record": {
+              "delivery_reference": "DEL-EST-5077",
+              "kind": "estimate",
+              "case_reference": "CASE-2026-0724",
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "delivery_address": "743 Haywood Road, West Asheville",
+              "headcount": 12,
+              "lines": [
+                {
+                  "dish_name": "Summer vegetable gratin (vegetarian main)",
+                  "per_head_price_usd": 38.0,
+                  "allergen_codes": [
+                    "gluten",
+                    "dairy"
+                  ],
+                  "is_vegetarian": true
+                }
+              ],
+              "substitutions": [],
+              "delivery_fee_usd": 12.0,
+              "subtotal_usd": 456.0,
+              "amount_owed_usd": 468.0,
+              "window_start_local": "19:15",
+              "window_end_local": "19:45",
+              "payment_state": null,
+              "order_status": null,
+              "status": "active",
+              "recorded_at": "2026-07-20T14:50:00Z"
+            },
+            "superseded_delivery_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_delivery_window",
+              "message": "the chosen merchant publishes no delivery coverage",
+              "field": "delivery_address"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_order",
+      "goal": "Records the expediter's actual delivery order for the club - chosen item lines from the cited menu version, address, promised window, payment and initial order status - the only delivery record that can be confirmed on the case.",
+      "behavior": "Requires a chosen merchant, an active menu citation and a delivery address, and the chosen merchant must publish a delivery radius greater than zero, otherwise refused with code outside_delivery_window. Item lines, subtotal, delivery fee and amount owed are derived from the cited menu version and the merchant's published fee; only order_reference, address, promised window and payment_state are transcribed. payment_state must be pending, authorized or paid. The order starts with order_status placed, kind order, no substitutions and status active; an earlier order on the case becomes superseded. A delivery_recorded event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case receiving the order.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference issued by the delivery expediter.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery address, e.g. 743 Haywood Road, West Asheville.",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Promised window start in HH:MM local.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Promised window end in HH:MM local.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pending, authorized or paid.",
+          "enum": [
+            "pending",
+            "authorized",
+            "paid"
+          ],
+          "name": "payment_state",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_record": {
+              "delivery_reference": "DEL-ORD-5120",
+              "kind": "order",
+              "case_reference": "CASE-2026-0724",
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "delivery_address": "743 Haywood Road, West Asheville",
+              "headcount": 12,
+              "lines": [
+                {
+                  "dish_name": "Buttermilk fried chicken",
+                  "per_head_price_usd": 38.0,
+                  "allergen_codes": [
+                    "gluten",
+                    "dairy"
+                  ],
+                  "is_vegetarian": false
+                }
+              ],
+              "substitutions": [],
+              "delivery_fee_usd": 12.0,
+              "subtotal_usd": 456.0,
+              "amount_owed_usd": 468.0,
+              "window_start_local": "19:15",
+              "window_end_local": "19:45",
+              "payment_state": "authorized",
+              "order_status": "placed",
+              "status": "active",
+              "recorded_at": "2026-07-20T15:25:00Z"
+            },
+            "superseded_delivery_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "payment_state must be one of pending, authorized, paid",
+              "field": "payment_state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_substitution",
+      "goal": "Records the expediter's substitution on a delivery order - the dishes taken off, the replacement dish with its allergen codes, the per-head price change and the revised promised window - so the coordinator can re-check the amount owed and the pinned dietary codes.",
+      "behavior": "Requires an active delivery record of kind order whose order_status is placed or confirmed, otherwise refused with code invalid_state. Every name in replaced_dish_names must currently be served on the order and must not already have been substituted, otherwise refused with code invalid_request. replacement_allergen_codes values must come from gluten, dairy, tree_nut, replacement_is_vegetarian must be supplied and per_head_delta_usd must be non-zero. One substitution entry is appended per replaced dish name, all sharing the replacement dish and recorded_at = current_time; subtotal and amount_owed_usd are re-derived as headcount multiplied by the cited per-head price plus the substitution deltas multiplied by headcount plus the delivery fee, and the order's promised window is replaced by the supplied window. If an active or blocked arrangement rests on this order it becomes superseded with status_reason delivery_substituted and the case returns to unconfirmed. The window is stored as transcribed; confirm_arrangement applies the case-window check.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case holding the delivery order.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery order reference from record_delivery_order.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Dish names currently served that the expediter removes.",
+          "items": {
+            "type": "string"
+          },
+          "name": "replaced_dish_names",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dish now served in their place.",
+          "name": "replacement_dish_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Allergen codes of the replacement, from gluten, dairy, tree_nut.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "gluten",
+              "dairy",
+              "tree_nut"
+            ]
+          },
+          "name": "replacement_allergen_codes",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the replacement dish is vegetarian.",
+          "name": "replacement_is_vegetarian",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Price change per head in USD, non-zero, negative for a reduction.",
+          "name": "per_head_delta_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised promised window start in HH:MM local.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised promised window end in HH:MM local.",
+          "name": "window_end_local",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_record": {
+              "delivery_reference": "DEL-ORD-5120",
+              "kind": "order",
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "headcount": 12,
+              "substitutions": [
+                {
+                  "replaced_dish_names": [
+                    "Summer vegetable gratin (vegetarian main)",
+                    "Summer vegetable gratin, gluten-free variant"
+                  ],
+                  "replacement_dish_name": "Wild mushroom and ricotta tart",
+                  "replacement_allergen_codes": [
+                    "gluten",
+                    "dairy"
+                  ],
+                  "replacement_is_vegetarian": true,
+                  "per_head_delta_usd": 3.0,
+                  "recorded_at": "2026-07-20T15:40:00Z"
+                }
+              ],
+              "subtotal_usd": 456.0,
+              "delivery_fee_usd": 12.0,
+              "amount_owed_usd": 504.0,
+              "window_start_local": "19:45",
+              "window_end_local": "20:15",
+              "payment_state": "authorized",
+              "order_status": "placed",
+              "status": "active"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "current_arrangement_reference": null
+            },
+            "superseded_arrangement_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "substitutions may only be recorded while the order is placed or confirmed",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_merchant_profile",
+      "goal": "Records one dining-guide merchant on the case's shortlist with its published comparison facts and delivery terms copied from the index, so the coordinator can compare candidates before choosing one.",
+      "behavior": "Requires merchant_reference to exist in the shipped dining-guide index, otherwise refused with code not_found. Copies display name, address, neighbourhood, cuisine, delivery coverage, delivery fee, delivery radius, rating, review count, review visit dates and profile source version from the index and stamps profile_read_at with current_time; caller-supplied ratings or fees are not accepted. A merchant already shortlisted is refreshed in place and keeps its shortlist_status; a new entry starts as shortlisted. A merchant_recorded event is appended. A merchant may be shortlisted at any time, including after the case is confirmed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case receiving the shortlist entry.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Merchant identifier from get_reference_data's merchants list.",
+          "name": "merchant_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "shortlist_entry": {
+              "merchant_reference": "MCH-BELLWETHER",
+              "display_name": "Bellwether Kitchen",
+              "street_address": "743 Haywood Road",
+              "neighbourhood": "West Asheville",
+              "cuisine": "New American family-style",
+              "delivery_coverage": "within 5 km of Haywood Road",
+              "delivery_fee_usd": 12.0,
+              "delivery_radius_km": 5.0,
+              "rating": 4.6,
+              "review_count": 118,
+              "review_visit_dates": [
+                "2026-05-29",
+                "2026-06-12",
+                "2026-07-03"
+              ],
+              "profile_read_at": "2026-07-20T14:20:00Z",
+              "profile_source_version": "MI-2026-07-18.3",
+              "shortlist_status": "shortlisted",
+              "recorded_at": "2026-07-20T14:20:00Z",
+              "updated_at": "2026-07-20T14:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "no merchant with that merchant_reference in the dining guide",
+              "field": "merchant_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_package_acceptance",
+      "goal": "Transcribes the private-events manager's package acceptance - the fact that fixes headcount, per-head price, party total and voucher terms - naming the accepted reservation it seats, so the case can be confirmed as a prepaid_package.",
+      "behavior": "Requires a chosen merchant, an active accepted table answer for the case service date and target seating time whose party_size equals the case headcount, and a package offer published by that merchant whose menu_version_reference equals the case's active citation; a declined table answer is refused with code no_table_for_party and a citation mismatch with code menu_unavailable. Per-head price, party total (per-head multiplied by headcount), voucher terms and the resting menu version are copied from the published offer; caller-supplied prices or terms are not accepted. An offer whose minimum_headcount exceeds the case headcount is refused with code invalid_request. The acceptance becomes active and an earlier acceptance for the case becomes superseded. A package_accepted event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case receiving the acceptance.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference issued by the private-events manager.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offer reference from get_reference_data's package_offers.",
+          "name": "package_offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reservation the package seats; must match the case's active accepted table answer.",
+          "name": "seated_reservation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "package_acceptance": {
+              "acceptance_reference": "PKG-ACC-3310",
+              "package_offer_reference": "PKG-BK-FRI",
+              "menu_version_reference": "MENU-BK-FRI-v4",
+              "merchant_reference": "MCH-BELLWETHER",
+              "headcount": 12,
+              "per_head_usd": 42.0,
+              "party_total_usd": 504.0,
+              "voucher_terms": {
+                "valid_date": "2026-07-24",
+                "transferable_times": 1,
+                "cancellable_until_local": "2026-07-22 17:00",
+                "service_included": true
+              },
+              "seated_reservation_reference": "RSV-88214",
+              "status": "active",
+              "recorded_at": "2026-07-20T15:00:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "headcount": 12,
+              "cap_per_head_usd": 45.0
+            },
+            "superseded_package_acceptance_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_table_for_party",
+              "message": "a package cannot be seated on a declined table answer",
+              "field": "seated_reservation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_table_answer",
+      "goal": "Transcribes the reservations host's answer for the case's party - an accepted reservation that fixes seats, headcount and seating time, or a decline with reason code no_table_for_party - and makes it the case's active table answer.",
+      "behavior": "Requires a chosen merchant and a service_date equal to the case dinner date. For outcome accepted, reservation_reference, seating_time_local, party_size and room are required and party_size must equal the case headcount and seating_time_local the case target seating time, otherwise refused with code invalid_request and nothing stored; an accepted answer carries no menu price and no voucher terms. For outcome declined, refusal_reason_code must be no_table_for_party and reservation_reference must be omitted. The new answer becomes active and any earlier answer for the case becomes superseded. A decline that supersedes an accepted reservation also supersedes an arrangement resting on it with status_reason peer_cancelled, returns the case to unconfirmed, and supersedes any package acceptance seated on that reservation; the reservation reference is not reusable for a later acceptance. A table_answered event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the answer belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "accepted or declined.",
+          "enum": [
+            "accepted",
+            "declined"
+          ],
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Service date of the answer as YYYY-MM-DD; must equal the case dinner_date.",
+          "format": "date",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference issued by the reservations host; accepted only.",
+          "nullable": true,
+          "name": "reservation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Seating time in HH:MM local; accepted only, equals the target time.",
+          "nullable": true,
+          "name": "seating_time_local",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Party size fixed by the reservation; accepted only, equals the headcount.",
+          "nullable": true,
+          "name": "party_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room assigned by the host; accepted only.",
+          "nullable": true,
+          "name": "room",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "no_table_for_party for a decline.",
+          "enum": [
+            "no_table_for_party",
+            null
+          ],
+          "nullable": true,
+          "name": "refusal_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "table_answer": {
+              "reservation_reference": "RSV-88214",
+              "merchant_reference": "MCH-BELLWETHER",
+              "service_date": "2026-07-24",
+              "seating_time_local": "19:00",
+              "party_size": 12,
+              "room": "private room, seats exactly 12",
+              "outcome": "accepted",
+              "refusal_reason_code": null,
+              "status": "active",
+              "recorded_at": "2026-07-20T14:40:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed"
+            },
+            "superseded_table_answer_reference": null,
+            "superseded_package_acceptance_reference": null,
+            "superseded_arrangement_reference": null
+          }
+        },
+        {
+          "label": "decline_recorded",
+          "writes": true,
+          "return": {
+            "table_answer": {
+              "reservation_reference": null,
+              "merchant_reference": "MCH-BELLWETHER",
+              "service_date": "2026-07-24",
+              "seating_time_local": null,
+              "party_size": null,
+              "room": null,
+              "outcome": "declined",
+              "refusal_reason_code": "no_table_for_party",
+              "status": "active",
+              "recorded_at": "2026-07-20T15:20:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "current_arrangement_reference": null
+            },
+            "superseded_table_answer_reference": null,
+            "superseded_package_acceptance_reference": null,
+            "superseded_arrangement_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "party_size must equal the case headcount of 12",
+              "field": "party_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "repin_roster_version",
+      "goal": "Pins a newer ClubRoster roster version on the case when membership changes, re-deriving headcount, cap per head, party cap and dietary requirement counts, and retiring any arrangement and party-specific references that no longer match the new party.",
+      "behavior": "Requires the case to exist, roster_issued_at not later than current_time and later than the active pin's issued_at, at least one member, dietary codes only from the shared set, and positive ceilings. The active pin becomes superseded with superseded_by_reference set; a new active RosterPin is created and the case headcount, cap_per_head_usd, cap_party_total_usd and dietary_requirement_counts are re-derived. If headcount, requirement counts or minimum ceiling differ from the superseded pin, the active or blocked arrangement becomes superseded with status_reason roster_repinned and the case returns to unconfirmed, and any active table answer or package acceptance whose party size no longer matches is superseded the same way. Delivery records and the menu citation are untouched. A roster_issued_at that is not newer is refused with code invalid_request and nothing changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to re-pin, from open_dinner_case or list_dinner_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New ClubRoster roster version reference.",
+          "name": "roster_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC date-time the new version was issued; later than the pinned one and not later than now.",
+          "format": "date-time",
+          "name": "roster_issued_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Members of the new version with person_reference, dietary_requirement_codes and per_dinner_ceiling_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "name": "roster_members",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "headcount": 13,
+              "cap_per_head_usd": 45.0,
+              "cap_party_total_usd": 585.0,
+              "dietary_requirement_counts": {
+                "vegetarian": 3,
+                "gluten_free": 2,
+                "tree_nut_allergy": 1
+              },
+              "pinned_roster_version_reference": "ROSTER-2026-07-24-v2",
+              "current_arrangement_reference": null
+            },
+            "superseded_arrangement_reference": "ARR-0001",
+            "superseded_table_answer_reference": "RSV-88214",
+            "superseded_package_acceptance_reference": "PKG-ACC-3310"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "roster_issued_at must be later than the pinned roster version",
+              "field": "roster_issued_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_visit_review",
+      "goal": "Submits the coordinator's one post-visit review for the dinner date to the dining guide and reads back its publication on the chosen merchant's profile, where the next dinner case's comparison sees it.",
+      "behavior": "Requires a case with a chosen merchant, at least one arrangement already recorded for the case (any status, so a blocked or withdrawn dinner can still be reviewed), a dinner date not later than the current America/New_York date, and no review already submitted for the case (otherwise refused with code invalid_state). visit_date must equal the case dinner date; rating must be an integer from 1 to 5 and body non-empty, otherwise refused with code invalid_request. On success a VisitReviewSubmission is stored with publication_state published and a review_reference assigned, the chosen shortlist entry's review_count increases by one and visit_date is added to review_visit_dates, and a review_published event is appended. The arrangement is unchanged by the review.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose dinner was visited.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visit date as YYYY-MM-DD; must equal the case dinner date.",
+          "format": "date",
+          "name": "visit_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Rating on a 1-5 integer scale.",
+          "name": "rating",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Review text as published.",
+          "name": "body",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "visit_review": {
+              "review_reference": "REV-MI-9042",
+              "case_reference": "CASE-2026-0724",
+              "merchant_reference": "MCH-BELLWETHER",
+              "visit_date": "2026-07-24",
+              "rating": 5,
+              "body": "Twelve of us in the private room; the kitchen handled every diet without fuss.",
+              "publication_state": "published",
+              "submitted_at": "2026-07-25T13:20:00Z"
+            },
+            "shortlist_entry": {
+              "merchant_reference": "MCH-BELLWETHER",
+              "rating": 4.6,
+              "review_count": 119,
+              "review_visit_dates": [
+                "2026-05-29",
+                "2026-06-12",
+                "2026-07-03",
+                "2026-07-24"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "visit_date 2026-07-24 is later than the current date",
+              "field": "visit_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_case_header",
+      "goal": "Corrects a wrongly opened case's dinner date, window or requested seating time, retiring party-specific references and any recorded arrangement that the corrected header no longer supports.",
+      "behavior": "Accepts any subset of dinner_date, window_start_local, window_end_local and target_seating_time_local; at least one must be supplied. The resulting date must not precede the current local date and the window must start before it ends with the seating time inside it, otherwise refused with code invalid_request. A dinner_date or target_seating_time_local change supersedes active table answers and the package acceptances seated on them; any active or blocked arrangement becomes superseded with status_reason header_corrected and the case returns to unconfirmed. Headcount and the cap stay derived from the roster pin and cannot be passed here. Delivery records keep their transcribed windows; confirm_arrangement re-checks them against the corrected window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to correct.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected service date as YYYY-MM-DD in America/New_York.",
+          "nullable": true,
+          "name": "dinner_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected window start in HH:MM local.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected window end in HH:MM local.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected requested seating time in HH:MM local.",
+          "nullable": true,
+          "name": "target_seating_time_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "dinner_date": "2026-07-24",
+              "window_start_local": "18:45",
+              "window_end_local": "21:45",
+              "target_seating_time_local": "19:00",
+              "case_status": "unconfirmed",
+              "headcount": 12,
+              "cap_per_head_usd": 45.0,
+              "cap_party_total_usd": 540.0,
+              "current_arrangement_reference": null
+            },
+            "superseded_arrangement_reference": "ARR-0001",
+            "superseded_table_answers": [],
+            "superseded_package_acceptances": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "target_seating_time_local must fall inside the case window",
+              "field": "target_seating_time_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_delivery_order_status",
+      "goal": "Advances the transcribed delivery order status - placed to confirmed to in_transit to delivered - or cancels it, so the case reflects the expediter's real order state and a cancelled order cannot stay confirmed.",
+      "behavior": "Requires an active delivery record of kind order. Allowed transitions are placed to confirmed, confirmed to in_transit, in_transit to delivered, and placed or confirmed to cancelled; any other transition, or any change to a delivered or cancelled order, is refused with code invalid_state. Cancelling an order that an active or blocked arrangement rests on supersedes that arrangement with status_reason delivery_cancelled and returns the case to unconfirmed; the cancelled order stays readable. Advancing to delivered leaves the arrangement untouched. delivered and cancelled are terminal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case holding the delivery order.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery order reference to advance.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "confirmed, in_transit, delivered or cancelled.",
+          "enum": [
+            "confirmed",
+            "in_transit",
+            "delivered",
+            "cancelled"
+          ],
+          "name": "order_status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_record": {
+              "delivery_reference": "DEL-ORD-5120",
+              "kind": "order",
+              "order_status": "in_transit",
+              "payment_state": "paid",
+              "amount_owed_usd": 504.0,
+              "window_start_local": "19:45",
+              "window_end_local": "20:15",
+              "status": "active"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "confirmed",
+              "current_arrangement_reference": "ARR-0002"
+            },
+            "superseded_arrangement_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "cannot move a delivered order to confirmed",
+              "field": "order_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_arrangement",
+      "goal": "Withdraws the case's active or blocked arrangement so a different arrangement or corrected references can be recorded, keeping the withdrawn record and all its terms readable.",
+      "behavior": "Requires an arrangement on the case whose status is active or blocked_by_dietary_conflict, otherwise refused with code invalid_state. The arrangement becomes withdrawn with status_reason withdrawn_by_coordinator and status_changed_at = current_time, the case returns to unconfirmed and current_arrangement_reference becomes null. The withdrawn record keeps its per-head cost, party total, references, voucher terms and dietary coverage result, and the underlying table answer, package acceptance and delivery order keep their own statuses so the same references can be re-confirmed. An arrangement_withdrawn event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose arrangement is withdrawn.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Arrangement reference from get_dinner_case or confirm_arrangement.",
+          "name": "arrangement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "arrangement": {
+              "arrangement_reference": "ARR-0002",
+              "arrangement_type": "delivery_order",
+              "per_head_cost_usd": 42.0,
+              "party_total_usd": 504.0,
+              "delivery_order_reference": "DEL-ORD-5120",
+              "status": "withdrawn",
+              "status_reason": "withdrawn_by_coordinator",
+              "confirmed_at": "2026-07-20T15:45:00Z",
+              "status_changed_at": "2026-07-20T16:05:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2026-0724",
+              "case_status": "unconfirmed",
+              "current_arrangement_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_state",
+              "message": "the arrangement is already withdrawn",
+              "field": "arrangement_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

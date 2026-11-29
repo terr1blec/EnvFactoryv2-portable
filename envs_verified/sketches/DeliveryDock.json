@@ -1,0 +1,2091 @@
+{
+  "name": "DeliveryDock",
+  "description": "The Larkspur College Bookshop receiving clerk's back-door delivery desk: mirrors wholesaler purchase orders, records each truck line by line as accepted, short, substituted or damaged copies with condition codes, publishes a citable delivery receipt reference, and corrects or voids it.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PurchaseOrderReference"
+    },
+    {
+      "name": "PurchaseOrderLine"
+    },
+    {
+      "name": "DeliveryReceiptDraft"
+    },
+    {
+      "name": "DeliveryReceipt"
+    },
+    {
+      "name": "ReceiptLine"
+    },
+    {
+      "name": "ReceiptEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_receipt_line",
+      "goal": "Record one outcome on one purchase order line — 34 accepted, 2 substituted, 4 short, or copies damaged in the carton — with the observed condition and a coded discrepancy reason.",
+      "behavior": "Preconditions: the draft exists and is unpublished; po_line_number must belong to the draft's mirrored purchase order. Status coherence is enforced: ACCEPTED needs quantity above 0, received_isbn13 equal to the line's ordered isbn13, condition NEW, USED-GOOD or USED-FAIR, and no discrepancy reason. SUBSTITUTED needs a valid received_isbn13 different from the ordered one, received_edition_number, quantity above 0, condition NEW, USED-GOOD or USED-FAIR, and a discrepancy_reason_code. DAMAGED needs condition DAMAGED, quantity above 0, received_isbn13 equal to the ordered isbn13, and reason DAMAGED-IN-TRANSIT or DAMAGED-IN-CARTON. SHORT needs short_quantity above 0, quantity 0, null received_isbn13 and null condition, and a discrepancy_reason_code. Any other status/field combination is refused. The running total for the PO line across the draft's lines plus this one (quantities of ACCEPTED, SUBSTITUTED and DAMAGED plus short_quantity of SHORT) must not exceed quantity_ordered. On success it assigns the next receipt_line_number, stamps recorded_at, updates the draft and appends a LINE_ADDED event. Returns the created line and the draft's per-PO-line running totals. Refuses an invalid ISBN-13, an ISBN that matches no line of the order on an ACCEPTED line, a po_line_number absent from the order, an overshoot of the ordered quantity, or an incoherent status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft the outcome belongs to.",
+          "name": "receipt_draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Purchase order line the outcome is measured against.",
+          "name": "po_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One outcome: ACCEPTED, SHORT, SUBSTITUTED or DAMAGED.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED"
+          ],
+          "name": "line_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies in this outcome; 0 on a SHORT line.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Copies ordered but not delivered; above 0 only on a SHORT line.",
+          "name": "short_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISBN-13 scanned off the copies; omit on a SHORT line.",
+          "nullable": true,
+          "name": "received_isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Edition number observed; required on a SUBSTITUTED line.",
+          "nullable": true,
+          "name": "received_edition_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Observed condition; DAMAGED only on a DAMAGED line, omitted on SHORT.",
+          "enum": [
+            "NEW",
+            "USED-GOOD",
+            "USED-FAIR",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required on SHORT, SUBSTITUTED and DAMAGED lines.",
+          "enum": [
+            "SHORT-SHIPPED",
+            "WRONG-EDITION-SUPPLIED",
+            "WRONG-ISBN",
+            "DAMAGED-IN-TRANSIT",
+            "DAMAGED-IN-CARTON",
+            "PACKING-SLIP-MISMATCH",
+            "NOT-ON-ORDER",
+            null
+          ],
+          "nullable": true,
+          "name": "discrepancy_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Remark on this outcome, shown on later reads.",
+          "nullable": true,
+          "name": "line_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "receipt_line_number": 1,
+              "po_line_number": 1,
+              "line_status": "ACCEPTED",
+              "ordered_isbn13": "9781319123451",
+              "received_isbn13": "9781319123451",
+              "received_edition_number": 4,
+              "quantity": 34,
+              "short_quantity": 0,
+              "condition_code": "NEW",
+              "discrepancy_reason_code": null,
+              "line_note": null,
+              "recorded_at": "2026-07-20T14:05:00+00:00",
+              "voided": false,
+              "correction_trail": []
+            },
+            "po_line_totals": [
+              {
+                "po_line_number": 1,
+                "quantity_ordered": 40,
+                "recorded_total": 34,
+                "unrecorded_quantity": 6
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_TOTAL_EXCEEDS_ORDERED",
+              "message": "PO line 1 would total 44 against 40 ordered.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_isbn13",
+      "goal": "Validate and normalize a scanned ISBN-13 and resolve it to a line on a mirrored purchase order; a scan that matches no line is what makes a copy a substitution candidate rather than an accepted copy.",
+      "behavior": "Read-only and always a successful call: a scan that fails the test returns valid false with a reason instead of refusing. Validation requires exactly 13 digits after stripping hyphens and spaces, a 978 or 979 Bookland prefix, and a correct GS1 mod-10 check digit (alternating weights 1 and 3). When po_reference is supplied the normalized identifier is compared with each line of the current mirrored revision: on a match it returns matched true with po_line_number, edition_number, variant_code, quantity_ordered and quantity_remaining; on no match it returns matched false with the ordered isbn13s the order does carry, so the clerk can record the copy as SUBSTITUTED. It never decides sellability or whether an alternate edition is approved.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Scanned identifier as keyed off the carton; hyphens and spaces are permitted.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mirrored purchase order to resolve the scan against; omit to validate only.",
+          "nullable": true,
+          "name": "po_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "input": "978-1-319-12345-1",
+            "valid": true,
+            "normalized_isbn13": "9781319123451",
+            "prefix": "978",
+            "check_digit": 1,
+            "matched": false,
+            "po_reference": "PO-FA26-0148",
+            "po_line_number": null,
+            "ordered_isbn13s": [
+              "9781319123451"
+            ],
+            "reason": "NO_MATCHING_LINE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery_receipt_header",
+      "goal": "Repair a published receipt's header facts — the dock time, carrier, tracking, manifest or packing-slip number, carton count or door — without changing the receipt reference BuyerDesk already cites.",
+      "behavior": "Preconditions: the receipt exists, is published, and is not voided. Only supplied fields change; omitted fields keep their values. received_at must not be later than the desk's current time (a wrong dock time is moved earlier or to another past instant, never into the future). dock_door must be DOCK-1 or DOCK-2 and carton_count at least 1 when supplied. A reason_code from WRONG-RECEIVED-DATE, PACKING-SLIP-MISMATCH or MIS-KEYED-QUANTITY is required. On success it applies the values, increments revision by 1, sets standing CORRECTED, and appends a HEADER_CORRECTED event preserving the prior values. The receipt reference, published_at, po_reference and po_revision_mirrored never change. Returns the whole receipt at its new revision. Refuses an unknown or voided receipt, a future received_at, or a missing reason, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published receipt reference, e.g. DR-FA26-0001.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is corrected: WRONG-RECEIVED-DATE, PACKING-SLIP-MISMATCH or MIS-KEYED-QUANTITY.",
+          "enum": [
+            "WRONG-RECEIVED-DATE",
+            "PACKING-SLIP-MISMATCH",
+            "MIS-KEYED-QUANTITY"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected dock instant, ISO 8601 with offset, not later than the desk's now.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected carrier name.",
+          "nullable": true,
+          "name": "carrier_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected tracking number.",
+          "nullable": true,
+          "name": "carrier_tracking_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected advance-shipment identification.",
+          "nullable": true,
+          "name": "asn_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected packing slip number.",
+          "nullable": true,
+          "name": "packing_slip_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected carton count, at least 1.",
+          "nullable": true,
+          "name": "carton_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected door: DOCK-1 or DOCK-2.",
+          "enum": [
+            "DOCK-1",
+            "DOCK-2",
+            null
+          ],
+          "nullable": true,
+          "name": "dock_door",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation recorded on the HEADER_CORRECTED event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 2,
+            "standing": "CORRECTED",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "supplier_code": "WHL-NE-04",
+            "term_code": "FA26",
+            "received_at": "2026-07-20T13:30:00+00:00",
+            "received_at_local": "2026-07-20 09:30 EDT",
+            "dock_door": "DOCK-1",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "received_by": "receiving.clerk",
+            "published_at": "2026-07-20T14:15:00+00:00",
+            "voided_at": null,
+            "void_reason_code": null,
+            "note": null,
+            "has_discrepancy": true,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "po_line_number": 1,
+                "line_status": "ACCEPTED",
+                "quantity": 34,
+                "short_quantity": 0,
+                "voided": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_VOIDED",
+              "message": "DR-FA26-0001 was voided on 2026-07-20T15:02:00+00:00 and cannot be corrected.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_receipt_line",
+      "goal": "Repair one published line — a mis-keyed quantity, a mis-scanned ISBN, a wrong condition or a wrong purchase order line — while keeping the receipt reference and preserving the prior values.",
+      "behavior": "Preconditions: the receipt exists, is published and not voided; receipt_line_number is one of its live lines. Only supplied fields change. The complete resulting line must satisfy the same status coherence rules as add_receipt_line, and the resulting total for each affected PO line (ACCEPTED plus SUBSTITUTED plus DAMAGED quantities plus SHORT short_quantity) must not exceed that line's quantity_ordered. Unlike publish, the correction need not restore equality: the receipt keeps reporting its ordered, recorded and unaccounted quantities, so a shortfall stays a recorded supplier fact rather than being hidden. A reason_code from MIS-KEYED-QUANTITY, MIS-SCANNED-ISBN, WRONG-CONDITION, WRONG-PO-LINE or DUPLICATE-OUTCOME is required. On success it applies the values, appends the prior line values to the line's correction_trail, increments receipt revision by 1, sets standing CORRECTED, and appends a LINE_CORRECTED event. Returns the corrected line and the receipt's postable_facts with balance per PO line. Refuses an unknown or voided receipt, an unknown line, a voided line, an incoherent status, an invalid ISBN-13 or a total overshoot, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published receipt reference.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line position within the receipt.",
+          "name": "receipt_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the line is corrected: MIS-KEYED-QUANTITY, MIS-SCANNED-ISBN, WRONG-CONDITION, WRONG-PO-LINE or DUPLICATE-OUTCOME.",
+          "enum": [
+            "MIS-KEYED-QUANTITY",
+            "MIS-SCANNED-ISBN",
+            "WRONG-CONDITION",
+            "WRONG-PO-LINE",
+            "DUPLICATE-OUTCOME"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected purchase order line number within the same mirrored order.",
+          "nullable": true,
+          "name": "po_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected outcome: ACCEPTED, SHORT, SUBSTITUTED or DAMAGED.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "line_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected whole-copy quantity for this outcome.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected shortfall, above 0 only on a SHORT line.",
+          "nullable": true,
+          "name": "short_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected scanned ISBN-13.",
+          "nullable": true,
+          "name": "received_isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected observed edition number.",
+          "nullable": true,
+          "name": "received_edition_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected condition: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "enum": [
+            "NEW",
+            "USED-GOOD",
+            "USED-FAIR",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected discrepancy reason from the local set.",
+          "enum": [
+            "SHORT-SHIPPED",
+            "WRONG-EDITION-SUPPLIED",
+            "WRONG-ISBN",
+            "DAMAGED-IN-TRANSIT",
+            "DAMAGED-IN-CARTON",
+            "PACKING-SLIP-MISMATCH",
+            "NOT-ON-ORDER",
+            null
+          ],
+          "nullable": true,
+          "name": "discrepancy_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected remark on the outcome.",
+          "nullable": true,
+          "name": "line_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 3,
+            "standing": "CORRECTED",
+            "line": {
+              "receipt_line_number": 1,
+              "po_line_number": 1,
+              "line_status": "ACCEPTED",
+              "ordered_isbn13": "9781319123451",
+              "received_isbn13": "9781319123451",
+              "received_edition_number": 4,
+              "quantity": 30,
+              "short_quantity": 0,
+              "condition_code": "NEW",
+              "discrepancy_reason_code": null,
+              "line_note": null,
+              "recorded_at": "2026-07-20T14:05:00+00:00",
+              "voided": false,
+              "correction_trail": [
+                {
+                  "revision": 3,
+                  "corrected_at": "2026-07-20T15:20:00+00:00",
+                  "reason_code": "MIS-KEYED-QUANTITY",
+                  "before": {
+                    "quantity": 34
+                  }
+                }
+              ]
+            },
+            "postable_facts": [
+              {
+                "po_line_number": 1,
+                "quantity_ordered": 40,
+                "accepted_quantity": 30,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "short_quantity": 4,
+                "recorded_total": 36,
+                "unaccounted_quantity": 4
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_VOIDED",
+              "message": "Receipt line 4 was voided on 2026-07-20T15:10:00+00:00 and cannot be corrected.",
+              "field": "receipt_line_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_delivery_receipt_draft",
+      "goal": "Abandon an unsent draft opened against the wrong order or started by mistake, so no receipt reference is consumed and no peer ever saw anything.",
+      "behavior": "Preconditions: the draft exists and is unpublished. It deletes the draft and its lines, appends a DRAFT_DISCARDED event carrying the reason code and the draft's header and line summary so the discarded work stays auditable, and frees the draft id. Returns the discarded draft summary. Refuses an unknown draft or one already published, changing nothing. The next published receipt takes the next receipt reference in sequence; a discarded draft never consumes one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to abandon.",
+          "name": "receipt_draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned: MIS-KEYED-QUANTITY, WRONG-PO, WRONG-PO-LINE, DUPLICATE-OUTCOME or WRONG-RECEIVED-DATE.",
+          "enum": [
+            "MIS-KEYED-QUANTITY",
+            "WRONG-PO",
+            "WRONG-PO-LINE",
+            "DUPLICATE-OUTCOME",
+            "WRONG-RECEIVED-DATE"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional explanation recorded on the DRAFT_DISCARDED event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_draft_id": "DRF-0002",
+            "discarded": true,
+            "reason_code": "WRONG-PO",
+            "discarded_at": "2026-07-20T14:20:00+00:00",
+            "po_reference": "PO-FA26-0151",
+            "line_count": 2,
+            "receipt_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No unsent draft matches DRF-0001; it was published or discarded.",
+              "field": "receipt_draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_delivery_receipt",
+      "goal": "Read one published receipt or one unsent draft in full — header, standing, revision, every line with its current values and correction trail, and the events that changed it — so BuyerDesk can chase the reference and StockRoom can post from its lines.",
+      "behavior": "Read-only. Accepts either a receipt_reference (DR-FA26-nnnn) or a receipt_draft_id (DRF-nnnn), not both. For a receipt it returns the header, standing, revision, every line including voided ones with correction trails, the per-PO-line postable_facts with ordered, accepted, substituted, damaged, short, recorded_total and unaccounted quantities, and the receipt's events in ascending order. For a draft it returns the draft header, po_revision_mirrored, its lines and per-PO-line running totals, with standing DRAFT and receipt_reference null. A voided receipt is returned in full with its void reason. Refuses when neither identifier is supplied or the identifier is unknown.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Published receipt reference, e.g. DR-FA26-0001.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unsent draft identifier, e.g. DRF-0001. Supply exactly one identifier.",
+          "nullable": true,
+          "name": "receipt_draft_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 1,
+            "standing": "PUBLISHED",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "supplier_code": "WHL-NE-04",
+            "term_code": "FA26",
+            "received_at": "2026-07-20T13:45:00+00:00",
+            "received_at_local": "2026-07-20 09:45 EDT",
+            "dock_door": "DOCK-1",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "received_by": "receiving.clerk",
+            "published_at": "2026-07-20T14:15:00+00:00",
+            "voided_at": null,
+            "void_reason_code": null,
+            "note": null,
+            "has_discrepancy": true,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "po_line_number": 1,
+                "line_status": "ACCEPTED",
+                "ordered_isbn13": "9781319123451",
+                "received_isbn13": "9781319123451",
+                "received_edition_number": 4,
+                "quantity": 34,
+                "short_quantity": 0,
+                "condition_code": "NEW",
+                "discrepancy_reason_code": null,
+                "line_note": null,
+                "recorded_at": "2026-07-20T14:05:00+00:00",
+                "voided": false,
+                "correction_trail": []
+              }
+            ],
+            "postable_facts": [
+              {
+                "po_line_number": 1,
+                "ordered_isbn13": "9781319123451",
+                "quantity_ordered": 40,
+                "accepted_quantity": 34,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "short_quantity": 4,
+                "recorded_total": 40,
+                "unaccounted_quantity": 0
+              }
+            ],
+            "events": [
+              {
+                "event_id": 5,
+                "at": "2026-07-20T14:15:00+00:00",
+                "event_type": "PUBLISHED",
+                "revision": 1,
+                "reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_NOT_FOUND",
+              "message": "No receipt or draft matches DR-FA26-0009.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_purchase_order_reference",
+      "goal": "Read the ordered baseline for one purchase order — per-line ordered ISBN, edition, quantity and cost — together with how many copies this desk has already recorded as received, so a second truck is not recorded twice against the same order.",
+      "behavior": "Read-only. Returns the mirrored order at its current revision, every line, and the full revision_history. For each line it computes received_to_date (the sum of live quantities and short_quantity across this desk's published, non-voided receipts for that po_reference and po_line_number, regardless of the mirror revision the receipt was bound to) and quantity_remaining (quantity_ordered minus received_to_date, floored at 0), plus receipt_references naming the receipts that contribute. It never reports StockRoom on-hand. Refuses an unknown po_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Purchase order number as mirrored from BuyerDesk, e.g. \"PO-FA26-0148\".",
+          "name": "po_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-FA26-0148",
+            "revision": 1,
+            "status": "ISSUED",
+            "supplier_code": "WHL-NE-04",
+            "supplier_name": "Green Mountain Textbook Wholesale",
+            "term_code": "FA26",
+            "adoption_line_reference": "FA26-BIOL201-4E",
+            "issue_date": "2026-07-13",
+            "expected_delivery_date": "2026-07-20",
+            "currency": "USD",
+            "peer_recorded_at": "2026-07-13T15:20:00+00:00",
+            "mirrored_at": "2026-07-20T13:55:00+00:00",
+            "lines": [
+              {
+                "po_line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "quantity_ordered": 40,
+                "unit_cost_usd": 96.4,
+                "received_to_date": 40,
+                "quantity_remaining": 0,
+                "receipt_references": [
+                  "DR-FA26-0001"
+                ]
+              }
+            ],
+            "revision_history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_PO_REFERENCE",
+              "message": "No mirrored purchase order matches PO-FA26-0199.",
+              "field": "po_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_receipts",
+      "goal": "Find receipts and unsent drafts by order, supplier, term, ISBN, standing or received-date window — including a discrepancy filter BuyerDesk uses to chase shorts and substitutions, and a draft filter the clerk uses to resume interrupted work.",
+      "behavior": "Read-only, ordered by received_at then receipt_reference, with drafts after published receipts at the same instant. Filters combine with AND: standing accepts DRAFT, PUBLISHED, CORRECTED or VOIDED; has_discrepancy true keeps receipts with any live SHORT, SUBSTITUTED or DAMAGED line or with live quantities below the ordered quantity, false keeps the rest; isbn13 matches a receipt whose ordered or received ISBN-13 equals it. received_from/received_to are inclusive date bounds compared against received_at in America/New_York. Voided receipts are listed when standing is not restricted. Each row carries header essentials, line_count, discrepancy summary counts and postable_facts. Returns items plus total_count, limit and offset. Refuses an invalid standing or an unparseable date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one purchase order.",
+          "nullable": true,
+          "name": "po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one wholesaler code.",
+          "nullable": true,
+          "name": "supplier_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to receipts whose ordered or received ISBN-13 equals this value.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, PUBLISHED, CORRECTED or VOIDED.",
+          "enum": [
+            "DRAFT",
+            "PUBLISHED",
+            "CORRECTED",
+            "VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true keeps records carrying a short, substitution, damage or unaccounted quantity; false keeps the rest.",
+          "nullable": true,
+          "name": "has_discrepancy",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the America/New_York received date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the America/New_York received date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching records to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_reference": "DR-FA26-0001",
+                "receipt_draft_id": null,
+                "revision": 1,
+                "standing": "PUBLISHED",
+                "po_reference": "PO-FA26-0148",
+                "supplier_code": "WHL-NE-04",
+                "term_code": "FA26",
+                "received_at": "2026-07-20T13:45:00+00:00",
+                "received_at_local": "2026-07-20 09:45 EDT",
+                "line_count": 3,
+                "has_discrepancy": true,
+                "discrepancy_counts": {
+                  "SHORT": 1,
+                  "SUBSTITUTED": 1,
+                  "DAMAGED": 0
+                },
+                "postable_facts": [
+                  {
+                    "po_line_number": 1,
+                    "quantity_ordered": 40,
+                    "accepted_quantity": 34,
+                    "substituted_quantity": 2,
+                    "damaged_quantity": 0,
+                    "short_quantity": 4
+                  }
+                ]
+              }
+            ],
+            "total_count": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STANDING",
+              "message": "standing must be one of DRAFT, PUBLISHED, CORRECTED, VOIDED.",
+              "field": "standing"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_purchase_order_references",
+      "goal": "Find the purchase order to receive against — the clerk locates the 40-copy BIOL 201 order due today by reference, supplier, term, ISBN or expected-date window before opening a draft.",
+      "behavior": "Read-only, filtered listing of mirrored purchase orders ordered by expected_delivery_date then po_reference. All filters are optional and combine with AND. expected_from/expected_to compare against expected_delivery_date as inclusive date bounds. isbn13 matches any line of the order and, when supplied, the returned lines are narrowed to the matching ones while every line count stays available in lines_total. Returns items plus total_count, limit and offset. An unparseable date or an isbn13 that is not 13 digits is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact purchase order number to look up.",
+          "nullable": true,
+          "name": "po_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders from one wholesaler code.",
+          "nullable": true,
+          "name": "supplier_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one term, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders holding a line with this 13-digit ISBN-13.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on expected_delivery_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "expected_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on expected_delivery_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "expected_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching orders to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "po_reference": "PO-FA26-0148",
+                "revision": 1,
+                "status": "ISSUED",
+                "supplier_code": "WHL-NE-04",
+                "term_code": "FA26",
+                "expected_delivery_date": "2026-07-20",
+                "mirrored_at": "2026-07-20T13:55:00+00:00",
+                "lines_total": 1,
+                "lines": [
+                  {
+                    "po_line_number": 1,
+                    "isbn13": "9781319123451",
+                    "edition_number": 4,
+                    "variant_code": "NEW",
+                    "quantity_ordered": 40
+                  }
+                ]
+              }
+            ],
+            "total_count": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_DATE_RANGE",
+              "message": "expected_to must not be earlier than expected_from.",
+              "field": "expected_to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_events",
+      "goal": "Read the append-only audit trail across drafts and receipts so a peer that already mirrored a receipt can see exactly when its standing or revision changed and why.",
+      "behavior": "Read-only, ordered by event_id ascending. Filters combine with AND: receipt_reference restricts to one published receipt, event_type to one of the eleven event types, and from/to are inclusive instants on the event time. Each event carries event_id, at, actor, event_type, receipt_reference, receipt_draft_id, revision, reason_code, before and after. Returns items plus total_count, limit and offset. Refuses an unknown event_type or an unparseable instant.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one published receipt reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of the eleven recorded receipt event types.",
+          "enum": [
+            "DRAFT_STARTED",
+            "DRAFT_UPDATED",
+            "LINE_ADDED",
+            "LINE_UPDATED",
+            "LINE_REMOVED",
+            "DRAFT_DISCARDED",
+            "PUBLISHED",
+            "HEADER_CORRECTED",
+            "LINE_CORRECTED",
+            "LINE_VOIDED",
+            "RECEIPT_VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound instant on the event time, ISO 8601 with offset.",
+          "nullable": true,
+          "name": "from_instant",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound instant on the event time, ISO 8601 with offset.",
+          "nullable": true,
+          "name": "to_instant",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching events to skip.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": 7,
+                "at": "2026-07-20T15:20:00+00:00",
+                "actor": "receiving.clerk",
+                "event_type": "LINE_CORRECTED",
+                "receipt_reference": "DR-FA26-0001",
+                "receipt_draft_id": null,
+                "revision": 3,
+                "reason_code": "MIS-KEYED-QUANTITY",
+                "before": {
+                  "quantity": 34
+                },
+                "after": {
+                  "quantity": 30
+                },
+                "note": null
+              }
+            ],
+            "total_count": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_EVENT_TYPE",
+              "message": "event_type must be one of the eleven recorded receipt event types.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_delivery_receipt",
+      "goal": "Freeze the draft, mint the citable receipt reference BuyerDesk chases and StockRoom posts, and expose the per-line postable facts.",
+      "behavior": "Preconditions: the draft exists and is unpublished, the mirror revision bound at draft start must still be the current revision (a refreshed mirror forces a re-keyed draft), received_at must not be later than the desk's current time, and every PO line of the mirrored order must be fully accounted for: for each po_line_number, the sum of ACCEPTED, SUBSTITUTED and DAMAGED quantities plus SHORT short_quantity must equal quantity_ordered, with no line unaccounted for. It also refuses a SUBSTITUTED line whose received_isbn13 equals the ordered one and any line failing the add_receipt_line coherence rules. On success it mints the next receipt_reference in the form DR-FA26-nnnn (monotonic, never reused, stable for the receipt's life), sets revision 1 and standing PUBLISHED, copies supplier_code and term_code from the mirror, stamps received_by and published_at, deletes the draft, and appends a PUBLISHED event. Returns the published receipt with header, lines and postable_facts (per PO line: ordered quantity, accepted quantity, substituted quantity and its received ISBNs, damaged quantity, short quantity). A published receipt keeps this reference through every later correction; only void_delivery_receipt ends it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Unsent draft to publish.",
+          "name": "receipt_draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 1,
+            "standing": "PUBLISHED",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "supplier_code": "WHL-NE-04",
+            "term_code": "FA26",
+            "received_at": "2026-07-20T13:45:00+00:00",
+            "received_at_local": "2026-07-20 09:45 EDT",
+            "dock_door": "DOCK-1",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "received_by": "receiving.clerk",
+            "published_at": "2026-07-20T14:15:00+00:00",
+            "voided_at": null,
+            "void_reason_code": null,
+            "note": null,
+            "has_discrepancy": true,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "po_line_number": 1,
+                "line_status": "ACCEPTED",
+                "ordered_isbn13": "9781319123451",
+                "received_isbn13": "9781319123451",
+                "received_edition_number": 4,
+                "quantity": 34,
+                "short_quantity": 0,
+                "condition_code": "NEW",
+                "discrepancy_reason_code": null,
+                "line_note": null,
+                "recorded_at": "2026-07-20T14:05:00+00:00",
+                "voided": false,
+                "correction_trail": []
+              }
+            ],
+            "postable_facts": [
+              {
+                "po_line_number": 1,
+                "ordered_isbn13": "9781319123451",
+                "quantity_ordered": 40,
+                "accepted_quantity": 34,
+                "substituted": [
+                  {
+                    "received_isbn13": "9781319000000",
+                    "received_edition_number": 3,
+                    "quantity": 2
+                  }
+                ],
+                "damaged_quantity": 0,
+                "short_quantity": 4
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PO_LINE_NOT_BALANCED",
+              "message": "PO line 1 totals 36 against 40 ordered; 4 copies are unaccounted for.",
+              "field": "receipt_draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_purchase_order_reference",
+      "goal": "Mirror (or refresh) a BuyerDesk purchase order with its lines so the clerk has an ordered baseline to record the truck against; the opening world already holds PO-FA26-0148 revision 1 for 40 new copies of the 4th edition due 2026-07-20, and this tool is how a later or corrected BuyerDesk order arrives.",
+      "behavior": "Upsert by po_reference. A po_reference not yet mirrored is created at the supplied revision. A po_reference already mirrored is accepted only when the supplied revision is greater than the stored one; the stored lines are pushed into revision_history, which keeps every prior revision, and published receipts stay bound to the po_revision_mirrored they were published under (they are never rewritten). Refuses when revision is not greater than the stored revision, when any line isbn13 fails the GS1 ISBN-13 test (13 digits, 978/979 prefix, valid mod-10 check digit), when two lines share a po_line_number, when quantity_ordered is below 1, or when lines is empty. Returns the stored purchase order reference with all lines. Writes nothing on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "BuyerDesk purchase order number, e.g. \"PO-FA26-0148\".",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "BuyerDesk revision of the order; must exceed any revision already mirrored.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BuyerDesk order status text, mirrored verbatim (for example ISSUED).",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wholesaler code carried on the order, e.g. \"WHL-NE-04\".",
+          "name": "supplier_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Wholesaler name carried on the order.",
+          "name": "supplier_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code of the order, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CourseShelf adoption line the order was raised against.",
+          "name": "adoption_line_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date BuyerDesk issued the order, YYYY-MM-DD.",
+          "name": "issue_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the wholesaler promised delivery, YYYY-MM-DD.",
+          "name": "expected_delivery_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant BuyerDesk recorded this revision, ISO 8601 with offset.",
+          "name": "peer_recorded_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered lines, each with po_line_number, isbn13, edition_number, work_title, variant_code (NEW/USED/RENTAL), quantity_ordered and unit_cost_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Currency of unit_cost_usd; only USD is supported.",
+          "name": "currency",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "po_reference": "PO-FA26-0148",
+            "revision": 1,
+            "status": "ISSUED",
+            "supplier_code": "WHL-NE-04",
+            "supplier_name": "Green Mountain Textbook Wholesale",
+            "term_code": "FA26",
+            "adoption_line_reference": "FA26-BIOL201-4E",
+            "issue_date": "2026-07-13",
+            "expected_delivery_date": "2026-07-20",
+            "currency": "USD",
+            "peer_recorded_at": "2026-07-13T15:20:00+00:00",
+            "mirrored_at": "2026-07-20T13:55:00+00:00",
+            "lines": [
+              {
+                "po_line_number": 1,
+                "isbn13": "9781319123451",
+                "edition_number": 4,
+                "work_title": "Cell Biology: Form and Function",
+                "variant_code": "NEW",
+                "quantity_ordered": 40,
+                "unit_cost_usd": 96.4
+              }
+            ],
+            "revision_history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_ISBN13",
+              "message": "Line 1 isbn13 9781319123452 fails the GS1 check digit; the purchase order was not mirrored.",
+              "field": "lines[0].isbn13"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_receipt_line",
+      "goal": "Drop a line that should never have been keyed on an unsent draft, such as a duplicated outcome or one belonging to another purchase order line.",
+      "behavior": "Preconditions: the draft exists and is unpublished, and receipt_line_number is one of its live lines. It deletes the line, frees its quantity from the draft's PO-line totals, stamps the draft updated_at and appends a LINE_REMOVED event with the removed values. Returns the removed line and the draft's remaining per-PO-line totals. Refuses an unknown draft or line number, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft holding the line.",
+          "name": "receipt_draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line position within the draft to drop.",
+          "name": "receipt_line_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "removed_line": {
+              "receipt_line_number": 4,
+              "po_line_number": 1,
+              "line_status": "DAMAGED",
+              "ordered_isbn13": "9781319123451",
+              "received_isbn13": "9781319123451",
+              "received_edition_number": 4,
+              "quantity": 1,
+              "short_quantity": 0,
+              "condition_code": "DAMAGED",
+              "discrepancy_reason_code": "DAMAGED-IN-CARTON",
+              "line_note": null,
+              "recorded_at": "2026-07-20T14:10:00+00:00",
+              "voided": false,
+              "correction_trail": []
+            },
+            "po_line_totals": [
+              {
+                "po_line_number": 1,
+                "quantity_ordered": 40,
+                "recorded_total": 36,
+                "unrecorded_quantity": 4
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_NOT_FOUND",
+              "message": "Draft DRF-0001 has no live line 7.",
+              "field": "receipt_line_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_delivery_receipt_draft",
+      "goal": "Open the unsent receiving record for the truck on the dock against one mirrored purchase order, so lines can be keyed before anything becomes citable by BuyerDesk or StockRoom.",
+      "behavior": "Preconditions: po_reference must be a mirrored purchase order, and received_at must not be later than the desk's current time (2026-07-20T14:00:00+00:00 at open); there is no clock-skew or future-event tolerance. On success it mints receipt_draft_id, binds po_revision_mirrored to the mirror revision now in force, stores the header facts, and appends a DRAFT_STARTED event. dock_door must be DOCK-1 or DOCK-2; carton_count must be at least 1 when supplied. No receipt_reference is minted and no peer can see the draft. Returns the draft. Refuses an unknown po_reference, a future received_at, or an unparseable instant, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored purchase order this delivery is received against.",
+          "name": "po_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the truck was unloaded, ISO 8601 with offset; omit for the desk's current time. Never later than the desk's current time.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Carrier on the dock, e.g. \"Northeast Freight Lines\".",
+          "nullable": true,
+          "name": "carrier_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tracking number printed on the carrier paperwork.",
+          "nullable": true,
+          "name": "carrier_tracking_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Wholesaler advance-shipment identification from the accompanying manifest.",
+          "nullable": true,
+          "name": "asn_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Packing slip number found in the carton.",
+          "nullable": true,
+          "name": "packing_slip_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of cartons unloaded, at least 1.",
+          "nullable": true,
+          "name": "carton_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Door the truck was unloaded at: DOCK-1 or DOCK-2.",
+          "enum": [
+            "DOCK-1",
+            "DOCK-2",
+            null
+          ],
+          "nullable": true,
+          "name": "dock_door",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Remark on the delivery as a whole, shown on later reads.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_draft_id": "DRF-0001",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "received_at": "2026-07-20T13:45:00+00:00",
+            "received_at_local": "2026-07-20 09:45 EDT",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "dock_door": "DOCK-1",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00",
+            "lines": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FUTURE_RECEIVED_AT",
+              "message": "received_at 2026-07-20T16:00:00+00:00 is later than the desk's current time.",
+              "field": "received_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_delivery_receipt_draft",
+      "goal": "Correct any header fact on an unsent draft — the dock time, carrier, manifest or packing-slip number, carton count or door — before it is published, without consuming a receipt reference.",
+      "behavior": "Preconditions: the draft must exist and be unpublished. Only supplied fields change; omitted fields keep their values. received_at must not be later than the desk's current time. dock_door must be DOCK-1 or DOCK-2 and carton_count at least 1 when supplied. On success it stamps updated_at and appends a DRAFT_UPDATED event holding the before and after values. Returns the whole draft including its current lines. Refuses an unknown draft id, a future received_at, or an invalid enum, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier returned by start_delivery_receipt_draft.",
+          "name": "receipt_draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected dock instant, ISO 8601 with offset, not later than the desk's now.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected carrier name.",
+          "nullable": true,
+          "name": "carrier_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected tracking number.",
+          "nullable": true,
+          "name": "carrier_tracking_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected advance-shipment identification.",
+          "nullable": true,
+          "name": "asn_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected packing slip number.",
+          "nullable": true,
+          "name": "packing_slip_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected carton count, at least 1.",
+          "nullable": true,
+          "name": "carton_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected door: DOCK-1 or DOCK-2.",
+          "enum": [
+            "DOCK-1",
+            "DOCK-2",
+            null
+          ],
+          "nullable": true,
+          "name": "dock_door",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected remark on the delivery.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_draft_id": "DRF-0001",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "received_at": "2026-07-20T13:30:00+00:00",
+            "received_at_local": "2026-07-20 09:30 EDT",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "dock_door": "DOCK-2",
+            "note": null,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:03:00+00:00",
+            "lines": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No unsent draft matches DRF-0042.",
+              "field": "receipt_draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_receipt_line",
+      "goal": "Fix a line on an unsent draft — a mis-keyed quantity, a wrong scanned ISBN, a wrong condition or reason — while the receipt is still unpublished.",
+      "behavior": "Preconditions: the draft exists and is unpublished; the receipt_line_number must be one of its live lines. Only supplied fields change. The same status coherence rules as add_receipt_line are re-applied to the complete resulting line, and the PO-line total is recomputed with the corrected quantity (the draft total must not exceed quantity_ordered). On success it updates the line, stamps the draft updated_at and appends a LINE_UPDATED event holding before and after. Returns the corrected line and the draft's per-PO-line running totals. Refuses an unknown draft or line number, an incoherent status, an ISBN-13 failing the check digit, or a total overshoot, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft holding the line.",
+          "name": "receipt_draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line position within the draft, from add_receipt_line.",
+          "name": "receipt_line_number",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement purchase order line within the same mirrored order.",
+          "nullable": true,
+          "name": "po_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement outcome: ACCEPTED, SHORT, SUBSTITUTED or DAMAGED.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "line_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement whole-copy quantity for this outcome.",
+          "nullable": true,
+          "name": "quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement shortfall, above 0 only on a SHORT line.",
+          "nullable": true,
+          "name": "short_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement scanned ISBN-13.",
+          "nullable": true,
+          "name": "received_isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement observed edition number.",
+          "nullable": true,
+          "name": "received_edition_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement condition: NEW, USED-GOOD, USED-FAIR or DAMAGED.",
+          "enum": [
+            "NEW",
+            "USED-GOOD",
+            "USED-FAIR",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reason code from the local discrepancy set.",
+          "enum": [
+            "SHORT-SHIPPED",
+            "WRONG-EDITION-SUPPLIED",
+            "WRONG-ISBN",
+            "DAMAGED-IN-TRANSIT",
+            "DAMAGED-IN-CARTON",
+            "PACKING-SLIP-MISMATCH",
+            "NOT-ON-ORDER",
+            null
+          ],
+          "nullable": true,
+          "name": "discrepancy_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement remark on the outcome.",
+          "nullable": true,
+          "name": "line_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "line": {
+              "receipt_line_number": 3,
+              "po_line_number": 1,
+              "line_status": "SHORT",
+              "ordered_isbn13": "9781319123451",
+              "received_isbn13": null,
+              "received_edition_number": null,
+              "quantity": 0,
+              "short_quantity": 4,
+              "condition_code": null,
+              "discrepancy_reason_code": "SHORT-SHIPPED",
+              "line_note": "4 cartons short on the manifest",
+              "recorded_at": "2026-07-20T14:12:00+00:00",
+              "voided": false,
+              "correction_trail": []
+            },
+            "po_line_totals": [
+              {
+                "po_line_number": 1,
+                "quantity_ordered": 40,
+                "recorded_total": 40,
+                "unrecorded_quantity": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INCOHERENT_LINE",
+              "message": "An ACCEPTED line must carry condition NEW, USED-GOOD or USED-FAIR.",
+              "field": "condition_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery_receipt",
+      "goal": "Retire a whole receipt recorded against the wrong purchase order, the wrong supplier or twice, so BuyerDesk and StockRoom stop citing it and a fresh receipt can be recorded through the normal path.",
+      "behavior": "Preconditions: the receipt exists, is published, and is not already voided. A reason_code from DUPLICATE-RECEIPT, WRONG-PO, WRONG-SUPPLIER or MIS-KEYED-QUANTITY is required. On success standing becomes VOIDED, voided_at and void_reason_code are set, the revision increments by 1, and a RECEIPT_VOIDED event is appended. VOIDED is terminal: the receipt and every line stay readable through get_delivery_receipt, and the voided receipt no longer contributes to received_to_date on get_purchase_order_reference. The receipt reference is never reused and never re-minted; the replacement is a new draft against the correct order that publishes as a new reference. Returns the voided receipt. Refuses an unknown receipt, an already voided receipt or a missing reason, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published receipt reference to retire.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the receipt is voided: DUPLICATE-RECEIPT, WRONG-PO, WRONG-SUPPLIER or MIS-KEYED-QUANTITY.",
+          "enum": [
+            "DUPLICATE-RECEIPT",
+            "WRONG-PO",
+            "WRONG-SUPPLIER",
+            "MIS-KEYED-QUANTITY"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation recorded on the RECEIPT_VOIDED event and shown on later reads.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 2,
+            "standing": "VOIDED",
+            "po_reference": "PO-FA26-0148",
+            "po_revision_mirrored": 1,
+            "supplier_code": "WHL-NE-04",
+            "term_code": "FA26",
+            "received_at": "2026-07-20T13:45:00+00:00",
+            "received_at_local": "2026-07-20 09:45 EDT",
+            "dock_door": "DOCK-1",
+            "carrier_name": "Northeast Freight Lines",
+            "carrier_tracking_number": "NFL-4471902",
+            "asn_reference": "ASN-88231107",
+            "packing_slip_number": "PS-70218",
+            "carton_count": 4,
+            "received_by": "receiving.clerk",
+            "published_at": "2026-07-20T14:15:00+00:00",
+            "voided_at": "2026-07-20T15:40:00+00:00",
+            "void_reason_code": "DUPLICATE-RECEIPT",
+            "note": "same truck already recorded as DR-FA26-0002",
+            "has_discrepancy": true,
+            "lines": [
+              {
+                "receipt_line_number": 1,
+                "po_line_number": 1,
+                "line_status": "ACCEPTED",
+                "quantity": 34,
+                "short_quantity": 0,
+                "voided": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_ALREADY_VOIDED",
+              "message": "DR-FA26-0001 is already voided.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt_line",
+      "goal": "Retire a published line that never belonged on the receipt — a duplicate outcome or one recorded against the wrong purchase order line — while keeping it readable.",
+      "behavior": "Preconditions: the receipt exists, is published and not voided; receipt_line_number is one of its live lines; a reason_code from WRONG-PO-LINE, DUPLICATE-OUTCOME or MIS-KEYED-QUANTITY is required. On success the line is marked voided, keeps every value and its correction trail, stops contributing quantity, increments the receipt revision by 1, sets standing CORRECTED, and appends a LINE_VOIDED event. The receipt is not forced to stay balanced: postable_facts then show recorded_total below quantity_ordered with the unaccounted quantity and has_discrepancy true, because the shortfall is the supplier's fact and BuyerDesk chases it. A voided line cannot be revived; if the void was itself mistaken, void_delivery_receipt retires the whole receipt and a fresh receipt is recorded through the normal path. Returns the voided line and the receipt's postable_facts. Refuses an unknown or voided receipt, an unknown line, an already voided line or a missing reason, changing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published receipt reference.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Live line position to retire.",
+          "name": "receipt_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the line is retired: WRONG-PO-LINE, DUPLICATE-OUTCOME or MIS-KEYED-QUANTITY.",
+          "enum": [
+            "WRONG-PO-LINE",
+            "DUPLICATE-OUTCOME",
+            "MIS-KEYED-QUANTITY"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation recorded on the LINE_VOIDED event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "DR-FA26-0001",
+            "revision": 4,
+            "standing": "CORRECTED",
+            "voided_line": {
+              "receipt_line_number": 4,
+              "po_line_number": 1,
+              "line_status": "DAMAGED",
+              "ordered_isbn13": "9781319123451",
+              "received_isbn13": "9781319123451",
+              "received_edition_number": 4,
+              "quantity": 1,
+              "short_quantity": 0,
+              "condition_code": "DAMAGED",
+              "discrepancy_reason_code": "DAMAGED-IN-CARTON",
+              "line_note": null,
+              "recorded_at": "2026-07-20T14:10:00+00:00",
+              "voided": true,
+              "correction_trail": []
+            },
+            "postable_facts": [
+              {
+                "po_line_number": 1,
+                "quantity_ordered": 40,
+                "accepted_quantity": 34,
+                "substituted_quantity": 2,
+                "damaged_quantity": 0,
+                "short_quantity": 4,
+                "recorded_total": 40,
+                "unaccounted_quantity": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_ALREADY_VOIDED",
+              "message": "Receipt line 4 is already voided.",
+              "field": "receipt_line_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

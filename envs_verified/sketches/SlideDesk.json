@@ -1,0 +1,2337 @@
+{
+  "name": "SlideDesk",
+  "description": "Briefing-deck owner at Tilden Survey, Corvallis, Oregon, for study case CVT-2026-07 (Summer 2026 Rider Survey). The analyst mirrors the client's six-slide handover spec and the handed-over workbook version, builds and edits an editable six-slide deck, binds slide 4's headline and zone table to named workbook ranges, and freezes numbered deck versions for the engagement manager to cite.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeckSpec",
+      "role": "Mirror of the engagement manager's brief version deck requirement: the only authority for the slide count, the content key and required elements at each 1-based position, and the workbook named ranges the zone-results slide must bind.",
+      "visibility": "indirect",
+      "lifecycle": "Created or replaced by record_deck_spec from the issued brief, read by get_deck_spec, and consumed by create_deck_draft (positions, content keys, layouts), verify_deck and save_deck_version (count, order and required-element checks). A mirror may be replaced only while no open draft and no saved deck version cites that brief version.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case identifier; always CVT-2026-07."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version number this mirror reproduces; 2 for the brief issued 2026-07-02."
+        },
+        {
+          "name": "issued_on",
+          "type": "string",
+          "description": "Date the brief version was issued (2026-07-02 for version 2); never later than the current local date."
+        },
+        {
+          "name": "slide_count",
+          "type": "integer",
+          "description": "Number of slides the client's handover requires; 6 for this study."
+        },
+        {
+          "name": "required_slides",
+          "type": "array",
+          "description": "Ordered per-position requirements: objects with position (integer 1-6), content_key (unique uppercase token such as TITLE, SCOPE, ZONE_RESULTS), title_hint (string) and required_elements (array drawn from HEADLINE_FIGURE, TABLE, TEXT). Position 4 always lists HEADLINE_FIGURE and TABLE."
+        },
+        {
+          "name": "headline_named_range_name",
+          "type": "string",
+          "description": "Name of the workbook named range holding the single headline cell that slide 4 binds."
+        },
+        {
+          "name": "table_named_range_name",
+          "type": "string",
+          "description": "Name of the workbook named range holding the zone table that slide 4 binds; must differ from the headline range name."
+        },
+        {
+          "name": "editable_required",
+          "type": "boolean",
+          "description": "Always true: every slide title, body block and table is native editable text or table content, never a flattened image."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the mirror was stored, UTC date-time."
+        }
+      ]
+    },
+    {
+      "name": "WorkbookVersion",
+      "role": "Local mirror of one workbook version handed over by SheetDesk, holding the named ranges and the cell values slide 4 binds, so the deck never computes or invents a figure.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_workbook_version from the handed-over workbook payload, listed by list_workbook_versions, read by get_workbook_version, and consumed by bind_slide_element (named-range lookup and values), verify_deck and save_deck_version. Recording a higher version number for the same case marks the earlier version SUPERSEDED; a saved deck version keeps its own snapshot and is unaffected.",
+      "fields": [
+        {
+          "name": "workbook_version_reference",
+          "type": "string",
+          "description": "Identifier of the workbook version, supplied by SheetDesk (for example wb-cvt-2026-07-v1)."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential workbook version number; must exceed every version already recorded for the case."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the workbook belongs to; always CVT-2026-07."
+        },
+        {
+          "name": "sheet_names_in_order",
+          "type": "array",
+          "description": "Sheet names in workbook order; must be exactly ['Zone Summary', 'Q3 Frequency', 'Q5 Ratings']."
+        },
+        {
+          "name": "named_ranges",
+          "type": "array",
+          "description": "Objects with name, sheet_name, a1_range and values (a rectangular array of rows of rendered cell strings, majorDimension ROWS); must include the spec's headline and table range names."
+        },
+        {
+          "name": "file_checksum",
+          "type": "string",
+          "description": "Checksum of the handed-over file as reported by SheetDesk; carried unchanged into every deck version that binds this workbook version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT while it is the newest recorded workbook version for the case; SUPERSEDED once a higher version is recorded."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Reference of the workbook version that superseded this one, or null while CURRENT."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the version was mirrored, UTC date-time."
+        }
+      ]
+    },
+    {
+      "name": "ResultSetCitation",
+      "role": "Traceability record for one figure the deck shows: which TabDesk tabulation version produced it, for which question code and group label, with the base count and checksum that must travel with the figure.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_result_set_citation, listed by list_result_set_citations, and referenced by bind_slide_element (citation_references) so every bound slide element and every saved deck version names its result set. Recording a newer version for the same tabulation, question code and group label supersedes the older citation, which can no longer be newly cited.",
+      "fields": [
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "Generated identifier of this citation, for example cit-cvt-2026-07-0003."
+        },
+        {
+          "name": "tabulation_reference",
+          "type": "string",
+          "description": "Identifier of the TabDesk tabulation the figure came from."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Result-set version number of that tabulation; must be at least the newest already recorded for the same question code and group label."
+        },
+        {
+          "name": "question_code",
+          "type": "string",
+          "description": "Form question the figure belongs to (Q1-Q8), or null for a zone-level grouping that is not tied to one question."
+        },
+        {
+          "name": "group_label",
+          "type": "string",
+          "description": "Exact group label the figure is reported for; zone groupings use Z1, Z2 or Z3."
+        },
+        {
+          "name": "figure_display",
+          "type": "string",
+          "description": "The figure exactly as rendered by the result set (for example 3.4, 27.4%); never a currency amount."
+        },
+        {
+          "name": "base_count",
+          "type": "integer",
+          "description": "Number of usable responses that answered the question for this group; travels with the figure."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "Checksum of the cited result-set version, carried into every deck version that uses the citation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT while it is the newest citation for its tabulation, question code and group label; SUPERSEDED once a newer version is recorded for the same key."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Reference of the citation that superseded this one, or null while CURRENT."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the citation was recorded, UTC date-time."
+        }
+      ]
+    },
+    {
+      "name": "DeckDraft",
+      "role": "The single mutable working deck for the next version number: the only place slide text, tables and bindings are edited before a numbered version is minted.",
+      "visibility": "indirect",
+      "lifecycle": "Opened by create_deck_draft (empty from the spec or seeded from an earlier deck version), edited by set_slide_title, set_slide_body, set_slide_table, update_table_cell and bind_slide_element, inspected by get_deck_draft and verify_deck, and closed either by save_deck_version (status SAVED) or by discard_deck_draft (status DISCARDED, version number not consumed). Only one draft may be OPEN per case.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Identifier of the working draft, for example deck-cvt-2026-07-draft-1."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the draft belongs to; always CVT-2026-07."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version whose DeckSpec governs this draft's slide count, order and required elements."
+        },
+        {
+          "name": "target_version_number",
+          "type": "integer",
+          "description": "Version number the draft will be saved as: the highest saved version number for the case plus one at creation time."
+        },
+        {
+          "name": "bound_workbook_version_reference",
+          "type": "string",
+          "description": "The one workbook version this draft binds; must be CURRENT to save, and every binding must cite it."
+        },
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Monotonically increasing revision string, starting at '1' and incremented by every edit; save_deck_version must present the current value."
+        },
+        {
+          "name": "slides",
+          "type": "array",
+          "description": "Ordered Slide records, positions 1..slide_count, one per required position."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN while editable, DISCARDED when abandoned without a version, SAVED once frozen into a deck version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was opened, UTC date-time."
+        },
+        {
+          "name": "last_edited_at",
+          "type": "string",
+          "description": "Instant of the most recent edit, UTC date-time; last_edited_at_local repeats it in America/Los_Angeles."
+        }
+      ]
+    },
+    {
+      "name": "Slide",
+      "role": "One positioned slide of a draft or of a saved version, carrying the content key, the editable native title, headline and body blocks, the native table and the named-range bindings that fix its figures.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the draft at its spec position, edited in place by set_slide_title, set_slide_body, set_slide_table, update_table_cell and bind_slide_element, checked by verify_deck, and snapshotted unchanged into the deck version by save_deck_version. A saved version's slides are never edited; a correction is authored on a new draft.",
+      "fields": [
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based slide position, 1..6, matching the spec's required position."
+        },
+        {
+          "name": "slide_object_id",
+          "type": "string",
+          "description": "Object id unique within the deck, slide_01 through slide_06."
+        },
+        {
+          "name": "content_key",
+          "type": "string",
+          "description": "Content key the spec assigns to this position; verification fails if the position's key differs from the spec."
+        },
+        {
+          "name": "layout",
+          "type": "string",
+          "description": "Predefined layout code: TITLE_ONLY when the position requires HEADLINE_FIGURE and TABLE, otherwise TITLE_AND_BODY, or TITLE when the position requires no body or table."
+        },
+        {
+          "name": "title_text",
+          "type": "string",
+          "description": "Native editable title text; required to be non-empty before a version can be saved."
+        },
+        {
+          "name": "headline_text",
+          "type": "string",
+          "description": "Native headline text on a position whose spec requires HEADLINE_FIGURE; written only by bind_slide_element from the bound named-range cell, never typed directly."
+        },
+        {
+          "name": "body_blocks",
+          "type": "array",
+          "description": "Ordered objects with kind (TEXT or BULLET) and text; empty when the slide has no body."
+        },
+        {
+          "name": "table",
+          "type": "object",
+          "description": "Native table or null: object_id, rows, columns and cells (array of rows of cell strings, row and column indices 0-based)."
+        },
+        {
+          "name": "bindings",
+          "type": "array",
+          "description": "Objects with element (HEADLINE_FIGURE or TABLE), workbook_version_reference, named_range_name, named_range_a1, citation_references and values (the range snapshot read at bind time)."
+        },
+        {
+          "name": "editable",
+          "type": "boolean",
+          "description": "True when title, headline, body and table are native text or table elements rather than flattened images; reported per position to the deliverable owner."
+        }
+      ]
+    },
+    {
+      "name": "DeckVersion",
+      "role": "The immutable, numbered deck object the engagement manager cites in a deliverable: its slide content, bound workbook version, result-set citations and binding check at the moment of saving.",
+      "visibility": "direct",
+      "lifecycle": "Minted only by save_deck_version from a verified draft; marked SUPERSEDED when a later version for the case is saved, or WITHDRAWN by withdraw_deck_version while still CURRENT and not cited by any recorded deliverable. Readable forever through get_deck_version and list_deck_versions, including after supersession or withdrawal; no field of a saved version is ever edited and no version is ever deleted.",
+      "fields": [
+        {
+          "name": "deck_version_reference",
+          "type": "string",
+          "description": "Identifier of the saved version, for example deck-cvt-2026-07-v1."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential deck version number for the case, minted only on save."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the version belongs to; always CVT-2026-07."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version whose spec the version satisfies."
+        },
+        {
+          "name": "slide_count",
+          "type": "integer",
+          "description": "Number of slides in the saved version; 6 for this handover."
+        },
+        {
+          "name": "slides",
+          "type": "array",
+          "description": "Per-position declarations: position, content_key, title, elements present, editable flag and bindings (element, workbook version, named range, A1 range, citation references)."
+        },
+        {
+          "name": "bound_workbook_version_reference",
+          "type": "string",
+          "description": "The workbook version the version's figures were bound to, plus its file checksum as mirrored."
+        },
+        {
+          "name": "result_set_citations",
+          "type": "array",
+          "description": "Distinct citations used by the version's bindings: citation_reference, tabulation_reference, version_number, question_code, group_label, base_count, checksum_value."
+        },
+        {
+          "name": "declares_currency_amounts",
+          "type": "boolean",
+          "description": "Always false; a draft containing a currency marker cannot be saved."
+        },
+        {
+          "name": "binding_check",
+          "type": "object",
+          "description": "Stored verification result: passed, blocking_count, warning_count and findings (code, severity, position, detail)."
+        },
+        {
+          "name": "changed_positions",
+          "type": "array",
+          "description": "Positions whose content differs from the previously saved version of the case; all positions when this is the first version."
+        },
+        {
+          "name": "supersedes_deck_version_reference",
+          "type": "string",
+          "description": "The CURRENT version this save replaced, or null when there was none (for example after a withdrawal)."
+        },
+        {
+          "name": "superseded_by_deck_version_reference",
+          "type": "string",
+          "description": "Reference of the version that superseded this one, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or WITHDRAWN; a withdrawn or superseded version never becomes CURRENT again."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WRONG_WORKBOOK_VERSION, WRONG_SLIDE_ORDER or CONTENT_ERROR when WITHDRAWN, otherwise null."
+        },
+        {
+          "name": "cited_by_deliverables",
+          "type": "array",
+          "description": "Deliverable references recorded through record_deliverable_citation; once non-empty the version can no longer be withdrawn."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "Instant the version was frozen, UTC date-time; saved_at_local repeats it in America/Los_Angeles."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "bind_slide_element",
+      "goal": "Binds a slide's headline figure or zone table to a named cell range of the draft's cited workbook version, copying the range's values so the deck shows exactly the workbook's figures and never recomputes or re-rounds them.",
+      "behavior": "Preconditions: the draft is OPEN; the position exists; element is HEADLINE_FIGURE or TABLE; workbook_version_reference equals the draft's bound workbook version and is currently CURRENT; named_range_name exists in that workbook version and matches the spec's headline or table range name for that element; citation_references are all CURRENT citations recorded for this case. Effect: HEADLINE_FIGURE requires a single-cell range and sets the slide's headline_text to that cell's rendered value; TABLE requires a rectangular range whose first row is a header and which contains one row each for Z1, Z2 and Z3, and replaces the slide's table with those values as a native table. The binding stores the workbook version, range name, A1 range, the citation references and the values snapshot read now, and increments revision_id. Rebinding the same element replaces the earlier binding. Returns the affected slide and revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based slide position carrying the element; 4 for this study's zone results.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HEADLINE_FIGURE or TABLE.",
+          "enum": [
+            "HEADLINE_FIGURE",
+            "TABLE"
+          ],
+          "name": "element",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mirrored workbook version holding the range; must equal the draft's bound workbook version and be CURRENT.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named range as declared by that workbook version; the spec's headline range for HEADLINE_FIGURE and its table range for TABLE.",
+          "name": "named_range_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "CURRENT citation references, from record_result_set_citation or list_result_set_citations, sourcing the bound figure; at least one is required and each must source the bound range: a HEADLINE_FIGURE citation's figure_display must equal the bound cell, and a TABLE citation must be grouped by a Z1, Z2 or Z3 row of the range, carry the question code the range reports in its \"Mean Qn rating\" column, render that row's mean cell and carry that row's \"Base (answered Qn)\" count as its base_count.",
+          "items": {
+            "type": "string"
+          },
+          "name": "citation_references",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "revision_id": "19",
+            "last_edited_at": "2026-07-20T17:05:47Z",
+            "slide": {
+              "position": 4,
+              "slide_object_id": "slide_04",
+              "content_key": "ZONE_RESULTS",
+              "headline_text": "3.6",
+              "table": {
+                "object_id": "tbl_04",
+                "rows": 4,
+                "columns": 4,
+                "cells": [
+                  [
+                    "Zone",
+                    "Usable responses",
+                    "Mean Q5 rating",
+                    "Base (answered Q5)"
+                  ],
+                  [
+                    "Z1",
+                    "140",
+                    "4.1",
+                    "132"
+                  ],
+                  [
+                    "Z2",
+                    "152",
+                    "3.1",
+                    "147"
+                  ],
+                  [
+                    "Z3",
+                    "120",
+                    "3.6",
+                    "118"
+                  ]
+                ]
+              },
+              "bindings": [
+                {
+                  "element": "TABLE",
+                  "workbook_version_reference": "wb-cvt-2026-07-v1",
+                  "named_range_name": "ZONE_SUMMARY",
+                  "named_range_a1": "'Zone Summary'!A1:D4",
+                  "citation_references": [
+                    "cit-cvt-2026-07-0005",
+                    "cit-cvt-2026-07-0006",
+                    "cit-cvt-2026-07-0007"
+                  ],
+                  "values": [
+                    [
+                      "Zone",
+                      "Usable responses",
+                      "Mean Q5 rating",
+                      "Base (answered Q5)"
+                    ],
+                    [
+                      "Z1",
+                      "140",
+                      "4.1",
+                      "132"
+                    ],
+                    [
+                      "Z2",
+                      "152",
+                      "3.1",
+                      "147"
+                    ],
+                    [
+                      "Z3",
+                      "120",
+                      "3.6",
+                      "118"
+                    ]
+                  ]
+                }
+              ],
+              "editable": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Named range ZONE_SUMMARY does not exist in workbook version wb-cvt-2026-07-v1.",
+              "field": "named_range_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_deck_draft",
+      "goal": "Opens the single working draft for the next deck version number, pre-creating one slide per position of the mirrored brief spec and, on the revision path, seeding it from an earlier saved version so only the affected figures are re-authored.",
+      "behavior": "Preconditions: a deck spec must be mirrored for case_reference and brief_version; workbook_version_reference must be a mirrored workbook version currently CURRENT; no other draft for the case may be OPEN. Effect: creates a draft whose target_version_number is the highest saved version number for the case plus one (a discarded draft consumes no number), pre-creates slides at positions 1..slide_count with the spec's content_keys and layouts and empty titles, sets bound_workbook_version_reference to the given workbook version and revision_id '1'. When based_on_deck_version_reference is supplied it must be a readable version of this case whose brief_version matches; its titles, headline, body blocks and unbound tables are copied, and any binding it carried is re-read from the newly given workbook version (the copy cites the new workbook version, never the old one). Returns the draft with its slides.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version whose mirrored deck spec governs the draft; 2 for the current brief.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The one workbook version this draft binds; must be mirrored and currently CURRENT, for example wb-cvt-2026-07-v1.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional saved deck version of this case to seed titles, headline, body blocks and tables from; its bindings are re-read from the newly given workbook version. Omit to start an empty deck.",
+          "nullable": true,
+          "name": "based_on_deck_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "target_version_number": 1,
+            "bound_workbook_version_reference": "wb-cvt-2026-07-v1",
+            "revision_id": "1",
+            "status": "OPEN",
+            "slides": [
+              {
+                "position": 1,
+                "slide_object_id": "slide_01",
+                "content_key": "TITLE",
+                "layout": "TITLE_AND_BODY",
+                "title_text": "",
+                "headline_text": null,
+                "body_blocks": [],
+                "table": null,
+                "bindings": [],
+                "editable": true
+              }
+            ],
+            "created_at": "2026-07-20T16:30:02Z",
+            "last_edited_at": "2026-07-20T16:30:02Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Draft deck-cvt-2026-07-draft-1 is already OPEN for case CVT-2026-07.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_deck_draft",
+      "goal": "Abandons the open draft without minting a version when its content or bound workbook version is wrong, so the analyst can start again without consuming a deck version number.",
+      "behavior": "Preconditions: the draft exists for the case and is OPEN. Effect: sets the draft status DISCARDED, releases the single-open-draft slot and leaves the target version number unconsumed, so the next create_deck_draft targets the same number. The discarded draft remains readable through get_deck_draft for the record. Refuses a draft that is already SAVED or DISCARDED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier to discard, e.g. deck-cvt-2026-07-draft-1.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "case_reference": "CVT-2026-07",
+            "status": "DISCARDED",
+            "target_version_number": 1,
+            "version_number_consumed": false,
+            "last_edited_at": "2026-07-20T17:20:55Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Draft deck-cvt-2026-07-draft-1 is SAVED and cannot be discarded.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deck_draft",
+      "goal": "Reads the open draft in full — every position's title, headline, body, table cells, bindings and revision — so the analyst can see exactly what the client would receive before verifying and saving.",
+      "behavior": "Pure read. Requires case_reference and draft_reference; returns the draft with all slides including table cells, bindings and their named-range values, plus revision_id. Refuses when the draft reference is unknown for the case or the draft is not OPEN.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "target_version_number": 1,
+            "bound_workbook_version_reference": "wb-cvt-2026-07-v1",
+            "revision_id": "14",
+            "status": "OPEN",
+            "slides": [
+              {
+                "position": 4,
+                "slide_object_id": "slide_04",
+                "content_key": "ZONE_RESULTS",
+                "layout": "TITLE_ONLY",
+                "title_text": "Q5 ratings by zone",
+                "headline_text": "3.6",
+                "body_blocks": [
+                  {
+                    "kind": "TEXT",
+                    "text": "Mean Q5 rating, 1-5 scale"
+                  }
+                ],
+                "table": {
+                  "object_id": "tbl_04",
+                  "rows": 4,
+                  "columns": 4,
+                  "cells": [
+                    [
+                      "Zone",
+                      "Usable responses",
+                      "Mean Q5 rating",
+                      "Base (answered Q5)"
+                    ],
+                    [
+                      "Z1",
+                      "140",
+                      "4.1",
+                      "132"
+                    ],
+                    [
+                      "Z2",
+                      "152",
+                      "3.1",
+                      "147"
+                    ],
+                    [
+                      "Z3",
+                      "120",
+                      "3.6",
+                      "118"
+                    ]
+                  ]
+                },
+                "bindings": [
+                  {
+                    "element": "HEADLINE_FIGURE",
+                    "workbook_version_reference": "wb-cvt-2026-07-v1",
+                    "named_range_name": "Q5_HEADLINE",
+                    "named_range_a1": "'Zone Summary'!C5",
+                    "citation_references": [
+                      "cit-cvt-2026-07-0009"
+                    ],
+                    "values": [
+                      [
+                        "3.6"
+                      ]
+                    ]
+                  }
+                ],
+                "editable": true
+              }
+            ],
+            "created_at": "2026-07-20T16:30:02Z",
+            "last_edited_at": "2026-07-20T16:48:19Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No open draft deck-cvt-2026-07-draft-1 for case CVT-2026-07.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deck_spec",
+      "goal": "Reads the mirrored deck requirement for a brief version so the analyst knows the six positions, their content keys, the required elements and which workbook named ranges must be bound before opening a draft.",
+      "behavior": "Pure read. Requires case_reference and brief_version; returns the stored spec including the ordered per-position requirements and the two named-range names. Refuses when no spec is mirrored for that case and brief version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version whose mirrored deck requirement is read; 2 for the current brief.",
+          "name": "brief_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "issued_on": "2026-07-02",
+            "slide_count": 6,
+            "required_slides": [
+              {
+                "position": 1,
+                "content_key": "TITLE",
+                "title_hint": "Summer 2026 Rider Survey",
+                "required_elements": [
+                  "TEXT"
+                ]
+              },
+              {
+                "position": 4,
+                "content_key": "ZONE_RESULTS",
+                "title_hint": "Q5 ratings by zone",
+                "required_elements": [
+                  "HEADLINE_FIGURE",
+                  "TABLE"
+                ]
+              },
+              {
+                "position": 6,
+                "content_key": "NEXT_STEPS",
+                "title_hint": "Next steps",
+                "required_elements": [
+                  "TEXT"
+                ]
+              }
+            ],
+            "headline_named_range_name": "Q5_HEADLINE",
+            "table_named_range_name": "ZONE_SUMMARY",
+            "editable_required": true,
+            "recorded_at": "2026-07-20T16:04:11Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No deck spec is mirrored for case CVT-2026-07 brief version 2.",
+              "field": "brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deck_version",
+      "goal": "Reads one exact saved deck version, including a superseded or withdrawn one, so a peer can confirm slide 4's figures equal the named workbook cells they cite and that the requested positions are present and editable.",
+      "behavior": "Pure read. Requires case_reference and deck_version_reference. Returns the version's full record: per-position declarations with titles, elements and bindings including the named range, A1 range and value snapshot, the bound workbook version and checksum, the distinct result-set citations, the binding check, changed_positions, status and supersession links. Refuses when the reference is unknown for the case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved deck version identifier, e.g. deck-cvt-2026-07-v1.",
+          "name": "deck_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deck_version_reference": "deck-cvt-2026-07-v1",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "slide_count": 6,
+            "slides": [
+              {
+                "position": 4,
+                "content_key": "ZONE_RESULTS",
+                "title": "Q5 ratings by zone",
+                "headline_text": "3.6",
+                "body_blocks": [
+                  {
+                    "kind": "TEXT",
+                    "text": "Mean Q5 rating, 1-5 scale"
+                  }
+                ],
+                "table": {
+                  "rows": 4,
+                  "columns": 4,
+                  "cells": [
+                    [
+                      "Zone",
+                      "Usable responses",
+                      "Mean Q5 rating",
+                      "Base (answered Q5)"
+                    ],
+                    [
+                      "Z1",
+                      "140",
+                      "4.1",
+                      "132"
+                    ],
+                    [
+                      "Z2",
+                      "152",
+                      "3.1",
+                      "147"
+                    ],
+                    [
+                      "Z3",
+                      "120",
+                      "3.6",
+                      "118"
+                    ]
+                  ]
+                },
+                "elements_present": [
+                  "HEADLINE_FIGURE",
+                  "TABLE",
+                  "TEXT"
+                ],
+                "editable": true,
+                "bindings": [
+                  {
+                    "element": "HEADLINE_FIGURE",
+                    "workbook_version_reference": "wb-cvt-2026-07-v1",
+                    "named_range_name": "Q5_HEADLINE",
+                    "named_range_a1": "'Zone Summary'!C5",
+                    "citation_references": [
+                      "cit-cvt-2026-07-0009"
+                    ],
+                    "values": [
+                      [
+                        "3.6"
+                      ]
+                    ]
+                  },
+                  {
+                    "element": "TABLE",
+                    "workbook_version_reference": "wb-cvt-2026-07-v1",
+                    "named_range_name": "ZONE_SUMMARY",
+                    "named_range_a1": "'Zone Summary'!A1:D4",
+                    "citation_references": [
+                      "cit-cvt-2026-07-0005",
+                      "cit-cvt-2026-07-0006",
+                      "cit-cvt-2026-07-0007"
+                    ],
+                    "values": [
+                      [
+                        "Zone",
+                        "Usable responses",
+                        "Mean Q5 rating",
+                        "Base (answered Q5)"
+                      ],
+                      [
+                        "Z1",
+                        "140",
+                        "4.1",
+                        "132"
+                      ],
+                      [
+                        "Z2",
+                        "152",
+                        "3.1",
+                        "147"
+                      ],
+                      [
+                        "Z3",
+                        "120",
+                        "3.6",
+                        "118"
+                      ]
+                    ]
+                  }
+                ]
+              }
+            ],
+            "bound_workbook_version_reference": "wb-cvt-2026-07-v1",
+            "bound_workbook_file_checksum": "sha256:9f2c4ab1",
+            "result_set_citations": [
+              {
+                "citation_reference": "cit-cvt-2026-07-0007",
+                "tabulation_reference": "tab-cvt-2026-07-q5-zone",
+                "version_number": 1,
+                "question_code": "Q5",
+                "group_label": "Z2",
+                "base_count": 147,
+                "checksum_value": "sha256:4be91c02"
+              }
+            ],
+            "declares_currency_amounts": false,
+            "binding_check": {
+              "passed": true,
+              "blocking_count": 0,
+              "warning_count": 0,
+              "findings": []
+            },
+            "changed_positions": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "supersedes_deck_version_reference": null,
+            "superseded_by_deck_version_reference": "deck-cvt-2026-07-v2",
+            "status": "SUPERSEDED",
+            "withdrawal_reason_code": null,
+            "cited_by_deliverables": [
+              "dlv-cvt-2026-07-v1"
+            ],
+            "saved_at": "2026-07-20T17:12:03Z",
+            "saved_at_local": "2026-07-20T10:12:03-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No deck version deck-cvt-2026-07-v9 for case CVT-2026-07.",
+              "field": "deck_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Discovery lookup for the closed catalogs SlideDesk accepts, so the analyst never invents a layout code, binding element kind, withdrawal reason code or finding code; read before recording a spec or binding a slide element.",
+      "behavior": "Pure read, no parameters, no state change. Returns the predefined layout codes, placeholder types, the two bindable element kinds, body block kinds, withdrawal reason codes, verification finding codes, the valid slide position range, the workbook sheet names a handed-over workbook must carry in order, and the EMU geometry constants. Values are static for the environment and never depend on the case.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "predefined_layouts": [
+              "TITLE",
+              "SECTION_HEADER",
+              "TITLE_AND_BODY",
+              "TITLE_ONLY",
+              "BLANK",
+              "ONE_COLUMN_TEXT",
+              "MAIN_POINT",
+              "BIG_NUMBER",
+              "SECTION_TITLE_AND_DESCRIPTION",
+              "CAPTION_ONLY"
+            ],
+            "placeholder_types": [
+              "CENTERED_TITLE",
+              "TITLE",
+              "SUBTITLE",
+              "BODY",
+              "OBJECT",
+              "TABLE",
+              "SLIDE_NUMBER",
+              "DATE",
+              "FOOTER",
+              "PICTURE"
+            ],
+            "binding_element_kinds": [
+              "HEADLINE_FIGURE",
+              "TABLE"
+            ],
+            "body_block_kinds": [
+              "TEXT",
+              "BULLET"
+            ],
+            "withdrawal_reason_codes": [
+              "WRONG_WORKBOOK_VERSION",
+              "CONTENT_ERROR"
+            ],
+            "finding_codes": [
+              "SLIDE_COUNT_MISMATCH",
+              "CONTENT_KEY_MISMATCH",
+              "TITLE_MISSING",
+              "REQUIRED_ELEMENT_MISSING",
+              "MISSING_BINDING",
+              "BINDING_RANGE_NOT_FOUND",
+              "BOUND_WORKBOOK_SUPERSEDED",
+              "HEADLINE_VALUE_MISMATCH",
+              "TABLE_VALUE_MISMATCH",
+              "ZONE_ROW_MISSING",
+              "FIGURE_WITHOUT_BASE",
+              "CURRENCY_PRESENT",
+              "CITATION_NOT_CURRENT"
+            ],
+            "position_range": {
+              "min": 1,
+              "max": 20
+            },
+            "required_workbook_sheet_names": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "page_size_emu": {
+              "width": 12192000,
+              "height": 6858000
+            },
+            "emu_per_inch": 914400,
+            "emu_per_point": 12700
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deck_versions",
+      "goal": "Lists the saved deck versions for the case with their status, supersession chain and bound workbook version, so the engagement manager can pick the exact version to name in a deliverable and confirm earlier versions remain readable.",
+      "behavior": "Pure read. Requires case_reference; optional status filter CURRENT, SUPERSEDED or WITHDRAWN, optional workbook_version_reference filter. Returns one row per version in ascending version_number with slide_count, bound workbook version, status, supersession links, withdrawal reason code and saved instants; each row also states the per-position editable flags so a handover check can be answered without fetching each version. Filters matching nothing return an empty versions array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, CURRENT, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter returning only versions bound to that workbook version.",
+          "nullable": true,
+          "name": "workbook_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "versions": [
+              {
+                "deck_version_reference": "deck-cvt-2026-07-v2",
+                "version_number": 2,
+                "status": "CURRENT",
+                "slide_count": 6,
+                "bound_workbook_version_reference": "wb-cvt-2026-07-v2",
+                "supersedes_deck_version_reference": "deck-cvt-2026-07-v1",
+                "superseded_by_deck_version_reference": null,
+                "withdrawal_reason_code": null,
+                "editable_positions": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6
+                ],
+                "cited_by_deliverables": [
+                  "dlv-cvt-2026-07-v2"
+                ],
+                "saved_at": "2026-07-20T18:40:12Z",
+                "saved_at_local": "2026-07-20T11:40:12-07:00"
+              },
+              {
+                "deck_version_reference": "deck-cvt-2026-07-v1",
+                "version_number": 1,
+                "status": "SUPERSEDED",
+                "slide_count": 6,
+                "bound_workbook_version_reference": "wb-cvt-2026-07-v1",
+                "supersedes_deck_version_reference": null,
+                "superseded_by_deck_version_reference": "deck-cvt-2026-07-v2",
+                "withdrawal_reason_code": null,
+                "editable_positions": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6
+                ],
+                "cited_by_deliverables": [
+                  "dlv-cvt-2026-07-v1"
+                ],
+                "saved_at": "2026-07-20T17:12:03Z",
+                "saved_at_local": "2026-07-20T10:12:03-07:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_result_set_citations",
+      "goal": "Lists recorded result-set citations with their status, base counts and checksums, so the analyst can find the citation references a slide figure or headline binding must name.",
+      "behavior": "Pure read. Requires case_reference; optional status filter CURRENT or SUPERSEDED, optional question_code and group_label filters. Returns every matching citation with its rendered figure, base_count and checksum. Filters that match nothing return an empty citations array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, CURRENT or SUPERSEDED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the form question code, Q1-Q8.",
+          "nullable": true,
+          "name": "question_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the exact group label, for example Z2.",
+          "nullable": true,
+          "name": "group_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "citations": [
+              {
+                "citation_reference": "cit-cvt-2026-07-0007",
+                "tabulation_reference": "tab-cvt-2026-07-q5-zone",
+                "version_number": 1,
+                "question_code": "Q5",
+                "group_label": "Z2",
+                "figure_display": "3.1",
+                "base_count": 147,
+                "checksum_value": "sha256:4be91c02",
+                "status": "CURRENT",
+                "superseded_by": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_workbook_versions",
+      "goal": "Lists the workbook versions mirrored for the case with their status, named ranges and cell values, so the analyst can tell which version is CURRENT and pick the exact range names before binding slide 4.",
+      "behavior": "Pure read. Requires case_reference; the optional status filter accepts CURRENT or SUPERSEDED and returns only versions in that state, omitting the filter returns all. Each row carries the full named_ranges array with values so a binding can be prepared without another call. An unknown case returns an empty versions array rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, CURRENT or SUPERSEDED; omit to list every mirrored version.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "versions": [
+              {
+                "workbook_version_reference": "wb-cvt-2026-07-v2",
+                "version_number": 2,
+                "status": "CURRENT",
+                "superseded_by": null,
+                "sheet_names_in_order": [
+                  "Zone Summary",
+                  "Q3 Frequency",
+                  "Q5 Ratings"
+                ],
+                "file_checksum": "sha256:71d0be55",
+                "named_ranges": [
+                  {
+                    "name": "Q5_HEADLINE",
+                    "sheet_name": "Zone Summary",
+                    "a1_range": "'Zone Summary'!C5",
+                    "majorDimension": "ROWS",
+                    "values": [
+                      [
+                        "3.6"
+                      ]
+                    ]
+                  }
+                ]
+              },
+              {
+                "workbook_version_reference": "wb-cvt-2026-07-v1",
+                "version_number": 1,
+                "status": "SUPERSEDED",
+                "superseded_by": "wb-cvt-2026-07-v2",
+                "sheet_names_in_order": [
+                  "Zone Summary",
+                  "Q3 Frequency",
+                  "Q5 Ratings"
+                ],
+                "file_checksum": "sha256:9f2c4ab1",
+                "named_ranges": [
+                  {
+                    "name": "Q5_HEADLINE",
+                    "sheet_name": "Zone Summary",
+                    "a1_range": "'Zone Summary'!C5",
+                    "majorDimension": "ROWS",
+                    "values": [
+                      [
+                        "3.6"
+                      ]
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deck_spec",
+      "goal": "Mirrors the engagement manager's issued brief version into the deck requirement (slide count, ordered content keys, required elements per position, and the workbook named ranges slide 4 binds) so every later draft and saved version is checked against the client's actual handover spec rather than an invented one.",
+      "behavior": "Preconditions: case_reference must be CVT-2026-07, issued_on must not be later than the current America/Los_Angeles date, positions must be unique and contiguous from 1 to slide_count, content_key values must be unique, every required_elements value must come from HEADLINE_FIGURE, TABLE or TEXT, and the headline and table named-range names must differ. Creates the spec for the case and brief version; replaces an existing mirror for the same case and brief version only while no OPEN draft and no saved deck version cites that brief version, otherwise refuses. Returns the stored spec.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version number being mirrored; 2 for the brief issued 2026-07-02.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issue date of that brief version, format YYYY-MM-DD, not later than today in America/Los_Angeles.",
+          "name": "issued_on",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of slides the client's editable handover requires; 6 for this study.",
+          "name": "slide_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered objects {position: 1..slide_count, content_key: uppercase token,",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "name": "required_slides",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workbook named range holding the single headline cell slide 4 binds.",
+          "name": "headline_named_range_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workbook named range holding the zone table slide 4 binds; must differ.",
+          "name": "table_named_range_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "issued_on": "2026-07-02",
+            "slide_count": 6,
+            "required_slides": [
+              {
+                "position": 1,
+                "content_key": "TITLE",
+                "title_hint": "Summer 2026 Rider Survey",
+                "required_elements": [
+                  "TEXT"
+                ]
+              },
+              {
+                "position": 4,
+                "content_key": "ZONE_RESULTS",
+                "title_hint": "Q5 ratings by zone",
+                "required_elements": [
+                  "HEADLINE_FIGURE",
+                  "TABLE"
+                ]
+              }
+            ],
+            "headline_named_range_name": "Q5_HEADLINE",
+            "table_named_range_name": "ZONE_SUMMARY",
+            "editable_required": true,
+            "recorded_at": "2026-07-20T16:04:11Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "required_slides positions must be contiguous 1..slide_count; position 5 is missing.",
+              "field": "required_slides"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deliverable_citation",
+      "goal": "Records that a saved deck version has been named by an assembled deliverable, which is what makes the version non-withdrawable and forces later corrections onto a new superseding version.",
+      "behavior": "Preconditions: the version exists for the case and its status is not WITHDRAWN, since a withdrawn version may never be newly cited. Effect: appends deliverable_reference to the version's cited_by_deliverables (a repeat of the same reference is a no-op) and returns the updated list; no other field of the version changes. Refuses an unknown version or a withdrawn one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved deck version named by the deliverable, e.g. deck-cvt-2026-07-v1.",
+          "name": "deck_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deliverable version reference assigned by the engagement manager, e.g. dlv-cvt-2026-07-v1.",
+          "name": "deliverable_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deck_version_reference": "deck-cvt-2026-07-v1",
+            "version_number": 1,
+            "status": "CURRENT",
+            "cited_by_deliverables": [
+              "dlv-cvt-2026-07-v1"
+            ],
+            "withdrawable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "deck-cvt-2026-07-v1 is WITHDRAWN and cannot be cited by a deliverable.",
+              "field": "deck_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_result_set_citation",
+      "goal": "Records one TabDesk result-set figure the deck will show, with its question code, exact group label, rendered value, base count and checksum, so each slide figure can name its source and carry the base it was computed over.",
+      "behavior": "Preconditions: question_code is Q1-Q8 or null for a zone-level grouping not tied to one question; group_label is non-empty, with zone groupings labelled Z1, Z2 or Z3; base_count is at least 1; figure_display carries no currency marker. If a CURRENT citation already exists for the same tabulation_reference, question_code and group_label, the new version_number must be greater than it, and that older citation is marked SUPERSEDED with superseded_by set; an equal or older version number is refused. Returns the new CURRENT citation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier of the TabDesk tabulation the figure came from, e.g. tab-cvt-2026-07-q5-zone.",
+          "name": "tabulation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Result-set version number; must exceed the version of any CURRENT citation with the same tabulation, question code and group label.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Form question the figure belongs to, Q1-Q8, or null for a grouping not tied to one question.",
+          "nullable": true,
+          "name": "question_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact group label the figure is reported for; zone groupings use Z1, Z2 or Z3.",
+          "name": "group_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The figure exactly as the result set renders it, e.g. 3.4 or 27.4%; never currency.",
+          "name": "figure_display",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Usable responses that answered the question for this group; at least 1.",
+          "name": "base_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Checksum of the cited result-set version.",
+          "name": "checksum_value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "cit-cvt-2026-07-0007",
+            "case_reference": "CVT-2026-07",
+            "tabulation_reference": "tab-cvt-2026-07-q5-zone",
+            "version_number": 1,
+            "question_code": "Q5",
+            "group_label": "Z2",
+            "figure_display": "3.1",
+            "base_count": 147,
+            "checksum_value": "sha256:4be91c02",
+            "status": "CURRENT",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T16:20:05Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "version_number 1 is not newer than the CURRENT citation version 1 for tabulation tab-cvt-2026-07-q5-zone, question Q5, group Z2.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_workbook_version",
+      "goal": "Mirrors one workbook version handed over by SheetDesk together with its named ranges and cell values, so slide 4's headline and zone table can be bound to exact cells of that version instead of recomputed.",
+      "behavior": "Preconditions: a deck spec must already be mirrored for the case; sheet_names_in_order must be exactly Zone Summary, Q3 Frequency, Q5 Ratings in that order; named_ranges must include the spec's headline and table range names, each with a sheet_name, an A1 range and a rectangular values array of rendered cell strings; version_number must exceed every version already recorded for the case; declares_currency_amounts must be false and no cell value may contain a currency marker such as $, USD or EUR. Effect: stores the version as CURRENT and marks the previously CURRENT version SUPERSEDED with superseded_by set; existing saved deck versions keep their own snapshots. Returns the stored workbook version with its named-range values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier supplied by SheetDesk, e.g. wb-cvt-2026-07-v1.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Sequential workbook version number; must exceed every version already recorded.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Sheet names in workbook order; must equal [\"Zone Summary\", \"Q3 Frequency\", \"Q5 Ratings\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "sheet_names_in_order",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects {name, sheet_name, a1_range such as \"'Zone Summary'!A1:D4\", values: rows of rendered cell strings}; must contain the mirrored spec's headline (single cell) and table ranges.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "named_ranges",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Checksum reported by SheetDesk, carried into every deck version that binds it.",
+          "name": "file_checksum",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Must be false; this study reports counts, percentages and 1-5 means.",
+          "name": "declares_currency_amounts",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_version_reference": "wb-cvt-2026-07-v1",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "sheet_names_in_order": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "named_ranges": [
+              {
+                "name": "ZONE_SUMMARY",
+                "sheet_name": "Zone Summary",
+                "a1_range": "'Zone Summary'!A1:D4",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "Zone",
+                    "Usable responses",
+                    "Mean Q5 rating",
+                    "Base (answered Q5)"
+                  ],
+                  [
+                    "Z1",
+                    "140",
+                    "4.1",
+                    "132"
+                  ],
+                  [
+                    "Z2",
+                    "152",
+                    "3.1",
+                    "147"
+                  ],
+                  [
+                    "Z3",
+                    "120",
+                    "3.6",
+                    "118"
+                  ]
+                ]
+              },
+              {
+                "name": "Q5_HEADLINE",
+                "sheet_name": "Zone Summary",
+                "a1_range": "'Zone Summary'!C5",
+                "majorDimension": "ROWS",
+                "values": [
+                  [
+                    "3.6"
+                  ]
+                ]
+              }
+            ],
+            "file_checksum": "sha256:9f2c4ab1",
+            "declares_currency_amounts": false,
+            "status": "CURRENT",
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T16:12:40Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "sheet_names_in_order must be [\"Zone Summary\", \"Q3 Frequency\", \"Q5 Ratings\"] in that order.",
+              "field": "sheet_names_in_order"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_deck_version",
+      "goal": "Freezes the verified open draft into the next numbered immutable deck version that the engagement manager cites in a deliverable, storing its binding check, result-set citations and which positions changed since the previous version.",
+      "behavior": "Preconditions: the draft is OPEN; revision_id equals the draft's current revision_id, otherwise the save is refused as FAILED_PRECONDITION because the deck changed underneath the caller; the draft's bound workbook version is still CURRENT, otherwise the save is refused until the analyst re-records and re-binds; verify_deck reports no blocking findings. Effect: mints deck version target_version_number with status CURRENT, slide_count, per-position declarations (position, content_key, title, elements present, editable flag, bindings), the bound workbook version with its checksum, the distinct result-set citations, the stored binding check, changed_positions compared with the previously saved version of the case, supersedes_deck_version_reference naming the version it replaced (null when none, for example after a withdrawal) and declares_currency_amounts false; marks that previous version SUPERSEDED and closes the draft as SAVED. Saved versions are never edited afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The draft revision the caller built against, as returned by the last edit or get_deck_draft; a mismatch refuses the save.",
+          "name": "revision_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deck_version_reference": "deck-cvt-2026-07-v1",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "slide_count": 6,
+            "slides": [
+              {
+                "position": 1,
+                "content_key": "TITLE",
+                "title": "Summer 2026 Rider Survey",
+                "elements_present": [
+                  "TEXT"
+                ],
+                "editable": true,
+                "bindings": []
+              },
+              {
+                "position": 4,
+                "content_key": "ZONE_RESULTS",
+                "title": "Q5 ratings by zone",
+                "elements_present": [
+                  "HEADLINE_FIGURE",
+                  "TABLE",
+                  "TEXT"
+                ],
+                "editable": true,
+                "bindings": [
+                  {
+                    "element": "TABLE",
+                    "workbook_version_reference": "wb-cvt-2026-07-v1",
+                    "named_range_name": "ZONE_SUMMARY",
+                    "named_range_a1": "'Zone Summary'!A1:D4",
+                    "citation_references": [
+                      "cit-cvt-2026-07-0005",
+                      "cit-cvt-2026-07-0006",
+                      "cit-cvt-2026-07-0007"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "bound_workbook_version_reference": "wb-cvt-2026-07-v1",
+            "bound_workbook_file_checksum": "sha256:9f2c4ab1",
+            "result_set_citations": [
+              {
+                "citation_reference": "cit-cvt-2026-07-0007",
+                "tabulation_reference": "tab-cvt-2026-07-q5-zone",
+                "version_number": 1,
+                "question_code": "Q5",
+                "group_label": "Z2",
+                "base_count": 147,
+                "checksum_value": "sha256:4be91c02"
+              }
+            ],
+            "declares_currency_amounts": false,
+            "binding_check": {
+              "passed": true,
+              "blocking_count": 0,
+              "warning_count": 0,
+              "findings": []
+            },
+            "changed_positions": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "supersedes_deck_version_reference": null,
+            "superseded_by_deck_version_reference": null,
+            "status": "CURRENT",
+            "withdrawal_reason_code": null,
+            "cited_by_deliverables": [],
+            "saved_at": "2026-07-20T17:12:03Z",
+            "saved_at_local": "2026-07-20T10:12:03-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "revision_id 17 does not match the draft's current revision 19; re-read the draft and retry.",
+              "field": "revision_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_slide_body",
+      "goal": "Replaces the ordered native text and bullet blocks of one positioned slide, so scope, method and next-step content is editable prose the client can change.",
+      "behavior": "Preconditions: the draft is OPEN, the position exists, and every block kind is TEXT or BULLET with non-empty text. Effect: replaces the slide's body_blocks wholesale in the given order, increments revision_id and last_edited_at. Passing an empty array clears the body, which makes a position whose spec requires TEXT or a required element report REQUIRED_ELEMENT_MISSING at verify. Currency markers are stored but flagged as blocking by verify_deck. Returns the affected slide and revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based slide position within the spec's range.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered objects {kind: TEXT|BULLET, text: non-empty string}; replaces the existing body wholesale, and an empty array clears it.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "body_blocks",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "revision_id": "16",
+            "last_edited_at": "2026-07-20T16:53:10Z",
+            "slide": {
+              "position": 2,
+              "slide_object_id": "slide_02",
+              "content_key": "SCOPE",
+              "body_blocks": [
+                {
+                  "kind": "BULLET",
+                  "text": "12 intercept sites, S01-S12"
+                },
+                {
+                  "kind": "BULLET",
+                  "text": "Fieldwork 2026-07-06 to 2026-07-17"
+                }
+              ],
+              "editable": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "body_blocks[0].kind must be TEXT or BULLET.",
+              "field": "body_blocks"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_slide_table",
+      "goal": "Creates or rewrites the native table on one positioned slide from caller-supplied rows, so unbound tables such as the Q3 frequency table are real editable table content rather than images.",
+      "behavior": "Preconditions: the draft is OPEN, the position exists, rows and columns are each at least 2, cells is a rows-by-columns array of strings whose first row is the header row. Effect: replaces any table on the slide with a new native table object id tbl_<position> and increments revision_id; row and column indices are 0-based, matching the underlying edit model. Currency markers are stored but flagged as blocking by verify_deck. A binding previously recorded for element TABLE on that position is cleared, because the bound values no longer match the table. Returns the affected slide and revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based slide position within the spec's range.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Table row count including the header row; at least 2.",
+          "name": "rows",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Table column count; at least 2.",
+          "name": "columns",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Array of `rows` arrays of `columns` strings; row 0 is the header row; indices are 0-based.",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": "cells",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "revision_id": "17",
+            "last_edited_at": "2026-07-20T16:57:38Z",
+            "slide": {
+              "position": 5,
+              "slide_object_id": "slide_05",
+              "content_key": "QUESTION_RESULTS",
+              "table": {
+                "object_id": "tbl_05",
+                "rows": 3,
+                "columns": 3,
+                "cells": [
+                  [
+                    "Q3 response",
+                    "Count",
+                    "Percent"
+                  ],
+                  [
+                    "On time",
+                    "268",
+                    "65.0%"
+                  ],
+                  [
+                    "Late",
+                    "144",
+                    "35.0%"
+                  ]
+                ]
+              },
+              "editable": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "cells must have exactly rows=3 rows and columns=3 columns; row 2 has 2 cells.",
+              "field": "cells"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_slide_title",
+      "goal": "Writes or replaces the native title text of one positioned slide so the client can edit that title after handover.",
+      "behavior": "Preconditions: the draft is OPEN, position is within the spec's slide range, and title_text is non-empty after trimming. Effect: replaces the slide's title_text, increments the draft's revision_id and last_edited_at. Currency markers are accepted into the draft but flagged as a blocking CURRENCY_PRESENT finding by verify_deck, which prevents saving. Returns the affected slide and the new revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based slide position within the spec's range; 4 is the zone results slide.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New title text; must be non-empty after trimming.",
+          "name": "title_text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "revision_id": "15",
+            "last_edited_at": "2026-07-20T16:50:44Z",
+            "slide": {
+              "position": 4,
+              "slide_object_id": "slide_04",
+              "content_key": "ZONE_RESULTS",
+              "title_text": "Q5 ratings by zone",
+              "editable": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "position must be between 1 and 6 for brief version 2.",
+              "field": "position"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_table_cell",
+      "goal": "Edits a single cell of a slide's native table in place, the in-place correction path for a mistyped count, percentage or label.",
+      "behavior": "Preconditions: the draft is OPEN, the position exists and carries a table, and row_index and column_index are inside that table (0-based, header row is row 0). Effect: replaces that cell's string, increments revision_id and last_edited_at, and leaves every other cell unchanged. Editing a cell of a table bound to a workbook range clears that TABLE binding, since the table would no longer equal the named range, so the analyst must re-bind before saving. Currency markers are stored but flagged as blocking by verify_deck. Returns the updated table and revision_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based slide position whose table is edited.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based row index inside the table; 0 is the header row.",
+          "name": "row_index",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "0-based column index inside the table.",
+          "name": "column_index",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New cell text; may be empty to blank the cell.",
+          "name": "text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "revision_id": "18",
+            "last_edited_at": "2026-07-20T17:01:12Z",
+            "slide": {
+              "position": 5,
+              "slide_object_id": "slide_05",
+              "table": {
+                "object_id": "tbl_05",
+                "rows": 3,
+                "columns": 3,
+                "cells": [
+                  [
+                    "Q3 response",
+                    "Count",
+                    "Percent"
+                  ],
+                  [
+                    "On time",
+                    "268",
+                    "65.0%"
+                  ],
+                  [
+                    "Late",
+                    "144",
+                    "35.0%"
+                  ]
+                ]
+              },
+              "bindings": [],
+              "editable": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "row_index 5 is outside the table on slide 5, which has 3 rows.",
+              "field": "row_index"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_deck",
+      "goal": "Dry-runs the handover checks on the open draft — slide count and order against the spec, required elements per position, binding values against the named ranges of the draft's workbook version, base counts beside figures, editability and absence of currency — so the analyst fixes the draft instead of saving a bad version.",
+      "behavior": "Pure read: evaluates the draft and returns coded findings without changing any state. Checks, per the mirrored spec: slide_count equals the spec's count and every position 1..count carries the spec's content_key (SLIDE_COUNT_MISMATCH, CONTENT_KEY_MISMATCH); every required element is present as native editable content (REQUIRED_ELEMENT_MISSING); each position requiring HEADLINE_FIGURE or TABLE carries a binding of that element to the spec's named range name, and the binding's workbook version equals the draft's and is CURRENT (MISSING_BINDING, BOUND_WORKBOOK_SUPERSEDED); each binding's stored values still equal the named range's current values in that workbook version (HEADLINE_VALUE_MISMATCH, TABLE_VALUE_MISMATCH, BINDING_RANGE_NOT_FOUND); the bound table has one row for each of Z1, Z2 and Z3 (ZONE_ROW_MISSING); every headline or percentage figure is accompanied by its base count from a CURRENT citation (FIGURE_WITHOUT_BASE, CITATION_NOT_CURRENT); every title is non-empty (TITLE_MISSING); and no text or cell contains a currency marker (CURRENCY_PRESENT). Returns passed, blocking_count, findings and editable_positions.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open draft identifier returned by create_deck_draft.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "deck-cvt-2026-07-draft-1",
+            "passed": false,
+            "blocking_count": 2,
+            "findings": [
+              {
+                "code": "MISSING_BINDING",
+                "severity": "BLOCKING",
+                "position": 4,
+                "detail": "TABLE element on position 4 is not bound to named range ZONE_SUMMARY."
+              },
+              {
+                "code": "TABLE_VALUE_MISMATCH",
+                "severity": "BLOCKING",
+                "position": 4,
+                "detail": "Cell row 2 column 2 shows 3.2 but named range ZONE_SUMMARY holds 3.1."
+              }
+            ],
+            "editable_positions": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ],
+            "checked_against_workbook_version_reference": "wb-cvt-2026-07-v1"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No open draft deck-cvt-2026-07-draft-1 for case CVT-2026-07.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_deck_version",
+      "goal": "Retires a saved deck version that is still CURRENT and not yet cited by any assembled deliverable, keeping it readable with a coded reason, so a wrong workbook version or wrong content never has to be delivered.",
+      "behavior": "Preconditions: the version exists for the case; its status is CURRENT; cited_by_deliverables is empty, because once a deliverable names it the only path is a new superseding version saved by save_deck_version and a deliverable superseded by the engagement manager; reason_code is WRONG_WORKBOOK_VERSION or CONTENT_ERROR. Effect: sets status WITHDRAWN and withdrawal_reason_code, leaving every other field readable and the version number consumed so the next draft targets the following number; the case then has no CURRENT version until a new one is saved. Refuses a SUPERSEDED or WITHDRAWN version and any version already cited by a deliverable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier; must be CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Saved deck version to withdraw, e.g. deck-cvt-2026-07-v1.",
+          "name": "deck_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_WORKBOOK_VERSION or CONTENT_ERROR.",
+          "enum": [
+            "WRONG_WORKBOOK_VERSION",
+            "CONTENT_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deck_version_reference": "deck-cvt-2026-07-v1",
+            "version_number": 1,
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_WORKBOOK_VERSION",
+            "supersedes_deck_version_reference": null,
+            "superseded_by_deck_version_reference": null,
+            "cited_by_deliverables": [],
+            "saved_at": "2026-07-20T17:12:03Z",
+            "saved_at_local": "2026-07-20T10:12:03-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "deck-cvt-2026-07-v1 is cited by deliverable dlv-cvt-2026-07-v1 and cannot be withdrawn; save a superseding version instead.",
+              "field": "deck_version_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

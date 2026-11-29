@@ -1,0 +1,2157 @@
+{
+  "name": "OfferDesk",
+  "description": "Kestrel Property Management's lettings negotiator desk for Madison, Wisconsin rentals: records applications against a cited listing version, screens referencing, issues numbered offer versions with USD rent, deposit, lease dates and any prorated first month, records acceptance or decline, mints the tenancy reference and issues superseding versions when a key-release delay moves the lease start.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ListingCitation",
+      "role": "Mirror of one numbered version of a Kestrel listing exactly as the relocation adviser cited it, so every application and offer pins the terms that were read and a later listing correction cannot silently rewrite them.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_listing_citation (one citation per listing_reference + version_number); corrected by correct_listing_citation while no application pins it; standing reported by update_citation_standing, which never rewrites issued offers; read by list_listing_citations, get_application and get_offer_standing.",
+      "fields": [
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "Desk-minted citation id, CIT-####, cited by applications and quoted back on offer standings."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "The listing agent's opaque listing reference, e.g. L-2026-0142; never re-pointed once an application pins the citation."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The listing version read, 1 or greater; a listing correction arrives as a new version and a new citation."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Building name as the listing spells it, e.g. Marquette Lofts."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit as the listing spells it, e.g. 4C."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Neighborhood spelled exactly as ListingBoard spells it, e.g. Marquette or Wingra."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Monthly rent in USD, two decimals, from the cited listing version."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Security deposit in USD, two decimals; never prorated or rescaled."
+        },
+        {
+          "name": "available_date",
+          "type": "string",
+          "description": "Calendar date (yyyy-mm-dd) the unit is available; an application's move-in and an offer's lease start may not precede it."
+        },
+        {
+          "name": "lease_term_months",
+          "type": "integer",
+          "description": "Advertised term length in months."
+        },
+        {
+          "name": "citation_status",
+          "type": "string",
+          "description": "current, superseded or withdrawn exactly as reported by the listing agent; superseded or withdrawn blocks new applications but voids no issued offer."
+        },
+        {
+          "name": "reported_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the listing agent reported this version/standing."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the citation was recorded on this desk."
+        },
+        {
+          "name": "correction_note",
+          "type": "string",
+          "description": "Null until correct_listing_citation records a transcription fix; retained as the citation's only mutable history."
+        }
+      ]
+    },
+    {
+      "name": "Application",
+      "role": "The household's instruction to apply, pinned to one cited listing version, and the desk's case record carrying status through referencing, offer, acceptance and closure.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_application (status received); moves to referencing when the first referencing check is recorded, offer_issued when a version is issued, offer_accepted when the current version is accepted, and declined, withdrawn or closed by record_decline, withdraw_application, withdraw_offer_version or correct_acceptance; header fields correctable by correct_application until an offer version exists; read by get_application, list_applications, get_referencing_standing and get_offer_standing.",
+      "fields": [
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Desk-minted application id, APP-####, the key for checks, drafts, offers and tenancies."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "The adviser's opaque household file reference, the desk's only identity handle on the household and the key peers use."
+        },
+        {
+          "name": "household_display_name",
+          "type": "string",
+          "description": "Household label as the adviser relays it, e.g. Alvarado household."
+        },
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "The citation this application pins."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Listing reference copied from the citation; pinned and never re-pointed."
+        },
+        {
+          "name": "listing_version_number",
+          "type": "integer",
+          "description": "Listing version copied from the citation; pinned and never re-pointed."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Property snapshot copied from the citation."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit snapshot copied from the citation."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Neighborhood snapshot copied from the citation."
+        },
+        {
+          "name": "requested_move_in_date",
+          "type": "string",
+          "description": "Calendar date the household wants to move in; may not precede the citation's available_date."
+        },
+        {
+          "name": "primary_applicant_name",
+          "type": "string",
+          "description": "Named lead applicant, e.g. Marisol Alvarado."
+        },
+        {
+          "name": "co_applicant_names",
+          "type": "array",
+          "description": "List of additional applicant names; may be empty."
+        },
+        {
+          "name": "occupant_count",
+          "type": "integer",
+          "description": "Number of occupants, 1 or greater."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "How the household is reached, e.g. email or phone; corrected by correct_application while no offer exists."
+        },
+        {
+          "name": "application_status",
+          "type": "string",
+          "description": "received, referencing, offer_issued, offer_accepted, declined, withdrawn or closed; offer_accepted only while the current offer version is accepted."
+        },
+        {
+          "name": "received_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the application was recorded."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Null unless withdrawn: terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding."
+        },
+        {
+          "name": "internal_notes",
+          "type": "string",
+          "description": "Desk note set at creation or appended by correct_application after an offer version exists; readable on get_application."
+        }
+      ]
+    },
+    {
+      "name": "ReferencingCheck",
+      "role": "One dated screening result for one application; the append-only evidence the referencing gate reads before an offer version may be issued.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_referencing_check (status current); a re-run or corrected result supersedes the earlier current check of the same type; a check recorded in error is voided by void_referencing_check; nothing is deleted; read by get_application and summarised by get_referencing_standing.",
+      "fields": [
+        {
+          "name": "check_reference",
+          "type": "string",
+          "description": "Desk-minted check id, CHK-####."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "The application this result screens."
+        },
+        {
+          "name": "check_type",
+          "type": "string",
+          "description": "credit_report, criminal_background, eviction_history, income_employment, prior_landlord or identity; the first five are required by the gate."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "pass, conditional, fail, insufficient or not_run; only pass and conditional satisfy the gate."
+        },
+        {
+          "name": "source_name",
+          "type": "string",
+          "description": "Who reported the result, e.g. a screening agency or previous landlord name."
+        },
+        {
+          "name": "reported_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the result was reported; never later than current_time."
+        },
+        {
+          "name": "valid_through_date",
+          "type": "string",
+          "description": "Calendar date the screening evidence ages out; null when the type does not age. Past it the result is expired and blocks a first-version issue."
+        },
+        {
+          "name": "verified_gross_monthly_income_usd",
+          "type": "number",
+          "description": "Verified gross monthly household income in USD, recorded on income_employment results; the 3.0x income multiple gate reads the current one."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Condition text for a conditional result or screening remarks; the condition must also be carried into an offer version's change_summary."
+        },
+        {
+          "name": "check_status",
+          "type": "string",
+          "description": "current, superseded or void."
+        },
+        {
+          "name": "supersedes_check_reference",
+          "type": "string",
+          "description": "The check this result replaced; null for a first result of its type."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Why a current check was voided; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "OfferDraft",
+      "role": "Unsent staging record for the next offer version, so wrong rent, dates or deposit are fixable before they ever receive a number or reach a peer.",
+      "visibility": "direct",
+      "lifecycle": "Created or overwritten by save_offer_draft (one open draft per application); becomes issued when issue_offer_version or issue_superseding_version numbers it; discarded when withdraw_application or withdraw_offer_version closes the case; visible only on get_application and never on a standing read.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Desk-minted draft id, DRF-####, the handle the issue tools take."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "open, discarded or issued; an open draft is overwritten by save_offer_draft, an issued or discarded draft is inert."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "The application the draft belongs to."
+        },
+        {
+          "name": "base_version_number",
+          "type": "integer",
+          "description": "Null for a first offer; the version this draft would supersede when issuing a later version."
+        },
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "The listing citation the new version will pin; defaults to the application's citation and moves only for a listing_version_repin."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Proposed monthly rent in USD, two decimals; must equal the pinned citation's rent unless version_reason_code is rent_or_deposit_correction."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Proposed deposit in USD, two decimals; same citation-match rule as rent, and carried forward on a date-only supersede."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Proposed calendar lease start (yyyy-mm-dd); may not precede the pinned citation's available_date."
+        },
+        {
+          "name": "lease_term_months",
+          "type": "integer",
+          "description": "Proposed term in months; the lease end date is derived at issue and is never set directly."
+        },
+        {
+          "name": "version_reason_code",
+          "type": "string",
+          "description": "initial_offer, building_key_release_delay, listing_term_correction, rent_or_deposit_correction, term_length_change, deadline_extension or listing_version_repin."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "What changed against the base version, including any conditional referencing condition; copied onto the issued version."
+        },
+        {
+          "name": "change_basis_reference",
+          "type": "string",
+          "description": "Opaque external cause such as the building manager's key-release delay notice reference; required at issue when the base version is already accepted."
+        },
+        {
+          "name": "response_deadline_local",
+          "type": "string",
+          "description": "Optional proposed deadline as an America/Chicago offset ISO-8601 datetime; defaults to the issue local date + 5 calendar days at 17:30 and must fall after issue."
+        },
+        {
+          "name": "internal_notes",
+          "type": "string",
+          "description": "Desk working note for this draft; never published to a standing read."
+        },
+        {
+          "name": "issued_offer_reference",
+          "type": "string",
+          "description": "Null while open; the offer reference minted when the draft was numbered."
+        },
+        {
+          "name": "issued_version_number",
+          "type": "integer",
+          "description": "Null while open; the version number minted when the draft was numbered."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the draft was first saved."
+        },
+        {
+          "name": "updated_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the draft was last overwritten."
+        }
+      ]
+    },
+    {
+      "name": "OfferVersion",
+      "role": "An immutable numbered offer term sheet — the only carrier of citable lease terms, its supersede chain and its acceptance, decline or withdrawal record.",
+      "visibility": "direct",
+      "lifecycle": "Minted by issue_offer_version (version 1) and issue_superseding_version (version n, superseding the current one); accepted by record_acceptance, declined by record_decline, withdrawn by withdraw_offer_version; an acceptance reverted by correct_acceptance returns the version to issued; readable forever by get_offer_version and get_offer_standing.",
+      "fields": [
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Stable desk-minted offer id, OFF-####, shared by every version of the same offer."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Dense numbering from 1; the highest non-terminal version is the current one."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "The application the offer belongs to."
+        },
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "The listing citation the version pins; a listing_version_repin supersede moves this to a newer citation."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Listing reference snapshot at issue."
+        },
+        {
+          "name": "listing_version_number",
+          "type": "integer",
+          "description": "Listing version snapshot at issue."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Property snapshot, e.g. Marquette Lofts."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit snapshot, e.g. 4C."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Neighborhood snapshot, e.g. Marquette."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Monthly rent in USD, two decimals."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Security deposit in USD, two decimals; carried forward unchanged on a date-only supersede."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Inclusive calendar lease start (yyyy-mm-dd)."
+        },
+        {
+          "name": "lease_end_date",
+          "type": "string",
+          "description": "Inclusive calendar lease end derived as start + term months − 1 day."
+        },
+        {
+          "name": "lease_term_months",
+          "type": "integer",
+          "description": "Term length in months used to derive the end date."
+        },
+        {
+          "name": "prorated_first_month_usd",
+          "type": "number",
+          "description": "First-month charge when the lease does not start on day 1; null when the start is the first of the month."
+        },
+        {
+          "name": "proration_days_charged",
+          "type": "integer",
+          "description": "Days charged in the start month (start through last day inclusive); present exactly when proration applies."
+        },
+        {
+          "name": "proration_days_in_month",
+          "type": "integer",
+          "description": "Calendar length of the start month; present exactly when proration applies."
+        },
+        {
+          "name": "response_deadline_local",
+          "type": "string",
+          "description": "America/Chicago offset ISO-8601 deadline for household acceptance; resets only by issuing a new version."
+        },
+        {
+          "name": "issued_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of issue."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Recording negotiator, the one signed-in operator."
+        },
+        {
+          "name": "version_reason_code",
+          "type": "string",
+          "description": "initial_offer, building_key_release_delay, listing_term_correction, rent_or_deposit_correction, term_length_change, deadline_extension or listing_version_repin."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "What changed against the base version, including any conditional referencing condition and the cited external cause."
+        },
+        {
+          "name": "change_basis_reference",
+          "type": "string",
+          "description": "The opaque external cause cited for a supersede, e.g. the key-release delay notice reference; null for version 1."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The immediately preceding version this one replaced; null for version 1."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "issued, accepted, declined, withdrawn or superseded; only the current version may be accepted."
+        },
+        {
+          "name": "accepted_by_name",
+          "type": "string",
+          "description": "Who signed the acceptance; null unless accepted."
+        },
+        {
+          "name": "acceptance_method",
+          "type": "string",
+          "description": "written, electronic or in_person; null unless accepted."
+        },
+        {
+          "name": "accepted_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant acceptance was recorded; null unless accepted."
+        },
+        {
+          "name": "acceptance_basis_reference",
+          "type": "string",
+          "description": "Opaque basis for a carried acceptance: the household's earlier acceptance plus the delay notice reference; null for a fresh acceptance."
+        },
+        {
+          "name": "decline_reason_code",
+          "type": "string",
+          "description": "income_below_criteria, adverse_credit_history, adverse_rental_history, incomplete_referencing, unit_no_longer_available, household_withdrew or other_with_note; null unless declined."
+        },
+        {
+          "name": "adverse_action_notice_required",
+          "type": "boolean",
+          "description": "True when the decline reason is consumer-report based; false otherwise."
+        },
+        {
+          "name": "adverse_action_notice_sent_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the adverse-action notice was recorded as sent; null when not required or not yet sent."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding; null unless withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "TenancyReference",
+      "role": "The stable handle the building manager and the adviser cite after acceptance, re-bound to a newer accepted version when the lease start moves.",
+      "visibility": "direct",
+      "lifecycle": "Issued by record_acceptance on the first accepted version (status issued); moved to awaiting_acceptance by issue_superseding_version and re-bound on the next acceptance; set to withdrawn by correct_acceptance or withdraw_application after acceptance; read by get_tenancy_standing and get_offer_standing.",
+      "fields": [
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Desk-minted stable tenancy id, TEN-####; never re-minted when the accepted version changes."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "The application the tenancy arises from."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Adviser household file reference copied for peer matching."
+        },
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "The offer whose accepted version the tenancy rests on."
+        },
+        {
+          "name": "accepted_version_number",
+          "type": "integer",
+          "description": "The offer version the tenancy currently rests on; moves when a superseding version is accepted."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Lease start copied from the accepted version."
+        },
+        {
+          "name": "lease_end_date",
+          "type": "string",
+          "description": "Lease end copied from the accepted version."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Rent copied from the accepted version."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Deposit copied from the accepted version."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit copied from the accepted version."
+        },
+        {
+          "name": "tenancy_status",
+          "type": "string",
+          "description": "issued, awaiting_acceptance or withdrawn; only issued is a valid handover gate."
+        },
+        {
+          "name": "issued_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the reference was first issued."
+        },
+        {
+          "name": "last_bound_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the reference was last bound to an accepted version."
+        }
+      ]
+    },
+    {
+      "name": "OfferEvent",
+      "role": "Append-only audit of desk actions supporting the correction, supersession and acceptance history that the read tools replay.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; never edited or deleted; read through get_offer_version (event list) and get_application.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Desk-minted sequence id, EVT-#####."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "citation_recorded, citation_corrected, citation_standing_reported, application_recorded, application_corrected, application_withdrawn, check_recorded, check_voided, draft_saved, version_issued, version_superseded, version_withdrawn, acceptance_recorded, acceptance_corrected, decline_recorded, tenancy_bound."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "The citation, application, check, offer, version or tenancy the event concerns."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "One-line description including version numbers and reason codes."
+        },
+        {
+          "name": "occurred_at_utc",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the action was recorded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_acceptance",
+      "goal": "Reverts a mis-recorded acceptance — wrong version, wrong signer or wrong household — returning the version and application to their pre-acceptance standing and withdrawing the tenancy reference, while the original acceptance event stays readable.",
+      "behavior": "Precondition: the named version is accepted. Sets the version back to issued and clears accepted_by_name, acceptance_method, accepted_at_utc and acceptance_basis_reference into the event detail; sets application_status back to offer_issued when an issued version remains, otherwise referencing; sets the tenancy reference to withdrawn (never re-minting or deleting it); appends an acceptance_corrected event carrying the original acceptance facts and returns the version with its tenancy standing. Refuses when the version is not accepted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The offer whose acceptance is being corrected.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The accepted version to revert.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the acceptance was wrong, e.g. wrong signer.",
+          "name": "correction_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "version_status": "issued",
+            "application_status": "offer_issued",
+            "tenancy_reference": {
+              "tenancy_reference": "TEN-6001",
+              "tenancy_status": "withdrawn",
+              "accepted_version_number": 1
+            },
+            "correction_reason": "acceptance recorded against the wrong version",
+            "original_acceptance": {
+              "accepted_by_name": "Marisol Alvarado",
+              "accepted_at_utc": "2026-07-24T16:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_application",
+      "goal": "Fixes a mistyped applicant, contact or occupancy detail on an application, and afterwards appends the fix as an internal note instead of rewriting a pinned case.",
+      "behavior": "Precondition: the application exists and is not withdrawn or closed. While no offer version exists the supplied header fields (household_display_name, primary_applicant_name, co_applicant_names, occupant_count, contact_channel, requested_move_in_date) are overwritten; once a version exists the same fields are refused and only internal_notes is appended, because the cited version stays pinned. requested_move_in_date may never be set before the pinned citation's available_date. Appends an application_corrected event and returns the application.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application to correct, from list_applications.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected household label; omit to leave unchanged.",
+          "nullable": true,
+          "name": "household_display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected lead applicant name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "primary_applicant_name",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected co-applicant list, replacing the stored one.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "co_applicant_names",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected occupant count, 1 or greater.",
+          "nullable": true,
+          "name": "occupant_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact channel.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected move-in date yyyy-mm-dd; not before the pinned citation's available date.",
+          "nullable": true,
+          "name": "requested_move_in_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Note appended to the application.",
+          "nullable": true,
+          "name": "internal_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-2001",
+            "client_reference": "MR-ALV-2026",
+            "primary_applicant_name": "Marisol Alvarado",
+            "co_applicant_names": [
+              "Diego Alvarado"
+            ],
+            "occupant_count": 3,
+            "contact_channel": "marisol.alvarado@example.com",
+            "application_status": "referencing",
+            "internal_notes": "co-applicant added at adviser's relay"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_listing_citation",
+      "goal": "Fixes a citation the negotiator transcribed wrongly (property, unit, neighborhood spelling, available date, term) while no application pins it, so a mistyped mirror never becomes the terms of an offer.",
+      "behavior": "Precondition: the citation exists and no application cites it. Overwrites the supplied snapshot fields, sets correction_note, appends a citation_corrected event and returns the citation. Refuses when an application already pins the citation (the fix is then a new citation for the corrected listing version) and refuses when a supplied field contradicts an existing citation for the same listing_reference and version_number. Omitted fields are left unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The citation to correct, from list_listing_citations.",
+          "name": "citation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and why, e.g. unit mistyped as 4B.",
+          "name": "correction_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected building name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "property_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected unit; omit to leave unchanged.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected neighborhood spelling; omit to leave unchanged.",
+          "nullable": true,
+          "name": "neighborhood_name",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected monthly rent in USD; omit to leave unchanged.",
+          "nullable": true,
+          "name": "monthly_rent_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected deposit in USD; omit to leave unchanged.",
+          "nullable": true,
+          "name": "deposit_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected available date yyyy-mm-dd; omit to leave unchanged.",
+          "nullable": true,
+          "name": "available_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected term in months; omit to leave unchanged.",
+          "nullable": true,
+          "name": "lease_term_months",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "CIT-1001",
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "lease_term_months": 12,
+            "citation_status": "current",
+            "correction_note": "unit mistyped as 4B; corrected before any application"
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_application",
+      "goal": "Records the household's instruction to apply against one cited listing version, creating the case that referencing checks, offer drafts and offer versions hang from.",
+      "behavior": "Preconditions: the citation exists, its citation_status is current, requested_move_in_date is not before the citation's available_date and not before current_time's local date, and the client_reference has no live application (status received, referencing, offer_issued or offer_accepted) for the same listing_reference. Snapshots property, unit, neighborhood and pinned listing version from the citation, sets application_status received, mints application_reference, appends an application_recorded event and returns the application. Refuses on any failed precondition.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The citation applied against, from list_listing_citations.",
+          "name": "citation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The adviser's opaque household file reference.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Household label as relayed, e.g. Alvarado household.",
+          "name": "household_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date yyyy-mm-dd the household wants.",
+          "name": "requested_move_in_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named lead applicant, e.g. Marisol Alvarado.",
+          "name": "primary_applicant_name",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Additional applicant names as strings; may be empty.",
+          "items": {
+            "type": "string"
+          },
+          "name": "co_applicant_names",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of occupants, 1 or greater.",
+          "name": "occupant_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the household is reached, e.g. email or phone.",
+          "name": "contact_channel",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional desk note.",
+          "nullable": true,
+          "name": "internal_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-2001",
+            "client_reference": "MR-ALV-2026",
+            "household_display_name": "Alvarado household",
+            "citation_reference": "CIT-1001",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requested_move_in_date": "2026-08-15",
+            "primary_applicant_name": "Marisol Alvarado",
+            "co_applicant_names": [],
+            "occupant_count": 2,
+            "contact_channel": "marisol.alvarado@example.com",
+            "application_status": "received",
+            "received_at_utc": "2026-07-22T15:10:00Z",
+            "withdrawal_reason_code": null,
+            "internal_notes": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_application",
+      "goal": "Reads one full case — header, pinned citation terms, every referencing check, open draft, every offer version and its tenancy reference — so the negotiator can see exactly what evidence and terms exist before acting.",
+      "behavior": "Pure read by application_reference. Returns the application with its citation snapshot, referencing_checks (all, including superseded and void, with their statuses), the open draft if any, offers as a list of versions with statuses and acceptance or decline fields, the tenancy reference if issued, and the recent event list. Refuses an unknown application_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application to read, from list_applications.",
+          "name": "application_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-2001",
+            "client_reference": "MR-ALV-2026",
+            "application_status": "offer_issued",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "citation_reference": "CIT-1001",
+            "referencing_checks": [
+              {
+                "check_reference": "CHK-4001",
+                "check_type": "credit_report",
+                "outcome": "pass",
+                "check_status": "current",
+                "valid_through_date": "2026-10-20"
+              }
+            ],
+            "open_draft": null,
+            "offer_versions": [
+              {
+                "offer_reference": "OFF-3001",
+                "version_number": 1,
+                "version_status": "issued",
+                "lease_start_date": "2026-08-15",
+                "lease_end_date": "2027-08-14",
+                "monthly_rent_usd": 1845.0,
+                "deposit_usd": 1845.0,
+                "prorated_first_month_usd": null,
+                "response_deadline_local": "2026-07-27T17:30:00-05:00"
+              }
+            ],
+            "tenancy_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_desk_reference",
+      "goal": "Reads the closed vocabularies and fixed rules a negotiator must know before any write: check types and which are required, check outcomes, offer version reason codes, decline reason codes with their consumer-report flag, withdrawal reason codes, proration method and rounding, income multiple, default response window and timezone.",
+      "behavior": "Pure read, no parameters. Returns the reference data object with the six check types (credit_report, criminal_background, eviction_history, income_employment, prior_landlord required; identity optional), five check outcomes, seven offer version reason codes, seven decline reason codes each with consumer_report_based, four withdrawal reason codes, proration {method: days_in_month, rounding: half_up_2dp, worked_example}, income_multiple 3.0, default_response_window_days 5, timezone America/Chicago, and the desk's current_time.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timezone": "America/Chicago",
+            "current_time": "2026-07-20T09:00:00-05:00",
+            "required_check_types": [
+              "credit_report",
+              "criminal_background",
+              "eviction_history",
+              "income_employment",
+              "prior_landlord"
+            ],
+            "optional_check_types": [
+              "identity"
+            ],
+            "check_outcomes": [
+              "pass",
+              "conditional",
+              "fail",
+              "insufficient",
+              "not_run"
+            ],
+            "version_reason_codes": [
+              "initial_offer",
+              "building_key_release_delay",
+              "listing_term_correction",
+              "rent_or_deposit_correction",
+              "term_length_change",
+              "deadline_extension",
+              "listing_version_repin"
+            ],
+            "decline_reason_codes": [
+              {
+                "code": "income_below_criteria",
+                "consumer_report_based": true
+              }
+            ],
+            "withdrawal_reason_codes": [
+              "terms_wrong",
+              "unit_unavailable",
+              "duplicate_offer",
+              "household_no_longer_proceeding"
+            ],
+            "proration": {
+              "method": "days_in_month",
+              "rounding": "half_up_2dp"
+            },
+            "income_multiple": 3.0,
+            "default_response_window_days": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_offer_standing",
+      "goal": "Gives the adviser's mirror and the building manager's gate one compact, current view of an offer — current version, accepted version, tenancy reference, lease dates, rent, deposit and prorated first month — without exposing desk-private notes.",
+      "behavior": "Pure read by offer_reference, or by client_reference plus listing_reference. Reports the current version's number and status, the accepted version number if any, the lease dates, rent, deposit, prorated first month with day counts, response deadline, tenancy reference and its status, and stale_evidence flagging when a current referencing result has expired since issue. Never presents a superseded, declined or withdrawn version as the citable one; the current version is null once every version is terminal. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The offer to read, e.g. OFF-3001.",
+          "nullable": true,
+          "name": "offer_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Household file reference used with listing_reference.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Listing reference used with client_reference.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_reference": "MR-ALV-2026",
+            "offer_reference": "OFF-3001",
+            "application_reference": "APP-2001",
+            "current_version_number": 2,
+            "version_status": "issued",
+            "accepted_version_number": 1,
+            "lease_start_date": "2026-08-17",
+            "lease_end_date": "2027-08-16",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "prorated_first_month_usd": 892.74,
+            "proration_days_charged": 15,
+            "proration_days_in_month": 31,
+            "response_deadline_local": "2026-08-10T17:30:00-05:00",
+            "tenancy_reference": "TEN-6001",
+            "tenancy_status": "awaiting_acceptance",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "unit_code": "4C",
+            "stale_evidence": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_offer_version",
+      "goal": "Reads one exact offer version, including a superseded, declined or withdrawn one, so an earlier term sheet and its acceptance remain retrievable evidence.",
+      "behavior": "Pure read by offer_reference and version_number. Returns the full immutable version record — pinned listing reference and version, terms, proration fields, deadline, reason code, change summary and basis reference, supersede linkage, status, acceptance sub-record, decline sub-record with adverse-action fields, withdrawal code — plus the offer's event list in order. Refuses an unknown offer or version number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The offer, from get_offer_standing.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact version to read, including an earlier one.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "version_status": "superseded",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "unit_code": "4C",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "lease_start_date": "2026-08-15",
+            "lease_end_date": "2027-08-14",
+            "lease_term_months": 12,
+            "prorated_first_month_usd": null,
+            "response_deadline_local": "2026-07-27T17:30:00-05:00",
+            "version_reason_code": "initial_offer",
+            "supersedes_version_number": null,
+            "accepted_by_name": "Marisol Alvarado",
+            "acceptance_method": "electronic",
+            "accepted_at_utc": "2026-07-24T16:00:00Z",
+            "events": [
+              {
+                "event_id": "EVT-00012",
+                "event_type": "acceptance_recorded",
+                "occurred_at_utc": "2026-07-24T16:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_referencing_standing",
+      "goal": "Summarises, as of the desk's current time, which required screening types are satisfied, missing or expired and whether the income multiple is met, so the negotiator knows if an offer may be issued.",
+      "behavior": "Pure read by application_reference. For each required check type returns the latest current check's reference, outcome, valid_through_date and expiry state; lists missing_types, expired_types and failing_types; returns verified_gross_monthly_income_usd, required_monthly_income_usd (monthly rent × 3.0, unrounded) and income_multiple_met; returns gate_passed true only when no required type is missing, expired, insufficient, not_run or fail, and the income multiple is met. Expiry is computed from current_time and never persisted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application whose referencing is assessed.",
+          "name": "application_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-2001",
+            "evaluated_at_utc": "2026-07-22T16:30:00Z",
+            "checks": [
+              {
+                "check_type": "credit_report",
+                "check_reference": "CHK-4001",
+                "outcome": "pass",
+                "valid_through_date": "2026-10-20",
+                "state": "valid"
+              }
+            ],
+            "missing_types": [
+              "prior_landlord"
+            ],
+            "expired_types": [],
+            "failing_types": [],
+            "verified_gross_monthly_income_usd": 6200.0,
+            "required_monthly_income_usd": 5535.0,
+            "income_multiple_met": true,
+            "gate_passed": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tenancy_standing",
+      "goal": "Reads the stable tenancy reference the building manager cites, showing which accepted offer version it currently rests on and whether it is a valid handover gate.",
+      "behavior": "Pure read by tenancy_reference. Returns the tenancy record with accepted_version_number, lease dates, rent, deposit, unit, tenancy_status (issued, awaiting_acceptance, withdrawn) and the offer's current version number, so a handover desk can see that an appointment no longer matches after a supersede. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The tenancy reference, from get_offer_standing or record_acceptance.",
+          "name": "tenancy_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tenancy_reference": "TEN-6001",
+            "application_reference": "APP-2001",
+            "client_reference": "MR-ALV-2026",
+            "offer_reference": "OFF-3001",
+            "accepted_version_number": 2,
+            "current_version_number": 2,
+            "lease_start_date": "2026-08-17",
+            "lease_end_date": "2027-08-16",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "unit_code": "4C",
+            "tenancy_status": "issued",
+            "issued_at_utc": "2026-07-24T16:00:00Z",
+            "last_bound_at_utc": "2026-08-06T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_offer_version",
+      "goal": "Numbers the open draft as offer version 1 and mints the offer reference, so the household has citable terms the building manager and the adviser can quote.",
+      "behavior": "Preconditions: an open draft with base_version_number null exists; get_referencing_standing gate_passed is true (no missing, expired, insufficient, not_run or failing required type, and the 3.0x income multiple met); the pinned citation is still current; lease_start_date is not before the citation's available_date. Derives lease_end_date as start + term months − 1 day, computes prorated_first_month_usd = round_half_up(rent × days_charged / days_in_month, 2) with days_charged counting the start date through the last day of the start month, and leaves prorated_first_month_usd, proration_days_charged and proration_days_in_month null when the start is the first of the month. Sets response_deadline_local to the draft value or the issue local date + 5 calendar days at 17:30 America/Chicago. Mints offer_reference with version_number 1, version_status issued, sets the draft issued, sets application_status offer_issued, appends version_issued and returns the version. Refuses any failed precondition, including a conditional referencing result whose condition is not stated in change_summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open first-offer draft to number, from save_offer_draft.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "application_reference": "APP-2001",
+            "citation_reference": "CIT-1001",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "lease_start_date": "2026-08-15",
+            "lease_end_date": "2027-08-14",
+            "lease_term_months": 12,
+            "prorated_first_month_usd": null,
+            "proration_days_charged": null,
+            "proration_days_in_month": null,
+            "response_deadline_local": "2026-07-27T17:30:00-05:00",
+            "issued_at_utc": "2026-07-23T15:05:00Z",
+            "issued_by": "Kestrel lettings negotiator",
+            "version_reason_code": "initial_offer",
+            "supersedes_version_number": null,
+            "version_status": "issued"
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_superseding_version",
+      "goal": "Numbers the open draft as the next offer version when the lease start must move — typically because the building manager's key-release delay changes the date — carrying the deposit forward and recomputing the prorated first month.",
+      "behavior": "Preconditions: the application has an open draft whose base_version_number equals the current version; the base version is not declined or withdrawn; version_reason_code is not initial_offer; the pinned citation is current; lease_start_date is not before the citation's available_date; no required referencing check type currently carries a fail or insufficient outcome. When the base version is already accepted, change_basis_reference is required (the delay notice or other external cause) and the deposit and term length are carried from the base unless the reason is rent_or_deposit_correction or term_length_change, in which case a fresh household acceptance is required afterwards. Expired referencing evidence does not block a supersede but is flagged on the standing read. Marks the base version superseded while retaining its acceptance and decline fields, derives lease_end_date as start + term months − 1 day, recomputes prorated_first_month_usd and its day counts from the new start, sets the deadline to the draft value or issue local date + 5 days at 17:30 America/Chicago, sets version_status issued, sets the tenancy reference to awaiting_acceptance, appends version_superseded and version_issued events and returns the new version. Refuses when a supersede would only restate terms already accepted without a recorded external cause.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The open draft staged to supersede the current version.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque external cause, e.g. the building manager's key-release delay notice reference; required when the base is accepted.",
+          "nullable": true,
+          "name": "change_basis_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 2,
+            "application_reference": "APP-2001",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "unit_code": "4C",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "lease_start_date": "2026-08-17",
+            "lease_end_date": "2027-08-16",
+            "lease_term_months": 12,
+            "prorated_first_month_usd": 892.74,
+            "proration_days_charged": 15,
+            "proration_days_in_month": 31,
+            "response_deadline_local": "2026-08-10T17:30:00-05:00",
+            "issued_at_utc": "2026-08-05T17:20:00Z",
+            "version_reason_code": "building_key_release_delay",
+            "change_summary": "Key release moved to 2026-08-17; lease start moves, deposit unchanged",
+            "change_basis_reference": "KR-DELAY-2026-0805",
+            "supersedes_version_number": 1,
+            "version_status": "issued",
+            "tenancy_reference": "TEN-6001",
+            "tenancy_status": "awaiting_acceptance"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_applications",
+      "goal": "Lets the negotiator find applications by household, listing or status so a case can be reopened, checked or read without knowing its application reference in advance.",
+      "behavior": "Pure read. Filters by optional client_reference, listing_reference and application_status (received, referencing, offer_issued, offer_accepted, declined, withdrawn, closed); returns rows newest first with a total count; paginated by limit (default 20, max 100) and offset (default 0). Each row carries the pinned listing reference and version, unit, status and the current offer reference if any.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one household file, e.g. MR-ALV-2026.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one listing reference.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one case status such as offer_accepted.",
+          "nullable": true,
+          "name": "application_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "applications": [
+              {
+                "application_reference": "APP-2001",
+                "client_reference": "MR-ALV-2026",
+                "household_display_name": "Alvarado household",
+                "listing_reference": "L-2026-0142",
+                "listing_version_number": 1,
+                "unit_code": "4C",
+                "application_status": "offer_accepted",
+                "current_offer_reference": "OFF-3001",
+                "current_version_number": 1
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_listing_citations",
+      "goal": "Lets the negotiator find what the adviser cited — which listing references and versions are on the desk, their terms and their reported standing — before recording an application or a newer citation.",
+      "behavior": "Pure read. Filters by optional listing_reference and citation_status (current, superseded, withdrawn) and returns citations newest first with a total count; paginated by limit (default 20, max 100) and offset (default 0). Returns an empty array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one listing reference, e.g. L-2026-0142.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to current, superseded or withdrawn.",
+          "nullable": true,
+          "name": "citation_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 20, maximum 100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "citations": [
+              {
+                "citation_reference": "CIT-1001",
+                "listing_reference": "L-2026-0142",
+                "version_number": 1,
+                "property_name": "Marquette Lofts",
+                "unit_code": "4C",
+                "neighborhood_name": "Marquette",
+                "monthly_rent_usd": 1845.0,
+                "deposit_usd": 1845.0,
+                "available_date": "2026-08-15",
+                "lease_term_months": 12,
+                "citation_status": "current"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_acceptance",
+      "goal": "Records the household's acceptance of one exact offer version and issues, revives or re-binds the stable tenancy reference the building manager cites.",
+      "behavior": "Preconditions: the version exists, is the offer's current version and has status issued; accepted_at_utc is not earlier than issued_at_utc nor later than current_time; the version's response_deadline_local has not passed, unless the version itself was issued with reason deadline_extension. When acceptance_basis_reference is supplied the acceptance is carried: the version's changes against its base must be limited to lease dates, proration fields, response deadline, reason code and pinned citation, and a fresh acceptance is refused if rent, deposit or term length changed. On success the version becomes accepted with accepted_by_name, acceptance_method, accepted_at_utc and any basis reference; application_status becomes offer_accepted; the tenancy reference is issued when none exists, revived to issued and re-bound when it is withdrawn, or re-bound to this version when it is awaiting_acceptance — always copying lease dates, rent, deposit and unit and setting last_bound_at_utc; events are appended and the tenancy reference is returned with the version. Refuses a non-current, superseded, declined or withdrawn version, or a passed deadline.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The offer being accepted.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current version accepted.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who signed, e.g. Marisol Alvarado.",
+          "name": "accepted_by_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "written, electronic or in_person.",
+          "name": "acceptance_method",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the household accepted; defaults to the desk's current time and may not precede issue or follow it.",
+          "nullable": true,
+          "name": "accepted_at_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque basis for a carried acceptance, naming the earlier acceptance plus the delay notice; omit for a fresh one.",
+          "nullable": true,
+          "name": "acceptance_basis_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "version_status": "accepted",
+            "accepted_by_name": "Marisol Alvarado",
+            "acceptance_method": "electronic",
+            "accepted_at_utc": "2026-07-24T16:00:00Z",
+            "acceptance_basis_reference": null,
+            "application_status": "offer_accepted",
+            "tenancy_reference": {
+              "tenancy_reference": "TEN-6001",
+              "application_reference": "APP-2001",
+              "client_reference": "MR-ALV-2026",
+              "offer_reference": "OFF-3001",
+              "accepted_version_number": 1,
+              "lease_start_date": "2026-08-15",
+              "lease_end_date": "2027-08-14",
+              "monthly_rent_usd": 1845.0,
+              "deposit_usd": 1845.0,
+              "unit_code": "4C",
+              "tenancy_status": "issued",
+              "issued_at_utc": "2026-07-24T16:00:00Z",
+              "last_bound_at_utc": "2026-07-24T16:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_decline",
+      "goal": "Records the household's or the desk's decline of the current offer version with a coded reason, setting the adverse-action flag when the reason rests on a consumer report.",
+      "behavior": "Preconditions: the version exists and is the current version with status issued. decline_reason_code must be income_below_criteria, adverse_credit_history, adverse_rental_history, incomplete_referencing, unit_no_longer_available, household_withdrew or other_with_note; other_with_note requires decline_note. adverse_action_notice_required is derived from the reason code's consumer_report_based flag and cannot be overridden; when it is true, adverse_action_notice_sent_at_utc may be recorded in the same call. The version becomes declined, application_status becomes declined, and any tenancy reference on this application becomes withdrawn. Appends decline_recorded and returns the version. Refuses a non-current or non-issued version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The offer being declined.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current version declined.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "income_below_criteria, adverse_credit_history, adverse_rental_history, incomplete_referencing, unit_no_longer_available, household_withdrew or other_with_note.",
+          "name": "decline_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when the reason is other_with_note; optional detail otherwise.",
+          "nullable": true,
+          "name": "decline_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the notice was sent; only meaningful when the reason is consumer-report based.",
+          "nullable": true,
+          "name": "adverse_action_notice_sent_at_utc",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "version_status": "declined",
+            "decline_reason_code": "income_below_criteria",
+            "adverse_action_notice_required": true,
+            "adverse_action_notice_sent_at_utc": "2026-07-24T18:00:00Z",
+            "application_status": "declined",
+            "tenancy_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_listing_citation",
+      "goal": "Mirrors the listing reference and version the relocation adviser read, with its terms, so applications and offers pin exactly those terms instead of live listing data.",
+      "behavior": "Creates a ListingCitation with citation_status current. Refuses when the same (listing_reference, version_number) is already recorded, and refuses when property_name, unit_code, neighborhood_name, monthly_rent_usd, deposit_usd, available_date or lease_term_months contradict an existing citation for that same reference and version (that fix goes through correct_listing_citation). reported_at_utc may not be later than current_time. Mints citation_reference, appends a citation_recorded event and returns the citation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The listing agent's reference, e.g. L-2026-0142.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The listing version read, 1 or greater.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Building name exactly as the listing spells it.",
+          "name": "property_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit as the listing spells it, e.g. 4C.",
+          "name": "unit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Neighborhood spelled exactly as ListingBoard spells it.",
+          "name": "neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Monthly rent in USD with two decimals.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Security deposit in USD with two decimals.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date yyyy-mm-dd the unit is available.",
+          "name": "available_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Advertised term length in months, 1 or greater.",
+          "name": "lease_term_months",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the listing agent reported this version; defaults to the desk's current time and may not be later.",
+          "nullable": true,
+          "name": "reported_at_utc",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "CIT-1001",
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "available_date": "2026-08-15",
+            "lease_term_months": 12,
+            "citation_status": "current",
+            "reported_at_utc": "2026-07-20T14:00:00Z",
+            "created_at_utc": "2026-07-20T14:00:00Z",
+            "correction_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_citation",
+              "message": "A citation for L-2026-0142 version 1 already exists as CIT-1001; use correct_listing_citation to fix a transcription error.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_referencing_check",
+      "goal": "Records one dated screening result against an application, replacing the earlier current result of the same type so the referencing gate always reads the latest evidence.",
+      "behavior": "Precondition: the application exists and is not declined, withdrawn or closed; reported_at_utc is not later than current_time; valid_through_date, when supplied, is not before reported_at_utc's local date. Sets any existing current check of the same check_type on this application to superseded and stores the new one as current with supersedes_check_reference naming it. verified_gross_monthly_income_usd is required when check_type is income_employment and refused for other types. Moves application_status from received to referencing on the first check. Appends a check_recorded event and returns the check.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application being screened.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "credit_report, criminal_background, eviction_history, income_employment, prior_landlord or identity.",
+          "name": "check_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "pass, conditional, fail, insufficient or not_run.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who reported the result.",
+          "name": "source_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the result was reported; defaults to current time and may not be later.",
+          "nullable": true,
+          "name": "reported_at_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar date yyyy-mm-dd the evidence ages out.",
+          "nullable": true,
+          "name": "valid_through_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Required for income_employment and refused for other types.",
+          "nullable": true,
+          "name": "verified_gross_monthly_income_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Condition wording for a conditional result or screening remarks.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_reference": "CHK-4005",
+            "application_reference": "APP-2001",
+            "check_type": "income_employment",
+            "outcome": "pass",
+            "source_name": "Kestrel screening service",
+            "reported_at_utc": "2026-07-22T16:00:00Z",
+            "valid_through_date": "2026-10-20",
+            "verified_gross_monthly_income_usd": 6200.0,
+            "notes": null,
+            "check_status": "current",
+            "supersedes_check_reference": "CHK-4002",
+            "void_reason": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_offer_draft",
+      "goal": "Stages the next offer's terms on an unsent draft so wrong rent, dates, deposit or term are fixable before any version is numbered or a peer can cite them.",
+      "behavior": "Precondition: the application exists and is not declined, withdrawn or closed. Creates one open draft per application or overwrites the existing open draft, setting base_version_number to the current version when one exists and null otherwise. citation_reference defaults to the application's citation and may only change when version_reason_code is listing_version_repin, in which case the new citation must exist and be current. monthly_rent_usd and deposit_usd must equal the pinned citation's values unless version_reason_code is rent_or_deposit_correction. lease_start_date may not precede the pinned citation's available_date. response_deadline_local, when supplied, must be after current_time. Appends a draft_saved event and returns the draft; nothing is published to any standing read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application the draft belongs to.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Proposed monthly rent in USD, two decimals; must match the pinned citation unless the reason is rent_or_deposit_correction.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Proposed deposit in USD, two decimals; same match rule.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Proposed lease start yyyy-mm-dd; not before the pinned citation's available date.",
+          "name": "lease_start_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Proposed term in months, 1 or greater.",
+          "name": "lease_term_months",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the seven offer version reason codes.",
+          "name": "version_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What changed against the base version, including any conditional referencing condition; copied onto the issued version.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Citation the new version pins; defaults to the application's citation and may change only for listing_version_repin.",
+          "nullable": true,
+          "name": "citation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque external cause such as the key-release delay notice reference.",
+          "nullable": true,
+          "name": "change_basis_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Proposed deadline as an America/Chicago offset ISO-8601 datetime; omit for issue date + 5 days at 17:30.",
+          "nullable": true,
+          "name": "response_deadline_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Desk working note; never published.",
+          "nullable": true,
+          "name": "internal_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-5001",
+            "draft_status": "open",
+            "application_reference": "APP-2001",
+            "base_version_number": null,
+            "citation_reference": "CIT-1001",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "lease_start_date": "2026-08-15",
+            "lease_term_months": 12,
+            "version_reason_code": "initial_offer",
+            "change_summary": "Initial offer per cited listing version 1",
+            "change_basis_reference": null,
+            "response_deadline_local": null,
+            "internal_notes": null,
+            "created_at_utc": "2026-07-23T15:00:00Z",
+            "updated_at_utc": "2026-07-23T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_citation_standing",
+      "goal": "Records the listing agent's later report that a cited listing version is superseded or withdrawn, so the desk stops taking new applications on it without touching offers already issued against it.",
+      "behavior": "Precondition: the citation exists. Sets citation_status to the reported value (current, superseded or withdrawn) and reported_at_utc, appends a citation_standing_reported event and returns the citation. Never alters any application or offer version already pinned to the citation. reported_at_utc may not be later than current_time. Refuses an unknown status value.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The citation whose standing is reported.",
+          "name": "citation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The reported standing: current, superseded or withdrawn.",
+          "name": "citation_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant of the report; defaults to current time.",
+          "nullable": true,
+          "name": "reported_at_utc",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "CIT-1001",
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "citation_status": "superseded",
+            "reported_at_utc": "2026-07-28T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_referencing_check",
+      "goal": "Retires a referencing result that was recorded in error without deleting it, so a bad result stops gating offer issuance while the mistake stays on the record.",
+      "behavior": "Precondition: the check exists and is current. Sets check_status to void and records void_reason; the check remains readable with its original outcome. If voiding leaves a type with no current result, the referencing standing reports that type as missing again. Appends a check_voided event and returns the check. Refuses when the check is already superseded or void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current check to void, from get_application.",
+          "name": "check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the result is being retired.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "check_reference": "CHK-4002",
+            "application_reference": "APP-2001",
+            "check_type": "income_employment",
+            "outcome": "fail",
+            "check_status": "void",
+            "void_reason": "result keyed to the wrong applicant"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_application",
+      "goal": "Closes an application the household is no longer proceeding with, releasing the listing so a corrected application can be recorded later against the same listing.",
+      "behavior": "Preconditions: the application exists and is not already declined, withdrawn or closed, and no accepted offer version currently stands on it (that route is correct_acceptance or a superseding version). Sets application_status withdrawn with withdrawal_reason_code from terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding, withdraws any current issued offer version with the same code, discards the open draft, sets any tenancy reference to withdrawn, appends application_withdrawn and returns the application. Because a withdrawn application is not live, the same client_reference may later record a new application for the same listing_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The application to withdraw, from list_applications.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional detail recorded on the event.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-2001",
+            "client_reference": "MR-ALV-2026",
+            "application_status": "withdrawn",
+            "withdrawal_reason_code": "household_no_longer_proceeding",
+            "current_offer_reference": "OFF-3001",
+            "current_offer_status": "withdrawn",
+            "tenancy_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_offer_version",
+      "goal": "Withdraws an issued, unaccepted offer version with a coded reason when terms are wrong, the unit is gone or a duplicate exists, so no peer can cite it.",
+      "behavior": "Preconditions: the version exists, is the current version and has status issued. Sets version_status withdrawn with withdrawal_reason_code from terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding; the version stays readable at its number. Sets application_status withdrawn, sets any tenancy reference to withdrawn, discards any open draft, appends version_withdrawn and returns the version. Refuses an accepted version (use correct_acceptance for a mis-recorded acceptance) and refuses a superseded, declined or already withdrawn version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The offer whose current version is withdrawn.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current version to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "terms_wrong, unit_unavailable, duplicate_offer or household_no_longer_proceeding.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional detail recorded on the event.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OFF-3001",
+            "version_number": 1,
+            "version_status": "withdrawn",
+            "withdrawal_reason_code": "terms_wrong",
+            "application_status": "withdrawn"
+          }
+        }
+      ]
+    }
+  ]
+}

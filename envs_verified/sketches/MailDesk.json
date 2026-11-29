@@ -1,0 +1,1962 @@
+{
+  "name": "MailDesk",
+  "description": "MailDesk is Ridgeline Project Office's labeled client-email console for the correspondence coordinator in Fort Collins, Colorado. It searches client-labeled threads, preserves inbound messages and PDF attachments, binds a client letter reference to one message and attachment, and drafts, holds, revises or sends the client acknowledgement.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Label",
+      "role": "A mailbox facet that identifies the client and subject of a thread and determines direction or draft state through system labels.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the opening label catalogue and read by get_mailbox_context. Counts are recomputed when receive_inbound_message or send_draft adds messages; search_threads consumes label ids. No label create or edit tool is in this scope.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "System label name such as INBOX, SENT, DRAFT, UNREAD, STARRED, SPAM or TRASH, or an opaque user label id such as Label_12."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name; a slash creates nesting, for example Clients/Tamarack Utilities."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Either system or user."
+        },
+        {
+          "name": "messageListVisibility",
+          "type": "string",
+          "description": "show or hide in message lists."
+        },
+        {
+          "name": "labelListVisibility",
+          "type": "string",
+          "description": "labelShow, labelShowIfUnread or labelHide in label lists."
+        },
+        {
+          "name": "messagesTotal",
+          "type": "integer",
+          "description": "Number of non-draft messages carrying this label."
+        },
+        {
+          "name": "messagesUnread",
+          "type": "integer",
+          "description": "Number of non-draft messages carrying this label and UNREAD."
+        },
+        {
+          "name": "threadsTotal",
+          "type": "integer",
+          "description": "Number of threads containing at least one non-draft message with this label."
+        },
+        {
+          "name": "threadsUnread",
+          "type": "integer",
+          "description": "Number of threads containing at least one unread non-draft message with this label."
+        }
+      ]
+    },
+    {
+      "name": "Thread",
+      "role": "A client conversation that owns the thread_reference and groups received and sent messages for search, reading and threaded replies.",
+      "visibility": "direct",
+      "lifecycle": "Created by receive_inbound_message when no thread_id is supplied; extended by receive_inbound_message and send_draft; read by search_threads and get_thread. Subject, participants, message_count and last_message_at are derived from non-draft messages; drafts are exposed through Draft.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque hex thread_reference used by get_thread, create_draft, receive_inbound_message and record_letter_reference."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Monotonic mailbox history marker incremented when a message or draft in the thread changes."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short preview from the latest non-draft message."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Derived Subject header of the latest non-draft message; Gmail does not store a thread subject field."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Derived unique From, To and Cc addresses across non-draft messages; array of strings."
+        },
+        {
+          "name": "message_count",
+          "type": "integer",
+          "description": "Number of non-draft messages in the thread."
+        },
+        {
+          "name": "last_message_at",
+          "type": "string",
+          "description": "Derived latest non-draft internalDate rendered as an America/Denver date-time."
+        }
+      ]
+    },
+    {
+      "name": "Message",
+      "role": "An immutable received or sent email that owns the message_reference and carries headers, body parts and attachment metadata.",
+      "visibility": "direct",
+      "lifecycle": "Created only by receive_inbound_message for inbound mail or send_draft for outbound mail. It is never edited or deleted; corrections are new messages or a superseding/withdrawn ClientLetterReference. Read by get_thread, get_message, get_attachment and record_letter_reference. Direction is derived from the SENT label, not stored.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque message_reference; stable for the life of the message."
+        },
+        {
+          "name": "threadId",
+          "type": "string",
+          "description": "Thread_reference of the containing Thread."
+        },
+        {
+          "name": "labelIds",
+          "type": "array",
+          "description": "Label ids on the message; SENT marks outbound, DRAFT marks a draft message, INBOX marks received mail."
+        },
+        {
+          "name": "snippet",
+          "type": "string",
+          "description": "Short preview of the message body, at most 200 characters."
+        },
+        {
+          "name": "historyId",
+          "type": "string",
+          "description": "Mailbox history marker at the time the message was stored."
+        },
+        {
+          "name": "internalDate",
+          "type": "string",
+          "description": "Mailbox receipt or send instant as epoch milliseconds in a string; for inbound mail this is when MailDesk accepted delivery, not the Date header."
+        },
+        {
+          "name": "sizeEstimate",
+          "type": "integer",
+          "description": "Estimated message size in bytes."
+        },
+        {
+          "name": "payload",
+          "type": "object",
+          "description": "MessagePart tree with partId, mimeType, filename, headers[{name,value}], body{attachmentId?, size, data?} and parts[]; text parts carry base64url data and attachment parts carry attachmentId and size."
+        }
+      ]
+    },
+    {
+      "name": "Attachment",
+      "role": "A downloadable file part of exactly one message; owns the attachment_reference that FileRoom resolves to bytes.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its parent message by receive_inbound_message. Read by get_attachment (metadata and base64url data) and cited by record_letter_reference. attachmentId is scoped to its message and is never resolvable without message_id; bytes and metadata never change after receipt.",
+      "fields": [
+        {
+          "name": "attachmentId",
+          "type": "string",
+          "description": "Opaque attachment_reference, meaningful only together with the parent message id."
+        },
+        {
+          "name": "messageId",
+          "type": "string",
+          "description": "Message_reference of the parent message."
+        },
+        {
+          "name": "partId",
+          "type": "string",
+          "description": "Part identifier inside the parent message payload tree."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Filename from the part, for example TAM-SC-014-signed.pdf."
+        },
+        {
+          "name": "mimeType",
+          "type": "string",
+          "description": "MIME type of the part, for example application/pdf."
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "Part size in bytes."
+        }
+      ]
+    },
+    {
+      "name": "Draft",
+      "role": "The mailbox owner's unsent outbound reply; the only pre-send state, revised in place and then sent, held or discarded.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_draft, replaced in place by update_draft (which preserves the hold annotation), consumed by send_draft (which mints a SENT message in the thread and removes the draft), annotated by hold_draft, returned to UNSENT by release_draft, and removed by delete_draft. An unsent draft is itself the hold; hold_reason and held_since are simulator-local annotations and never send mail. Read by list_drafts.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Opaque draft_reference, stable across revisions."
+        },
+        {
+          "name": "message",
+          "type": "object",
+          "description": "Embedded draft message with id (may change when the draft content is replaced), threadId, labelIds [\"DRAFT\"], plus normalized to, cc, subject, body_text, in_reply_to and references."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "UNSENT, HELD, or SENT; SENT is only observable on the response of send_draft, after which the draft no longer appears in list_drafts."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "Simulator-local annotation recording why an unsent draft is being kept, such as awaiting client finance sign-off; null when not annotated."
+        },
+        {
+          "name": "held_since",
+          "type": "string",
+          "description": "Simulator-local America/Denver date-time at which the hold annotation was recorded; null when not annotated."
+        }
+      ]
+    },
+    {
+      "name": "ClientLetterReference",
+      "role": "Simulator-local handoff record binding a client's own letter reference to exactly one message and attachment reference so downstream filing never guesses between the signed letter and an earlier unsigned draft.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_letter_reference from a read message and attachment. Updated by revise_letter_reference when a retained value is wrong, which supersedes the old record (status SUPERSEDED, superseded_by set) and creates a replacement with a new reference; withdraw_letter_reference moves it to WITHDRAWN citing a later inbound message. Superseded and withdrawn records stay readable through get_letter_reference and list_letter_references.",
+      "fields": [
+        {
+          "name": "reference",
+          "type": "string",
+          "description": "Opaque letter reference record id minted by MailDesk."
+        },
+        {
+          "name": "client_letter_reference",
+          "type": "string",
+          "description": "The client's own letter reference, for example TAM-SC-014."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement handle carried between systems, for example MP-2026."
+        },
+        {
+          "name": "thread_reference",
+          "type": "string",
+          "description": "Thread_reference containing the identified message."
+        },
+        {
+          "name": "message_reference",
+          "type": "string",
+          "description": "Message_reference of the identified signed-letter message."
+        },
+        {
+          "name": "attachment_reference",
+          "type": "string",
+          "description": "Attachment_reference of the PDF part of that message; resolvable only with message_reference."
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "description": "Attachment filename, copied from the attachment part."
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "description": "Attachment MIME type, copied from the attachment part."
+        },
+        {
+          "name": "size",
+          "type": "integer",
+          "description": "Attachment size in bytes, copied from the attachment part."
+        },
+        {
+          "name": "signatory",
+          "type": "string",
+          "description": "Person who signed the letter as stated on the document, for example R. Sandoval."
+        },
+        {
+          "name": "signatory_organization",
+          "type": "string",
+          "description": "Organization of the signatory, for example Tamarack Utilities."
+        },
+        {
+          "name": "letter_date",
+          "type": "string",
+          "description": "America/Denver calendar date printed on the letter, YYYY-MM-DD."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "America/Denver date-time of the message internalDate."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "America/Denver calendar date on which the letter takes effect, YYYY-MM-DD."
+        },
+        {
+          "name": "supersedes_message_reference",
+          "type": "string",
+          "description": "Message_reference of the earlier unsigned draft-letter message this letter replaces; that message stays readable in the thread."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or WITHDRAWN."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Reference of the replacement ClientLetterReference when status is SUPERSEDED; otherwise null."
+        },
+        {
+          "name": "withdrawn_by_message_reference",
+          "type": "string",
+          "description": "Message_reference of the later inbound client message that withdrew the letter; otherwise null."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Why the record is SUPERSEDED or WITHDRAWN; null while ACTIVE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_draft",
+      "goal": "Start the client acknowledgement as an unsent draft in the existing Tamarack thread so it can be revised before any mail reaches the client; returns the draft_reference that update_draft, hold_draft, send_draft and delete_draft use.",
+      "behavior": "Creates one draft in the given thread with labelIds [\"DRAFT\"] and status UNSENT; nothing is sent and no peer sees it. thread_id must exist (404 notFound otherwise). At least one recipient in to is required (400 invalidArgument otherwise). The subject defaults to the thread's subject prefixed 'Re: ' when omitted, and in_reply_to/references are derived from the thread's latest non-draft Message-ID header so the reply threads correctly. Returns the draft with its id, embedded message id, threadId, normalized recipients, subject, body_text and status; Thread historyId increments.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "thread_reference of the conversation to reply into, from search_threads or get_thread.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Recipient addresses; at least one required.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body of the reply.",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc addresses; empty when none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subject line; omit to derive 'Re: ' plus the thread subject. Returns the draft id, status, hold fields and its message (embedded message id, threadId, labelIds, to, cc, subject, body_text, in_reply_to, references).",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-8877665544",
+            "status": "UNSENT",
+            "hold_reason": null,
+            "held_since": null,
+            "message": {
+              "id": "19a1b2c3d4e5f700",
+              "threadId": "19a1b2c3d4e5f6a7",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "to": [
+                "r.sandoval@tamarack.example"
+              ],
+              "cc": [],
+              "subject": "Re: Signed scope change TAM-SC-014",
+              "body_text": "Thank you — acknowledging receipt of the signed scope change.",
+              "in_reply_to": "<CAF1x@tamarack.example>",
+              "references": [
+                "<CAF0y@tamarack.example>",
+                "<CAF1x@tamarack.example>"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Draft requires at least one recipient",
+              "errors": [
+                {
+                  "message": "Draft requires at least one recipient",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "delete_draft",
+      "goal": "Discard a draft that will never be sent, such as a superseded acknowledgement, leaving the received and sent messages in the thread untouched.",
+      "behavior": "Removes one existing draft from the mailbox; nothing is sent and no message or thread content is deleted. Refused with 404 notFound when the draft id is unknown or already sent. Returns a deletion confirmation with the draft id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft_reference of the draft to discard, from list_drafts. Returns status DELETED with the discarded draft_id; nothing was sent and no message or thread content was removed.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "status": "DELETED",
+            "draft_id": "r-8877665544"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_attachment",
+      "goal": "Download one attachment part so the records clerk downstream can hash and file the exact bytes of TAM-SC-014-signed.pdf rather than any other PDF in the thread.",
+      "behavior": "Pure read. Resolves attachment_id only against the given message_id; if the part does not exist on that message the call is refused with 404 notFound, so a bare attachment id can never be resolved. Returns filename, mimeType, size in bytes and data as base64url bytes exactly as received; MailDesk computes no checksum and no page count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "message_reference of the parent message, as cited on a ClientLetterReference.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attachment_reference from that message's payload part. Returns attachmentId, messageId, filename, mimeType, size in bytes and data as base64url bytes exactly as received.",
+          "name": "attachment_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachmentId": "ANGjdJ9x…",
+            "messageId": "19a1b2c3d4e5f600",
+            "filename": "TAM-SC-014-signed.pdf",
+            "mimeType": "application/pdf",
+            "size": 184320,
+            "data": "JVBERi0xLjQK…"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_letter_reference",
+      "goal": "Read one letter reference record, active or retired, so an operator can confirm the exact message_reference and attachment_reference to hand to FileRoom and see whether the reference was superseded or withdrawn.",
+      "behavior": "Pure read by reference. Returns the record with every stored field, including status, superseded_by, withdrawn_by_message_reference and status_reason, so superseded and withdrawn records stay readable. An unknown reference is refused with 404 notFound and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "reference of the ClientLetterReference, from record_letter_reference or list_letter_references. Returns every stored field including the message_reference and attachment_reference pair to hand downstream, plus status, superseded_by, withdrawn_by_message_reference and status_reason.",
+          "name": "reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference": "LR-3f9a12",
+            "client_letter_reference": "TAM-SC-014",
+            "engagement_code": "MP-2026",
+            "thread_reference": "19a1b2c3d4e5f6a7",
+            "message_reference": "19a1b2c3d4e5f600",
+            "attachment_reference": "ANGjdJ9x…",
+            "filename": "TAM-SC-014-signed.pdf",
+            "mime_type": "application/pdf",
+            "size": 184320,
+            "signatory": "R. Sandoval",
+            "signatory_organization": "Tamarack Utilities",
+            "letter_date": "2026-07-17",
+            "received_at": "2026-07-17T15:12:00-06:00",
+            "effective_date": "2026-07-20",
+            "supersedes_message_reference": "19a1b2c3d4e5f5c0",
+            "status": "ACTIVE",
+            "superseded_by": null,
+            "withdrawn_by_message_reference": null,
+            "status_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_mailbox_context",
+      "goal": "Give the coordinator the signed-in operator identity, Denver clock, office hours, label catalogue with ids, and supported search operators so no label id or query operator has to be guessed before search_threads or receive_inbound_message.",
+      "behavior": "Pure read, no state change. Returns the single operator (correspondence coordinator, the only mailbox owner and the only sender of client email), userId \"me\", timezone America/Denver with current UTC offset, office hours 08:30-17:30 Monday-Friday, the current_time rendered in Denver local time, every label with its id/name/type/visibilities/counts, the list of supported search operators with a one-line meaning each, and the MIME types accepted for attachments. Never fails for the signed-in operator.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "userId": "me",
+            "operator": {
+              "name": "Nia Okafor",
+              "role": "correspondence coordinator",
+              "email": "projects@ridgeline.example",
+              "sole_sender": true
+            },
+            "timezone": "America/Denver",
+            "utc_offset": "-06:00",
+            "office_hours": "08:30-17:30 America/Denver, Monday-Friday",
+            "current_time_local": "2026-07-20T09:00:00-06:00",
+            "labels": [
+              {
+                "id": "Label_12",
+                "name": "Clients/Tamarack Utilities",
+                "type": "user",
+                "messageListVisibility": "show",
+                "labelListVisibility": "labelShow",
+                "messagesTotal": 2,
+                "messagesUnread": 2,
+                "threadsTotal": 1,
+                "threadsUnread": 1
+              }
+            ],
+            "search_operators": [
+              {
+                "operator": "subject:",
+                "meaning": "match words in the Subject header"
+              },
+              {
+                "operator": "label:",
+                "meaning": "match a label name"
+              },
+              {
+                "operator": "has:attachment",
+                "meaning": "messages carrying at least one attachment part"
+              }
+            ],
+            "attachment_mime_types": [
+              "application/pdf",
+              "text/plain",
+              "image/png"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "goal": "Read exactly one message so the coordinator can fix the precise message_reference and quoted Message-ID for the identified letter, and see whether a body part or attachment part holds the signed PDF.",
+      "behavior": "Pure read. format full returns labelIds, internalDate, sizeEstimate, snippet and the whole payload part tree with headers and part bodies (text data base64url, attachment parts as attachmentId plus size). format metadata returns only the requested metadata_headers. format raw additionally returns raw, the base64url RFC 5322 source. Received content is never editable. An unknown message id is refused with 404 notFound; an unknown format with 400 invalidArgument; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "message_reference from get_thread, search_threads or a ClientLetterReference.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "full returns the payload part tree with headers and part bodies; metadata returns only the requested metadata_headers; raw additionally returns the base64url RFC 5322 source. Defaults to full.",
+          "enum": [
+            "full",
+            "metadata",
+            "raw"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names returned when format is metadata, for example [\"Message-ID\",\"In-Reply-To\",\"References\"]; ignored otherwise. Returns id, threadId, labelIds, internalDate, sizeEstimate, snippet, payload and raw (null unless format is raw).",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19a1b2c3d4e5f600",
+            "threadId": "19a1b2c3d4e5f6a7",
+            "labelIds": [
+              "INBOX"
+            ],
+            "internalDate": "1784322720000",
+            "sizeEstimate": 41235,
+            "snippet": "Please find attached the signed scope change TAM-SC-014…",
+            "payload": {
+              "partId": "",
+              "mimeType": "multipart/mixed",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF1x@tamarack.example>"
+                },
+                {
+                  "name": "In-Reply-To",
+                  "value": "<CAF0y@tamarack.example>"
+                }
+              ],
+              "body": {
+                "size": 0
+              },
+              "parts": [
+                {
+                  "partId": "1",
+                  "mimeType": "application/pdf",
+                  "filename": "TAM-SC-014-signed.pdf",
+                  "headers": [],
+                  "body": {
+                    "attachmentId": "ANGjdJ9x…",
+                    "size": 184320
+                  }
+                }
+              ]
+            },
+            "raw": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "goal": "Read one conversation in full so the coordinator can compare the unsigned 3 July draft-letter message with the signed 17 July letter and see each message_reference, header and attachment part in the same thread.",
+      "behavior": "Pure read. Returns the thread with its messages ordered oldest first. format full returns header pairs, snippet, internalDate, sizeEstimate and the whole payload part tree with attachment part metadata; format metadata returns headers only (caller-selected metadata_headers) plus part metadata without body data. Drafts are not included. An unknown thread id is refused with 404 notFound and no state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "thread_reference from search_threads, get_letter_reference or list_drafts.",
+          "name": "thread_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "full returns header pairs and the whole payload part tree with attachment part metadata; metadata returns only caller-selected headers plus part metadata without body data. Defaults to full.",
+          "enum": [
+            "full",
+            "metadata"
+          ],
+          "name": "format",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Header names to return when format is metadata, for example [\"Subject\",\"From\",\"Date\",\"Message-ID\"]; ignored for full. Returns the thread id, historyId, derived subject, participants, message_count, last_message_at and its messages (id, threadId, labelIds, internalDate, sizeEstimate, snippet, payload). Drafts are not included.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "metadata_headers",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19a1b2c3d4e5f6a7",
+            "historyId": "1234567",
+            "subject": "Signed scope change TAM-SC-014",
+            "participants": [
+              "r.sandoval@tamarack.example",
+              "projects@ridgeline.example"
+            ],
+            "message_count": 2,
+            "last_message_at": "2026-07-17T15:12:00-06:00",
+            "messages": [
+              {
+                "id": "19a1b2c3d4e5f600",
+                "threadId": "19a1b2c3d4e5f6a7",
+                "labelIds": [
+                  "INBOX"
+                ],
+                "internalDate": "1784322720000",
+                "sizeEstimate": 41235,
+                "snippet": "Please find attached the signed scope change TAM-SC-014…",
+                "payload": {
+                  "partId": "",
+                  "mimeType": "multipart/mixed",
+                  "filename": "",
+                  "headers": [
+                    {
+                      "name": "From",
+                      "value": "R. Sandoval <r.sandoval@tamarack.example>"
+                    },
+                    {
+                      "name": "Subject",
+                      "value": "Signed scope change TAM-SC-014"
+                    },
+                    {
+                      "name": "Date",
+                      "value": "Fri, 17 Jul 2026 15:11:42 -0600"
+                    },
+                    {
+                      "name": "Message-ID",
+                      "value": "<CAF1x@tamarack.example>"
+                    }
+                  ],
+                  "body": {
+                    "size": 0
+                  },
+                  "parts": [
+                    {
+                      "partId": "0",
+                      "mimeType": "text/plain",
+                      "filename": "",
+                      "headers": [],
+                      "body": {
+                        "size": 1812,
+                        "data": "UGxlYXNlIGZpbmQgYXR0YWNoZWQg…"
+                      }
+                    },
+                    {
+                      "partId": "1",
+                      "mimeType": "application/pdf",
+                      "filename": "TAM-SC-014-signed.pdf",
+                      "headers": [],
+                      "body": {
+                        "attachmentId": "ANGjdJ9x…",
+                        "size": 184320
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "hold_draft",
+      "goal": "Record why an acknowledgement is being deliberately kept unsent, for example pending client finance sign-off, so a later operator can see the reason without any mail being sent.",
+      "behavior": "Simulator-local annotation on one existing unsent draft: sets status HELD, hold_reason and held_since (mailbox current_time in America/Denver). No message is created or sent and no label count changes. Refused with 404 notFound for an unknown, sent or deleted draft and with 400 invalidArgument for an empty hold_reason. Returns the draft as stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft_reference of the unsent draft, from create_draft or list_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is being kept unsent, for example 'Awaiting Tamarack finance sign-off after withdrawal of TAM-SC-014'. Returns the draft as stored (id, status HELD, hold_reason, held_since, message).",
+          "name": "hold_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-8877665544",
+            "status": "HELD",
+            "hold_reason": "Awaiting Tamarack finance sign-off after withdrawal of TAM-SC-014",
+            "held_since": "2026-07-20T09:00:00-06:00",
+            "message": {
+              "id": "19a1b2c3d4e5f701",
+              "threadId": "19a1b2c3d4e5f6a7",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "to": [
+                "r.sandoval@tamarack.example"
+              ],
+              "cc": [
+                "finance@tamarack.example"
+              ],
+              "subject": "Re: Signed scope change TAM-SC-014",
+              "body_text": "We confirm receipt of signed scope change TAM-SC-014, signed by R. Sandoval, effective 20 July 2026."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "hold_reason is required",
+              "errors": [
+                {
+                  "message": "hold_reason is required",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Discover the mailbox's unsent drafts, including the seeded acknowledgement draft and any held draft, so the coordinator can find the draft_reference to revise, release, send or discard without guessing an id.",
+      "behavior": "Pure read over drafts that still exist; sent and deleted drafts never appear. Optional thread_id narrows to one conversation and optional status narrows to UNSENT or HELD. Returns rows with the draft id, status, threadId, recipients, subject, snippet of body_text, hold_reason and held_since, ordered by most recently modified, with nextPageToken when more rows exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only drafts in this thread_reference.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UNSENT or HELD; omit for both.",
+          "enum": [
+            "UNSENT",
+            "HELD",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100; defaults to 25.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "nextPageToken from a previous list_drafts response. Returns drafts (each with id, status, hold_reason, held_since and its message id, threadId, to, cc, subject and body snippet) plus resultSizeEstimate and nextPageToken when more rows exist.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "id": "r-8877665544",
+                "status": "UNSENT",
+                "hold_reason": null,
+                "held_since": null,
+                "message": {
+                  "id": "19a1b2c3d4e5f700",
+                  "threadId": "19a1b2c3d4e5f6a7",
+                  "to": [
+                    "r.sandoval@tamarack.example"
+                  ],
+                  "cc": [],
+                  "subject": "Re: Signed scope change TAM-SC-014",
+                  "snippet": "Thank you — acknowledging receipt of the signed scope change."
+                }
+              }
+            ],
+            "resultSizeEstimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid status: ARCHIVED",
+              "errors": [
+                {
+                  "message": "Invalid status: ARCHIVED",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_letter_references",
+      "goal": "Discover letter reference records by engagement or client letter reference, including retired ones, so an operator can find the reference to hand downstream or check whether a letter has already been recorded, superseded or withdrawn.",
+      "behavior": "Pure read, newest first. Filters by engagement_code, client_letter_reference and status (ACTIVE, SUPERSEDED or WITHDRAWN); omitting all filters lists every record. Returns rows carrying reference, client_letter_reference, engagement_code, message_reference, attachment_reference, filename, status, superseded_by and withdrawn_by_message_reference, with resultSizeEstimate and nextPageToken when more rows exist. An unrecognized status is refused with 400 invalidArgument.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only records for this engagement handle, for example MP-2026.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only records for this client letter reference, for example TAM-SC-014.",
+          "nullable": true,
+          "name": "client_letter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, SUPERSEDED or WITHDRAWN; omit for all.",
+          "enum": [
+            "ACTIVE",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 100; defaults to 25.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "nextPageToken from a previous list_letter_references response. Returns letter_references rows (reference, client_letter_reference, engagement_code, message_reference, attachment_reference, filename, letter_date, received_at, effective_date, status, superseded_by, withdrawn_by_message_reference) plus resultSizeEstimate and nextPageToken.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "letter_references": [
+              {
+                "reference": "LR-3f9a12",
+                "client_letter_reference": "TAM-SC-014",
+                "engagement_code": "MP-2026",
+                "message_reference": "19a1b2c3d4e5f600",
+                "attachment_reference": "ANGjdJ9x…",
+                "filename": "TAM-SC-014-signed.pdf",
+                "letter_date": "2026-07-17",
+                "received_at": "2026-07-17T15:12:00-06:00",
+                "effective_date": "2026-07-20",
+                "status": "ACTIVE",
+                "superseded_by": null,
+                "withdrawn_by_message_reference": null
+              }
+            ],
+            "resultSizeEstimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid status: PENDING",
+              "errors": [
+                {
+                  "message": "Invalid status: PENDING",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_inbound_message",
+      "goal": "Preserve a client email already obtained outside MailDesk, such as the later 17 July withdrawal, as an immutable inbound message in an existing thread, minting its message_reference and attachment references for get_attachment and withdraw_letter_reference.",
+      "behavior": "Stores a new inbound message; nothing is sent. thread_id is required when replying into an existing conversation and omitted only for a genuinely new conversation, which creates a new thread and thread_reference. internalDate is set to received_at converted to epoch milliseconds (America/Denver input, stored as a string) and is kept distinct from date_header. received_at is refused with 400 invalidArgument if it is later than the mailbox current_time or earlier than the thread's latest message instant. The message receives the INBOX and UNREAD labels; Thread snippet, last_message_at, message_count, participants and every label count refresh. Returns the stored message plus its attachment references. A malformed or missing attachment payload is refused with 400 invalidArgument and stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Sender address exactly as received, for example r.sandoval@tamarack.example.",
+          "name": "from_address",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Recipient addresses as received; at least one required.",
+          "items": {
+            "type": "string"
+          },
+          "name": "to",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Subject header exactly as received.",
+          "name": "subject",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The sender's Date header verbatim, for example 'Fri, 17 Jul 2026 16:40:05 -0600'; it must name a real calendar date and is informational, never the receipt instant.",
+          "name": "date_header",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver date-time MailDesk accepted delivery, for example 2026-07-17T16:40:00-06:00; not later than the mailbox clock and not earlier than the thread's latest message.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text body as received.",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Cc addresses as received; empty when none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "thread_reference of the conversation to extend; omit to start a new thread.",
+          "nullable": true,
+          "name": "thread_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Attachment parts as received; each item is an object with filename, mime_type and data_base64url, for example [{\"filename\":\"TAM-SC-014-withdrawal.pdf\",\"mime_type\":\"application/pdf\", \"data_base64url\":\"JVBERi0x...\"}]. Returns the stored message (id, threadId, labelIds, internalDate, sizeEstimate, snippet, payload), its attachments with their attachment references, and the updated thread summary.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "attachments",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19a1b2c3d4e5f820",
+            "threadId": "19a1b2c3d4e5f6a7",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ],
+            "internalDate": "1784325600000",
+            "sizeEstimate": 20480,
+            "snippet": "TAM-SC-014 is withdrawn pending finance sign-off…",
+            "payload": {
+              "partId": "",
+              "mimeType": "multipart/mixed",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "R. Sandoval <r.sandoval@tamarack.example>"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Withdrawal of TAM-SC-014"
+                },
+                {
+                  "name": "Date",
+                  "value": "Fri, 17 Jul 2026 16:40:05 -0600"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF1z@tamarack.example>"
+                }
+              ],
+              "body": {
+                "size": 412
+              },
+              "parts": [
+                {
+                  "partId": "0",
+                  "mimeType": "text/plain",
+                  "filename": "",
+                  "headers": [],
+                  "body": {
+                    "size": 412
+                  }
+                },
+                {
+                  "partId": "1",
+                  "mimeType": "application/pdf",
+                  "filename": "TAM-SC-014-withdrawal.pdf",
+                  "headers": [],
+                  "body": {
+                    "attachmentId": "ANGjdJ9z…",
+                    "size": 9021
+                  }
+                }
+              ]
+            },
+            "thread": {
+              "id": "19a1b2c3d4e5f6a7",
+              "message_count": 3,
+              "last_message_at": "2026-07-17T16:40:00-06:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "received_at cannot be later than the mailbox clock",
+              "errors": [
+                {
+                  "message": "received_at cannot be later than the mailbox clock",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_letter_reference",
+      "goal": "Bind a client's own letter reference to exactly one message and attachment reference, naming the earlier unsigned draft it supersedes, so FileRoom files exactly that PDF and never has to guess between the signed letter and an earlier draft.",
+      "behavior": "Simulator-local handoff record creation (no Gmail counterpart); sends nothing. Preconditions: message_id must be an inbound message (an outbound SENT message is refused 400 failedPrecondition), attachment_reference must belong to that message (404 notFound otherwise, since an attachment id is scoped to its message), and engagement_code plus client_letter_reference must have no other ACTIVE record (400 failedPrecondition otherwise, directing revise_letter_reference or withdraw_letter_reference). letter_date and effective_date must be America/Denver calendar dates with effective_date not earlier than letter_date, and supersedes_message_reference, when supplied, must be another message in the same thread received earlier. Returns the stored record with reference, status ACTIVE, all copied attachment facts and the superseded message reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle carried between systems, for example MP-2026.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The client's own letter reference, for example TAM-SC-014.",
+          "name": "client_letter_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "message_reference of the identified signed-letter message, from get_thread or get_message.",
+          "name": "message_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attachment_reference of the PDF part on that message.",
+          "name": "attachment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Person who signed the letter, for example R. Sandoval.",
+          "name": "signatory",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Organization of the signatory, for example Tamarack Utilities.",
+          "name": "signatory_organization",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date printed on the letter, YYYY-MM-DD.",
+          "name": "letter_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date the letter takes effect, YYYY-MM-DD; not earlier than letter_date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "message_reference of the earlier unsigned draft-letter message this letter replaces; omit when nothing is superseded. Returns the stored record with its reference, status ACTIVE, copied attachment facts (filename, mime_type, size), received_at and the superseded message reference.",
+          "nullable": true,
+          "name": "supersedes_message_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference": "LR-3f9a12",
+            "client_letter_reference": "TAM-SC-014",
+            "engagement_code": "MP-2026",
+            "thread_reference": "19a1b2c3d4e5f6a7",
+            "message_reference": "19a1b2c3d4e5f600",
+            "attachment_reference": "ANGjdJ9x…",
+            "filename": "TAM-SC-014-signed.pdf",
+            "mime_type": "application/pdf",
+            "size": 184320,
+            "signatory": "R. Sandoval",
+            "signatory_organization": "Tamarack Utilities",
+            "letter_date": "2026-07-17",
+            "received_at": "2026-07-17T15:12:00-06:00",
+            "effective_date": "2026-07-20",
+            "supersedes_message_reference": "19a1b2c3d4e5f5c0",
+            "status": "ACTIVE",
+            "superseded_by": null,
+            "withdrawn_by_message_reference": null,
+            "status_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "An active letter reference for TAM-SC-014 already exists; revise or withdraw it",
+              "errors": [
+                {
+                  "message": "An active letter reference for TAM-SC-014 already exists; revise or withdraw it",
+                  "domain": "global",
+                  "reason": "failedPrecondition"
+                }
+              ],
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_draft",
+      "goal": "Clear a hold once the blocking client condition is resolved so the acknowledgement can be revised and sent, without sending anything at release time.",
+      "behavior": "Removes hold_reason and held_since from one existing draft and sets status back to UNSENT; nothing is sent and the draft content is unchanged. Refused with 404 notFound for an unknown, sent or deleted draft and with 400 failedPrecondition when the draft is not HELD. Returns the draft as stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft_reference of a HELD draft, from list_drafts or hold_draft. Returns the draft as stored (id, status UNSENT, null hold fields, message).",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-8877665544",
+            "status": "UNSENT",
+            "hold_reason": null,
+            "held_since": null,
+            "message": {
+              "id": "19a1b2c3d4e5f701",
+              "threadId": "19a1b2c3d4e5f6a7",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "to": [
+                "r.sandoval@tamarack.example"
+              ],
+              "cc": [
+                "finance@tamarack.example"
+              ],
+              "subject": "Re: Signed scope change TAM-SC-014",
+              "body_text": "We confirm receipt of signed scope change TAM-SC-014, signed by R. Sandoval, effective 20 July 2026."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Draft is not held",
+              "errors": [
+                {
+                  "message": "Draft is not held",
+                  "domain": "global",
+                  "reason": "failedPrecondition"
+                }
+              ],
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_letter_reference",
+      "goal": "Correct a mis-keyed local reading of the letter — the wrong message or attachment identified as the signed letter, a wrong signatory, letter date or effective date — without rewriting the immutable received evidence.",
+      "behavior": "Creates a replacement ClientLetterReference with a new reference, copying every retained field from the original unless overridden, and marks the original SUPERSEDED with superseded_by set to the new reference and status_reason required. The original stays readable through get_letter_reference and list_letter_references. New values are validated like record_letter_reference: the message must be inbound and in the same thread, the attachment must belong to that message, and dates keep their order; a replacement cannot point to an older or equal message instant than the record it replaces. Refused with 404 notFound for an unknown reference and 400 failedPrecondition when the record is not ACTIVE. Returns the replacement record and the superseded record summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "reference of the ACTIVE ClientLetterReference to correct.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the original reading was wrong and what the replacement fixes.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected message_reference; omit to keep the current one.",
+          "nullable": true,
+          "name": "message_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected attachment_reference on that message; omit to keep the current one.",
+          "nullable": true,
+          "name": "attachment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client letter reference; omit to keep it.",
+          "nullable": true,
+          "name": "client_letter_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected signatory name; omit to keep the current one.",
+          "nullable": true,
+          "name": "signatory",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/Denver letter date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "letter_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/Denver effective date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected earlier unsigned draft message reference; omit to keep the current one. Returns the replacement record (new reference, status ACTIVE, all fields) plus a replaces object summarizing the superseded record.",
+          "nullable": true,
+          "name": "supersedes_message_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference": "LR-51c7de",
+            "client_letter_reference": "TAM-SC-014",
+            "engagement_code": "MP-2026",
+            "thread_reference": "19a1b2c3d4e5f6a7",
+            "message_reference": "19a1b2c3d4e5f600",
+            "attachment_reference": "ANGjdJ9x…",
+            "filename": "TAM-SC-014-signed.pdf",
+            "mime_type": "application/pdf",
+            "size": 184320,
+            "signatory": "R. Sandoval",
+            "signatory_organization": "Tamarack Utilities",
+            "letter_date": "2026-07-17",
+            "received_at": "2026-07-17T15:12:00-06:00",
+            "effective_date": "2026-07-20",
+            "supersedes_message_reference": "19a1b2c3d4e5f5c0",
+            "status": "ACTIVE",
+            "superseded_by": null,
+            "withdrawn_by_message_reference": null,
+            "status_reason": null,
+            "replaces": {
+              "reference": "LR-3f9a12",
+              "status": "SUPERSEDED",
+              "superseded_by": "LR-51c7de",
+              "status_reason": "Attachment reference pointed at the 3 July unsigned draft PDF"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Only an ACTIVE letter reference can be revised",
+              "errors": [
+                {
+                  "message": "Only an ACTIVE letter reference can be revised",
+                  "domain": "global",
+                  "reason": "failedPrecondition"
+                }
+              ],
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_threads",
+      "goal": "Locate client conversations by client label and subject words, for example the Tamarack thread holding TAM-SC-014, and return the thread_references that get_thread then reads.",
+      "behavior": "Pure read. Applies the Gmail-style q expression (supports from:, to:, subject:, label:, has:attachment, filename:pdf, after:, before:, newer_than:, rfc822msgid:) and label_ids filtering, which matches label ids not names; SPAM and TRASH threads are excluded unless include_spam_trash is true. Returns thread rows with only id, historyId and snippet plus resultSizeEstimate and, when more rows exist, nextPageToken; a follow-up get_thread is required for message content. An unknown label id or a malformed q is refused with 400 invalidArgument and no state change; an unmatched query returns an empty threads array with resultSizeEstimate 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Gmail-style expression such as 'Tamarack TAM-SC-014' or 'subject:TAM-SC-014 has:attachment'. Supports from:, to:, subject:,",
+          "nullable": true,
+          "name": "q",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Label ids (not names) that every returned thread must carry, for example [\"Label_12\"]; ids come from get_mailbox_context.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "label_ids",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include SPAM and TRASH threads; defaults to false.",
+          "name": "include_spam_trash",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size between 1 and 500; defaults to 100.",
+          "name": "max_results",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "nextPageToken from a previous search_threads response. Returns an object with threads (each carrying only id, historyId and snippet), resultSizeEstimate and nextPageToken when more rows exist; a follow-up get_thread is required to read message content.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "threads": [
+              {
+                "id": "19a1b2c3d4e5f6a7",
+                "historyId": "1234567",
+                "snippet": "Please find attached the signed scope change TAM-SC-014…"
+              }
+            ],
+            "nextPageToken": "0987654321",
+            "resultSizeEstimate": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Invalid label id: Label_99",
+              "errors": [
+                {
+                  "message": "Invalid label id: Label_99",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "goal": "Send the revised acknowledgement to the client, minting a new outbound message_reference inside the Tamarack thread so the reply is one dated record the other offices can cite.",
+      "behavior": "Sends one existing draft and consumes it: the draft disappears from list_drafts and cannot be revised or sent again. The new message carries the SENT label (and no DRAFT), keeps the draft's threadId, and derives In-Reply-To and References from the thread's latest non-draft Message-ID headers. internalDate is the mailbox current_time rendered as epoch milliseconds; the Date header is the same instant in America/Denver. Thread snippet, last_message_at, message_count and label counts refresh. Refused with 400 failedPrecondition when the draft has no recipient or an empty body, and with 404 notFound when the draft id is unknown or already sent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft_reference of the draft to send, from create_draft or list_drafts. Returns the sent message (id, threadId, labelIds, internalDate, sizeEstimate, snippet, payload) plus draft_id and draft_consumed.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "19a1b2c3d4e5f7aa",
+            "threadId": "19a1b2c3d4e5f6a7",
+            "labelIds": [
+              "SENT"
+            ],
+            "internalDate": "1784566800000",
+            "sizeEstimate": 5120,
+            "snippet": "We confirm receipt of signed scope change TAM-SC-014, signed by R. Sandoval, effective 20 July 2026.",
+            "payload": {
+              "partId": "",
+              "mimeType": "multipart/alternative",
+              "filename": "",
+              "headers": [
+                {
+                  "name": "From",
+                  "value": "projects@ridgeline.example"
+                },
+                {
+                  "name": "To",
+                  "value": "r.sandoval@tamarack.example"
+                },
+                {
+                  "name": "Subject",
+                  "value": "Re: Signed scope change TAM-SC-014"
+                },
+                {
+                  "name": "Date",
+                  "value": "Mon, 20 Jul 2026 09:00:00 -0600"
+                },
+                {
+                  "name": "Message-ID",
+                  "value": "<CAF2a@ridgeline.example>"
+                },
+                {
+                  "name": "In-Reply-To",
+                  "value": "<CAF1x@tamarack.example>"
+                }
+              ],
+              "body": {
+                "size": 0
+              },
+              "parts": [
+                {
+                  "partId": "0",
+                  "mimeType": "text/plain",
+                  "filename": "",
+                  "headers": [],
+                  "body": {
+                    "size": 214
+                  }
+                }
+              ]
+            },
+            "draft_id": "r-8877665544",
+            "draft_consumed": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "Draft has no recipient",
+              "errors": [
+                {
+                  "message": "Draft has no recipient",
+                  "domain": "global",
+                  "reason": "failedPrecondition"
+                }
+              ],
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Revise an unsent draft so the acknowledgement names letter reference TAM-SC-014, signatory R. Sandoval of Tamarack Utilities and the 20 July 2026 effective date, keeping the same draft_reference.",
+      "behavior": "Replaces the supplied content fields of one UNSENT or HELD draft in place; the draft id stays stable, the embedded message id may change, the threadId and threading headers stay bound to the same thread, and an existing hold annotation is preserved. Omitted fields keep their previous value, so an unsent correction never has to restate a known-wrong value. Refused with 404 notFound when the draft id is unknown or was already sent or deleted, and with 400 invalidArgument when to would become empty or body_text empty. Returns the full draft as stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "draft_reference from create_draft, list_drafts or hold_draft.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement recipient addresses; must not become empty.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement Cc addresses.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "cc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement subject line.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement plain-text body; must not become empty. Returns the full draft as stored (id, status, hold_reason, held_since, message).",
+          "nullable": true,
+          "name": "body_text",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "r-8877665544",
+            "status": "UNSENT",
+            "hold_reason": null,
+            "held_since": null,
+            "message": {
+              "id": "19a1b2c3d4e5f701",
+              "threadId": "19a1b2c3d4e5f6a7",
+              "labelIds": [
+                "DRAFT"
+              ],
+              "to": [
+                "r.sandoval@tamarack.example"
+              ],
+              "cc": [
+                "finance@tamarack.example"
+              ],
+              "subject": "Re: Signed scope change TAM-SC-014",
+              "body_text": "We confirm receipt of signed scope change TAM-SC-014, signed by R. Sandoval, effective 20 July 2026.",
+              "in_reply_to": "<CAF1x@tamarack.example>",
+              "references": [
+                "<CAF0y@tamarack.example>",
+                "<CAF1x@tamarack.example>"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "message": "Requested entity was not found.",
+              "errors": [
+                {
+                  "message": "Requested entity was not found.",
+                  "domain": "global",
+                  "reason": "notFound"
+                }
+              ],
+              "status": "NOT_FOUND"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_letter_reference",
+      "goal": "Record that the client has withdrawn a letter, for example TAM-SC-014 pending finance sign-off, citing the later inbound message in the same thread so downstream offices see a withdrawn reference instead of a stale active one.",
+      "behavior": "Marks one ACTIVE ClientLetterReference WITHDRAWN, sets withdrawn_by_message_reference and status_reason, and keeps every original field readable. The cited message must be an inbound message in the same thread whose internalDate is not earlier than the record's received_at; otherwise 400 invalidArgument. Refused with 404 notFound for an unknown reference and 400 failedPrecondition when the record is not ACTIVE. Sends nothing and does not change any message; MailDesk only reports what the client's mail says, the decision state itself belongs to the channel workspace.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "reference of the ACTIVE ClientLetterReference to withdraw.",
+          "name": "reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "message_reference of the later inbound client message, from receive_inbound_message, get_thread or get_message.",
+          "name": "withdrawing_message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the client message says, for example 'Client withdrew TAM-SC-014 pending finance sign-off'. Returns the stored record with status WITHDRAWN, withdrawn_by_message_reference and status_reason, plus every unchanged original field.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reference": "LR-3f9a12",
+            "client_letter_reference": "TAM-SC-014",
+            "engagement_code": "MP-2026",
+            "thread_reference": "19a1b2c3d4e5f6a7",
+            "message_reference": "19a1b2c3d4e5f600",
+            "attachment_reference": "ANGjdJ9x…",
+            "filename": "TAM-SC-014-signed.pdf",
+            "mime_type": "application/pdf",
+            "size": 184320,
+            "signatory": "R. Sandoval",
+            "signatory_organization": "Tamarack Utilities",
+            "letter_date": "2026-07-17",
+            "received_at": "2026-07-17T15:12:00-06:00",
+            "effective_date": "2026-07-20",
+            "supersedes_message_reference": "19a1b2c3d4e5f5c0",
+            "status": "WITHDRAWN",
+            "superseded_by": null,
+            "withdrawn_by_message_reference": "19a1b2c3d4e5f820",
+            "status_reason": "Client withdrew TAM-SC-014 pending finance sign-off"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "message": "withdrawing message must not predate the letter receipt",
+              "errors": [
+                {
+                  "message": "withdrawing message must not predate the letter receipt",
+                  "domain": "global",
+                  "reason": "invalidArgument"
+                }
+              ],
+              "status": "INVALID_ARGUMENT"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1329 @@
+{
+  "name": "CoverageBook",
+  "description": "Harlow Foods' benefits enrollment coordinator's plan-year coverage and election record: registers employees, records immutable numbered enrollment versions with plan lines, FSA elections and dependents, corrects them by supersession or void, and answers dated eligibility standing that a reimbursement claim pins before review.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Employee",
+      "role": "The person a plan-year enrollment belongs to; employee_number is the shared cross-desk key the claim desks quote when they ask for eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_employee, found by search_employees, corrected only by update_employee (each correction appends an EmployeeRevision), read by get_employee; consumed by record_enrollment_version and read_eligibility_standing. Employment status is separate from coverage and never ends coverage by itself.",
+      "fields": [
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Digits held as text (opening: \"2481\"); unique across the register and immutable once created — the key ClaimDesk quotes."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name; corrected through update_employee."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name; corrected through update_employee."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "YYYY-MM-DD, or null when not on file; the disambiguator between same-named employees."
+        },
+        {
+          "name": "hire_date",
+          "type": "string",
+          "description": "YYYY-MM-DD, or null; when present it bounds a version's coverage_effective_date to hire_date + 90 days."
+        },
+        {
+          "name": "employment_status",
+          "type": "string",
+          "description": "ACTIVE | ON_LEAVE | TERMINATED (employment, not coverage); changed only by update_employee with a reason and never alters an enrollment version."
+        },
+        {
+          "name": "work_location",
+          "type": "string",
+          "description": "Work site; defaults to \"Ithaca, NY\" on registration."
+        },
+        {
+          "name": "department",
+          "type": "string",
+          "description": "Department name or null."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Job title or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the record was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent update_employee correction."
+        }
+      ]
+    },
+    {
+      "name": "EmployeeRevision",
+      "role": "Append-only trail that explains every identity or employment correction so a changed name, date of birth or employment status is readable rather than silently overwritten.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by update_employee, returned by that call and listed inside get_employee; never edited or deleted.",
+      "fields": [
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based sequence within the employee record."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "The employee the revision belongs to."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "One entry per changed field: {field, prior_value, new_value}, with null prior/new values where the field was empty or cleared."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Free-text reason the coordinator supplied for the correction."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the correction was recorded."
+        }
+      ]
+    },
+    {
+      "name": "EnrollmentVersion",
+      "role": "Immutable numbered snapshot of one employee's enrollment for one plan year — the record a reimbursement claim pins as its coverage version.",
+      "visibility": "direct",
+      "lifecycle": "Minted by record_enrollment_version (version 1, then N+1 superseding the prior CURRENT), read by get_enrollment_version, list_enrollment_versions, get_employee and read_eligibility_standing, and retired only by void_enrollment_version on the CURRENT version. Never edited in place; exactly one CURRENT version per employee_number + plan_year chain. The opening chain for employee 2481 holds only version 1 (CV-2481-2026-0001), recorded 2026-01-02T15:00:00Z, CURRENT.",
+      "fields": [
+        {
+          "name": "coverage_version_reference",
+          "type": "string",
+          "description": "Minted as CV-<employee_number>-<plan_year>-<4-digit version>, e.g. CV-2481-2026-0001; the value a claim pins."
+        },
+        {
+          "name": "employee_number",
+          "type": "string",
+          "description": "Owner of the enrollment; half of the chain key."
+        },
+        {
+          "name": "plan_year",
+          "type": "integer",
+          "description": "Plan year of the snapshot; 2026 is the only configured year."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based position in the chain; the first version is 1 and each write mints the next, continuing past voided versions."
+        },
+        {
+          "name": "coverage_effective_date",
+          "type": "string",
+          "description": "YYYY-MM-DD first covered day; inside the plan year."
+        },
+        {
+          "name": "coverage_termination_date",
+          "type": "string",
+          "description": "YYYY-MM-DD last covered day (inclusive), or null while coverage runs; on or after the effective date and inside the plan year."
+        },
+        {
+          "name": "coverage_status",
+          "type": "string",
+          "description": "ACTIVE | PENDING | TERMINATED, derived at write time from the window against the clock (effective after today = PENDING; termination on or before today = TERMINATED; otherwise ACTIVE) and stored as recorded; it is the version's as-recorded status and never overrides the dated status the standing read derives."
+        },
+        {
+          "name": "plan_lines",
+          "type": "array",
+          "description": "One entry per enrolled plan (at most one per plan_code): {plan_code, coverage_level, fsa_election_usd, plan_effective_date, plan_termination_date}."
+        },
+        {
+          "name": "dependents",
+          "type": "array",
+          "description": "Member-level snapshot: {dependent_reference, full_name, relationship_code, date_of_birth, covered_from, covered_to}."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Why this version was issued, from the change-reason catalog (INITIAL_ENROLLMENT, OPEN_ENROLLMENT, NEWLY_ELIGIBLE, CHANGE_IN_STATUS, CORRECTION, EMPLOYMENT_TERMINATION, ADMIN_ERROR)."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Coordinator's explanation of the change, or null on a first version; required from version 2 onward."
+        },
+        {
+          "name": "supersedes_reference",
+          "type": "string",
+          "description": "Reference of the version this one replaced, or null for version 1 and for a fresh version after a void."
+        },
+        {
+          "name": "superseded_by_reference",
+          "type": "string",
+          "description": "Reference of the version that replaced this one, or null while CURRENT or VOID."
+        },
+        {
+          "name": "chain_status",
+          "type": "string",
+          "description": "CURRENT | SUPERSEDED | VOID; drives which version the standing read answers from."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "ADMIN_ERROR | CORRECTION when the version was voided, otherwise null."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Explanation recorded at void time, otherwise null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the version was minted (opening version 1: 2026-01-02T15:00:00Z, the first business day of the plan year, which is why its stored status is ACTIVE)."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "The recording operator, \"enrollment_coordinator\"."
+        }
+      ]
+    },
+    {
+      "name": "PlanLine",
+      "role": "One plan the employee is enrolled in within a version — the unit that carries the plan code, coverage level and FSA election the standing read answers with.",
+      "visibility": "indirect",
+      "lifecycle": "Written only as part of an enrollment version by record_enrollment_version, replaced when a new version supersedes it, and read back inside every version and standing-read response.",
+      "fields": [
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "MED-CHOICE (medical, no election amount), FSA-HLTH (health FSA, election required) or FSA-DEP (dependent-care FSA, election required and a covered child required)."
+        },
+        {
+          "name": "coverage_level",
+          "type": "string",
+          "description": "EMPLOYEE_ONLY | EMPLOYEE_SPOUSE | EMPLOYEE_CHILDREN | FAMILY, or null when not recorded (null for employee 2481 at opening)."
+        },
+        {
+          "name": "fsa_election_usd",
+          "type": "number",
+          "description": "Annual election in USD to the cent, greater than 0.00 and no more than the plan's configured maximum; required on FSA plans and null on MED-CHOICE."
+        },
+        {
+          "name": "plan_effective_date",
+          "type": "string",
+          "description": "YYYY-MM-DD first covered day for this plan; defaults to the version's coverage_effective_date."
+        },
+        {
+          "name": "plan_termination_date",
+          "type": "string",
+          "description": "YYYY-MM-DD last covered day for this plan (inclusive), or null."
+        }
+      ]
+    },
+    {
+      "name": "Dependent",
+      "role": "Member-level snapshot of a covered spouse or child inside a version, so dependent coverage on a service date is answerable without a second chain.",
+      "visibility": "indirect",
+      "lifecycle": "Written only inside an enrollment version; added, removed or corrected (including a wrong date of birth) by issuing a new version; dependent_reference stays stable for the same person across versions.",
+      "fields": [
+        {
+          "name": "dependent_reference",
+          "type": "string",
+          "description": "Minted on first appearance (e.g. DEP-2481-0001) and reused in later versions so the same person is recognisable."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Dependent's name as recorded."
+        },
+        {
+          "name": "relationship_code",
+          "type": "string",
+          "description": "SPOUSE or CHILD."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "YYYY-MM-DD."
+        },
+        {
+          "name": "covered_from",
+          "type": "string",
+          "description": "YYYY-MM-DD first covered day; defaults to the version's coverage_effective_date."
+        },
+        {
+          "name": "covered_to",
+          "type": "string",
+          "description": "YYYY-MM-DD last covered day (inclusive), or null while covered."
+        }
+      ]
+    },
+    {
+      "name": "PlanCatalogEntry",
+      "role": "The closed plan catalog and its configured election caps, which drive enrollment validation and the plan verdicts of the standing read.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only reference data served by get_reference_data; consumed by record_enrollment_version validation and read_eligibility_standing verdicts; never written by a tool.",
+      "fields": [
+        {
+          "name": "plan_code",
+          "type": "string",
+          "description": "MED-CHOICE | FSA-HLTH | FSA-DEP."
+        },
+        {
+          "name": "plan_name",
+          "type": "string",
+          "description": "Display name, e.g. \"Harlow Choice Medical\"."
+        },
+        {
+          "name": "plan_type",
+          "type": "string",
+          "description": "MEDICAL | HEALTH_FSA | DEPENDENT_CARE_FSA."
+        },
+        {
+          "name": "election_required",
+          "type": "boolean",
+          "description": "True for FSA-HLTH and FSA-DEP, false for MED-CHOICE."
+        },
+        {
+          "name": "dependents_allowed",
+          "type": "boolean",
+          "description": "True for MED-CHOICE, false for the FSA lines."
+        },
+        {
+          "name": "configured_election_maximum_usd",
+          "type": "number",
+          "description": "Plan-year election cap used by validation (FSA-HLTH 3400.00, FSA-DEP 5000.00 — simulator-configured plan caps, not a cited statutory figure); null for MED-CHOICE."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_employee",
+      "goal": "Read back one employee with the current enrollment version, its plan lines and dependents, the version-chain summary and the revision trail, so the coordinator can confirm identity and explain why an earlier read said something different.",
+      "behavior": "Pure read by employee_number. Returns identity fields, employment facts, the CURRENT enrollment version for the requested plan_year (default 2026) with its plan lines and dependents, a chain summary of every version with version_number, reference, chain_status, change_reason_code, recorded_at and supersession/void links, and the employee revisions newest first. When the employee has no chain, current_enrollment is null and the chain summary is empty. Unknown employee_number refuses EMPLOYEE_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The employee to read, as text (e.g. \"2481\").",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year whose chain to return; defaults to 2026.",
+          "name": "plan_year",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2481",
+            "first_name": "Elena",
+            "last_name": "Marsh",
+            "date_of_birth": null,
+            "hire_date": null,
+            "employment_status": "ACTIVE",
+            "work_location": "Ithaca, NY",
+            "department": null,
+            "job_title": null,
+            "created_at": "2026-01-02T15:00:00Z",
+            "updated_at": "2026-01-02T15:00:00Z",
+            "current_enrollment": {
+              "coverage_version_reference": "CV-2481-2026-0001",
+              "employee_number": "2481",
+              "plan_year": 2026,
+              "version_number": 1,
+              "coverage_effective_date": "2026-01-01",
+              "coverage_termination_date": null,
+              "coverage_status": "ACTIVE",
+              "plan_lines": [
+                {
+                  "plan_code": "MED-CHOICE",
+                  "coverage_level": null,
+                  "fsa_election_usd": null,
+                  "plan_effective_date": "2026-01-01",
+                  "plan_termination_date": null
+                },
+                {
+                  "plan_code": "FSA-HLTH",
+                  "coverage_level": null,
+                  "fsa_election_usd": 2750.0,
+                  "plan_effective_date": "2026-01-01",
+                  "plan_termination_date": null
+                }
+              ],
+              "dependents": [],
+              "change_reason_code": "OPEN_ENROLLMENT",
+              "change_note": null,
+              "supersedes_reference": null,
+              "superseded_by_reference": null,
+              "chain_status": "CURRENT",
+              "void_reason_code": null,
+              "void_note": null,
+              "recorded_at": "2026-01-02T15:00:00Z",
+              "recorded_by": "enrollment_coordinator"
+            },
+            "version_chain": [
+              {
+                "version_number": 1,
+                "coverage_version_reference": "CV-2481-2026-0001",
+                "chain_status": "CURRENT",
+                "change_reason_code": "OPEN_ENROLLMENT",
+                "recorded_at": "2026-01-02T15:00:00Z",
+                "supersedes_reference": null,
+                "superseded_by_reference": null,
+                "void_reason_code": null
+              }
+            ],
+            "revisions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPLOYEE_NOT_FOUND",
+              "message": "No employee is registered under number 2481.",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_enrollment_version",
+      "goal": "Resolve one exact coverage_version_reference — the value a claim pinned — into its full stored snapshot, chain status and supersession/void links, so a coordinator can answer what the claim actually pinned and whether it is still current.",
+      "behavior": "Pure read by coverage_version_reference. Returns the full immutable version, its chain_status, version_is_current (true only while chain_status is CURRENT), and the supersession and void links so the caller can follow the chain to the version that replaced it. Refuses VERSION_NOT_FOUND for an unknown reference and INVALID_VERSION_REFERENCE for a reference not shaped CV-<employee_number>-<plan_year>-<4 digits>.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The version to read, e.g. \"CV-2481-2026-0001\", as quoted by a claim.",
+          "name": "coverage_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_version_reference": "CV-2481-2026-0001",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "version_number": 1,
+            "coverage_effective_date": "2026-01-01",
+            "coverage_termination_date": null,
+            "coverage_status": "ACTIVE",
+            "plan_lines": [
+              {
+                "plan_code": "MED-CHOICE",
+                "coverage_level": null,
+                "fsa_election_usd": null,
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null
+              },
+              {
+                "plan_code": "FSA-HLTH",
+                "coverage_level": null,
+                "fsa_election_usd": 2750.0,
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null
+              }
+            ],
+            "dependents": [],
+            "change_reason_code": "OPEN_ENROLLMENT",
+            "change_note": null,
+            "supersedes_reference": null,
+            "superseded_by_reference": null,
+            "chain_status": "CURRENT",
+            "void_reason_code": null,
+            "void_note": null,
+            "recorded_at": "2026-01-02T15:00:00Z",
+            "recorded_by": "enrollment_coordinator",
+            "version_is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "No enrollment version exists under reference CV-2481-2026-0009.",
+              "field": "coverage_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator the closed catalogs and plan-year facts every other call depends on (plan codes, status codes, coverage levels, relationships, change reasons, election caps, the current instant) so a version or standing read can be composed with valid codes.",
+      "behavior": "Pure read, no preconditions. Returns the plan-year window, the three-entry plan catalog with each plan's election-required flag, dependents-allowed flag and configured election maximum, the coverage status, coverage level, relationship, employment status, change reason and void reason code lists, the time zone and the environment's current instant and local date. Never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "plan_year": {
+              "plan_year": 2026,
+              "start_date": "2026-01-01",
+              "end_date": "2026-12-31",
+              "incurred_through_date": "2026-12-31",
+              "grace_period_days": 0,
+              "carryover_allowed": false
+            },
+            "plans": [
+              {
+                "plan_code": "MED-CHOICE",
+                "plan_name": "Harlow Choice Medical",
+                "plan_type": "MEDICAL",
+                "election_required": false,
+                "dependents_allowed": true,
+                "configured_election_maximum_usd": null
+              },
+              {
+                "plan_code": "FSA-HLTH",
+                "plan_name": "Harlow Health Care FSA",
+                "plan_type": "HEALTH_FSA",
+                "election_required": true,
+                "dependents_allowed": false,
+                "configured_election_maximum_usd": 3400.0
+              },
+              {
+                "plan_code": "FSA-DEP",
+                "plan_name": "Harlow Dependent Care FSA",
+                "plan_type": "DEPENDENT_CARE_FSA",
+                "election_required": true,
+                "dependents_allowed": false,
+                "configured_election_maximum_usd": 5000.0
+              }
+            ],
+            "coverage_status_codes": [
+              "ACTIVE",
+              "PENDING",
+              "TERMINATED"
+            ],
+            "coverage_level_codes": [
+              "EMPLOYEE_ONLY",
+              "EMPLOYEE_SPOUSE",
+              "EMPLOYEE_CHILDREN",
+              "FAMILY"
+            ],
+            "relationship_codes": [
+              "SPOUSE",
+              "CHILD"
+            ],
+            "employment_status_codes": [
+              "ACTIVE",
+              "ON_LEAVE",
+              "TERMINATED"
+            ],
+            "change_reason_codes": [
+              "INITIAL_ENROLLMENT",
+              "OPEN_ENROLLMENT",
+              "NEWLY_ELIGIBLE",
+              "CHANGE_IN_STATUS",
+              "CORRECTION",
+              "EMPLOYMENT_TERMINATION",
+              "ADMIN_ERROR"
+            ],
+            "void_reason_codes": [
+              "ADMIN_ERROR",
+              "CORRECTION"
+            ],
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T14:00:00Z",
+            "local_date": "2026-07-20",
+            "office_hours": "08:00-17:00 America/New_York, Monday-Friday"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data could not be served.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_enrollment_versions",
+      "goal": "Show an employee's whole plan-year chain newest first with supersession and void links, so the coordinator can see why an earlier eligibility answer differed and pick the CURRENT reference a correction must supersede.",
+      "behavior": "Pure read by employee_number and plan_year. Returns versions newest first, each with version_number, reference, chain_status, coverage window, coverage_status, plan codes and elections, change reason and note, supersedes/superseded_by references, void reason, recorded_at and version_is_current, plus current_coverage_version_reference (null when the chain has none after a void). A valid employee with no chain returns an empty items list; an unknown employee_number refuses EMPLOYEE_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Whose chain to list, as text.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year of the chain; defaults to 2026.",
+          "name": "plan_year",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "current_coverage_version_reference": "CV-2481-2026-0001",
+            "items": [
+              {
+                "version_number": 1,
+                "coverage_version_reference": "CV-2481-2026-0001",
+                "chain_status": "CURRENT",
+                "version_is_current": true,
+                "coverage_effective_date": "2026-01-01",
+                "coverage_termination_date": null,
+                "coverage_status": "ACTIVE",
+                "plan_codes": [
+                  "MED-CHOICE",
+                  "FSA-HLTH"
+                ],
+                "fsa_election_usd_by_plan": {
+                  "FSA-HLTH": 2750.0
+                },
+                "change_reason_code": "OPEN_ENROLLMENT",
+                "change_note": null,
+                "supersedes_reference": null,
+                "superseded_by_reference": null,
+                "void_reason_code": null,
+                "recorded_at": "2026-01-02T15:00:00Z"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPLOYEE_NOT_FOUND",
+              "message": "No employee is registered under number 2481.",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_eligibility_standing",
+      "goal": "Answer, for a named employee number and service date, whether each plan was active on that date and for how much the FSA was elected — the coverage_version_reference and plan facts a reimbursement claim pins before review — and, when the claim quotes its pinned reference, whether that pin is still the current answer.",
+      "behavior": "Pure read: it never changes state and never touches another desk's record. Requires employee_number and service_date (an America/New_York calendar date, YYYY-MM-DD); optional plan_code limits the per-plan verdicts to that plan (else INVALID_PLAN_CODE). Unknown employee_number is an error (EMPLOYEE_NOT_FOUND) rather than an empty standing, so 'no such employee' stays distinguishable from 'not covered'. An employee with no enrollment chain, or whose chain has no CURRENT version after a void, returns eligible_for_service_date false with reason_codes [\"NO_ENROLLMENT\"] and null coverage fields. Otherwise the read answers from the CURRENT version only (older versions stay readable through get_enrollment_version), and for each plan line derives status_on_service_date from the coverage window, never from today: before the plan effective date PENDING; on or after the plan effective date and on or before the earliest of the plan termination date, the version termination date and the incurred-through date 2026-12-31 ACTIVE; after that TERMINATED. A service date outside 2026-01-01..2026-12-31 makes every plan TERMINATED and adds SERVICE_DATE_OUTSIDE_PLAN_YEAR. The verdict is true only when the requested plan (or every enrolled plan when no plan_code is given) is ACTIVE on that date and the service date lies inside the plan year. reason_codes may combine SERVICE_DATE_OUTSIDE_PLAN_YEAR, SERVICE_DATE_BEFORE_EFFECTIVE, SERVICE_DATE_AFTER_TERMINATION and PLAN_NOT_ENROLLED (requested plan absent from the version). fsa_election_usd is reported exactly as elected for the year — never prorated by payroll to date and never reduced by card charges or prior reimbursements, which belong to ReviewDesk. version_is_current reports whether the answered reference is still the chain's CURRENT version. When the caller quotes its own pinned_coverage_version_reference, the response adds a pinned_version block reporting that reference's version_number, chain_status, version_is_current, its own plan lines and statuses on the service date and still_supports_verdict, so a claim learns its pin went stale after a correction without CoverageBook pushing anything or invalidating the claim; the claim re-pins from the current reference. A pinned reference that does not exist refuses VERSION_NOT_FOUND, and one belonging to another employee refuses PINNED_VERSION_EMPLOYEE_MISMATCH. A service_date later than the current local date is answered prospectively with prospective true and a PROSPECTIVE_SERVICE_DATE reason code, since coverage can still change before that date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The subscriber whose standing is requested, as text (opening case \"2481\").",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date the service was incurred, YYYY-MM-DD (opening case \"2026-06-29\") — not the billed or paid date.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MED-CHOICE, FSA-HLTH or FSA-DEP to restrict the verdict to one plan; omit to evaluate every enrolled plan.",
+          "nullable": true,
+          "name": "plan_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A coverage_version_reference a claim already pinned, e.g. \"CV-2481-2026-0001\"; when supplied the response adds a pinned_version block reporting whether that exact version is still current and still supports the verdict. Omit for a plain read.",
+          "nullable": true,
+          "name": "pinned_coverage_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "plan_year": 2026,
+            "requested_plan_code": "FSA-HLTH",
+            "coverage_version_reference": "CV-2481-2026-0001",
+            "version_number": 1,
+            "version_is_current": true,
+            "coverage_effective_date": "2026-01-01",
+            "coverage_termination_date": null,
+            "coverage_status": "ACTIVE",
+            "plans": [
+              {
+                "plan_code": "FSA-HLTH",
+                "status_on_service_date": "ACTIVE",
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null,
+                "fsa_election_usd": 2750.0,
+                "covered_dependent_count": 0
+              }
+            ],
+            "covered_dependents": [],
+            "eligible_for_service_date": true,
+            "reason_codes": [],
+            "prospective": false,
+            "pinned_version": {
+              "coverage_version_reference": "CV-2481-2026-0001",
+              "version_number": 1,
+              "chain_status": "CURRENT",
+              "version_is_current": true,
+              "plans": [
+                {
+                  "plan_code": "FSA-HLTH",
+                  "status_on_service_date": "ACTIVE",
+                  "fsa_election_usd": 2750.0
+                }
+              ],
+              "still_supports_verdict": true
+            },
+            "read_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "success",
+          "return_note": "Stale pin and a not-covered date are both successful reads, not refusals.",
+          "return": {
+            "employee_number": "2481",
+            "service_date": "2026-06-29",
+            "plan_year": 2026,
+            "requested_plan_code": "FSA-HLTH",
+            "coverage_version_reference": "CV-2481-2026-0002",
+            "version_number": 2,
+            "version_is_current": true,
+            "coverage_effective_date": "2026-01-01",
+            "coverage_termination_date": null,
+            "coverage_status": "ACTIVE",
+            "plans": [
+              {
+                "plan_code": "FSA-HLTH",
+                "status_on_service_date": "ACTIVE",
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null,
+                "fsa_election_usd": 3100.0,
+                "covered_dependent_count": 0
+              }
+            ],
+            "covered_dependents": [],
+            "eligible_for_service_date": true,
+            "reason_codes": [],
+            "prospective": false,
+            "pinned_version": {
+              "coverage_version_reference": "CV-2481-2026-0001",
+              "version_number": 1,
+              "chain_status": "SUPERSEDED",
+              "version_is_current": false,
+              "plans": [
+                {
+                  "plan_code": "FSA-HLTH",
+                  "status_on_service_date": "ACTIVE",
+                  "fsa_election_usd": 2750.0
+                }
+              ],
+              "still_supports_verdict": true
+            },
+            "read_at": "2026-07-20T14:30:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PINNED_VERSION_EMPLOYEE_MISMATCH",
+              "message": "Pinned reference CV-2482-2026-0001 belongs to employee 2482, not 2481.",
+              "field": "pinned_coverage_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_enrollment_version",
+      "goal": "Record or correct an employee's plan-year enrollment as the next immutable numbered version, minting the coverage_version_reference a reimbursement claim pins, and superseding the previous CURRENT version without editing it.",
+      "behavior": "Preconditions: the employee_number must exist (else EMPLOYEE_NOT_FOUND); plan_year must be the configured year 2026 (else INVALID_PLAN_YEAR); the version is a complete snapshot, so plan_lines must hold at least one line with no repeated plan_code (else DUPLICATE_PLAN_LINE) and every code must come from the catalog (else INVALID_PLAN_CODE / INVALID_COVERAGE_LEVEL / INVALID_RELATIONSHIP_CODE). Dates: coverage_effective_date and coverage_termination_date must fall inside 2026-01-01..2026-12-31 (else DATE_OUTSIDE_PLAN_YEAR) and termination must be on or after effective (else TERMINATION_BEFORE_EFFECTIVE); each plan line's plan_effective_date defaults to the version's effective date, its plan_termination_date must be on or after its plan_effective_date, and both must fall inside the version's own window (else PLAN_LINE_OUTSIDE_COVERAGE_WINDOW). When the employee has a hire_date, coverage_effective_date may not exceed hire_date + 90 days (else WAITING_PERIOD_EXCEEDED); the check is skipped when hire_date is absent. Election: fsa_election_usd is required and > 0.00 with at most two decimals on FSA-HLTH and FSA-DEP, must not exceed that plan's configured maximum from get_reference_data (else ELECTION_REQUIRED / INVALID_ELECTION_AMOUNT / ELECTION_EXCEEDS_MAXIMUM), and must be absent or null on MED-CHOICE (else ELECTION_NOT_ALLOWED). FSA-DEP requires at least one CHILD dependent (else DEPENDENT_REQUIRED_FOR_PLAN). coverage_status is not accepted from the caller: it is derived at write time as PENDING when the effective date is after today, TERMINATED when a termination date is on or before today, otherwise ACTIVE, so a future termination with ACTIVE status is legitimate. Versioning: a first version requires no change_reason_code and forbids supersedes_version_reference; from version 2 onward change_reason_code (catalog value, else INVALID_CHANGE_REASON) and a non-empty change_note are required, and supersedes_version_reference must equal the chain's CURRENT version (else SUPERSESSION_CONFLICT — re-read the chain with list_enrollment_versions). A chain whose current version is VOID has no CURRENT version; recording then mints a new version whose supersedes_version_reference is null and whose version_number continues from the highest existing version. Effects: mints CV-<employee_number>-<plan_year>-<4-digit version_number>, marks the previous CURRENT version SUPERSEDED with superseded_by_reference set, makes the new version CURRENT, assigns dependent_reference DEP-<employee_number>-<4 digits> reusing the existing reference for a dependent whose full_name and date_of_birth already appear in an earlier version, and returns the stored version. Recording a version never touches any other desk's record and never recomputes a status already stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Owner of the enrollment, as text; must already be registered.",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Plan year of the snapshot; only 2026 is configured.",
+          "name": "plan_year",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD first covered day, inside 2026-01-01..2026-12-31 and no later than hire_date + 90 days when a hire date is on file.",
+          "name": "coverage_effective_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete snapshot, at most one line per plan_code. Each object: {plan_code, coverage_level (nullable), fsa_election_usd (required for FSA plans, null for MED-CHOICE), plan_effective_date (defaults to coverage_effective_date), plan_termination_date (nullable)}.",
+          "items": {
+            "type": "object"
+          },
+          "name": "plan_lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD last covered day (inclusive); omit or null while running.",
+          "nullable": true,
+          "name": "coverage_termination_date",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Covered spouse/child snapshots, each {full_name, relationship_code (SPOUSE|CHILD), date_of_birth, covered_from (defaults to coverage_effective_date), covered_to (nullable), dependent_reference (optional)}. Omit dependent_reference to have it minted; supply the reference of a person already on an earlier version to keep that identity when only the date of birth or coverage dates change.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "dependents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this version was issued; required from the second version onward.",
+          "nullable": true,
+          "name": "change_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation of the change; required from the second version onward.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The chain's CURRENT reference this version replaces; required from the second version onward, omitted on the first version and on a fresh version after a void.",
+          "nullable": true,
+          "name": "supersedes_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_version_reference": "CV-2481-2026-0002",
+            "employee_number": "2481",
+            "plan_year": 2026,
+            "version_number": 2,
+            "coverage_effective_date": "2026-01-01",
+            "coverage_termination_date": null,
+            "coverage_status": "ACTIVE",
+            "plan_lines": [
+              {
+                "plan_code": "MED-CHOICE",
+                "coverage_level": null,
+                "fsa_election_usd": null,
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null
+              },
+              {
+                "plan_code": "FSA-HLTH",
+                "coverage_level": null,
+                "fsa_election_usd": 2750.0,
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null
+              },
+              {
+                "plan_code": "FSA-DEP",
+                "coverage_level": "EMPLOYEE_CHILDREN",
+                "fsa_election_usd": 1800.0,
+                "plan_effective_date": "2026-01-01",
+                "plan_termination_date": null
+              }
+            ],
+            "dependents": [
+              {
+                "dependent_reference": "DEP-2481-0001",
+                "full_name": "Nora Marsh",
+                "relationship_code": "CHILD",
+                "date_of_birth": "2019-05-11",
+                "covered_from": "2026-01-01",
+                "covered_to": null
+              }
+            ],
+            "change_reason_code": "CHANGE_IN_STATUS",
+            "change_note": "Child added after a change in status; dependent-care FSA election added.",
+            "supersedes_reference": "CV-2481-2026-0001",
+            "superseded_by_reference": null,
+            "chain_status": "CURRENT",
+            "void_reason_code": null,
+            "void_note": null,
+            "recorded_at": "2026-07-20T14:20:00Z",
+            "recorded_by": "enrollment_coordinator"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ELECTION_EXCEEDS_MAXIMUM",
+              "message": "FSA-HLTH election 4200.00 exceeds the configured plan maximum of 3400.00.",
+              "field": "plan_lines[1].fsa_election_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_employee",
+      "goal": "Create the employee record whose employee_number is the shared key the claim desks quote, so coverage can later be recorded against a real, resolvable person rather than a bare number.",
+      "behavior": "Requires employee_number (digits held as text) not already present and first/last name. Optional date of birth, hire date, employment status (default ACTIVE), work location (default \"Ithaca, NY\"), department, job title. On success stores the record with created_at/updated_at set to the current instant and returns it. Refuses EMPLOYEE_NUMBER_EXISTS for a duplicate number (a re-registration is a correction of the existing record), INVALID_EMPLOYEE_NUMBER when the number is not 1-10 digits, and INVALID_EMPLOYMENT_STATUS for a code outside ACTIVE/ON_LEAVE/TERMINATED. Registers no coverage: the employee exists with no enrollment chain until record_enrollment_version is called.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Digits held as text, unique in the register (opening record \"2481\").",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Given name.",
+          "name": "first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Family name.",
+          "name": "last_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD, or omit when not on file.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD, or omit when not on file; when present it caps a coverage effective date at hire_date + 90 days.",
+          "nullable": true,
+          "name": "hire_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, ON_LEAVE or TERMINATED; defaults to ACTIVE.",
+          "nullable": true,
+          "name": "employment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Work site; defaults to \"Ithaca, NY\".",
+          "nullable": true,
+          "name": "work_location",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Department name; omit when not known.",
+          "nullable": true,
+          "name": "department",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Job title; omit when not known.",
+          "nullable": true,
+          "name": "job_title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2482",
+            "first_name": "Marcus",
+            "last_name": "Bell",
+            "date_of_birth": null,
+            "hire_date": "2026-06-01",
+            "employment_status": "ACTIVE",
+            "work_location": "Ithaca, NY",
+            "department": null,
+            "job_title": null,
+            "created_at": "2026-07-20T14:05:00Z",
+            "updated_at": "2026-07-20T14:05:00Z",
+            "current_enrollment": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMPLOYEE_NUMBER_EXISTS",
+              "message": "Employee number 2481 is already registered; correct the existing record instead.",
+              "field": "employee_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_employees",
+      "goal": "Resolve which person a coordinator means before recording or correcting coverage, so a version is never written against the wrong Marsh or a mistyped employee number.",
+      "behavior": "Pure read. Filters combine with AND: name does a case-insensitive substring match on first, last or full name; employee_number matches exactly; employment_status filters on the employment code. Returns matching employees ordered by employee_number with each one's current enrollment version reference and coverage status (null when no chain exists), plus total/limit/offset pagination. An empty result is a successful empty page, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring matched against first name, last name or \"first last\".",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact employee number as text.",
+          "nullable": true,
+          "name": "employee_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, ON_LEAVE or TERMINATED.",
+          "nullable": true,
+          "name": "employment_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; defaults to 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "employee_number": "2481",
+                "full_name": "Elena Marsh",
+                "date_of_birth": null,
+                "employment_status": "ACTIVE",
+                "current_coverage_version_reference": "CV-2481-2026-0001",
+                "current_coverage_status": "ACTIVE"
+              }
+            ],
+            "total": 1,
+            "limit": 25,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_PAGE",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_employee",
+      "goal": "Correct identity or employment facts (mistyped name, wrong date of birth, hire date, employment status) with a stated reason, so a fixed record is explainable rather than silently overwritten and the 90-day waiting-period check uses a trustworthy hire date.",
+      "behavior": "Requires employee_number present and at least one changed field plus a non-empty reason. Only first_name, last_name, date_of_birth, hire_date, employment_status, work_location, department and job_title may change; employee_number itself is not editable here (a mistaken number is handled by void_enrollment_version plus recording on the correct employee). On success appends an EmployeeRevision capturing prior and new values for each changed field, sets updated_at to the current instant and returns the employee with the new revision. Refuses EMPLOYEE_NOT_FOUND, NO_CHANGES when every supplied value already matches, and MISSING_REASON for a blank reason. Changing employment_status never alters any enrollment version or its coverage_status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The employee to correct, as text (e.g. \"2481\").",
+          "name": "employee_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is being made; stored on the appended revision.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New given name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New family name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New YYYY-MM-DD date of birth; omit to leave unchanged.",
+          "nullable": true,
+          "name": "date_of_birth",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New YYYY-MM-DD hire date; omit to leave unchanged.",
+          "nullable": true,
+          "name": "hire_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, ON_LEAVE or TERMINATED; omit to leave unchanged.",
+          "nullable": true,
+          "name": "employment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New work site; omit to leave unchanged.",
+          "nullable": true,
+          "name": "work_location",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New department; omit to leave unchanged.",
+          "nullable": true,
+          "name": "department",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New job title; omit to leave unchanged.",
+          "nullable": true,
+          "name": "job_title",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional field names to reset to null, from date_of_birth, hire_date, department and job_title; each cleared field records a revision entry with new_value null. Omit to clear nothing. A field may not be both supplied and cleared.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "clear_fields",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "employee_number": "2481",
+            "first_name": "Elena",
+            "last_name": "Marsh",
+            "date_of_birth": "1989-03-04",
+            "hire_date": null,
+            "employment_status": "ACTIVE",
+            "work_location": "Ithaca, NY",
+            "department": null,
+            "job_title": null,
+            "created_at": "2026-01-02T15:00:00Z",
+            "updated_at": "2026-07-20T14:12:00Z",
+            "revision": {
+              "revision_number": 1,
+              "employee_number": "2481",
+              "changed_fields": [
+                {
+                  "field": "date_of_birth",
+                  "prior_value": null,
+                  "new_value": "1989-03-04"
+                }
+              ],
+              "reason": "Employee supplied date of birth on the enrollment form.",
+              "recorded_at": "2026-07-20T14:12:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_REASON",
+              "message": "A reason is required for an employee correction.",
+              "field": "reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_enrollment_version",
+      "goal": "Retire a version that was recorded wholly in error (wrong employee number, accidental duplicate) so a known-wrong enrollment stops being the CURRENT answer and the corrected record can be written against the right employee number.",
+      "behavior": "Preconditions: the reference must exist (else VERSION_NOT_FOUND) and be the chain's CURRENT version (else VERSION_NOT_CURRENT — a superseded version is history, not voidable). A non-empty void_reason_code of ADMIN_ERROR or CORRECTION (else INVALID_VOID_REASON) and a non-empty void_note are required. Effects: marks that version VOID with the reason and note, clears any superseded_by_reference on it, and restores the version it superseded to CURRENT (clearing that version's superseded_by_reference); when no prior version exists the chain has no CURRENT version and read_eligibility_standing answers NO_ENROLLMENT rather than an error. Returns the voided version plus the resulting current_coverage_version_reference (null when the chain is now empty). The employee_number is never edited here; the corrected enrollment is recorded as a fresh version on the correct employee_number, whose version_number continues past any voided version and needs no supersedes_version_reference when its chain has no CURRENT version. A voided version and its note remain readable through get_enrollment_version and list_enrollment_versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The CURRENT version to retire, e.g. \"CV-2482-2026-0001\".",
+          "name": "coverage_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADMIN_ERROR or CORRECTION.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation of why the version is void; stored and readable afterward.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage_version_reference": "CV-2482-2026-0001",
+            "employee_number": "2482",
+            "plan_year": 2026,
+            "version_number": 1,
+            "chain_status": "VOID",
+            "void_reason_code": "ADMIN_ERROR",
+            "void_note": "Enrollment keyed to 2482 in error; the subscriber is employee 2481.",
+            "superseded_by_reference": null,
+            "current_coverage_version_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_CURRENT",
+              "message": "Only the CURRENT version of a chain may be voided; CV-2481-2026-0001 is SUPERSEDED.",
+              "field": "coverage_version_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

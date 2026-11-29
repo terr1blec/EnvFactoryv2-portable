@@ -1,0 +1,1860 @@
+{
+  "name": "ResultBook",
+  "description": "Northbridge Evening School's course-office register of official results for the Summer 2026 evening term. The clerk mirrors the learner's progress case and the tutor's recorded assessment decision, records numbered gradebook entry versions, publishes them to the learner, and supersedes or voids them without erasing earlier versions.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "TermCalendar",
+      "role": "Reference catalogue of the Summer 2026 evening term boundaries and the single local time zone every stored instant and local rendering is validated against.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only; exposed only through get_reference_data. term_code and section_reference from this catalogue are validated by upsert_progress_case, and every local time is rendered in its time zone.",
+      "fields": [
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SU-2026-EVE, the single term this register serves; an unknown term_code on a progress-case mirror is refused."
+        },
+        {
+          "name": "school_name",
+          "type": "string",
+          "description": "Northbridge Evening School; the school label returned by reference reads."
+        },
+        {
+          "name": "term_start_at",
+          "type": "string",
+          "description": "2026-07-06T04:00:00Z (2026-07-06 00:00 EDT), the term opening instant."
+        },
+        {
+          "name": "term_end_at",
+          "type": "string",
+          "description": "2026-08-29T03:59:00Z (2026-08-28 23:59 EDT), the term closing instant."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; the only zone used for local date and deadline rendering."
+        },
+        {
+          "name": "utc_offset_minutes",
+          "type": "integer",
+          "description": "-240 (EDT), the offset in force at the opening instant on 2026-07-20."
+        }
+      ]
+    },
+    {
+      "name": "SectionOffering",
+      "role": "Reference catalogue of the term's course sections, used to validate a mirrored progress case and to derive course and section codes without a caller override.",
+      "visibility": "indirect",
+      "lifecycle": "Read-only; exposed through get_reference_data and validated by upsert_progress_case. No tool creates or edits it.",
+      "fields": [
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Catalogue key, e.g. DATA-110-EN-01; must be a listed value on a progress-case mirror."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course code derived into the progress case, e.g. DATA-110-EN."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "Section code derived into the progress case, e.g. 01."
+        },
+        {
+          "name": "course_title",
+          "type": "string",
+          "description": "Display title, e.g. Practical Data Analysis."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the section belongs to, SU-2026-EVE."
+        }
+      ]
+    },
+    {
+      "name": "LearnerProgressCase",
+      "role": "The gradebook key: one record per learner per section per term, mirroring the RosterDesk enrollment fact so official results are recorded and published for the right learner.",
+      "visibility": "direct",
+      "lifecycle": "Created or refreshed in place by upsert_progress_case; a strictly higher roster_version_number replaces the mirrored standing and appends a CASE_REFRESHED ResultEvent. Read by list_progress_cases and get_progress_view. ACTIVE is required by publish_result_entry. Never deleted, never versioned.",
+      "fields": [
+        {
+          "name": "progress_case_ref",
+          "type": "string",
+          "description": "PC-{section_reference}-{learner_reference}, e.g. PC-DATA-110-EN-01-NS-2026-00417; minted deterministically by upsert_progress_case and cited by every decision and entry version."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "RosterDesk learner reference, e.g. NS-2026-00417."
+        },
+        {
+          "name": "learner_display_name",
+          "type": "string",
+          "description": "Mirrored learner name, e.g. Maya Chen; refreshed from a higher roster version."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course code derived from the section catalogue entry, e.g. DATA-110-EN; never caller-supplied."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "Section code derived from the section catalogue entry, e.g. 01."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Catalogue key, e.g. DATA-110-EN-01; part of the case identity and of the learner/section match check on a recorded decision."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "SU-2026-EVE; part of the case identity used for idempotent mirroring."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "ACTIVE, WITHDRAWN or COMPLETED, mirrored from the roster; only ACTIVE permits publication of a result."
+        },
+        {
+          "name": "roster_version_number",
+          "type": "integer",
+          "description": "Roster snapshot the mirror rests on; a strictly greater value refreshes the case, a lower one is refused as stale."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the case was first mirrored."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last refresh or of the last entry recorded against the case."
+        }
+      ]
+    },
+    {
+      "name": "GradingDecisionRecord",
+      "role": "Mirror of one numbered GradingDesk assessment decision; the only authority from which an official gradebook entry version may be recorded.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_grading_decision; a later version naming supersedes_decision_version_number marks that earlier version SUPERSEDED; void_grading_decision marks a version VOIDED while no CURRENT entry version cites it. Read by list_grading_decisions and cited by every entry version. Immutable once recorded except for standing transitions.",
+      "fields": [
+        {
+          "name": "progress_case_ref",
+          "type": "string",
+          "description": "Case the decision was recorded against."
+        },
+        {
+          "name": "decision_ref",
+          "type": "string",
+          "description": "GradingDesk decision identifier, e.g. GD-A3-NS-2026-00417; one chain per tutor decision."
+        },
+        {
+          "name": "decision_version_number",
+          "type": "integer",
+          "description": "1 for the first decision on the chain, then strictly increasing integers for each superseding decision."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the decision was made for; must match the case learner."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Section the decision was made in; must match the case section."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment identity, e.g. A3; with learner_reference it keys the gradebook entry chain."
+        },
+        {
+          "name": "assignment_version_label",
+          "type": "string",
+          "description": "Published assignment version the work was marked against, e.g. A3-v1."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "HandInBox submission version cited, e.g. S-2026-0719-v2."
+        },
+        {
+          "name": "submission_received_at",
+          "type": "string",
+          "description": "Receipt instant of the cited submission; decided_at may not precede it."
+        },
+        {
+          "name": "attachment_file_name",
+          "type": "string",
+          "description": "Name of the attachment the tutor assessed, e.g. maya_chen_a3_v2.xlsx."
+        },
+        {
+          "name": "attachment_sha256",
+          "type": "string",
+          "description": "Checksum of the assessed attachment so the evidence stays independently inspectable."
+        },
+        {
+          "name": "extension_ref",
+          "type": "string",
+          "description": "Extension cited, e.g. EXT-2026-0311; null when none applies."
+        },
+        {
+          "name": "effective_due_at",
+          "type": "string",
+          "description": "Due instant the cited extension produced, e.g. 2026-07-28T03:59:00Z; null when no extension."
+        },
+        {
+          "name": "lateness_label",
+          "type": "string",
+          "description": "ON_TIME or LATE as asserted by the tutor; stored as asserted, never re-adjudicated by ResultBook."
+        },
+        {
+          "name": "result_code",
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE, the shared closed set."
+        },
+        {
+          "name": "rubric_marks",
+          "type": "array",
+          "description": "Ordered rubric marks, each {criterion_ref, criterion_label, points_awarded, points_possible}."
+        },
+        {
+          "name": "total_points_awarded",
+          "type": "number",
+          "description": "Must equal the sum of rubric points_awarded; copied into every entry version recorded from this decision."
+        },
+        {
+          "name": "total_points_possible",
+          "type": "number",
+          "description": "Must equal the sum of rubric points_possible and be greater than zero."
+        },
+        {
+          "name": "feedback",
+          "type": "string",
+          "description": "Learner-visible feedback text copied into the entry version."
+        },
+        {
+          "name": "decided_by_tutor_reference",
+          "type": "string",
+          "description": "Staff reference of the assessing tutor, e.g. TUT-DORTIZ."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Assessment instant; must be at or after submission_received_at and at or before current_time."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "RECORDED, SUPERSEDED or VOIDED; only RECORDED decisions may be recorded into an entry version."
+        },
+        {
+          "name": "supersedes_decision_version_number",
+          "type": "integer",
+          "description": "Earlier version on the same chain this version replaces; null for a first decision."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_LEARNER, WRONG_SECTION, WRONG_SUBMISSION_VERSION, WRONG_RESULT_CODE, WRONG_DECISION_TIME or DUPLICATE_DECISION once voided; null otherwise."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Short clerk explanation of the void, retained for inspection."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Server instant the mirror was recorded."
+        }
+      ]
+    },
+    {
+      "name": "GradebookEntry",
+      "role": "The stable official-result chain for one learner and one assignment within a progress case; it holds the numbering that lets a revised result supersede an earlier one without erasing it.",
+      "visibility": "direct",
+      "lifecycle": "Created implicitly by record_result_entry on first use; its latest_version_number advances and its current_version_number moves to the newest CURRENT version whenever a version is recorded, voided or superseded. Read by get_entry_chain, list_progress_cases (entry count) and get_progress_view.",
+      "fields": [
+        {
+          "name": "gradebook_entry_ref",
+          "type": "string",
+          "description": "GB-{section_reference}-{assignment_ref}-{learner_reference}, e.g. GB-DATA-110-EN-01-A3-NS-2026-00417; the chain identity a notice cites."
+        },
+        {
+          "name": "progress_case_ref",
+          "type": "string",
+          "description": "Case the chain belongs to."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner of the chain; the learner-facing read filters on it."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment of the chain, e.g. A3."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest version number ever minted on the chain, including voided versions; 0 before any version exists."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Version currently in force, or null when the newest version was voided and no replacement has been recorded."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the chain was first used."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last change to either counter."
+        }
+      ]
+    },
+    {
+      "name": "GradebookEntryVersion",
+      "role": "One numbered, immutable official result of record, copied from a recorded GradingDesk decision and carrying the assignment, submission, attachment and extension citations so it stays independently inspectable.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_result_entry as INTERNAL/CURRENT; header-correctable by correct_internal_entry while INTERNAL and unpublished; made LEARNER_VISIBLE by publish_result_entry (server-stamped published_at); retired by a later version (SUPERSEDED) or by void_result_entry (VOID). Never edited after publication, never deleted.",
+      "fields": [
+        {
+          "name": "gradebook_entry_ref",
+          "type": "string",
+          "description": "Chain the version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, strictly increasing per chain; a superseding result takes the next number."
+        },
+        {
+          "name": "progress_case_ref",
+          "type": "string",
+          "description": "Case the version was recorded for."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner of the result."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Assignment identity, e.g. A3."
+        },
+        {
+          "name": "assignment_version_label",
+          "type": "string",
+          "description": "Published assignment version the work was marked against, e.g. A3-v1."
+        },
+        {
+          "name": "decision_ref",
+          "type": "string",
+          "description": "GradingDesk decision the version rests on."
+        },
+        {
+          "name": "decision_version_number",
+          "type": "integer",
+          "description": "Exact decision version cited; one decision version can back at most one entry version."
+        },
+        {
+          "name": "submission_version_ref",
+          "type": "string",
+          "description": "Submission version the result rests on, e.g. S-2026-0719-v2."
+        },
+        {
+          "name": "attachment_file_name",
+          "type": "string",
+          "description": "Attachment name cited from the decision."
+        },
+        {
+          "name": "attachment_sha256",
+          "type": "string",
+          "description": "Attachment checksum cited from the decision."
+        },
+        {
+          "name": "extension_ref",
+          "type": "string",
+          "description": "Extension cited from the decision, or null."
+        },
+        {
+          "name": "effective_due_at",
+          "type": "string",
+          "description": "Due instant the cited extension produced, or null."
+        },
+        {
+          "name": "lateness_label",
+          "type": "string",
+          "description": "ON_TIME or LATE as asserted by the tutor and copied through."
+        },
+        {
+          "name": "result_code",
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE; PASS and FAIL are terminal for the decision but a later decision reopens the entry, and INCOMPLETE is explicitly non-terminal."
+        },
+        {
+          "name": "rubric_marks",
+          "type": "array",
+          "description": "Ordered rubric marks copied from the decision, each {criterion_ref, criterion_label, points_awarded, points_possible}."
+        },
+        {
+          "name": "total_points_awarded",
+          "type": "number",
+          "description": "Rubric total copied from the decision."
+        },
+        {
+          "name": "total_points_possible",
+          "type": "number",
+          "description": "Rubric maximum copied from the decision."
+        },
+        {
+          "name": "feedback",
+          "type": "string",
+          "description": "Learner-visible feedback copied from the decision."
+        },
+        {
+          "name": "recorded_by_staff_reference",
+          "type": "string",
+          "description": "Course office clerk who recorded the version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Server instant the version was recorded."
+        },
+        {
+          "name": "visibility",
+          "type": "string",
+          "description": "INTERNAL until published; LEARNER_VISIBLE once published. INTERNAL versions never appear in learner reads."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Server-stamped publication instant; null while INTERNAL, never caller-supplied and never back-dated."
+        },
+        {
+          "name": "entry_status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOID; SUPERSEDED and VOID versions stay readable to staff."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaced, or null for the first version."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this one, or null while it stands."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "MISTAKEN_IDENTITY, WRONG_ASSIGNMENT_VERSION, WRONG_SUBMISSION_VERSION, DUPLICATE_ENTRY or CLERICAL_ERROR once voided; null otherwise."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Short clerk explanation retained with a voided version."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Why this version replaced an earlier one, or the reason for an internal correction."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "RESULT when this version was the first publication of the chain, CORRECTION when it superseded a published version; null while INTERNAL."
+        }
+      ]
+    },
+    {
+      "name": "ResultEvent",
+      "role": "Append-only audit trail of every mirror, decision, entry, publication, correction, supersession and void, so the course office and tutor can reconstruct how a result came to stand.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; read through get_event_trail with pagination. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "EV-000001 style sequential identifier."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "CASE_MIRRORED, CASE_REFRESHED, DECISION_RECORDED, DECISION_VOIDED, ENTRY_RECORDED, ENTRY_CORRECTED, ENTRY_PUBLISHED, ENTRY_SUPERSEDED, ENTRY_VOIDED."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "progress_case_ref, decision_ref or gradebook_entry_ref the event concerns."
+        },
+        {
+          "name": "gradebook_entry_ref",
+          "type": "string",
+          "description": "Chain the event touched, or null for case-level events."
+        },
+        {
+          "name": "entry_version_number",
+          "type": "integer",
+          "description": "Version touched, or null for case-level and decision-level events."
+        },
+        {
+          "name": "decision_ref",
+          "type": "string",
+          "description": "Decision involved, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names whose values changed in this event."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Server instant of the event."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "Same instant rendered in America/New_York, e.g. 2026-07-20T18:00:00-04:00."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_internal_entry",
+      "goal": "Lets the clerk repair an unpublished entry version before any learner can see it — most often by re-pointing the version at the correct recorded decision — without ever editing decision-derived content by hand.",
+      "behavior": "Preconditions: the entry version must exist (NOT_FOUND) and must be INTERNAL with published_at null (refused with ENTRY_ALREADY_PUBLISHED for a learner-visible version; use supersession or void_result_entry instead). The clerk may supply a replacement decision_ref plus decision_version_number; that decision must be standing RECORDED, belong to the same case, learner, section and assignment, not back another non-VOID entry version (DECISION_ALREADY_USED), and then every decision-derived field (result code, rubric marks, totals, feedback, assignment version label, submission version, attachment name and checksum, extension, due instant, lateness label) is refreshed from it. The clerk may also correct recorded_by_staff_reference and change_reason. All other content fields are not caller-supplied and a request naming them is refused with VALIDATION_FAILED. A version number is never minted here, published_at stays null, the chain counters are unchanged, and ENTRY_CORRECTED is appended listing the changed fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chain holding the version, e.g. GB-DATA-110-EN-01-A3-NS-2026-00417.",
+          "name": "gradebook_entry_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The INTERNAL version to correct.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement decision chain to cite, or null to keep the citation.",
+          "nullable": true,
+          "name": "decision_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Exact replacement decision version, required with decision_ref.",
+          "nullable": true,
+          "name": "decision_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected recording clerk reference, or null to keep it.",
+          "nullable": true,
+          "name": "recorded_by_staff_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason for the correction, stored on the version.",
+          "nullable": true,
+          "name": "change_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "version_number": 1,
+            "decision_ref": "GD-A3-NS-2026-00417",
+            "decision_version_number": 2,
+            "submission_version_ref": "S-2026-0719-v2",
+            "attachment_file_name": "maya_chen_a3_v2.xlsx",
+            "result_code": "PASS",
+            "total_points_awarded": 86.5,
+            "total_points_possible": 100,
+            "feedback": "Clear cleaning log; document the missing-value rule.",
+            "recorded_by_staff_reference": "STAFF-COFFICE-2",
+            "visibility": "INTERNAL",
+            "published_at": null,
+            "entry_status": "CURRENT",
+            "change_reason": "Cited the corrected tutor decision version.",
+            "changed_fields": [
+              "decision_version_number",
+              "feedback"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENTRY_ALREADY_PUBLISHED",
+              "message": "version 1 is LEARNER_VISIBLE and cannot be corrected; supersede or void it",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_entry_chain",
+      "goal": "Shows the course office and tutor the full supersession history of one learner-and-assignment result chain, so superseded and voided versions stay independently inspectable next to the standing one.",
+      "behavior": "Pure read. Requires gradebook_entry_ref (NOT_FOUND for an unknown chain). Returns the chain counters and every version on the chain ordered by version_number ascending, each version carrying its decision and submission citations, attachment name and checksum, result content, visibility, published_at, entry_status, supersession links and void fields. Versions are never filtered out. Supports optional paging over versions only when a chain is longer than the page size.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chain identity, e.g. GB-DATA-110-EN-01-A3-NS-2026-00417.",
+          "name": "gradebook_entry_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page size for versions, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based version offset for paging. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "latest_version_number": 2,
+            "current_version_number": 2,
+            "versions": [
+              {
+                "version_number": 1,
+                "decision_ref": "GD-A3-NS-2026-00417",
+                "decision_version_number": 1,
+                "submission_version_ref": "S-2026-0719-v2",
+                "attachment_file_name": "maya_chen_a3_v2.xlsx",
+                "attachment_sha256": "b41d0f6c2a9e4c7f8d1b3a5e6c7d8f9012ab34cd56ef7890a1b2c3d4e5f60718",
+                "extension_ref": "EXT-2026-0311",
+                "effective_due_at": "2026-07-28T03:59:00Z",
+                "lateness_label": "ON_TIME",
+                "result_code": "PASS",
+                "total_points_awarded": 86.5,
+                "total_points_possible": 100,
+                "feedback": "Clear cleaning log; document the missing-value rule.",
+                "visibility": "LEARNER_VISIBLE",
+                "published_at": "2026-07-20T22:15:00Z",
+                "entry_status": "SUPERSEDED",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2,
+                "void_reason_code": null,
+                "notice_type": "RESULT"
+              },
+              {
+                "version_number": 2,
+                "decision_ref": "GD-A3-NS-2026-00417",
+                "decision_version_number": 2,
+                "submission_version_ref": "S-2026-0719-v3",
+                "attachment_file_name": "maya_chen_a3_v3.xlsx",
+                "attachment_sha256": "c92e4a1b7d3f5086a2c4e6b8d0f2134567890abcdef1234567890abcdef1234",
+                "extension_ref": "EXT-2026-0311",
+                "effective_due_at": "2026-07-28T03:59:00Z",
+                "lateness_label": "ON_TIME",
+                "result_code": "PASS",
+                "total_points_awarded": 92,
+                "total_points_possible": 100,
+                "feedback": "Missing-value rule now documented.",
+                "visibility": "LEARNER_VISIBLE",
+                "published_at": "2026-07-21T14:20:00Z",
+                "entry_status": "CURRENT",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "void_reason_code": null,
+                "notice_type": "CORRECTION"
+              }
+            ],
+            "total": 2,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "no gradebook entry chain GB-DATA-110-EN-01-A3-NS-2026-00417",
+              "field": "gradebook_entry_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event_trail",
+      "goal": "Provides the append-only audit history of mirrors, decisions, recordings, publications, corrections, supersessions and voids for a case, chain or decision, so the office and tutor can reconstruct how a result came to stand.",
+      "behavior": "Pure read over the ResultEvent ledger, newest first. At least one of progress_case_ref, gradebook_entry_ref or decision_ref must be supplied (VALIDATION_FAILED otherwise); results are the events matching that subject, optionally narrowed by event_kind. Each event carries event_ref, event_kind, subject_ref, gradebook_entry_ref, entry_version_number, decision_ref, changed_fields, occurred_at and the same instant in America/New_York. Paged with limit and offset; an empty page is returned when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose events to read.",
+          "nullable": true,
+          "name": "progress_case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Chain whose events to read.",
+          "nullable": true,
+          "name": "gradebook_entry_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decision chain whose events to read.",
+          "nullable": true,
+          "name": "decision_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Narrow to one event kind, e.g. ENTRY_PUBLISHED.",
+          "enum": [
+            "CASE_MIRRORED",
+            "CASE_REFRESHED",
+            "DECISION_RECORDED",
+            "DECISION_VOIDED",
+            "ENTRY_RECORDED",
+            "ENTRY_CORRECTED",
+            "ENTRY_PUBLISHED",
+            "ENTRY_SUPERSEDED",
+            "ENTRY_VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "event_kind",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset for paging. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_ref": "EV-000006",
+                "event_kind": "ENTRY_SUPERSEDED",
+                "subject_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+                "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+                "entry_version_number": 2,
+                "decision_ref": "GD-A3-NS-2026-00417",
+                "changed_fields": [
+                  "latest_version_number",
+                  "current_version_number"
+                ],
+                "occurred_at": "2026-07-21T14:10:00Z",
+                "local_time": "2026-07-21T10:10:00-04:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_FAILED",
+              "message": "supply progress_case_ref, gradebook_entry_ref or decision_ref",
+              "field": "progress_case_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_learner_results",
+      "goal": "Lets the adult learner read only her own published current results, without internal drafts, superseded versions, voided rows or any other learner's data.",
+      "behavior": "Pure read for the signed-in learner's own reference. Filters by learner_reference and returns only versions whose visibility is LEARNER_VISIBLE, entry_status CURRENT and published_at non-null, ordered by assignment_ref; superseded, voided and internal versions are excluded. Each row renders result_code with its learner-visible label, points, feedback, submission version, published_at and the same instant in America/New_York. An unknown learner or a learner with nothing published returns an empty results array; never refuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The signed-in learner's own roster reference, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "results": [
+              {
+                "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+                "entry_version_number": 2,
+                "assignment_ref": "A3",
+                "assignment_version_label": "A3-v1",
+                "result_code": "PASS",
+                "result_label": "Pass",
+                "total_points_awarded": 92,
+                "total_points_possible": 100,
+                "feedback": "Missing-value rule now documented.",
+                "submission_version_ref": "S-2026-0719-v3",
+                "published_at": "2026-07-21T14:20:00Z",
+                "published_local_time": "2026-07-21T10:20:00-04:00"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_progress_view",
+      "goal": "Gives the course office the case-level progress picture: the current entry for each assignment chain, with whether it is internal or learner-visible, so the office can see what still needs publishing.",
+      "behavior": "Pure read. Requires progress_case_ref (NOT_FOUND if the case does not exist). Returns the case identity and, per assignment chain on the case ordered by assignment_ref, the current version summary or an explicit null when no current version stands (all versions voided or none recorded). Internal current versions are included and flagged, since the office must publish them; versions with entry_status SUPERSEDED or VOID are excluded from this view and remain available through get_entry_chain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key, e.g. PC-DATA-110-EN-01-NS-2026-00417.",
+          "name": "progress_case_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "section_reference": "DATA-110-EN-01",
+            "term_code": "SU-2026-EVE",
+            "enrollment_status": "ACTIVE",
+            "entries": [
+              {
+                "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+                "assignment_ref": "A3",
+                "latest_version_number": 2,
+                "current_version_number": 2,
+                "current_version": {
+                  "version_number": 2,
+                  "result_code": "PASS",
+                  "total_points_awarded": 92,
+                  "total_points_possible": 100,
+                  "submission_version_ref": "S-2026-0719-v3",
+                  "visibility": "INTERNAL",
+                  "published_at": null,
+                  "entry_status": "CURRENT"
+                }
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the course office clerk the term calendar, the section catalogue and every closed code set before any write, so mirror and entry calls use listed values only.",
+      "behavior": "Pure read of ResultBook's own reference catalogue; never changes state. Returns the single term SU-2026-EVE with its boundaries and America/New_York offset, the listed section offerings, all closed code sets used by the other tools, and the current clock rendered both as a UTC instant and as New Haven local time. Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "term": {
+              "term_code": "SU-2026-EVE",
+              "school_name": "Northbridge Evening School",
+              "term_start_at": "2026-07-06T04:00:00Z",
+              "term_end_at": "2026-08-29T03:59:00Z",
+              "time_zone": "America/New_York",
+              "utc_offset_minutes": -240
+            },
+            "sections": [
+              {
+                "section_reference": "DATA-110-EN-01",
+                "course_code": "DATA-110-EN",
+                "section_code": "01",
+                "course_title": "Practical Data Analysis",
+                "term_code": "SU-2026-EVE"
+              }
+            ],
+            "result_codes": [
+              {
+                "code": "PASS",
+                "label": "Pass"
+              },
+              {
+                "code": "FAIL",
+                "label": "Fail"
+              },
+              {
+                "code": "INCOMPLETE",
+                "label": "Incomplete"
+              }
+            ],
+            "entry_visibility": [
+              "INTERNAL",
+              "LEARNER_VISIBLE"
+            ],
+            "entry_statuses": [
+              "CURRENT",
+              "SUPERSEDED",
+              "VOID"
+            ],
+            "void_reason_codes": [
+              "MISTAKEN_IDENTITY",
+              "WRONG_ASSIGNMENT_VERSION",
+              "WRONG_SUBMISSION_VERSION",
+              "DUPLICATE_ENTRY",
+              "CLERICAL_ERROR"
+            ],
+            "decision_void_reason_codes": [
+              "WRONG_LEARNER",
+              "WRONG_SECTION",
+              "WRONG_SUBMISSION_VERSION",
+              "WRONG_RESULT_CODE",
+              "WRONG_DECISION_TIME",
+              "DUPLICATE_DECISION"
+            ],
+            "decision_standings": [
+              "RECORDED",
+              "SUPERSEDED",
+              "VOIDED"
+            ],
+            "notice_types": [
+              "RESULT",
+              "CORRECTION"
+            ],
+            "lateness_labels": [
+              "ON_TIME",
+              "LATE"
+            ],
+            "enrollment_statuses": [
+              "ACTIVE",
+              "WITHDRAWN",
+              "COMPLETED"
+            ],
+            "current_time": "2026-07-20T22:00:00Z",
+            "current_local_time": "2026-07-20T18:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_result_standing",
+      "goal": "Tells the course office, NoticeDesk and the tutor whether a cited entry version still stands, whether the decision behind it is still the current one, and which notice type a publication warrants, so a notice is never sent for a stale or voided result.",
+      "behavior": "Pure read. Requires gradebook_entry_ref (NOT_FOUND for an unknown chain); when cited_version_number is supplied the response reports whether that exact version is still the chain's CURRENT learner-visible version. Returns the chain's current published version summary (or null with standing NO_CURRENT_RESULT when the current version is internal, voided or absent), the standing of the cited version (CURRENT, SUPERSEDED, VOID, INTERNAL, NOT_FOUND_ON_CHAIN or NOT_CITED), and notice_type_warranted: RESULT when the chain's current published version carries notice_type RESULT, CORRECTION when it carries CORRECTION, and null when nothing stands. Each returned version also carries decision_standing (RECORDED, SUPERSEDED or VOIDED) for its cited decision version, so the office can see that a current entry rests on a decision the tutor has since replaced. A superseded or voided cited version reports cited_version_replaced_by. Never refuses for a known chain.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chain identity, e.g. GB-DATA-110-EN-01-A3-NS-2026-00417.",
+          "name": "gradebook_entry_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The entry version a notice or tutor citation refers to, if checking that specific version.",
+          "nullable": true,
+          "name": "cited_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "latest_version_number": 2,
+            "current_version_number": 2,
+            "current_published_version": {
+              "version_number": 2,
+              "result_code": "PASS",
+              "total_points_awarded": 92,
+              "total_points_possible": 100,
+              "submission_version_ref": "S-2026-0719-v3",
+              "decision_ref": "GD-A3-NS-2026-00417",
+              "decision_version_number": 2,
+              "decision_standing": "RECORDED",
+              "published_at": "2026-07-21T14:20:00Z",
+              "notice_type": "CORRECTION"
+            },
+            "standing": "CURRENT",
+            "cited_version_number": 2,
+            "cited_version_standing": "CURRENT",
+            "cited_version_replaced_by": null,
+            "notice_type_warranted": "CORRECTION"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_grading_decisions",
+      "goal": "Lets the clerk find the exact decision_ref and decision_version_number that an entry version must cite, and see each decision's standing before recording from it.",
+      "behavior": "Filters mirrored decisions by progress_case_ref, decision_ref, learner_reference, assignment_ref and standing; unfiltered calls page over all decisions ordered by recorded_at. Rows are ordered by decision_ref then version_number and carry the cited submission, assignment version, extension and result code so the clerk can match a replacement before recording. Returns an empty array when nothing matches; never refuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case key to filter on.",
+          "nullable": true,
+          "name": "progress_case_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decision chain to filter on, e.g. GD-A3-NS-2026-00417.",
+          "nullable": true,
+          "name": "decision_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Learner reference to filter on, e.g. NS-2026-00417.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Assignment identity to filter on, e.g. A3.",
+          "nullable": true,
+          "name": "assignment_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RECORDED, SUPERSEDED or VOIDED.",
+          "enum": [
+            "RECORDED",
+            "SUPERSEDED",
+            "VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset for paging. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decisions": [
+              {
+                "decision_ref": "GD-A3-NS-2026-00417",
+                "decision_version_number": 1,
+                "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+                "assignment_ref": "A3",
+                "assignment_version_label": "A3-v1",
+                "submission_version_ref": "S-2026-0719-v2",
+                "result_code": "PASS",
+                "total_points_awarded": 86.5,
+                "total_points_possible": 100,
+                "decided_by_tutor_reference": "TUT-DORTIZ",
+                "decided_at": "2026-07-20T21:50:00Z",
+                "standing": "RECORDED",
+                "supersedes_decision_version_number": null,
+                "entry_version_citing": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_progress_cases",
+      "goal": "Lets the clerk find the case key and see which assignment chains exist for a learner before mirroring a decision or recording an entry.",
+      "behavior": "Filters the stored cases by any combination of learner_reference, section_reference, term_code and enrollment_status; unfiltered calls page over all cases ordered by learner_reference then section_reference. Each row carries the case identity, mirrored standing and the gradebook entry references currently on file with their latest and current version numbers. Returns an empty array when nothing matches; never refuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact learner reference to match, e.g. NS-2026-00417.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact section key to match, e.g. DATA-110-EN-01.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact term code to match, e.g. SU-2026-EVE.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE, WITHDRAWN or COMPLETED.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "COMPLETED",
+            null
+          ],
+          "nullable": true,
+          "name": "enrollment_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset for paging. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+                "learner_reference": "NS-2026-00417",
+                "learner_display_name": "Maya Chen",
+                "section_reference": "DATA-110-EN-01",
+                "term_code": "SU-2026-EVE",
+                "enrollment_status": "ACTIVE",
+                "roster_version_number": 4,
+                "entries": [
+                  {
+                    "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+                    "assignment_ref": "A3",
+                    "latest_version_number": 1,
+                    "current_version_number": 1
+                  }
+                ]
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_result_entry",
+      "goal": "Publishes a current internal entry version as the learner-visible official result and states the notice type NoticeDesk must send, keeping recording and publication as separate auditable acts.",
+      "behavior": "Preconditions: the version must exist and be CURRENT and not VOID (VERSION_NOT_CURRENT), INTERNAL with published_at null (ALREADY_PUBLISHED), and the case's mirrored enrollment_status must be ACTIVE (ENROLLMENT_NOT_ACTIVE). Sets visibility LEARNER_VISIBLE, stamps published_at from the server clock (never caller-supplied, never back-dated), sets notice_type to RESULT when no earlier version of the chain was ever published and CORRECTION when a prior publication exists on the chain, and appends ENTRY_PUBLISHED. The version's result content is unchanged. Returns the version plus the gradebook_entry_ref and notice handoff fields (notice_type, entry_version_number, learner_reference, published_at) that a notice must cite.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chain holding the version, e.g. GB-DATA-110-EN-01-A3-NS-2026-00417.",
+          "name": "gradebook_entry_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "CURRENT internal version to publish.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "entry_version_number": 1,
+            "learner_reference": "NS-2026-00417",
+            "assignment_ref": "A3",
+            "result_code": "PASS",
+            "visibility": "LEARNER_VISIBLE",
+            "published_at": "2026-07-20T22:15:00Z",
+            "published_local_time": "2026-07-20T18:15:00-04:00",
+            "entry_status": "CURRENT",
+            "notice_type": "RESULT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ENROLLMENT_NOT_ACTIVE",
+              "message": "case PC-DATA-110-EN-01-NS-2026-00417 is WITHDRAWN; refresh the roster mirror before publishing",
+              "field": "gradebook_entry_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_grading_decision",
+      "goal": "Mirrors one numbered GradingDesk assessment decision into ResultBook so an official entry can be recorded only from a tutor decision that was actually made for this case.",
+      "behavior": "Preconditions: the progress_case_ref must exist (NOT_FOUND otherwise) and the decision's learner_reference and section_reference must equal the case's (DECISION_CASE_MISMATCH). result_code must be PASS, FAIL or INCOMPLETE; rubric_marks must be a non-empty ordered array of {criterion_ref, criterion_label, points_awarded, points_possible}; total_points_awarded and total_points_possible must equal the rubric sums, with total_points_possible greater than zero and total_points_awarded not exceeding it. submission_received_at must be a timezone-aware instant at or before decided_at, and decided_at must be at or before current_time. extension_ref and effective_due_at must both be supplied or both be null. decision_version_number must be a new integer strictly greater than any version already stored on that decision_ref; when supersedes_decision_version_number is supplied it must name the chain's current highest version, which is then marked SUPERSEDED. The new version is stored RECORDED with recorded_at from the server clock and a DECISION_RECORDED event is appended. No marks are computed or altered here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from upsert_progress_case or list_progress_cases.",
+          "name": "progress_case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GradingDesk decision identifier, e.g. GD-A3-NS-2026-00417.",
+          "name": "decision_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version on that chain; strictly greater than any stored one.",
+          "name": "decision_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner assessed; must equal the case learner.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section assessed in; must equal the case section.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3; keys the gradebook entry chain.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Marking basis, e.g. A3-v1.",
+          "name": "assignment_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HandInBox submission version assessed, e.g. S-2026-0719-v2.",
+          "name": "submission_version_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Receipt instant of that submission, ISO-8601 with offset.",
+          "name": "submission_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File name of the attachment the tutor assessed.",
+          "name": "attachment_file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 checksum of that attachment.",
+          "name": "attachment_sha256",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ON_TIME or LATE as asserted by the tutor; stored as asserted.",
+          "enum": [
+            "ON_TIME",
+            "LATE"
+          ],
+          "name": "lateness_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ],
+          "name": "result_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered marks, each with criterion_ref, criterion_label, points_awarded and points_possible; totals must equal the rubric sums.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "rubric_marks",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Rubric total; must equal the sum of points_awarded.",
+          "name": "total_points_awarded",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Rubric maximum; sum of points_possible and greater than zero.",
+          "name": "total_points_possible",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner-visible feedback text, copied unchanged into entry versions.",
+          "name": "feedback",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Staff reference of the assessing tutor.",
+          "name": "decided_by_tutor_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assessment instant, at or after the receipt and not after current_time.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Extension cited, or null when none applies.",
+          "nullable": true,
+          "name": "extension_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Due instant that extension produced, or null with no extension.",
+          "nullable": true,
+          "name": "effective_due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Earlier version on this chain it replaces.",
+          "nullable": true,
+          "name": "supersedes_decision_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "GD-A3-NS-2026-00417",
+            "decision_version_number": 1,
+            "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "section_reference": "DATA-110-EN-01",
+            "assignment_ref": "A3",
+            "assignment_version_label": "A3-v1",
+            "submission_version_ref": "S-2026-0719-v2",
+            "submission_received_at": "2026-07-20T21:42:00Z",
+            "attachment_file_name": "maya_chen_a3_v2.xlsx",
+            "attachment_sha256": "b41d0f6c2a9e4c7f8d1b3a5e6c7d8f9012ab34cd56ef7890a1b2c3d4e5f60718",
+            "extension_ref": "EXT-2026-0311",
+            "effective_due_at": "2026-07-28T03:59:00Z",
+            "lateness_label": "ON_TIME",
+            "result_code": "PASS",
+            "rubric_marks": [
+              {
+                "criterion_ref": "R1",
+                "criterion_label": "Cleaning log",
+                "points_awarded": 36,
+                "points_possible": 40
+              },
+              {
+                "criterion_ref": "R2",
+                "criterion_label": "Analysis notes",
+                "points_awarded": 50.5,
+                "points_possible": 60
+              }
+            ],
+            "total_points_awarded": 86.5,
+            "total_points_possible": 100,
+            "feedback": "Clear cleaning log; document the missing-value rule.",
+            "decided_by_tutor_reference": "TUT-DORTIZ",
+            "decided_at": "2026-07-20T21:50:00Z",
+            "standing": "RECORDED",
+            "supersedes_decision_version_number": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "recorded_at": "2026-07-20T22:01:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_FAILED",
+              "message": "decided_at must not be later than current_time",
+              "field": "decided_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_result_entry",
+      "goal": "Creates the next numbered official gradebook entry version from a recorded GradingDesk decision, which is the only way an official result enters the register and the way a replacement result supersedes an earlier one.",
+      "behavior": "Preconditions: the case must exist; the decision must be standing RECORDED (DECISION_NOT_RECORDED otherwise) and its learner and section must equal the case's. All result content (result_code, rubric marks, totals, feedback, assignment version label, submission version, attachment name and checksum, extension and due instant, lateness label) is copied from the decision and cannot be supplied or overridden by the caller. The chain GB-{section}-{assignment}-{learner} is created on first use. The version number is latest_version_number + 1, its visibility is INTERNAL and entry_status CURRENT, recorded_at comes from the server clock. When the chain already has a non-VOID version, change_reason is required (MISSING_CHANGE_REASON), the new decision must be later than the one backing the current version (a strictly greater decision_version_number on the same decision_ref, or a different decision_ref decided at or after that decision's decided_at; otherwise STALE_DECISION), and the prior CURRENT version becomes SUPERSEDED with superseded_by_version_number set. A decision version may back only one non-VOID version (DECISION_ALREADY_USED). Appends ENTRY_RECORDED or ENTRY_SUPERSEDED and returns the new version plus chain counters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key, e.g. PC-DATA-110-EN-01-NS-2026-00417.",
+          "name": "progress_case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment identity of the chain, e.g. A3; must equal the decision's.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Decision chain the version rests on.",
+          "name": "decision_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact decision version to cite, as listed by list_grading_decisions; one decision version backs at most one non-void version.",
+          "name": "decision_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course office clerk recording the entry.",
+          "name": "recorded_by_staff_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this version replaces the chain's current version; required when a non-void version already exists and ignored on the first version.",
+          "nullable": true,
+          "name": "change_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "latest_version_number": 2,
+            "current_version_number": 2,
+            "version": {
+              "version_number": 2,
+              "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+              "learner_reference": "NS-2026-00417",
+              "assignment_ref": "A3",
+              "assignment_version_label": "A3-v1",
+              "decision_ref": "GD-A3-NS-2026-00417",
+              "decision_version_number": 2,
+              "submission_version_ref": "S-2026-0719-v3",
+              "attachment_file_name": "maya_chen_a3_v3.xlsx",
+              "attachment_sha256": "c92e4a1b7d3f5086a2c4e6b8d0f2134567890abcdef1234567890abcdef1234",
+              "extension_ref": "EXT-2026-0311",
+              "effective_due_at": "2026-07-28T03:59:00Z",
+              "lateness_label": "ON_TIME",
+              "result_code": "PASS",
+              "rubric_marks": [
+                {
+                  "criterion_ref": "R1",
+                  "criterion_label": "Cleaning log",
+                  "points_awarded": 38,
+                  "points_possible": 40
+                }
+              ],
+              "total_points_awarded": 92,
+              "total_points_possible": 100,
+              "feedback": "Missing-value rule now documented.",
+              "recorded_by_staff_reference": "STAFF-COFFICE-2",
+              "recorded_at": "2026-07-21T14:10:00Z",
+              "visibility": "INTERNAL",
+              "published_at": null,
+              "entry_status": "CURRENT",
+              "supersedes_version_number": 1,
+              "superseded_by_version_number": null,
+              "void_reason_code": null,
+              "void_note": null,
+              "change_reason": "Replacement submission S-2026-0719-v3 decided by the tutor.",
+              "notice_type": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_ALREADY_USED",
+              "message": "decision GD-A3-NS-2026-00417 version 1 already backs a non-void entry version",
+              "field": "decision_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "upsert_progress_case",
+      "goal": "Mirrors the RosterDesk enrollment fact into the progress case that keys every official result, so entries are recorded and published for the right learner in the right section.",
+      "behavior": "Validates section_reference and term_code against the reference catalogue (unknown pair is refused with NOT_FOUND). Derives course_code, section_code and progress_case_ref from the catalogue and the learner reference; the caller cannot supply them. Creates the case on first call with recorded_at from the server clock and appends CASE_MIRRORED. A strictly greater roster_version_number replaces learner_display_name and enrollment_status, refreshes updated_at and appends CASE_REFRESHED listing the changed fields; an equal version returns the stored case unchanged with no event; a lower version is refused with STALE_ROSTER_VERSION. Refreshing to WITHDRAWN blocks later publication but never alters an already published entry version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RosterDesk learner reference, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner name as it appears on the roster.",
+          "name": "learner_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Listed section key from get_reference_data, e.g. DATA-110-EN-01.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Listed term code; only SU-2026-EVE is served.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mirrored roster standing; only ACTIVE permits publication.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "COMPLETED"
+          ],
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Roster snapshot version, at least 1 and never decreasing.",
+          "name": "roster_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "section_reference": "DATA-110-EN-01",
+            "term_code": "SU-2026-EVE",
+            "enrollment_status": "ACTIVE",
+            "roster_version_number": 4,
+            "recorded_at": "2026-07-20T22:00:00Z",
+            "updated_at": "2026-07-20T22:00:00Z",
+            "changed_fields": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ROSTER_VERSION",
+              "message": "roster_version_number 3 is lower than the mirrored version 4",
+              "field": "roster_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_grading_decision",
+      "goal": "Retires a mis-recorded decision (wrong learner, section, submission, result code, time or a duplicate) so no entry version can ever rest on it, while keeping the wrong row inspectable.",
+      "behavior": "Preconditions: the decision version must exist and must not already be VOIDED (ALREADY_VOIDED). Refused with DECISION_IN_USE while any non-VOID entry version cites it; the clerk must void that entry version first or supersede it with a version recorded from a later decision. On success sets standing VOIDED, stores void_reason_code and void_note, leaves all evidence fields untouched, and appends DECISION_VOIDED. Returns the full decision row with its new standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Decision chain of the row to retire.",
+          "name": "decision_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to void, as listed by list_grading_decisions.",
+          "name": "decision_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_LEARNER, WRONG_SECTION, WRONG_SUBMISSION_VERSION, WRONG_RESULT_CODE, WRONG_DECISION_TIME or DUPLICATE_DECISION.",
+          "enum": [
+            "WRONG_LEARNER",
+            "WRONG_SECTION",
+            "WRONG_SUBMISSION_VERSION",
+            "WRONG_RESULT_CODE",
+            "WRONG_DECISION_TIME",
+            "DUPLICATE_DECISION"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation retained for inspection.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_ref": "GD-A3-NS-2026-00417",
+            "decision_version_number": 1,
+            "progress_case_ref": "PC-DATA-110-EN-01-NS-2026-00417",
+            "assignment_ref": "A3",
+            "submission_version_ref": "S-2026-0719-v2",
+            "result_code": "PASS",
+            "standing": "VOIDED",
+            "void_reason_code": "WRONG_SUBMISSION_VERSION",
+            "void_note": "Cited v2 while the tutor marked v3.",
+            "recorded_at": "2026-07-20T22:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DECISION_IN_USE",
+              "message": "entry version 1 of GB-DATA-110-EN-01-A3-NS-2026-00417 rests on this decision; void or supersede it first",
+              "field": "decision_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_result_entry",
+      "goal": "Retires a mistaken or superseded-by-correction entry version with a coded reason so it stops standing for the learner while remaining fully readable to staff.",
+      "behavior": "Preconditions: the version must exist and must not already be VOID (ALREADY_VOID). Sets entry_status VOID with void_reason_code and void_note, leaves visibility, published_at, result content and the decision citation untouched so the row stays inspectable, and clears the chain's current_version_number when the voided version was current (so the chain has no current result until a fresh decision is recorded and a new version published). The version is never revived; recovery is a new version through record_result_entry and publish_result_entry. Appends ENTRY_VOIDED. A previously published learner notice is not retracted by ResultBook.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Chain holding the version.",
+          "name": "gradebook_entry_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact version to void.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISTAKEN_IDENTITY, WRONG_ASSIGNMENT_VERSION, WRONG_SUBMISSION_VERSION, DUPLICATE_ENTRY or CLERICAL_ERROR.",
+          "enum": [
+            "MISTAKEN_IDENTITY",
+            "WRONG_ASSIGNMENT_VERSION",
+            "WRONG_SUBMISSION_VERSION",
+            "DUPLICATE_ENTRY",
+            "CLERICAL_ERROR"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation retained with the voided row.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "gradebook_entry_ref": "GB-DATA-110-EN-01-A3-NS-2026-00417",
+            "version_number": 1,
+            "entry_status": "VOID",
+            "visibility": "LEARNER_VISIBLE",
+            "published_at": "2026-07-20T22:15:00Z",
+            "void_reason_code": "WRONG_SUBMISSION_VERSION",
+            "void_note": "Result was recorded against v2 while the tutor marked v3.",
+            "latest_version_number": 1,
+            "current_version_number": null,
+            "voided_at": "2026-07-21T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_VOID",
+              "message": "version 1 is already VOID",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

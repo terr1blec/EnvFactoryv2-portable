@@ -1,0 +1,1568 @@
+{
+  "name": "FieldDesk",
+  "description": "Field coordinator's desk at Tilden Survey, Corvallis, Oregon, for the Summer 2026 Rider Survey (CVT-2026-07): publishes numbered rider-intercept form versions carrying question codes Q1–Q8, records intercepted responses with response IDs and site codes S01–S12, applies respondent-instructed corrections and withdrawals, and issues numbered response-set versions stating usable, withdrawn and excluded counts for a fieldwork window.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "BriefScope",
+      "role": "Read-only local copy of the StudyDesk brief version this desk works under: the fieldwork window, the Q1–Q8 question scope and the S01–S12 site scope that every recording and every response-set window is validated against. FieldDesk holds no zone code, site type or boarding band.",
+      "visibility": "indirect",
+      "lifecycle": "Fixed opening record (brief version 2, issued 2026-07-02) read through get_brief_scope; consumed by record_response (site membership, capture-window check), by correct_response_answer (question-code vocabulary) and by issue_response_set (window containment and brief citation). Never written by any tool.",
+      "fields": [
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Study case the scope belongs to: CVT-2026-07 (Summer 2026 Rider Survey for Crescent Valley Transit)."
+        },
+        {
+          "name": "brief_version",
+          "type": "string",
+          "description": "Cited StudyDesk brief version: \"2\", issued 2026-07-02. The only value issue_response_set accepts as its brief_version."
+        },
+        {
+          "name": "issued_on",
+          "type": "date",
+          "description": "Date the cited brief version was issued: 2026-07-02."
+        },
+        {
+          "name": "fieldwork_window_start",
+          "type": "date",
+          "description": "First inclusive local fieldwork date: 2026-07-06."
+        },
+        {
+          "name": "fieldwork_window_end",
+          "type": "date",
+          "description": "Last inclusive local fieldwork date: 2026-07-17."
+        },
+        {
+          "name": "question_scope",
+          "type": "array",
+          "description": "Question codes in scope, Q1 through Q8; the maximum code set any form-version draft may define."
+        },
+        {
+          "name": "site_scope",
+          "type": "array",
+          "description": "Closed site-code list S01–S12; the only site codes a response may carry. Membership only — no zone, site type or boarding band is held here."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "IN_FORCE for the current brief version."
+        }
+      ]
+    },
+    {
+      "name": "Form",
+      "role": "The rider-intercept instrument for study case CVT-2026-07; the anchor record that names the current published form version used to validate every newly recorded response.",
+      "visibility": "direct",
+      "lifecycle": "Exists from the start of the study and is read through get_form; current_version advances when publish_form_version freezes a new draft, and every readback lists the numbered versions with their status.",
+      "fields": [
+        {
+          "name": "form_reference",
+          "type": "string",
+          "description": "Stable form identifier F-CVT26-RIDER."
+        },
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Study case CVT-2026-07."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Instrument title, \"Summer 2026 Rider Survey — rider intercept form\"."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while the instrument is in use for the study."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Number of the published version in force for new recordings; 4 at open, changed only by publish_form_version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Date-time the form was created, with America/Los_Angeles offset."
+        }
+      ]
+    },
+    {
+      "name": "FormVersion",
+      "role": "Numbered, immutable-once-published edition of the instrument whose question codes and option codes form the closed vocabulary every recorded answer is validated against.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by create_form_version_draft, replaced wholesale by update_form_version_draft while still DRAFT, frozen by publish_form_version (PUBLISHED with published_at and the previously in-force version RETIRED). Read by get_form (version summaries) and get_form_version (full catalog). Opening state: versions 1–3 RETIRED (same Q1–Q8 catalog as version 4 — simulator choice), version 4 PUBLISHED and in force.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Sequential version number, 1-based; version 4 is in force at open."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT (mutable, at most one at a time) | PUBLISHED (frozen, may be in force) | RETIRED (a later version took over new recordings; still readable)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Date-time the draft was created, America/Los_Angeles offset."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Date-time the version was frozen by publish_form_version; null while DRAFT."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "Date-time a later version was published for new recordings; null while DRAFT or while still in force."
+        },
+        {
+          "name": "questions",
+          "type": "array",
+          "description": "Ordered question list; each item is {code: \"Q1\"..\"Q8\", text: non-empty string, type: \"SINGLE_ANSWER\" | \"SCALE\" | \"TEXT\", options: array of unique option codes for SINGLE_ANSWER else null, scale_min: 1 for SCALE else null, scale_max: 5 for SCALE else null, required: boolean, max_length: integer for TEXT else null}. Question codes must be contiguous from Q1 with no duplicates and no more than 8 (brief version 2 scope)."
+        }
+      ]
+    },
+    {
+      "name": "Response",
+      "role": "One intercepted rider interview: the mutable-evidence record that TabDesk enumerates from a response-set version and joins to SiteIndex on the site code. Holds the response ID, site code, capture instant and the Q1–Q8 answers validated against the cited form version.",
+      "visibility": "direct",
+      "lifecycle": "Created USABLE (or EXCLUDED/OUT_OF_WINDOW when the capture instant falls outside the brief window) by record_response; answers changed only by correct_response_answer; USABLE→WITHDRAWN by withdraw_response and back by correct_withdrawal; USABLE→EXCLUDED by exclude_response (terminal). Never deleted, so every state stays readable through list_responses and get_response. Wrong site code or capture instant is never edited in place: the record is withdrawn as RECORDED_IN_ERROR and a fresh response is recorded under a new ID.",
+      "fields": [
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "Shared response ID, Tilden format R-nnnn (e.g. R-2214), unique across the study and never changed by a correction; auto-allocated as the next number when record_response omits it."
+        },
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Always CVT-2026-07."
+        },
+        {
+          "name": "form_version",
+          "type": "integer",
+          "description": "Number of the form version in force at capture, cited by the response; a later published version never retroactively re-keys an existing response."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "One of the shared closed set S01–S12; FieldDesk validates membership only and holds no zone code, site type or boarding band."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "Capture instant normalized to America/Los_Angeles (PDT, UTC-07:00 in July 2026), e.g. 2026-07-14T08:41:22-07:00; immutable — the window key for every response set."
+        },
+        {
+          "name": "captured_at_utc",
+          "type": "string",
+          "description": "The same instant in UTC (Z), retained so peers can compare without re-deriving the offset."
+        },
+        {
+          "name": "usability_status",
+          "type": "string",
+          "description": "USABLE | WITHDRAWN | EXCLUDED. Only USABLE responses are enumerated in a response set's usable list; every status is counted in its set."
+        },
+        {
+          "name": "exclusion_reason",
+          "type": "string",
+          "description": "Reason code when usability_status is EXCLUDED, else null: OUT_OF_WINDOW (set automatically at record time when the capture instant lies outside the brief fieldwork window) or one of SITE_OUT_OF_SCOPE, INCOMPLETE, DUPLICATE, TEST_ENTRY, INELIGIBLE_RESPONDENT."
+        },
+        {
+          "name": "answers",
+          "type": "object",
+          "description": "Map question code (Q1–Q8 of the cited form version) to value: an option code string for SINGLE_ANSWER, an integer 1–5 for SCALE, a string of at most 500 characters for TEXT. An optional question may be absent; a required question may not."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Date-time the record was created in FieldDesk (America/Los_Angeles offset)."
+        },
+        {
+          "name": "last_modified_at",
+          "type": "string",
+          "description": "Date-time of the most recent correction, withdrawal, restoration or exclusion."
+        }
+      ]
+    },
+    {
+      "name": "ResponseEvent",
+      "role": "Append-only audit chain attached to one response ID: proves what was recorded, corrected, withdrawn, restored or excluded, on whose instruction and at what local instant, with prior values retained.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_response (RECORDED, and EXCLUDED for an out-of-window capture), correct_response_answer (CORRECTED), withdraw_response (WITHDRAWN), correct_withdrawal (WITHDRAWAL_CORRECTED) and exclude_response (EXCLUDED); read through get_response. Never edited; a WITHDRAWN event superseded by a WITHDRAWAL_CORRECTED event is flagged superseded but stays readable.",
+      "fields": [
+        {
+          "name": "response_id",
+          "type": "string",
+          "description": "The response this event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "RECORDED | CORRECTED | WITHDRAWN | WITHDRAWAL_CORRECTED | EXCLUDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Business instant of the event in America/Los_Angeles: the instruction_received_at for respondent-instructed events, the capture instant's record time for RECORDED, current_time for EXCLUDED."
+        },
+        {
+          "name": "question_code",
+          "type": "string",
+          "description": "Question code affected by a CORRECTED event (Q1–Q8); null for other event types."
+        },
+        {
+          "name": "prior_value",
+          "type": "integer",
+          "description": "Value before a CORRECTED event (option code string, 1–5 integer or text string as stored); null otherwise."
+        },
+        {
+          "name": "new_value",
+          "type": "integer",
+          "description": "Value after a CORRECTED event; null otherwise."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Withdrawal reason (RESPONDENT_REQUEST, PRIVACY_REQUEST, DUPLICATE_HOUSEHOLD, RECORDED_IN_ERROR) or exclusion reason; null otherwise."
+        },
+        {
+          "name": "instruction_received_at",
+          "type": "string",
+          "description": "Instant the respondent's instruction was received, America/Los_Angeles offset; required for CORRECTED, WITHDRAWN and WITHDRAWAL_CORRECTED, null for RECORDED and EXCLUDED."
+        },
+        {
+          "name": "instruction_channel",
+          "type": "string",
+          "description": "PHONE | EMAIL | IN_PERSON | WEB_FORM for respondent-instructed events; null otherwise."
+        },
+        {
+          "name": "instruction_reference",
+          "type": "string",
+          "description": "Non-empty reference identifying the respondent's request (call log, email subject, form submission id); null for RECORDED and EXCLUDED."
+        },
+        {
+          "name": "qc_note",
+          "type": "string",
+          "description": "Coordinator's quality-control note on an EXCLUDED event; null otherwise."
+        },
+        {
+          "name": "superseded",
+          "type": "boolean",
+          "description": "True for a WITHDRAWN event that a later WITHDRAWAL_CORRECTED event overturned; the event stays readable."
+        }
+      ]
+    },
+    {
+      "name": "ResponseSetVersion",
+      "role": "Immutable, numbered freeze of the fieldwork evidence for one window: the counted, citable reference (usable / withdrawn / excluded / total, cited brief and form versions, usable enumeration) that TabDesk pins and every downstream workbook, deck and deliverable version traces back to.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_response_set (versions 1 and 2 exist at open; version 2 is CURRENT, 412 usable / 6 withdrawn / 0 excluded over 2026-07-06→2026-07-17). Issuing a new version marks the previous CURRENT one SUPERSEDED with a derived reason and never mutates its counts or enumeration; read through list_response_sets and get_response_set. A later correction, withdrawal or exclusion changes the next version only.",
+      "fields": [
+        {
+          "name": "set_version",
+          "type": "integer",
+          "description": "Sequential version number; 2 at open, next issued becomes 3."
+        },
+        {
+          "name": "study_case",
+          "type": "string",
+          "description": "Always CVT-2026-07."
+        },
+        {
+          "name": "brief_version",
+          "type": "string",
+          "description": "Cited StudyDesk brief version, \"2\" — the scope this set was collected under."
+        },
+        {
+          "name": "form_version",
+          "type": "integer",
+          "description": "Cited FieldDesk form version, 4, whose question codes and options govern the answers enumerated."
+        },
+        {
+          "name": "window_start",
+          "type": "date",
+          "description": "First inclusive America/Los_Angeles date of the set window."
+        },
+        {
+          "name": "window_end",
+          "type": "date",
+          "description": "Last inclusive America/Los_Angeles date of the set window."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue instant in America/Los_Angeles (2026-07-18 for version 2); events after it never change this version's counts."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT (newest issued, the only version downstream should pin) | SUPERSEDED (a later version exists; still fully readable)."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "set_version that superseded this one; null while CURRENT."
+        },
+        {
+          "name": "supersession_reason",
+          "type": "string",
+          "description": "Derived at supersession from the response events that landed after this version's issued_at (e.g. \"corrected R-2214 (Q5); withdrew R-2308\"); null while CURRENT."
+        },
+        {
+          "name": "counts",
+          "type": "object",
+          "description": "{usable, withdrawn, excluded, total_collected} over responses whose captured_at local date lies inside the window inclusive; total_collected always equals usable + withdrawn + excluded. Version 2: {usable: 412, withdrawn: 6, excluded: 0, total_collected: 418}."
+        },
+        {
+          "name": "out_of_window_excluded_total",
+          "type": "integer",
+          "description": "Study-wide count of records stored as EXCLUDED/OUT_OF_WINDOW because their capture instant fell outside the brief fieldwork window; reported separately and excluded from counts. 0 at open."
+        },
+        {
+          "name": "usable_responses",
+          "type": "array",
+          "description": "Enumeration of the USABLE responses as at issue: {response_id, site_code, form_version, captured_at, answers} — 412 items for version 2. Withdrawn and excluded records are never enumerated here."
+        },
+        {
+          "name": "withdrawn_responses",
+          "type": "array",
+          "description": "Enumeration of WITHDRAWN responses as at issue: {response_id, site_code, captured_at, reason_code, withdrawn_at} — 6 items for version 2."
+        },
+        {
+          "name": "excluded_responses",
+          "type": "array",
+          "description": "Enumeration of EXCLUDED responses as at issue: {response_id, site_code, captured_at, exclusion_reason} — empty for version 2."
+        },
+        {
+          "name": "content_digest",
+          "type": "string",
+          "description": "Stable digest of the counts plus the usable enumeration, so a peer can prove it pinned exactly this version (simulator choice)."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_response_answer",
+      "goal": "Applies a respondent-instructed correction to one answer on a response, retaining the prior value in the event chain so the revised figure can be recomputed in a new response-set version.",
+      "behavior": "Preconditions: response exists; usability_status is USABLE (a WITHDRAWN or EXCLUDED response is refused — restore or re-record it first); question_code exists in the response's cited form version; new_value matches that question's vocabulary (option code, integer 1–5, or ≤max_length text) and does not empty a required answer. Instruction evidence is mandatory: instruction_received_at (not in the future relative to current_time, and not before the response's captured_at), instruction_channel one of PHONE | EMAIL | IN_PERSON | WEB_FORM, and a non-empty instruction_reference; missing or invalid evidence is refused with INSTRUCTION_EVIDENCE_REQUIRED. On success the answer is replaced, last_modified_at is set to current_time, and a CORRECTED event records question_code, prior_value, new_value and the evidence. The response ID, site code, capture instant and cited form version are never changed; an issued response-set version is not mutated — the change appears only in the next version. A correction identical to the stored value is refused with VALUE_UNCHANGED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Response to correct, e.g. \"R-2214\".",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Question code Q1-Q8 of the response's cited form version.",
+          "name": "question_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "string"
+          ],
+          "description": "Corrected value: an option code for SINGLE_ANSWER, an integer 1-5 for SCALE, or text for TEXT.",
+          "name": "new_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 date-time with offset the respondent's instruction arrived, e.g. \"2026-07-20T09:40:00-07:00\".",
+          "name": "instruction_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Channel the instruction arrived on.",
+          "enum": [
+            "PHONE",
+            "EMAIL",
+            "IN_PERSON",
+            "WEB_FORM"
+          ],
+          "name": "instruction_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reference such as a call-log line or email subject identifying the respondent's request.",
+          "name": "instruction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2214",
+            "site_code": "S04",
+            "form_version": 4,
+            "usability_status": "USABLE",
+            "answers": {
+              "Q1": "COMMUTE",
+              "Q3": "MONTHLY_PASS",
+              "Q5": 4,
+              "Q7": "YES"
+            },
+            "last_modified_at": "2026-07-20T10:02:00-07:00",
+            "event": {
+              "event_type": "CORRECTED",
+              "occurred_at": "2026-07-20T09:40:00-07:00",
+              "question_code": "Q5",
+              "prior_value": 2,
+              "new_value": 4,
+              "instruction_received_at": "2026-07-20T09:40:00-07:00",
+              "instruction_channel": "PHONE",
+              "instruction_reference": "call log 2026-07-20 #14",
+              "superseded": false
+            },
+            "current_response_set_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INSTRUCTION_EVIDENCE_REQUIRED",
+              "message": "a correction needs the respondent's instruction channel and reference",
+              "field": "instruction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_withdrawal",
+      "goal": "Restores a mistakenly withdrawn response to USABLE on the respondent's retraction or after a wrong-ID withdrawal was discovered, without erasing the original withdrawal event.",
+      "behavior": "Precondition: response exists and is WITHDRAWN (a USABLE response is refused with NOT_WITHDRAWN; an EXCLUDED one is refused). Instruction evidence is mandatory on the same terms as withdraw_response. On success usability_status returns to USABLE, last_modified_at is set, a WITHDRAWAL_CORRECTED event is appended with the evidence and the restored status, and the superseded WITHDRAWN event is marked superseded = true while staying readable. Issued response-set versions keep their counts; the restoration surfaces only in the next issued version. The record's answers, site code and capture instant are unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Withdrawn response to restore, e.g. \"R-2308\".",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 date-time with offset the respondent's retraction or clarification arrived; not after the current instant.",
+          "name": "instruction_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Channel the instruction arrived on.",
+          "enum": [
+            "PHONE",
+            "EMAIL",
+            "IN_PERSON",
+            "WEB_FORM"
+          ],
+          "name": "instruction_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reference identifying the retraction.",
+          "name": "instruction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2308",
+            "site_code": "S09",
+            "form_version": 4,
+            "usability_status": "USABLE",
+            "last_modified_at": "2026-07-20T10:28:00-07:00",
+            "event": {
+              "event_type": "WITHDRAWAL_CORRECTED",
+              "occurred_at": "2026-07-20T10:27:00-07:00",
+              "instruction_received_at": "2026-07-20T10:27:00-07:00",
+              "instruction_channel": "PHONE",
+              "instruction_reference": "call log 2026-07-20 #21",
+              "superseded": false
+            },
+            "superseded_events": 1,
+            "current_response_set_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_WITHDRAWN",
+              "message": "response R-2308 is USABLE and has no withdrawal to correct",
+              "field": "response_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_form_version_draft",
+      "goal": "Starts the next numbered form version as a mutable draft by copying an existing version's question catalog, so an instrument change is made as a new version rather than an edit to the published one.",
+      "behavior": "Creates version (current highest + 1) with status DRAFT, created_at = current_time, published_at null, and questions deep-copied from based_on_version. Refused when a DRAFT already exists (only one draft at a time), when based_on_version does not exist, or when based_on_version is not PUBLISHED/RETIRED. Returns the new draft's full catalog; amend it with update_form_version_draft, then freeze it with publish_form_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Published or retired version whose questions seed the draft; omit to copy the version in force.",
+          "nullable": true,
+          "name": "based_on_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 5,
+            "status": "DRAFT",
+            "created_at": "2026-07-20T09:04:11-07:00",
+            "published_at": null,
+            "retired_at": null,
+            "based_on_version": 4,
+            "questions": [
+              {
+                "code": "Q1",
+                "text": "Primary purpose of this trip",
+                "type": "SINGLE_ANSWER",
+                "options": [
+                  "COMMUTE",
+                  "SCHOOL",
+                  "SHOPPING",
+                  "MEDICAL",
+                  "LEISURE",
+                  "OTHER"
+                ],
+                "scale_min": null,
+                "scale_max": null,
+                "required": true,
+                "max_length": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DRAFT_EXISTS",
+              "message": "form version 5 is already a draft; update or publish it before starting another",
+              "field": "based_on_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "exclude_response",
+      "goal": "Applies the coordinator's own quality-control decision to set a recorded response aside as EXCLUDED with a reason, without deleting it, so it is counted in a response set but never enumerated as usable.",
+      "behavior": "Precondition: response exists and is USABLE (WITHDRAWN or already EXCLUDED is refused). reason_code must be one of SITE_OUT_OF_SCOPE, INCOMPLETE, DUPLICATE, TEST_ENTRY, INELIGIBLE_RESPONDENT, OUT_OF_WINDOW; OUT_OF_WINDOW is normally applied automatically at record time and may only be applied here when the capture instant really falls outside the brief window. qc_note is optional free text stored on the event. No instruction evidence is required because this is not a respondent action. On success usability_status becomes EXCLUDED with exclusion_reason, last_modified_at is set and an EXCLUDED event is appended. EXCLUDED is terminal: there is no restore path — a mis-excluded response is re-recorded under a fresh ID. Issued set versions keep their counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Response to exclude, e.g. \"R-2402\".",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusion reason. OUT_OF_WINDOW is normally applied automatically at record time and is accepted here only when the capture instant really falls outside the brief fieldwork window.",
+          "enum": [
+            "OUT_OF_WINDOW",
+            "SITE_OUT_OF_SCOPE",
+            "INCOMPLETE",
+            "DUPLICATE",
+            "TEST_ENTRY",
+            "INELIGIBLE_RESPONDENT"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional coordinator note explaining the decision.",
+          "nullable": true,
+          "name": "qc_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2402",
+            "site_code": "S11",
+            "form_version": 4,
+            "usability_status": "EXCLUDED",
+            "exclusion_reason": "TEST_ENTRY",
+            "last_modified_at": "2026-07-20T10:34:00-07:00",
+            "event": {
+              "event_type": "EXCLUDED",
+              "occurred_at": "2026-07-20T10:34:00-07:00",
+              "reason_code": "TEST_ENTRY",
+              "qc_note": "training entry by new enumerator",
+              "superseded": false
+            },
+            "current_response_set_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RESPONSE_WITHDRAWN",
+              "message": "response R-2308 is WITHDRAWN; exclusion applies only to usable responses",
+              "field": "response_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_brief_scope",
+      "goal": "Gives the coordinator the StudyDesk brief version this desk works under — fieldwork window, Q1–Q8 question scope and S01–S12 site scope — so recording and set issuance can cite and validate against the same authority.",
+      "behavior": "Pure read of the fixed brief record. Returns study_case, brief_version, issued_on, fieldwork_window_start, fieldwork_window_end, question_scope, site_scope and status. No parameters; never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "study_case": "CVT-2026-07",
+            "brief_version": "2",
+            "issued_on": "2026-07-02",
+            "fieldwork_window_start": "2026-07-06",
+            "fieldwork_window_end": "2026-07-17",
+            "question_scope": [
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4",
+              "Q5",
+              "Q6",
+              "Q7",
+              "Q8"
+            ],
+            "site_scope": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "status": "IN_FORCE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_form",
+      "goal": "Reads the rider-intercept form and its numbered version history so the coordinator (and peers citing the form) can see which version is in force for new recordings and which are historical.",
+      "behavior": "Pure read. Returns form_reference, study_case, title, status, current_version and a versions array of summaries {version_number, status, published_at, retired_at, question_codes} ordered by version_number. Question text and options are not included; use get_form_version for the full catalog.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_reference": "F-CVT26-RIDER",
+            "study_case": "CVT-2026-07",
+            "title": "Summer 2026 Rider Survey — rider intercept form",
+            "status": "ACTIVE",
+            "current_version": 4,
+            "versions": [
+              {
+                "version_number": 3,
+                "status": "RETIRED",
+                "published_at": "2026-06-10T11:20:00-07:00",
+                "retired_at": "2026-06-30T15:05:00-07:00",
+                "question_codes": [
+                  "Q1",
+                  "Q2",
+                  "Q3",
+                  "Q4",
+                  "Q5",
+                  "Q6",
+                  "Q7",
+                  "Q8"
+                ]
+              },
+              {
+                "version_number": 4,
+                "status": "PUBLISHED",
+                "published_at": "2026-06-30T15:05:00-07:00",
+                "retired_at": null,
+                "question_codes": [
+                  "Q1",
+                  "Q2",
+                  "Q3",
+                  "Q4",
+                  "Q5",
+                  "Q6",
+                  "Q7",
+                  "Q8"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_form_version",
+      "goal": "Reads one numbered form version with its full question catalog — question codes, text, types, option codes, 1–5 scale bounds and required flags — the closed vocabulary answers are validated against and that peers cite as 'form version 4, Q1–Q8'.",
+      "behavior": "Pure read. Returns version_number, status, created_at, published_at, retired_at and the ordered questions array. When version_number is omitted the form's current in-force version is returned. Unknown version number is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read, e.g. 4; omit to read the version in force.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 4,
+            "status": "PUBLISHED",
+            "created_at": "2026-06-28T10:02:00-07:00",
+            "published_at": "2026-06-30T15:05:00-07:00",
+            "retired_at": null,
+            "questions": [
+              {
+                "code": "Q3",
+                "text": "Fare or pass used today",
+                "type": "SINGLE_ANSWER",
+                "options": [
+                  "CASH",
+                  "DAY_PASS",
+                  "MONTHLY_PASS",
+                  "STUDENT_PASS",
+                  "EMPLOYER_PASS",
+                  "REDUCED_FARE",
+                  "OTHER"
+                ],
+                "scale_min": null,
+                "scale_max": null,
+                "required": true,
+                "max_length": null
+              },
+              {
+                "code": "Q5",
+                "text": "Overall satisfaction with today's trip",
+                "type": "SCALE",
+                "options": null,
+                "scale_min": 1,
+                "scale_max": 5,
+                "required": true,
+                "max_length": null
+              },
+              {
+                "code": "Q8",
+                "text": "Anything else we should know",
+                "type": "TEXT",
+                "options": null,
+                "scale_min": null,
+                "scale_max": null,
+                "required": false,
+                "max_length": 500
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "form version 9 does not exist",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_response",
+      "goal": "Reads one response with its full answers and append-only event chain, proving what was recorded, corrected, withdrawn, restored or excluded and on whose instruction — the audit readback behind a revised response.",
+      "behavior": "Pure read by response ID. Returns the response record (response_id, study_case, form_version, site_code, captured_at, captured_at_utc, usability_status, exclusion_reason, answers, recorded_at, last_modified_at) plus an events array ordered oldest first, each with event_type, occurred_at, question_code, prior_value, new_value, reason_code, instruction_received_at, instruction_channel, instruction_reference, qc_note and superseded. Unknown response ID is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Response ID such as R-2214, from list_responses or a response-set enumeration.",
+          "name": "response_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2214",
+            "study_case": "CVT-2026-07",
+            "form_version": 4,
+            "site_code": "S04",
+            "captured_at": "2026-07-11T15:22:00-07:00",
+            "captured_at_utc": "2026-07-11T22:22:00Z",
+            "usability_status": "USABLE",
+            "exclusion_reason": null,
+            "answers": {
+              "Q1": "COMMUTE",
+              "Q3": "MONTHLY_PASS",
+              "Q5": 4,
+              "Q7": "YES"
+            },
+            "recorded_at": "2026-07-11T16:05:00-07:00",
+            "last_modified_at": "2026-07-20T10:02:00-07:00",
+            "events": [
+              {
+                "event_type": "RECORDED",
+                "occurred_at": "2026-07-11T15:22:00-07:00",
+                "question_code": null,
+                "prior_value": null,
+                "new_value": null,
+                "reason_code": null,
+                "instruction_received_at": null,
+                "instruction_channel": null,
+                "instruction_reference": null,
+                "qc_note": null,
+                "superseded": false
+              },
+              {
+                "event_type": "CORRECTED",
+                "occurred_at": "2026-07-20T09:40:00-07:00",
+                "question_code": "Q5",
+                "prior_value": 2,
+                "new_value": 4,
+                "reason_code": null,
+                "instruction_received_at": "2026-07-20T09:40:00-07:00",
+                "instruction_channel": "PHONE",
+                "instruction_reference": "call log 2026-07-20 #14",
+                "qc_note": null,
+                "superseded": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RESPONSE_NOT_FOUND",
+              "message": "no response with id R-9999",
+              "field": "response_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_response_set",
+      "goal": "Reads one response-set version in full — cited versions, window, counts, status and the usable / withdrawn / excluded enumerations — so a peer can pin exactly that version and prove what it joined.",
+      "behavior": "Pure read by set version number. Returns the header, counts, out_of_window_excluded_total, status and supersession fields plus one page of usable_responses ({response_id, site_code, form_version, captured_at, answers}) controlled by usable_page and usable_page_size (default 100), with usable_total; withdrawn_responses and excluded_responses are returned complete ({response_id, site_code, captured_at, reason_code or exclusion_reason}). Any version, CURRENT or SUPERSEDED, is readable. An unknown set version is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Response-set version number, e.g. 2.",
+          "name": "set_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based page of the usable enumeration; defaults to 1.",
+          "name": "usable_page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Usable rows per page 1-500; defaults to 100.",
+          "name": "usable_page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "set_version": 2,
+            "study_case": "CVT-2026-07",
+            "brief_version": "2",
+            "form_version": 4,
+            "window_start": "2026-07-06",
+            "window_end": "2026-07-17",
+            "issued_at": "2026-07-18T16:20:00-07:00",
+            "status": "CURRENT",
+            "superseded_by": null,
+            "supersession_reason": null,
+            "counts": {
+              "usable": 412,
+              "withdrawn": 6,
+              "excluded": 0,
+              "total_collected": 418
+            },
+            "out_of_window_excluded_total": 0,
+            "usable_total": 412,
+            "usable_page": 1,
+            "usable_page_size": 100,
+            "usable_responses": [
+              {
+                "response_id": "R-2214",
+                "site_code": "S04",
+                "form_version": 4,
+                "captured_at": "2026-07-11T15:22:00-07:00",
+                "answers": {
+                  "Q1": "COMMUTE",
+                  "Q3": "MONTHLY_PASS",
+                  "Q5": 2,
+                  "Q6": 4,
+                  "Q7": "YES"
+                }
+              }
+            ],
+            "withdrawn_responses": [
+              {
+                "response_id": "R-2311",
+                "site_code": "S02",
+                "captured_at": "2026-07-13T12:05:00-07:00",
+                "reason_code": "RESPONDENT_REQUEST"
+              }
+            ],
+            "excluded_responses": [],
+            "content_digest": "sha256:2a90…"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SET_VERSION_NOT_FOUND",
+              "message": "response-set version 9 has not been issued",
+              "field": "set_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_response_set",
+      "goal": "Freezes the fieldwork evidence for a window into the next numbered response-set version — counted usable / withdrawn / excluded / total plus the usable enumeration — which TabDesk pins and every workbook, deck and deliverable version traces back to.",
+      "behavior": "Requires brief_version \"2\" (any other value is refused) and window_start/window_end inside the brief fieldwork window 2026-07-06..2026-07-17 inclusive with start not after end; a window extending outside it is refused unless outside_window_reason is supplied, in which case the set is issued for the stated reason. form_version must be a PUBLISHED version and must be the version cited by every response captured in the window (else FORM_VERSION_MISMATCH). Counts are computed over responses whose captured_at local date lies in the window inclusive: usable = USABLE, withdrawn = WITHDRAWN, excluded = EXCLUDED at current_time, and total_collected = usable + withdrawn + excluded; a failed reconciliation is refused with COUNT_RECONCILIATION_FAILED. The issued version gets the next set_version, issued_at = current_time, status CURRENT and a content_digest. The previously CURRENT version becomes SUPERSEDED with superseded_by and a supersession_reason derived from the response events recorded after its issued_at (e.g. \"corrected R-2214 (Q5); withdrew R-2308\"); its counts and enumeration are never changed. Responses recorded, corrected, withdrawn, restored or excluded after this instant change only the next version. Usable responses are enumerated with response_id, site_code, form_version, captured_at and answers; withdrawn and excluded ones are enumerated separately. Records stored EXCLUDED/OUT_OF_WINDOW are reported only in out_of_window_excluded_total and never in counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Cited StudyDesk brief version; must be \"2\".",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published form version the usable in-window responses cite, 4 at open.",
+          "name": "form_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First inclusive local fieldwork date, YYYY-MM-DD.",
+          "name": "window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last inclusive local fieldwork date, YYYY-MM-DD.",
+          "name": "window_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated reason permitting a window that extends outside the brief fieldwork window 2026-07-06..2026-07-17; omit for a normal set.",
+          "nullable": true,
+          "name": "outside_window_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "set_version": 3,
+            "study_case": "CVT-2026-07",
+            "brief_version": "2",
+            "form_version": 4,
+            "window_start": "2026-07-06",
+            "window_end": "2026-07-17",
+            "issued_at": "2026-07-20T10:45:00-07:00",
+            "status": "CURRENT",
+            "superseded_by": null,
+            "supersession_reason": null,
+            "counts": {
+              "usable": 411,
+              "withdrawn": 7,
+              "excluded": 0,
+              "total_collected": 418
+            },
+            "out_of_window_excluded_total": 0,
+            "usable_response_count": 411,
+            "withdrawn_response_count": 7,
+            "excluded_response_count": 0,
+            "superseded_set_version": 2,
+            "content_digest": "sha256:6f1c…"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "WINDOW_OUTSIDE_BRIEF",
+              "message": "window 2026-07-06..2026-07-20 extends past the brief fieldwork window ending 2026-07-17; supply outside_window_reason to issue anyway",
+              "field": "window_end"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_response_sets",
+      "goal": "Lists the numbered response-set versions with their counts, windows and status so the coordinator and downstream peers can see which version is current and what superseded the earlier ones.",
+      "behavior": "Returns set versions newest first with set_version, brief_version, form_version, window_start, window_end, issued_at, status, superseded_by, supersession_reason and counts. Enumerations are not included; use get_response_set. Optional status filter takes CURRENT or SUPERSEDED. At open it lists version 2 (CURRENT, 412/6/0) and version 1 (SUPERSEDED).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to CURRENT or SUPERSEDED; omit to list all versions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "elements": [
+              {
+                "set_version": 2,
+                "brief_version": "2",
+                "form_version": 4,
+                "window_start": "2026-07-06",
+                "window_end": "2026-07-17",
+                "issued_at": "2026-07-18T16:20:00-07:00",
+                "status": "CURRENT",
+                "superseded_by": null,
+                "supersession_reason": null,
+                "counts": {
+                  "usable": 412,
+                  "withdrawn": 6,
+                  "excluded": 0,
+                  "total_collected": 418
+                }
+              },
+              {
+                "set_version": 1,
+                "brief_version": "2",
+                "form_version": 4,
+                "window_start": "2026-07-06",
+                "window_end": "2026-07-15",
+                "issued_at": "2026-07-16T11:05:00-07:00",
+                "status": "SUPERSEDED",
+                "superseded_by": 2,
+                "supersession_reason": "recorded R-2402; recorded R-2403",
+                "counts": {
+                  "usable": 366,
+                  "withdrawn": 5,
+                  "excluded": 0,
+                  "total_collected": 371
+                }
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_responses",
+      "goal": "Finds responses by site code, capture-date range, usability status or response ID so the coordinator can locate a specific record such as R-2214 or R-2308 before acting on it, and see the set of records a new response-set version would count.",
+      "behavior": "Returns a page of response summaries {response_id, site_code, captured_at, form_version, usability_status, exclusion_reason, last_modified_at} ordered by response_id, newest page by page. Filters combine with AND: site_code (exact), captured_from/captured_to (inclusive local dates in America/Los_Angeles), usability_status, and response_id_prefix for a partial lookup. Answers are not included; use get_response for the full record. An unknown site_code or status value is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one shared site code S01-S12.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive first capture date, YYYY-MM-DD local.",
+          "nullable": true,
+          "name": "captured_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive last capture date, YYYY-MM-DD local.",
+          "nullable": true,
+          "name": "captured_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of USABLE, WITHDRAWN, EXCLUDED.",
+          "nullable": true,
+          "name": "usability_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Partial response ID such as \"R-22\".",
+          "nullable": true,
+          "name": "response_id_prefix",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page 1-100, default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "elements": [
+              {
+                "response_id": "R-2214",
+                "site_code": "S04",
+                "captured_at": "2026-07-11T15:22:00-07:00",
+                "form_version": 4,
+                "usability_status": "USABLE",
+                "exclusion_reason": null,
+                "last_modified_at": "2026-07-11T15:22:00-07:00"
+              },
+              {
+                "response_id": "R-2308",
+                "site_code": "S09",
+                "captured_at": "2026-07-13T07:48:00-07:00",
+                "form_version": 4,
+                "usability_status": "USABLE",
+                "exclusion_reason": null,
+                "last_modified_at": "2026-07-13T07:48:00-07:00"
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_form_version",
+      "goal": "Freezes the open draft into a numbered, immutable form version in force for new recordings, retiring the previously in-force version, so every later response cites a stable question and option vocabulary.",
+      "behavior": "Requires the target version to be DRAFT and to pass the same catalog validation as update_form_version_draft. Sets status PUBLISHED, published_at = current_time, sets the form's current_version to this version, and sets the previously in-force version to RETIRED with retired_at = current_time. Existing responses keep citing the version they were recorded under and are never re-keyed. Returns the published version with its full catalog and the retired version number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Version number of the DRAFT to freeze.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 5,
+            "status": "PUBLISHED",
+            "published_at": "2026-07-20T09:31:40-07:00",
+            "retired_version": 4,
+            "current_version": 5,
+            "questions": [
+              {
+                "code": "Q1",
+                "text": "Primary purpose of this trip",
+                "type": "SINGLE_ANSWER",
+                "options": [
+                  "COMMUTE",
+                  "SCHOOL",
+                  "SHOPPING",
+                  "MEDICAL",
+                  "LEISURE",
+                  "OTHER"
+                ],
+                "scale_min": null,
+                "scale_max": null,
+                "required": true,
+                "max_length": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "VERSION_NOT_DRAFT",
+              "message": "form version 4 is PUBLISHED and cannot be published again",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_response",
+      "goal": "Records one intercepted interview with its response ID, site code, capture instant and Q1–Q8 answers, validated against the form version in force, so it can enter a later response-set version.",
+      "behavior": "Validates: site_code in the brief site scope S01–S12 (else SITE_OUT_OF_SCOPE_REFUSED); every answers key is a question code of the cited form version (else QUESTION_NOT_IN_FORM); every value matches that question's closed vocabulary — an option code for SINGLE_ANSWER, an integer 1–5 for SCALE, ≤500 characters for TEXT (else INVALID_ANSWER_VALUE); all required questions answered (else REQUIRED_ANSWER_MISSING); response_id, if supplied, matches R-nnnn and is unused (else DUPLICATE_RESPONSE_ID); captured_at is a valid instant not later than current_time (else CAPTURE_IN_FUTURE). The response cites the version in force at capture, or form_version when the coordinator explicitly cites one. If captured_at's local date lies outside the brief fieldwork window 2026-07-06→2026-07-17 the record is still created but stored EXCLUDED with exclusion_reason OUT_OF_WINDOW and a RECORDED plus EXCLUDED event; it is reported separately and never counts toward a set. A successful in-window record is USABLE with a RECORDED event and is not yet part of any issued set until issue_response_set runs. Response IDs are allocated as the next R-nnnn above the highest existing when response_id is omitted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Intercept site, one of S01-S12.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Capture instant, ISO-8601 with offset, e.g. 2026-07-16T16:42:00-07:00; must not be later than the current instant.",
+          "name": "captured_at",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Map of question code to value, e.g. {\"Q1\":\"COMMUTE\",\"Q5\":4}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "name": "answers",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Response ID in Tilden format R-nnnn; omit to allocate the next unused number.",
+          "nullable": true,
+          "name": "response_id",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Form version to validate and cite; omit for the version in force.",
+          "nullable": true,
+          "name": "form_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2419",
+            "study_case": "CVT-2026-07",
+            "form_version": 4,
+            "site_code": "S04",
+            "captured_at": "2026-07-16T16:42:00-07:00",
+            "captured_at_utc": "2026-07-16T23:42:00Z",
+            "usability_status": "USABLE",
+            "exclusion_reason": null,
+            "answers": {
+              "Q1": "COMMUTE",
+              "Q2": "WEEKLY",
+              "Q3": "MONTHLY_PASS",
+              "Q4": "NONE",
+              "Q5": 4,
+              "Q6": 5,
+              "Q7": "YES",
+              "Q8": "Bus was on time"
+            },
+            "recorded_at": "2026-07-20T09:12:05-07:00",
+            "last_modified_at": "2026-07-20T09:12:05-07:00"
+          }
+        },
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "response_id": "R-2420",
+            "study_case": "CVT-2026-07",
+            "form_version": 4,
+            "site_code": "S07",
+            "captured_at": "2026-07-18T09:05:00-07:00",
+            "captured_at_utc": "2026-07-18T16:05:00Z",
+            "usability_status": "EXCLUDED",
+            "exclusion_reason": "OUT_OF_WINDOW",
+            "answers": {
+              "Q1": "LEISURE",
+              "Q3": "CASH",
+              "Q5": 3,
+              "Q7": "UNSURE"
+            },
+            "recorded_at": "2026-07-20T09:14:22-07:00",
+            "last_modified_at": "2026-07-20T09:14:22-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_ANSWER_VALUE",
+              "message": "Q5 accepts integers 1-5 only",
+              "field": "answers"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_form_version_draft",
+      "goal": "Replaces the question catalog of the one open DRAFT version so the coordinator can add, reorder, retype or retire questions before publishing.",
+      "behavior": "Only the version currently in DRAFT may be changed; any other version is refused with VERSION_NOT_DRAFT. The supplied questions array replaces the draft's catalog wholesale (send the full ordered list, not a patch) and is validated: 1–8 questions, codes unique and contiguous from Q1 in array order (so ordering is expressed by array order), text non-empty, type one of SINGLE_ANSWER | SCALE | TEXT, SINGLE_ANSWER needs at least two unique option codes, SCALE needs scale_min 1 and scale_max 5, TEXT needs max_length 1–500, required boolean. Returns the amended draft catalog. Published versions and existing responses are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Version number of the DRAFT to amend.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete ordered question list; each item carries code, text, type, options, scale_min, scale_max, required and max_length.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "name": "questions",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 5,
+            "status": "DRAFT",
+            "questions": [
+              {
+                "code": "Q1",
+                "text": "Primary purpose of this trip",
+                "type": "SINGLE_ANSWER",
+                "options": [
+                  "COMMUTE",
+                  "SCHOOL",
+                  "SHOPPING",
+                  "MEDICAL",
+                  "LEISURE",
+                  "OTHER"
+                ],
+                "scale_min": null,
+                "scale_max": null,
+                "required": true,
+                "max_length": null
+              },
+              {
+                "code": "Q2",
+                "text": "How often do you ride this route",
+                "type": "SINGLE_ANSWER",
+                "options": [
+                  "DAILY",
+                  "WEEKLY",
+                  "MONTHLY",
+                  "RARELY",
+                  "FIRST_TIME"
+                ],
+                "scale_min": null,
+                "scale_max": null,
+                "required": true,
+                "max_length": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "INVALID_QUESTION",
+              "message": "question Q3 is SINGLE_ANSWER and needs at least two distinct option codes",
+              "field": "questions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_response",
+      "goal": "Records a respondent-instructed withdrawal so a response stops counting as usable in the next response-set version while its record, answers and event chain stay readable.",
+      "behavior": "Preconditions: response exists and is USABLE (already WITHDRAWN is refused with ALREADY_WITHDRAWN; EXCLUDED is refused). reason_code must be one of RESPONDENT_REQUEST, PRIVACY_REQUEST, DUPLICATE_HOUSEHOLD, RECORDED_IN_ERROR. Instruction evidence is mandatory on the same terms as correct_response_answer (instruction_received_at not in the future and not before captured_at; channel PHONE | EMAIL | IN_PERSON | WEB_FORM; non-empty instruction_reference); RECORDED_IN_ERROR is the documented route for a wrong site code or capture instant, paired with a fresh record_response under a new ID. On success usability_status becomes WITHDRAWN, last_modified_at is set, and a WITHDRAWN event with reason and evidence is appended. Issued response-set versions keep their counts; the withdrawal surfaces only in the next issued version. Nothing is deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Response to withdraw, e.g. \"R-2308\".",
+          "name": "response_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Withdrawal reason.",
+          "enum": [
+            "RESPONDENT_REQUEST",
+            "PRIVACY_REQUEST",
+            "DUPLICATE_HOUSEHOLD",
+            "RECORDED_IN_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 date-time with offset the instruction arrived; not before the capture instant and not after the current instant.",
+          "name": "instruction_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Channel the instruction arrived on.",
+          "enum": [
+            "PHONE",
+            "EMAIL",
+            "IN_PERSON",
+            "WEB_FORM"
+          ],
+          "name": "instruction_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty reference identifying the respondent's request.",
+          "name": "instruction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_id": "R-2308",
+            "site_code": "S09",
+            "form_version": 4,
+            "usability_status": "WITHDRAWN",
+            "exclusion_reason": null,
+            "last_modified_at": "2026-07-20T10:15:00-07:00",
+            "event": {
+              "event_type": "WITHDRAWN",
+              "occurred_at": "2026-07-20T10:10:00-07:00",
+              "reason_code": "RESPONDENT_REQUEST",
+              "instruction_received_at": "2026-07-20T10:10:00-07:00",
+              "instruction_channel": "EMAIL",
+              "instruction_reference": "email 2026-07-20 09:58 from rider",
+              "superseded": false
+            },
+            "current_response_set_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ALREADY_WITHDRAWN",
+              "message": "response R-2308 is already WITHDRAWN; use correct_withdrawal to restore it",
+              "field": "response_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

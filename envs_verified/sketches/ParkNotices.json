@@ -1,0 +1,1252 @@
+{
+  "name": "ParkNotices",
+  "description": "The Blue Ridge foothill park ranger's dated notice and alert register. The ranger issues, corrects, supersedes and withdraws site-scoped notices in five categories with inclusive effective windows, and callers read a site's current standing split into closures and advisories separately from the full issued history.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "Site",
+      "role": "Reference record for the two park sites the register can address; mirrors peer-issued site codes and holds no trail distance, elevation, difficulty, walking time, drive time or forecast.",
+      "visibility": "direct",
+      "lifecycle": "Seeded with SLATE_ROCK and TURKEY_CREEK and read through get_reference_data; validated by issue_notice, correct_notice and supersede_notice. No tool creates or edits sites.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Peer-issued park site code; exactly SLATE_ROCK or TURKEY_CREEK."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Public site name, e.g. Slate Rock Trailhead or Turkey Creek Campground day-use area."
+        },
+        {
+          "name": "site_type",
+          "type": "string",
+          "description": "trailhead or campground_day_use; distinguishes the trailhead from the campground day-use area."
+        },
+        {
+          "name": "managing_unit",
+          "type": "string",
+          "description": "Managing park unit, Blue Ridge foothills unit."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Local time zone for all notice dates and times: America/New_York."
+        }
+      ]
+    },
+    {
+      "name": "Notice",
+      "role": "Aggregate root for a dated ranger notice at one site, carrying the current operative revision, inclusive effective window, supersession/withdrawal links and derived standing.",
+      "visibility": "direct",
+      "lifecycle": "The register opens holding one notice: PN-000001, a TURKEY_CREEK WILDLIFE advisory for bear activity in the day-use area, effective 2026-07-15 to 2026-08-15, revision 1, issued 2026-07-14T09:15:00-04:00, in_effect; SLATE_ROCK holds no notice. New notices are created by issue_notice or supersede_notice with revision 1 and an issued event; amended in place by correct_notice with a new immutable revision; retired by supersede_notice, which mints a new notice_id and cuts the old window at the day before the replacement starts, or by withdraw_notice, which stops it from the withdrawal instant; read by get_notice, list_notices and get_site_standing. Never deleted.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Stable ranger-minted identifier in the form PN-######; a correction keeps it, a supersession mints a new one."
+        },
+        {
+          "name": "current_revision",
+          "type": "integer",
+          "description": "Latest revision number; starts at 1 and increments on each correction."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site the notice addresses; one of SLATE_ROCK or TURKEY_CREEK."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Exactly one of TRAIL_CLOSURE, WILDLIFE, FIRE_RESTRICTION, ROAD_CLOSURE or CAMPGROUND_STATUS."
+        },
+        {
+          "name": "category_type",
+          "type": "string",
+          "description": "Derived closure for TRAIL_CLOSURE and ROAD_CLOSURE, advisory for WILDLIFE, FIRE_RESTRICTION and CAMPGROUND_STATUS."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short public-safe notice title."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-sentence public summary."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Full notice text; prose or markup preserved as supplied."
+        },
+        {
+          "name": "required_action",
+          "type": "string",
+          "description": "Instruction the organizer carries into outing notes; null when no action is required."
+        },
+        {
+          "name": "affected_feature",
+          "type": "string",
+          "description": "Descriptive locator within the site, e.g. bridge on Slate Rock Trail or Turkey Creek day-use parking loop."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Inclusive local calendar start date, YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Inclusive local calendar end date, YYYY-MM-DD; null means open-ended."
+        },
+        {
+          "name": "open_ended",
+          "type": "boolean",
+          "description": "Derived true when effective_to is null."
+        },
+        {
+          "name": "effective_through",
+          "type": "string",
+          "description": "Derived last local date the notice applies: effective_to, cut back to the day before a replacement notice's effective_from when that is earlier; null when open-ended and never superseded."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO-8601 instant with UTC offset normalized to America/New_York; never later than the desk clock."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Issuing authority, Park Ranger."
+        },
+        {
+          "name": "authority_note",
+          "type": "string",
+          "description": "Basis for the notice, e.g. district closure order or bear activity report."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "Derived at the desk clock in priority order: withdrawn once withdrawn_at is reached, superseded once superseded_at is reached, otherwise scheduled before effective_from, in_effect through effective_through, expired after it."
+        },
+        {
+          "name": "supersedes_notice_id",
+          "type": "string",
+          "description": "Earlier notice this record replaced; nullable."
+        },
+        {
+          "name": "superseded_by_notice_id",
+          "type": "string",
+          "description": "Replacement notice that retired this record; nullable."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "ISO-8601 instant the supersede action was recorded; nullable."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO-8601 instant the notice stopped applying; nullable."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason supplied for withdrawal; nullable."
+        },
+        {
+          "name": "revision_count",
+          "type": "integer",
+          "description": "Number of immutable revisions retained for this notice."
+        }
+      ]
+    },
+    {
+      "name": "NoticeRevision",
+      "role": "Immutable numbered snapshot of a notice's fields at issue or correction, preserving earlier wording, site, category and effective window for audit.",
+      "visibility": "indirect",
+      "lifecycle": "Created with revision 1 by issue_notice or supersede_notice; appended by correct_notice; never modified or deleted; read through get_notice.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice this revision belongs to."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Revision number, starting at 1."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site code at this revision."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category at this revision."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Title at this revision."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Summary at this revision."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Detail text at this revision."
+        },
+        {
+          "name": "required_action",
+          "type": "string",
+          "description": "Required action at this revision; nullable."
+        },
+        {
+          "name": "affected_feature",
+          "type": "string",
+          "description": "Affected feature at this revision."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Inclusive local start date at this revision."
+        },
+        {
+          "name": "effective_to",
+          "type": "string",
+          "description": "Inclusive local end date at this revision; nullable for open-ended."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Issue instant recorded at this revision."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Issuing authority at this revision."
+        },
+        {
+          "name": "authority_note",
+          "type": "string",
+          "description": "Authority basis at this revision."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this revision was recorded."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason supplied for a correction; null on revision 1."
+        }
+      ]
+    },
+    {
+      "name": "NoticeEvent",
+      "role": "Append-only audit event recording issue, correction, supersession and withdrawal actions for a notice.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by issue_notice, correct_notice, supersede_notice and withdraw_notice; read through get_notice; never modified or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Stable event identifier in the form EV-######."
+        },
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "Notice affected by the event."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "issued, corrected, superseded or withdrawn."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO-8601 instant with America/New_York offset."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Acting authority, Park Ranger."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason or authority note for the event; nullable."
+        },
+        {
+          "name": "related_notice_id",
+          "type": "string",
+          "description": "Replacement notice id on a superseded event; null otherwise."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Notice revision associated with the event; null where no revision applies."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_notice",
+      "goal": "Fixes a transcription or identity error on the same notice — wrong site, category, dates, feature wording or issue instant — so the route leader's desk sees corrected facts while the earlier wording stays readable.",
+      "behavior": "Preconditions: notice_id exists; the notice is neither withdrawn nor superseded (a retired notice is corrected by correcting its successor or by issuing a new notice); every supplied field is valid; the merged effective_from/effective_to window is not inverted; merged issued_at is not later than the desk clock. Effect: appends revision n+1 with the merged values, makes it the operative revision, increments current_revision and revision_count, and appends a corrected event with the reason. A site change moves the notice, so both sites' standing reads change. The notice_id, supersession links and issue history are untouched. Returns the notice with all revisions and events. Refuses without any change on an unknown notice_id, a withdrawn or superseded notice, an inverted merged window, or a future merged issued_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "notice to correct, from issue_notice, list_notices or get_site_standing.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the revision is recorded; required.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected site code; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected category code; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected title; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected summary; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected detail text; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "detail",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected action; null clears it, omitting it (default KEEP_CURRENT) keeps the current value.",
+          "nullable": true,
+          "name": "required_action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected feature locator; omit or null to keep the current value.",
+          "nullable": true,
+          "name": "affected_feature",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected inclusive start date YYYY-MM-DD; omit or null to keep.",
+          "nullable": true,
+          "name": "effective_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected inclusive end date YYYY-MM-DD; null makes it open-ended, omitting it (default KEEP_CURRENT) keeps the current value.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected issue instant with UTC offset; omit or null to keep.",
+          "nullable": true,
+          "name": "issued_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "corrected authority basis; omit or null to keep.",
+          "nullable": true,
+          "name": "authority_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "PN-000004",
+            "current_revision": 2,
+            "revision_count": 2,
+            "site_code": "TURKEY_CREEK",
+            "category": "WILDLIFE",
+            "category_type": "advisory",
+            "title": "Bear activity in day-use area",
+            "summary": "Black bear activity reported around the Turkey Creek day-use area.",
+            "detail": "<p>Bear sightings near the day-use parking loop.</p>",
+            "required_action": "Travel in a group of four or more and store all food.",
+            "affected_feature": "Turkey Creek day-use area",
+            "effective_from": "2026-07-15",
+            "effective_to": "2026-08-15",
+            "open_ended": false,
+            "issued_at": "2026-07-20T09:10:00-04:00",
+            "standing": "in_effect",
+            "supersedes_notice_id": null,
+            "superseded_by_notice_id": null,
+            "withdrawn_at": null,
+            "revisions": [
+              {
+                "revision": 1,
+                "site_code": "SLATE_ROCK",
+                "category": "TRAIL_CLOSURE",
+                "effective_from": "2026-07-15",
+                "effective_to": "2026-08-15",
+                "correction_reason": null,
+                "recorded_at": "2026-07-20T09:05:00-04:00"
+              },
+              {
+                "revision": 2,
+                "site_code": "TURKEY_CREEK",
+                "category": "WILDLIFE",
+                "effective_from": "2026-07-15",
+                "effective_to": "2026-08-15",
+                "correction_reason": "advisory filed as a closure at the wrong site",
+                "recorded_at": "2026-07-20T09:10:00-04:00"
+              }
+            ],
+            "events": [
+              {
+                "event_id": "EV-000302",
+                "event_type": "issued",
+                "occurred_at": "2026-07-20T09:05:00-04:00",
+                "related_notice_id": null,
+                "revision": 1
+              },
+              {
+                "event_id": "EV-000303",
+                "event_type": "corrected",
+                "occurred_at": "2026-07-20T09:10:00-04:00",
+                "reason": "advisory filed as a closure at the wrong site",
+                "related_notice_id": null,
+                "revision": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_WITHDRAWN",
+              "message": "Notice PN-000004 was withdrawn and cannot be corrected; issue a new notice.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Reads one notice with its operative revision, derived standing, supersession and withdrawal links and the full immutable revision and event history, so a desk can see what was recorded, what changed and what it saw earlier.",
+      "behavior": "Pure read; never changes standing, expiry or any stored value. Requires an existing notice_id. Returns the notice with its current field values, standing computed at the desk clock, supersession and withdrawal links, and the complete ordered revisions and events arrays, including superseded and withdrawn history. Refuses on an unknown notice_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "notice identifier PN-######, from issue_notice, list_notices or get_site_standing.",
+          "name": "notice_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "PN-000001",
+            "current_revision": 1,
+            "revision_count": 1,
+            "site_code": "TURKEY_CREEK",
+            "category": "WILDLIFE",
+            "category_type": "advisory",
+            "title": "Bear activity in day-use area",
+            "summary": "Black bear activity reported around the Turkey Creek day-use area.",
+            "detail": "<p>Bear sightings near the day-use parking loop; food storage required.</p>",
+            "required_action": "Travel in a group of four or more and store all food.",
+            "affected_feature": "Turkey Creek day-use area",
+            "effective_from": "2026-07-15",
+            "effective_to": "2026-08-15",
+            "open_ended": false,
+            "issued_at": "2026-07-14T09:15:00-04:00",
+            "issued_by": "Park Ranger",
+            "authority_note": "bear activity report",
+            "standing": "in_effect",
+            "supersedes_notice_id": null,
+            "superseded_by_notice_id": null,
+            "superseded_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "revisions": [
+              {
+                "revision": 1,
+                "site_code": "TURKEY_CREEK",
+                "category": "WILDLIFE",
+                "title": "Bear activity in day-use area",
+                "effective_from": "2026-07-15",
+                "effective_to": "2026-08-15",
+                "issued_at": "2026-07-14T09:15:00-04:00",
+                "issued_by": "Park Ranger",
+                "authority_note": "bear activity report",
+                "recorded_at": "2026-07-14T09:15:00-04:00",
+                "correction_reason": null
+              }
+            ],
+            "events": [
+              {
+                "event_id": "EV-000001",
+                "event_type": "issued",
+                "occurred_at": "2026-07-14T09:15:00-04:00",
+                "actor": "Park Ranger",
+                "reason": "bear activity report",
+                "related_notice_id": null,
+                "revision": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_NOT_FOUND",
+              "message": "No notice with notice_id PN-999999.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the register's reference facts — the two site codes, the five alert categories with their closure or advisory type, the standing vocabulary and the local time zone — so a caller can address a notice and interpret a standing read.",
+      "behavior": "Pure read of the site mirror and fixed catalogs; changes nothing. Returns current_time and time_zone for America/New_York, the sites array with site_code, display_name, site_type, managing_unit and time_zone, the categories array with code, label and category_type, the standing_values array, and a units note stating that this register holds local dates and instants only, with no distances, elevation, temperatures, wind or drive times. No parameters.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/New_York",
+            "current_time": "2026-07-20T09:00:00-04:00",
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "display_name": "Slate Rock Trailhead",
+                "site_type": "trailhead",
+                "managing_unit": "Blue Ridge foothills unit",
+                "time_zone": "America/New_York"
+              },
+              {
+                "site_code": "TURKEY_CREEK",
+                "display_name": "Turkey Creek Campground day-use area",
+                "site_type": "campground_day_use",
+                "managing_unit": "Blue Ridge foothills unit",
+                "time_zone": "America/New_York"
+              }
+            ],
+            "categories": [
+              {
+                "code": "TRAIL_CLOSURE",
+                "label": "Trail closure",
+                "category_type": "closure"
+              },
+              {
+                "code": "ROAD_CLOSURE",
+                "label": "Park road closure",
+                "category_type": "closure"
+              },
+              {
+                "code": "WILDLIFE",
+                "label": "Wildlife advisory",
+                "category_type": "advisory"
+              },
+              {
+                "code": "FIRE_RESTRICTION",
+                "label": "Fire restriction",
+                "category_type": "advisory"
+              },
+              {
+                "code": "CAMPGROUND_STATUS",
+                "label": "Campground status",
+                "category_type": "advisory"
+              }
+            ],
+            "standing_values": [
+              "scheduled",
+              "in_effect",
+              "expired",
+              "superseded",
+              "withdrawn"
+            ],
+            "units": "Effective windows are inclusive local calendar dates (YYYY-MM-DD); instants are ISO-8601 with America/New_York offset. This register holds no distances, elevation, temperatures, wind or drive times."
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site_standing",
+      "goal": "Answers what was in effect at one park site on a target local date, split into closure notices and advisory notices, so the organizer can tell whether a route may be used and which advisories to carry into outing notes.",
+      "behavior": "Pure read; never changes standing or expiry. Preconditions: site_code exists; target_date is YYYY-MM-DD and through_date, when supplied, is not before it. A notice is listed when its effective_from..effective_through window overlaps the requested dates (open-ended notices count as extending past through_date) and it was not retired before the requested start date, so a past date stays reconstructible: each row reports its current standing plus retired_at and in_effect_on_target_date, which is true when the notice applied on target_date even if it was withdrawn or superseded later. Rows carry notice_id, current_revision, category, category_type, title, summary, affected_feature, effective_from, effective_to, effective_through, required_action, standing, retired_at and in_effect_on_target_date. TRAIL_CLOSURE and ROAD_CLOSURE appear only under closures, WILDLIFE, FIRE_RESTRICTION and CAMPGROUND_STATUS only under advisories, and several notices of one category appear together rather than being collapsed. The read reports facts only and makes no go/no-go judgement. Refuses on an unknown site_code or a malformed or inverted date window.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK, from get_reference_data.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "local calendar date to evaluate, YYYY-MM-DD; the outing date is 2026-07-25.",
+          "name": "target_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "optional inclusive last date of a date window, YYYY-MM-DD; omit to evaluate target_date alone.",
+          "nullable": true,
+          "name": "through_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "TURKEY_CREEK",
+            "site_name": "Turkey Creek Campground day-use area",
+            "target_date": "2026-07-25",
+            "through_date": null,
+            "as_of": "2026-07-20T09:00:00-04:00",
+            "closure_count": 0,
+            "advisory_count": 1,
+            "closures": [],
+            "advisories": [
+              {
+                "notice_id": "PN-000001",
+                "current_revision": 1,
+                "category": "WILDLIFE",
+                "category_type": "advisory",
+                "title": "Bear activity in day-use area",
+                "summary": "Black bear activity reported around the Turkey Creek day-use area.",
+                "affected_feature": "Turkey Creek day-use area",
+                "effective_from": "2026-07-15",
+                "effective_to": "2026-08-15",
+                "effective_through": "2026-08-15",
+                "required_action": "Travel in a group of four or more and store all food.",
+                "standing": "in_effect",
+                "retired_at": null,
+                "in_effect_on_target_date": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SITE_CODE",
+              "message": "Unknown site_code: PISGAH_RIDGE.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_notice",
+      "goal": "Records a new dated ranger notice for one park site and category, giving the route leader's desk an authoritative standing for a target date; the returned notice_id is used by get_notice, correct_notice, supersede_notice and withdraw_notice.",
+      "behavior": "Preconditions: site_code exists in the site mirror; category is one of the five codes; title, summary, detail, affected_feature and authority_note are non-empty; effective_from is a valid YYYY-MM-DD date; effective_to, when supplied, is not before effective_from; issued_at, when supplied, is not later than the desk clock. Effect: mints the next notice_id PN-###### with revision 1 and an issued event, derives category_type from category and standing from the desk clock and window, and changes nothing else in the register. A future effective_from is accepted (a closure announced Wednesday for Thursday). Returns the created notice with its revisions and events. Refuses without storing anything on an unknown site_code, an unknown category, an inverted or malformed effective window, a future issued_at, or a blank required field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK, from get_reference_data.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TRAIL_CLOSURE, ROAD_CLOSURE, WILDLIFE, FIRE_RESTRICTION or CAMPGROUND_STATUS.",
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "short public-safe notice title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "one-sentence public summary.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "full notice text; prose or markup is preserved as supplied.",
+          "name": "detail",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "descriptive locator within the site.",
+          "name": "affected_feature",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "inclusive local start date, YYYY-MM-DD; a future date is accepted.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "basis for the notice, e.g. district closure order.",
+          "name": "authority_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "instruction the organizer carries into outing notes; null when none.",
+          "nullable": true,
+          "name": "required_action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive local end date, YYYY-MM-DD; omit or pass null for open-ended.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "issue instant with UTC offset; defaults to the desk clock and is refused if later than it.",
+          "nullable": true,
+          "name": "issued_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "PN-000002",
+            "current_revision": 1,
+            "revision_count": 1,
+            "site_code": "SLATE_ROCK",
+            "category": "TRAIL_CLOSURE",
+            "category_type": "closure",
+            "title": "Slate Rock bridge closed",
+            "summary": "Bridge on Slate Rock Trail closed for repairs.",
+            "detail": "<p>Bridge out; trail closed until further notice.</p>",
+            "required_action": "Do not cross the bridge; use an alternate route.",
+            "affected_feature": "bridge on Slate Rock Trail",
+            "effective_from": "2026-07-23",
+            "effective_to": "2026-08-10",
+            "open_ended": false,
+            "issued_at": "2026-07-20T09:30:00-04:00",
+            "issued_by": "Park Ranger",
+            "authority_note": "district closure order",
+            "standing": "scheduled",
+            "supersedes_notice_id": null,
+            "superseded_by_notice_id": null,
+            "superseded_at": null,
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "revisions": [
+              {
+                "revision": 1,
+                "recorded_at": "2026-07-20T09:30:00-04:00",
+                "correction_reason": null,
+                "effective_from": "2026-07-23",
+                "effective_to": "2026-08-10",
+                "category": "TRAIL_CLOSURE",
+                "site_code": "SLATE_ROCK"
+              }
+            ],
+            "events": [
+              {
+                "event_id": "EV-000301",
+                "event_type": "issued",
+                "occurred_at": "2026-07-20T09:30:00-04:00",
+                "actor": "Park Ranger",
+                "reason": "district closure order",
+                "related_notice_id": null,
+                "revision": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SITE_CODE",
+              "message": "Unknown site_code: PISGAH_RIDGE.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notices",
+      "goal": "Serves the issued-alert history — every notice for one or both sites, including expired, superseded and withdrawn ones — so a desk can inspect what was issued for the proposed dates rather than only what is in effect.",
+      "behavior": "Pure read over all notices, most recently issued first, paginated. Optional filters combine with AND: site_code restricts to one site; category to one of the five codes; window_start and window_end keep notices whose effective window overlaps that inclusive local date range, with open-ended notices treated as extending past window_end; include_inactive false hides notices whose standing is expired, superseded or withdrawn at the desk clock. Each row carries the operative revision's public fields, standing at the desk clock, supersession and withdrawal links and revision count. Returns total, limit, offset and data. Refuses on an unknown site_code, an unknown category, or an inverted date window.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SLATE_ROCK or TURKEY_CREEK; omit for both sites.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "one of the five category codes; omit for all categories.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive local start date YYYY-MM-DD of the overlap window.",
+          "nullable": true,
+          "name": "window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive local end date YYYY-MM-DD of the overlap window.",
+          "nullable": true,
+          "name": "window_end",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "whether expired, superseded and withdrawn notices are listed; default true.",
+          "name": "include_inactive",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "page size from 1 to 100; default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 25,
+            "offset": 0,
+            "data": [
+              {
+                "notice_id": "PN-000002",
+                "current_revision": 1,
+                "site_code": "SLATE_ROCK",
+                "category": "TRAIL_CLOSURE",
+                "category_type": "closure",
+                "title": "Slate Rock bridge closed",
+                "summary": "Bridge on Slate Rock Trail closed for repairs.",
+                "affected_feature": "bridge on Slate Rock Trail",
+                "effective_from": "2026-07-23",
+                "effective_to": "2026-08-10",
+                "issued_at": "2026-07-20T09:30:00-04:00",
+                "standing": "scheduled",
+                "supersedes_notice_id": null,
+                "superseded_by_notice_id": null,
+                "withdrawn_at": null,
+                "revision_count": 1
+              },
+              {
+                "notice_id": "PN-000001",
+                "current_revision": 1,
+                "site_code": "TURKEY_CREEK",
+                "category": "WILDLIFE",
+                "category_type": "advisory",
+                "title": "Bear activity in day-use area",
+                "summary": "Black bear activity reported around the Turkey Creek day-use area.",
+                "affected_feature": "Turkey Creek day-use area",
+                "effective_from": "2026-07-15",
+                "effective_to": "2026-08-15",
+                "issued_at": "2026-07-14T09:15:00-04:00",
+                "standing": "in_effect",
+                "supersedes_notice_id": null,
+                "superseded_by_notice_id": null,
+                "withdrawn_at": null,
+                "revision_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_CATEGORY",
+              "message": "Unknown category: PARK_CLOSURE.",
+              "field": "category"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_notice",
+      "goal": "Retires an existing notice when the operative fact itself changes — a closure extended, shortened, narrowed or replaced — by issuing a linked replacement notice that the route leader's desk reads instead.",
+      "behavior": "Preconditions: the named notice_id exists and is neither withdrawn nor already superseded; every supplied replacement field is valid; replacement effective_from is a valid date and effective_to, when supplied, is not before it. Omitted site_code, category, title, summary, detail, affected_feature and authority_note are copied from the retired notice's operative revision. Effect: mints a new notice_id with revision 1 and an issued event, sets its supersedes_notice_id; marks the old notice superseded with superseded_by_notice_id and superseded_at (the desk clock) and appends a superseded event on it. The old notice's contribution ends at its effective_to or, when earlier, the day before the replacement's effective_from; both are derived on read, so a past-date standing still shows the old window as it then applied. Both records stay readable and neither is deleted. Returns the replacement notice and the retired notice. Refuses without any change on an unknown notice_id, an already withdrawn or superseded notice, or an invalid replacement window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "notice being replaced, from get_notice, list_notices or get_site_standing.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the operative fact changed; recorded on the superseded event.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "inclusive local start date of the replacement, YYYY-MM-DD.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "inclusive local end date of the replacement; null or omitted for open-ended.",
+          "nullable": true,
+          "name": "effective_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement site code; omitted copies the retired notice's site.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement category code; omitted copies the retired notice's category.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement title; omitted copies the retired notice's title.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement summary; omitted copies the retired notice's summary.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement detail text; omitted copies the retired notice's detail.",
+          "nullable": true,
+          "name": "detail",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement action; null clears it, omitting it (default KEEP_CURRENT) copies the retired value.",
+          "nullable": true,
+          "name": "required_action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "replacement feature locator; omitted copies the retired value.",
+          "nullable": true,
+          "name": "affected_feature",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "authority basis for the replacement; omitted copies the retired value.",
+          "nullable": true,
+          "name": "authority_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "replacement": {
+              "notice_id": "PN-000005",
+              "current_revision": 1,
+              "site_code": "SLATE_ROCK",
+              "category": "TRAIL_CLOSURE",
+              "category_type": "closure",
+              "title": "Slate Rock bridge closed",
+              "summary": "Bridge closure extended through 31 August.",
+              "detail": "<p>Repairs delayed; bridge closed until further notice.</p>",
+              "required_action": "Do not cross the bridge; use an alternate route.",
+              "affected_feature": "bridge on Slate Rock Trail",
+              "effective_from": "2026-08-11",
+              "effective_to": "2026-08-31",
+              "open_ended": false,
+              "issued_at": "2026-08-05T09:00:00-04:00",
+              "standing": "scheduled",
+              "supersedes_notice_id": "PN-000002",
+              "superseded_by_notice_id": null
+            },
+            "superseded": {
+              "notice_id": "PN-000002",
+              "category": "TRAIL_CLOSURE",
+              "effective_from": "2026-07-23",
+              "effective_to": "2026-08-10",
+              "standing": "superseded",
+              "superseded_by_notice_id": "PN-000005",
+              "superseded_at": "2026-08-05T09:00:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_ALREADY_SUPERSEDED",
+              "message": "Notice PN-000002 is already superseded by PN-000005; supersede the current replacement instead.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_notice",
+      "goal": "Stops a notice from applying when it should never have applied — wrong site, duplicate or a cancelled order — while leaving the record and its earlier applicability readable; the route leader's next standing read no longer treats it as in effect.",
+      "behavior": "Preconditions: notice_id exists, is not already withdrawn and is not superseded. Effect: records withdrawn_at (supplied or the desk clock) and withdrawal_reason, so the notice no longer counts as in effect from that instant, and appends a withdrawn event. The notice remains readable through get_notice and list_notices with its full revision and event history; it cannot be revived or corrected, and a replacement must be issued with issue_notice. A standing read for a target date after withdrawn_at omits it; a standing read for a target date before withdrawn_at still reports it with the withdrawal instant, so a past decision stays reconstructible. Returns the updated notice. Refuses without any change on an unknown notice_id, an already withdrawn notice, a superseded notice, or a withdrawal instant later than the desk clock.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "notice to withdraw, from get_notice, list_notices or get_site_standing.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "why the notice must not apply; required.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant with UTC offset when the notice stops applying; defaults to the desk clock and is refused if later than it.",
+          "nullable": true,
+          "name": "withdrawn_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "notice_id": "PN-000003",
+            "current_revision": 1,
+            "site_code": "TURKEY_CREEK",
+            "category": "ROAD_CLOSURE",
+            "category_type": "closure",
+            "title": "Turkey Creek access road closed",
+            "summary": "Access road closed for culvert work.",
+            "detail": "<p>Access road closed to all vehicles.</p>",
+            "required_action": "Use the north entrance.",
+            "affected_feature": "Turkey Creek access road",
+            "effective_from": "2026-07-25",
+            "effective_to": "2026-07-27",
+            "open_ended": false,
+            "issued_at": "2026-07-21T08:05:00-04:00",
+            "standing": "withdrawn",
+            "supersedes_notice_id": null,
+            "superseded_by_notice_id": null,
+            "superseded_at": null,
+            "withdrawn_at": "2026-07-21T08:30:00-04:00",
+            "withdrawal_reason": "duplicate of an existing campground status notice",
+            "revision_count": 1,
+            "events": [
+              {
+                "event_id": "EV-000304",
+                "event_type": "issued",
+                "occurred_at": "2026-07-21T08:05:00-04:00",
+                "reason": "road crew report",
+                "related_notice_id": null,
+                "revision": 1
+              },
+              {
+                "event_id": "EV-000305",
+                "event_type": "withdrawn",
+                "occurred_at": "2026-07-21T08:30:00-04:00",
+                "reason": "duplicate of an existing campground status notice",
+                "related_notice_id": null,
+                "revision": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_ALREADY_WITHDRAWN",
+              "message": "Notice PN-000003 is already withdrawn.",
+              "field": "notice_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1753 @@
+{
+  "name": "ClubRoster",
+  "description": "Haywood Table's membership roster of record. The secretary enrols members under stable person references, keeps each member's declared dietary requirement codes, per-dinner USD budget ceiling and consented contact channel, and issues numbered, immutable roster versions for a dinner date that a dinner case pins for its headcount, requirement counts and per-head cap.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Member",
+      "role": "One person on the Haywood Table roster; owns the stable member_reference that dinner cases and peers cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by enrol_member as active; identity corrected by update_member_identity; status changed by set_membership_status; retired from new rosters by merge_members and restored by split_member. Issued roster versions never change.",
+      "fields": [
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Stable identifier issued at enrolment, e.g. mem_0001; cited by roster lines and downstream dinner cases."
+        },
+        {
+          "name": "first_name",
+          "type": "string",
+          "description": "Given name; corrected only by update_member_identity."
+        },
+        {
+          "name": "last_name",
+          "type": "string",
+          "description": "Family name; corrected only by update_member_identity."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Name shown on roster version lines and member reads."
+        },
+        {
+          "name": "joined_on",
+          "type": "string",
+          "description": "America/New_York local calendar date the member joined, format YYYY-MM-DD; never later than the current local date, and a member whose joined_on is later than a version's dinner_date cannot be snapshotted into that version."
+        },
+        {
+          "name": "membership_status",
+          "type": "string",
+          "description": "active | inactive; inactive members cannot be included in a new roster version."
+        },
+        {
+          "name": "membership_status_effective_at",
+          "type": "string",
+          "description": "UTC instant the current membership status took effect."
+        },
+        {
+          "name": "membership_status_reason_code",
+          "type": "string",
+          "description": "dues_lapsed | member_rejoined | administrative_correction; null for the initial active enrolment."
+        },
+        {
+          "name": "merged_into_member_reference",
+          "type": "string",
+          "description": "When set, this reference is a merged duplicate and resolves to the survivor; only the survivor may be attended in a new version. Null otherwise."
+        },
+        {
+          "name": "merged_at",
+          "type": "string",
+          "description": "UTC instant the duplicate was merged, or null."
+        }
+      ]
+    },
+    {
+      "name": "DietaryRequirement",
+      "role": "A member's declared dietary requirement code, kept in the roster's own closed vocabulary and never translated to menu allergen codes.",
+      "visibility": "direct",
+      "lifecycle": "Created or superseded by record_dietary_requirement; retired by retract_dietary_requirement; all rows remain readable through get_member; live rows declared on or before the dinner_date are snapshotted into roster version lines at issue.",
+      "fields": [
+        {
+          "name": "requirement_reference",
+          "type": "string",
+          "description": "Stable identifier for this requirement row, e.g. req_0001."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The member who declared the requirement."
+        },
+        {
+          "name": "requirement_code",
+          "type": "string",
+          "description": "vegetarian | gluten_free | tree_nut_allergy; never a menu allergen code."
+        },
+        {
+          "name": "declared_on",
+          "type": "string",
+          "description": "America/New_York local calendar date the member declared the requirement, format YYYY-MM-DD; never later than the current local date, and a live row declared after a version's dinner_date blocks that version."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "member_self_declaration | secretary_keyed."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "recorded | retracted; only recorded rows are live and snapshotted into a new roster version."
+        },
+        {
+          "name": "retraction_reason_code",
+          "type": "string",
+          "description": "wrong_member | wrong_code | member_withdrew_declaration | administrative_correction | superseded_by_new_declaration; null while recorded."
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "UTC instant the row was retracted, or null."
+        },
+        {
+          "name": "supersedes_requirement_reference",
+          "type": "string",
+          "description": "Prior live row for the same member and code that this row replaced, or null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the row was created."
+        }
+      ]
+    },
+    {
+      "name": "BudgetCeiling",
+      "role": "A member's per-dinner USD ceiling; the lowest current ceiling among attending members becomes the dinner case cap.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_budget_ceiling, which supersedes the prior current row; the current row is snapshotted into roster version lines; historical rows remain readable through get_member.",
+      "fields": [
+        {
+          "name": "ceiling_reference",
+          "type": "string",
+          "description": "Stable identifier for this ceiling row, e.g. ceil_0001."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The member whose per-dinner ceiling this is."
+        },
+        {
+          "name": "ceiling_usd",
+          "type": "string",
+          "description": "USD decimal with exactly two places, strictly greater than 0.00, e.g. '45.00'."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "UTC instant the ceiling takes effect; set to current_time when recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the row was created."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "initial | member_request | annual_review | correction."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "current | superseded; only current is snapshotted into a new roster version."
+        },
+        {
+          "name": "supersedes_ceiling_reference",
+          "type": "string",
+          "description": "Prior current ceiling row this row replaced, or null."
+        }
+      ]
+    },
+    {
+      "name": "ContactChannel",
+      "role": "A member's current or historical destination on one contact channel; consent is bound to the exact destination, not to the member alone.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by record_contact_channel, which supersedes the prior current row for the same channel; historical rows remain readable; changing destination leaves old consent rows granted but non-matching.",
+      "fields": [
+        {
+          "name": "channel_reference",
+          "type": "string",
+          "description": "Stable identifier for this channel row, e.g. ch_0001."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The member who owns this destination."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "email | sms."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "RFC 5322 addr-spec for email; ITU-T E.164 number with leading + and 8-15 digits for sms."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the row was created."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "initial | member_update | correction."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "current | superseded; only current is used for consent matching."
+        },
+        {
+          "name": "supersedes_channel_reference",
+          "type": "string",
+          "description": "Prior current row for the same member and channel this row replaced, or null."
+        }
+      ]
+    },
+    {
+      "name": "ConsentRecord",
+      "role": "The only evidence permitting contact on one channel, bound to the exact destination it was given for; supports the reachable_channels standing read on a member.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_consent against the member's current destination on that channel; retired by withdraw_consent (member opt-out or administrative withdrawal) or retract_consent (a row that was never the member's real consent). A new consent for a different destination leaves the earlier granted row untouched but non-matching; granted, withdrawn and retracted rows all stay readable.",
+      "fields": [
+        {
+          "name": "consent_record_reference",
+          "type": "string",
+          "description": "Stable identifier for this consent row, e.g. con_0001."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The member the consent belongs to."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "email | sms; the consent is per channel."
+        },
+        {
+          "name": "consented_destination",
+          "type": "string",
+          "description": "The exact destination (email addr-spec or E.164 number) the consent was given for; copied from the member's current channel row at recording time."
+        },
+        {
+          "name": "consent_source",
+          "type": "string",
+          "description": "member_written | member_verbal | member_portal."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Free-text pointer to the consent evidence held by the club, e.g. 'signed form 2023-04-14'."
+        },
+        {
+          "name": "consent_recorded_at",
+          "type": "string",
+          "description": "UTC instant the consent was recorded."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "granted | withdrawn | retracted; a granted row for a destination the member no longer uses stays granted but does not match."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant the member withdrew consent, or null."
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "type": "string",
+          "description": "member_opt_out | administrative_correction; null unless withdrawn."
+        },
+        {
+          "name": "retracted_at",
+          "type": "string",
+          "description": "UTC instant the row was retracted, or null."
+        },
+        {
+          "name": "retraction_reason_code",
+          "type": "string",
+          "description": "wrong_member | wrong_channel | bad_evidence; null unless retracted."
+        }
+      ]
+    },
+    {
+      "name": "RosterVersion",
+      "role": "The immutable, numbered, dated snapshot a dinner case pins: headcount, requirement counts and the lowest per-head ceiling for one dinner date.",
+      "visibility": "direct",
+      "lifecycle": "Created by issue_roster_version, which supersedes the previously issued version for the same dinner_date; retired by void_roster_version; read by get_roster_version and list_roster_versions. At opening, rv_2026-07-24-v1 exists with status issued, issued_at 2026-07-20T13:30:00+00:00, headcount 12, counts vegetarian 3 / gluten_free 2 / tree_nut_allergy 1, lowest_per_head_ceiling_usd '45.00'. Lines are frozen at issue and never recomputed.",
+      "fields": [
+        {
+          "name": "version_reference",
+          "type": "string",
+          "description": "Identifier in the form rv_<dinner_date>-v<version_number>, e.g. rv_2026-07-24-v1; the value a dinner case pins."
+        },
+        {
+          "name": "dinner_date",
+          "type": "string",
+          "description": "America/New_York local calendar date of the dinner, format YYYY-MM-DD, e.g. 2026-07-24."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based, monotonic per dinner_date; the next number after the highest issued for that date."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the version was issued (current_time at issue)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued | superseded | voided. Only issued is newly pinnable; superseded stays readable for cases already citing it; voided resolves but is uncitable."
+        },
+        {
+          "name": "supersedes_version_reference",
+          "type": "string",
+          "description": "The previously issued version for the same dinner_date that this one replaced, or null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "wrong_dinner_date | wrong_attendance_set | duplicate_headcount | superseded_by_correction; null unless voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the version was voided, or null."
+        },
+        {
+          "name": "headcount",
+          "type": "integer",
+          "description": "Number of attending members snapshotted into this version."
+        },
+        {
+          "name": "requirement_counts",
+          "type": "object",
+          "description": "Member counts per requirement code: keys vegetarian, gluten_free, tree_nut_allergy with integer values; a member with two codes counts once in each, so the values need not sum to headcount."
+        },
+        {
+          "name": "lowest_per_head_ceiling_usd",
+          "type": "string",
+          "description": "Minimum ceiling_usd across the snapshot lines, USD with two decimals, e.g. '45.00'; the case cap derives from this, never from an average or median."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional coordinator note stored on the version header at issue, e.g. 'roster confirmed after substitution of member 9'."
+        }
+      ]
+    },
+    {
+      "name": "RosterVersionLine",
+      "role": "One attending member inside one issued version, freezing the facts the version's summary was computed from.",
+      "visibility": "direct",
+      "lifecycle": "Created only by issue_roster_version as part of the snapshot; never edited or recomputed afterwards, even if the member's codes, ceiling or status later change; read back through get_roster_version.",
+      "fields": [
+        {
+          "name": "version_reference",
+          "type": "string",
+          "description": "The roster version this line belongs to."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "The attending member's stable reference, as supplied at issue."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "The member's display name as at issue."
+        },
+        {
+          "name": "requirement_codes",
+          "type": "array",
+          "description": "The member's live requirement codes declared on or before dinner_date, verbatim and in canonical order vegetarian, gluten_free, tree_nut_allergy; may be empty."
+        },
+        {
+          "name": "ceiling_usd",
+          "type": "string",
+          "description": "The member's current per-dinner ceiling at issue, USD with two decimals, e.g. '45.00'."
+        },
+        {
+          "name": "membership_status_at_issue",
+          "type": "string",
+          "description": "Always active, because issue refuses non-active members."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "enrol_member",
+      "goal": "Creates the roster identity a dinner case later cites: a stable member_reference for one person, with no requirement, ceiling, channel or consent yet.",
+      "behavior": "Requires non-blank first_name and last_name; display_name defaults to 'first_name last_name'; joined_on defaults to the current America/New_York calendar date and must be a YYYY-MM-DD date not later than that date (a future join date is refused so no member can be dated after a dinner it supposedly attends). Creates a Member with membership_status 'active', membership_status_effective_at = current_time and empty dietary_requirements, budget_ceilings, contact_channels, consent_records arrays. Because no ceiling is created, this member cannot yet be snapshotted into a roster version until record_budget_ceiling is called. Refuses a blank name with code invalid_argument and field 'first_name' or 'last_name'; refuses a malformed or future joined_on with code invalid_joined_on and field 'joined_on'.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Given name; required and must not be blank.",
+          "name": "first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Family name; required and must not be blank.",
+          "name": "last_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Name shown on roster lines; omit to use '<first_name> <last_name>'.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York join date, YYYY-MM-DD, not later than today's local date; omit for today.",
+          "nullable": true,
+          "name": "joined_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "mem_0013",
+            "first_name": "Nadia",
+            "last_name": "Okonjo",
+            "display_name": "Nadia Okonjo",
+            "joined_on": "2026-07-20",
+            "membership_status": "active",
+            "membership_status_effective_at": "2026-07-20T14:00:00+00:00",
+            "membership_status_reason_code": null,
+            "merged_into_member_reference": null,
+            "merged_at": null,
+            "dietary_requirements": [],
+            "budget_ceilings": [],
+            "contact_channels": [],
+            "consent_records": [],
+            "reachable_channels": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_joined_on",
+              "message": "joined_on must be a YYYY-MM-DD date not later than 2026-07-20.",
+              "field": "joined_on"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member",
+      "goal": "Resolves one member reference before acting and reads the current facts plus full requirement, ceiling, channel and consent history, including merged-away references.",
+      "behavior": "Requires member_reference. Returns the member record with all DietaryRequirement rows (recorded and retracted), all BudgetCeiling rows (current and superseded, newest first), all ContactChannel rows, and all ConsentRecord rows, each with record_status and reason codes; plus derived current facts: live_requirement_codes in canonical order, current_ceiling_usd, reachable_channels (channels whose current destination has a granted consent row matching it exactly) and channel_standing (per current channel: destination and consent_standing 'consented' if a granted row matches the current destination, else 'withdrawn' if a withdrawn row exists on that channel, else 'no_consent'). A merged-away reference returns the duplicate's own facts with merged_into_member_reference and survivor_summary {member_reference, display_name, membership_status} so it still resolves. Refuses an unknown reference with member_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member to read, e.g. mem_0001, including merged duplicates.",
+          "name": "member_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "mem_0001",
+            "first_name": "Ada",
+            "last_name": "Whitfield",
+            "display_name": "Ada Whitfield",
+            "joined_on": "2023-04-14",
+            "membership_status": "active",
+            "membership_status_effective_at": "2023-04-14T15:00:00+00:00",
+            "membership_status_reason_code": null,
+            "merged_into_member_reference": null,
+            "merged_at": null,
+            "survivor_summary": null,
+            "live_requirement_codes": [
+              "vegetarian",
+              "tree_nut_allergy"
+            ],
+            "current_ceiling_usd": "45.00",
+            "dietary_requirements": [
+              {
+                "requirement_reference": "req_0001",
+                "requirement_code": "vegetarian",
+                "declared_on": "2023-04-14",
+                "source": "member_self_declaration",
+                "record_status": "recorded",
+                "retraction_reason_code": null,
+                "retracted_at": null,
+                "supersedes_requirement_reference": null,
+                "recorded_at": "2023-04-14T15:00:00+00:00"
+              }
+            ],
+            "budget_ceilings": [
+              {
+                "ceiling_reference": "ceil_0001",
+                "ceiling_usd": "45.00",
+                "effective_at": "2026-06-01T13:00:00+00:00",
+                "recorded_at": "2026-06-01T13:00:00+00:00",
+                "reason_code": "annual_review",
+                "record_status": "current",
+                "supersedes_ceiling_reference": null
+              }
+            ],
+            "contact_channels": [
+              {
+                "channel_reference": "ch_0001",
+                "channel": "email",
+                "destination": "ada.whitfield@example.com",
+                "recorded_at": "2023-04-14T15:00:00+00:00",
+                "reason_code": "initial",
+                "record_status": "current",
+                "supersedes_channel_reference": null
+              }
+            ],
+            "consent_records": [
+              {
+                "consent_record_reference": "con_0001",
+                "channel": "email",
+                "consented_destination": "ada.whitfield@example.com",
+                "consent_source": "member_written",
+                "evidence_reference": "signed form 2023-04-14",
+                "consent_recorded_at": "2023-04-14T15:00:00+00:00",
+                "record_status": "granted",
+                "withdrawn_at": null,
+                "withdrawn_reason_code": null,
+                "retracted_at": null,
+                "retraction_reason_code": null
+              }
+            ],
+            "reachable_channels": [
+              "email"
+            ],
+            "channel_standing": [
+              {
+                "channel": "email",
+                "destination": "ada.whitfield@example.com",
+                "consent_standing": "consented"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "member_not_found",
+              "message": "No member mem_9999 exists.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed catalogs and fixed rules an operator or caller needs before writing: requirement codes, channel codes, consent sources and standings, status catalogs, refusal reason codes and the USD, dinner-date and cap-derivation rules.",
+      "behavior": "Takes no parameters. Returns requirement_codes (exactly vegetarian, gluten_free, tree_nut_allergy), allergen_codes_out_of_scope (gluten, dairy, tree_nut, listed only to state they are not roster codes and are never accepted), channels (email with RFC 5322 addr-spec format, sms with ITU-T E.164 format), consent_sources, consent_standing_values, consent_record_statuses, roster_version_statuses, reason_codes grouped by operation (including the clock refusals invalid_joined_on and invalid_declared_on and the issue guards member_joined_after_dinner and requirement_declared_after_dinner), the amount rule (USD decimal with exactly two places, greater than 0.00), the dinner_date rule (America/New_York calendar date) and the cap rule (lowest per-head ceiling among the snapshot lines, not an average or median; party total is downstream arithmetic). Pure read.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requirement_codes": [
+              "vegetarian",
+              "gluten_free",
+              "tree_nut_allergy"
+            ],
+            "allergen_codes_out_of_scope": [
+              "gluten",
+              "dairy",
+              "tree_nut"
+            ],
+            "channels": [
+              {
+                "code": "email",
+                "destination_format": "RFC 5322 addr-spec"
+              },
+              {
+                "code": "sms",
+                "destination_format": "ITU-T E.164, leading + and 8-15 digits"
+              }
+            ],
+            "consent_sources": [
+              "member_written",
+              "member_verbal",
+              "member_portal"
+            ],
+            "consent_standing_values": [
+              "consented",
+              "no_consent",
+              "withdrawn"
+            ],
+            "consent_record_statuses": [
+              "granted",
+              "withdrawn",
+              "retracted"
+            ],
+            "roster_version_statuses": [
+              "issued",
+              "superseded",
+              "voided"
+            ],
+            "reason_codes": {
+              "issue": [
+                "missing_budget_ceiling",
+                "duplicate_attending_member",
+                "member_not_found",
+                "member_merged",
+                "member_not_active",
+                "no_attending_members",
+                "member_joined_after_dinner",
+                "requirement_declared_after_dinner"
+              ],
+              "void": [
+                "wrong_dinner_date",
+                "wrong_attendance_set",
+                "duplicate_headcount",
+                "superseded_by_correction"
+              ],
+              "consent_withdrawal": [
+                "member_opt_out",
+                "administrative_correction"
+              ],
+              "consent_retraction": [
+                "wrong_member",
+                "wrong_channel",
+                "bad_evidence"
+              ],
+              "clock": [
+                "invalid_joined_on",
+                "invalid_declared_on"
+              ]
+            },
+            "amount_rule": "USD decimal with exactly two places, greater than 0.00",
+            "dinner_date_rule": "America/New_York calendar date, format YYYY-MM-DD; joined_on and declared_on may not be later than today's local date",
+            "cap_rule": "lowest_per_head_ceiling_usd is the minimum ceiling_usd across snapshot lines, never an average or median; the party total is derived downstream"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_roster_version",
+      "goal": "Reads one roster version exactly as a dinner case pinned it: immutable header, summary and every snapshot line with codes and ceilings verbatim.",
+      "behavior": "Requires version_reference (e.g. 'rv_2026-07-24-v1'). Returns the version header and summary plus every RosterVersionLine, the supersession chain (supersedes_version_reference and the reference of any version that superseded it, as superseded_by_version_reference), the void fields, and pinnable = (status == 'issued'). Values are read from the frozen snapshot, never recomputed from live member state, so a later ceiling, code or joined_on change does not alter an old version. Refuses an unknown reference with roster_version_not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version to read, e.g. 'rv_2026-07-24-v1'; from list_roster_versions or issue_roster_version.",
+          "name": "version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "rv_2026-07-24-v1",
+            "dinner_date": "2026-07-24",
+            "version_number": 1,
+            "issued_at": "2026-07-20T13:30:00+00:00",
+            "status": "issued",
+            "pinnable": true,
+            "supersedes_version_reference": null,
+            "superseded_by_version_reference": null,
+            "void_reason_code": null,
+            "voided_at": null,
+            "headcount": 12,
+            "requirement_counts": {
+              "vegetarian": 3,
+              "gluten_free": 2,
+              "tree_nut_allergy": 1
+            },
+            "lowest_per_head_ceiling_usd": "45.00",
+            "note": null,
+            "lines": [
+              {
+                "member_reference": "mem_0001",
+                "display_name": "Ada Whitfield",
+                "requirement_codes": [
+                  "vegetarian",
+                  "tree_nut_allergy"
+                ],
+                "ceiling_usd": "45.00",
+                "membership_status_at_issue": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "roster_version_not_found",
+              "message": "No roster version rv_2026-07-25-v1 exists.",
+              "field": "version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_roster_version",
+      "goal": "Issues the numbered, immutable roster snapshot a dinner case pins: headcount, requirement counts and the lowest per-head ceiling for one dinner date.",
+      "behavior": "Requires dinner_date (America/New_York calendar date, YYYY-MM-DD) and a non-empty attending_member_references array. Validates every reference before writing: unknown reference → member_not_found; a merged-away duplicate → member_merged (naming the survivor); a duplicate within the array → duplicate_attending_member; membership_status other than active → member_not_active; a member with no current BudgetCeiling → missing_budget_ceiling; a member whose joined_on is later than dinner_date → member_joined_after_dinner; a live DietaryRequirement row whose declared_on is later than dinner_date → requirement_declared_after_dinner (naming the requirement reference, repaired by retract_dietary_requirement with administrative_correction then re-recording with an earlier declared_on); empty array → no_attending_members. On success it snapshots each attending member's live requirement codes and display name and current ceiling_usd into RosterVersionLine rows, computes headcount, requirement_counts (member counts per code; a member with two codes counts in both), and lowest_per_head_ceiling_usd = min(ceiling_usd) formatted with two decimals; version_number is the next number for that dinner_date; the previously issued version for that dinner_date becomes status 'superseded'; the new version is 'issued' with issued_at = current_time and the optional note. Nothing about live members changes. Any refusal writes nothing and leaves the prior issued version untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "America/New_York dinner date, YYYY-MM-DD, e.g. '2026-07-24'.",
+          "name": "dinner_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Attending member references, e.g. [\"mem_0001\",\"mem_0002\"]; each must be active, unmerged, unique, hold a current budget ceiling and have joined on or before the dinner date.",
+          "items": {
+            "type": "string"
+          },
+          "name": "attending_member_references",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional coordinator note stored on the version header.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "rv_2026-07-24-v2",
+            "dinner_date": "2026-07-24",
+            "version_number": 2,
+            "issued_at": "2026-07-20T14:00:00+00:00",
+            "status": "issued",
+            "supersedes_version_reference": "rv_2026-07-24-v1",
+            "void_reason_code": null,
+            "voided_at": null,
+            "headcount": 12,
+            "requirement_counts": {
+              "vegetarian": 3,
+              "gluten_free": 2,
+              "tree_nut_allergy": 1
+            },
+            "lowest_per_head_ceiling_usd": "45.00",
+            "note": "roster confirmed after substitution of member 9",
+            "lines": [
+              {
+                "member_reference": "mem_0001",
+                "display_name": "Ada Whitfield",
+                "requirement_codes": [
+                  "vegetarian",
+                  "tree_nut_allergy"
+                ],
+                "ceiling_usd": "45.00",
+                "membership_status_at_issue": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_budget_ceiling",
+              "message": "mem_0013 has no current budget ceiling, so the per-head cap cannot be derived.",
+              "field": "attending_member_references"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_members",
+      "goal": "Finds members by name or standing when the operator does not already hold a reference, e.g. to build an attendance set or to check who is currently eligible.",
+      "behavior": "All parameters optional: query matches first_name, last_name or display_name case-insensitively as a substring; membership_status filters 'active' | 'inactive'; include_merged (default false) adds merged-away duplicates; has_current_ceiling filters true/false to find members who would block a version issue; limit 1-100 default 25 and offset default 0. Returns rows with member_reference, display_name, joined_on, membership_status, merged_into_member_reference, live_requirement_codes, current_ceiling_usd and reachable_channels, newest-enrolment first, plus total and paging fields. Full history comes from get_member.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring over first, last or display name; omit for all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "active or inactive; omit for both.",
+          "enum": [
+            "active",
+            "inactive",
+            null
+          ],
+          "nullable": true,
+          "name": "membership_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include merged-away duplicates; default false.",
+          "name": "include_merged",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true only members with a current ceiling, false only those without; omit for both.",
+          "nullable": true,
+          "name": "has_current_ceiling",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-100; default 25.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip for paging; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 12,
+            "limit": 25,
+            "offset": 0,
+            "members": [
+              {
+                "member_reference": "mem_0001",
+                "display_name": "Ada Whitfield",
+                "joined_on": "2023-04-14",
+                "membership_status": "active",
+                "merged_into_member_reference": null,
+                "live_requirement_codes": [
+                  "vegetarian",
+                  "tree_nut_allergy"
+                ],
+                "current_ceiling_usd": "45.00",
+                "reachable_channels": [
+                  "email"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_roster_versions",
+      "goal": "Discovers roster versions by dinner date and status so the coordinator can find the version to pin and see that a newer one exists.",
+      "behavior": "All parameters are optional filters: dinner_date (YYYY-MM-DD), status ('issued' | 'superseded' | 'voided'), limit (1-50, default 20) and offset (default 0). Returns versions newest-first by dinner_date then version_number descending, each with header, summary, line_count and pinnable, plus total. Versions for every dinner date are returned when dinner_date is omitted. Does not include per-member lines; use get_roster_version for those.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York dinner date YYYY-MM-DD; omit for every date.",
+          "nullable": true,
+          "name": "dinner_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "issued, superseded or voided; omit for all statuses.",
+          "enum": [
+            "issued",
+            "superseded",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size 1-50; default 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip for paging; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "versions": [
+              {
+                "version_reference": "rv_2026-07-24-v1",
+                "dinner_date": "2026-07-24",
+                "version_number": 1,
+                "issued_at": "2026-07-20T13:30:00+00:00",
+                "status": "issued",
+                "pinnable": true,
+                "headcount": 12,
+                "requirement_counts": {
+                  "vegetarian": 3,
+                  "gluten_free": 2,
+                  "tree_nut_allergy": 1
+                },
+                "lowest_per_head_ceiling_usd": "45.00",
+                "line_count": 12
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge_members",
+      "goal": "Resolves a duplicate identity so a duplicate reference still resolves while only the survivor's requirements, ceiling and consent govern new roster versions.",
+      "behavior": "Requires duplicate_member_reference and survivor_member_reference (different, both known, neither already merged). Sets the duplicate's merged_into_member_reference and merged_at = current_time. Facts are not transferred: the duplicate's requirement, ceiling, channel and consent rows stay readable on the duplicate but no longer govern, and the survivor's own rows govern. An already-issued version that counted both is not edited; the correct repair is a new issue_roster_version with the survivor only (or void + reissue). Returns the survivor object and the merged duplicate summary. Refuses unknown references (member_not_found), self-merge (same_member) and an already-merged duplicate (member_merged); split_member reverses a wrong merge.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The duplicate that stops governing, e.g. mem_0009.",
+          "name": "duplicate_member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The member that keeps governing, e.g. mem_0003.",
+          "name": "survivor_member_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "survivor": {
+              "member_reference": "mem_0003",
+              "display_name": "Corinne Vasquez",
+              "membership_status": "active",
+              "merged_into_member_reference": null
+            },
+            "merged_duplicate": {
+              "member_reference": "mem_0009",
+              "display_name": "C. Vasquez",
+              "merged_into_member_reference": "mem_0003",
+              "merged_at": "2026-07-20T14:00:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "same_member",
+              "message": "duplicate_member_reference and survivor_member_reference must differ.",
+              "field": "survivor_member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_budget_ceiling",
+      "goal": "Sets a member's per-dinner USD ceiling, superseding the prior value, so the lowest current ceiling among attending members can become a dinner case cap.",
+      "behavior": "Requires member_reference and ceiling_usd as a string decimal with exactly two places strictly greater than 0.00 (e.g. '45.00'); a number, a zero/negative amount, more than two decimals, or a currency other than USD is refused with invalid_amount. reason_code is 'initial' | 'member_request' | 'annual_review' | 'correction'. The member's prior current ceiling row becomes record_status 'superseded'; the new row is current with effective_at and recorded_at = current_time. Refuses a merged-away duplicate (member_merged). Returns the new ceiling row and the member's current ceiling_usd. Issued versions keep their snapshotted ceiling_usd; a member with no current ceiling cannot be included in a new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member whose ceiling is being set, e.g. mem_0001.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "USD decimal string with exactly two places, greater than '0.00', e.g. '45.00'; a number, zero, negative or extra-decimal amount is refused.",
+          "name": "ceiling_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "initial, member_request, annual_review or correction.",
+          "enum": [
+            "initial",
+            "member_request",
+            "annual_review",
+            "correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ceiling_reference": "ceil_0031",
+            "member_reference": "mem_0001",
+            "ceiling_usd": "45.00",
+            "effective_at": "2026-07-20T14:00:00+00:00",
+            "recorded_at": "2026-07-20T14:00:00+00:00",
+            "reason_code": "member_request",
+            "record_status": "current",
+            "supersedes_ceiling_reference": "ceil_0012",
+            "member_current_ceiling_usd": "45.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_amount",
+              "message": "ceiling_usd must be a USD amount with exactly two decimals greater than 0.00.",
+              "field": "ceiling_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_consent",
+      "goal": "Records the evidence that lets the club contact a member on one channel, bound to the exact destination the consent was given for.",
+      "behavior": "Requires member_reference, channel ('email' | 'sms'), consent_source ('member_written' | 'member_verbal' | 'member_portal') and evidence_reference. The member must have a current ContactChannel row on that channel, otherwise refused with missing_destination; the row's destination is copied into consented_destination (never caller-supplied). If a granted row already exists for that member, channel and destination, it is refused with consent_already_recorded. Otherwise a new row is created with record_status 'granted' and consent_recorded_at = current_time; any earlier granted row on the same channel for a different destination is left untouched and simply stops matching the current destination. Refuses a merged-away duplicate (member_merged). Returns the new consent row and the member's per-channel consent standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member granting consent, e.g. mem_0005.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "email or sms; consent is per channel.",
+          "enum": [
+            "email",
+            "sms"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "member_written, member_verbal or member_portal.",
+          "enum": [
+            "member_written",
+            "member_verbal",
+            "member_portal"
+          ],
+          "name": "consent_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pointer to the evidence the club holds, e.g. 'signed consent form 2026-05-02'.",
+          "name": "evidence_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_record_reference": "con_0021",
+            "member_reference": "mem_0005",
+            "channel": "email",
+            "consented_destination": "nadia.okonjo@example.com",
+            "consent_source": "member_written",
+            "evidence_reference": "signed consent form 2026-05-02",
+            "consent_recorded_at": "2026-07-20T14:00:00+00:00",
+            "record_status": "granted",
+            "member_channel_standing": [
+              {
+                "channel": "email",
+                "destination": "nadia.okonjo@example.com",
+                "consent_standing": "consented"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_destination",
+              "message": "mem_0005 has no current sms destination; record one with record_contact_channel first.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_contact_channel",
+      "goal": "Sets or repairs a member's destination on one channel; the destination a consent row must match before the member counts as reachable.",
+      "behavior": "Requires member_reference, channel ('email' | 'sms') and destination. Email must be an RFC 5322 addr-spec (one '@', non-empty local part and dotted domain); sms must be an ITU-T E.164 number: leading '+' followed by 8-15 digits with no spaces or punctuation; otherwise refused with invalid_destination. reason_code is 'initial' | 'member_update' | 'correction'. The prior current row for the same member and channel becomes record_status 'superseded'; the new row is current with recorded_at = current_time. Consent is not carried forward and existing consent rows are never relabelled: they keep record_status 'granted' and their consented_destination, so a changed destination reads as consent standing 'no_consent' until record_consent is called for it. Refuses a merged-away duplicate (member_merged). Returns the new row and the member's per-channel consent standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member whose destination changes, e.g. mem_0005.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "email or sms.",
+          "enum": [
+            "email",
+            "sms"
+          ],
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Email addr-spec such as 'nadia.okonjo@example.com', or an E.164 number such as '+18285550143' for sms.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "initial, member_update or correction.",
+          "enum": [
+            "initial",
+            "member_update",
+            "correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_reference": "ch_0032",
+            "member_reference": "mem_0005",
+            "channel": "email",
+            "destination": "nadia.okonjo@example.com",
+            "recorded_at": "2026-07-20T14:00:00+00:00",
+            "reason_code": "member_update",
+            "record_status": "current",
+            "supersedes_channel_reference": "ch_0018",
+            "member_channel_standing": [
+              {
+                "channel": "email",
+                "destination": "nadia.okonjo@example.com",
+                "consent_standing": "no_consent"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_destination",
+              "message": "sms destination must be an E.164 number such as +18285550143.",
+              "field": "destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dietary_requirement",
+      "goal": "Records one declared requirement code for a member, replacing any prior live row for that code so a version snapshots exactly one live declaration per code.",
+      "behavior": "Requires member_reference and requirement_code from the closed roster set 'vegetarian' | 'gluten_free' | 'tree_nut_allergy'; a menu allergen code ('gluten', 'dairy', 'tree_nut') or any other value is refused with code invalid_requirement_code and stores nothing. declared_on defaults to today's America/New_York date and must not be later than that date (invalid_declared_on); an earlier date is accepted, which is how a declaration wrongly dated after a dinner is re-recorded. source defaults to 'member_self_declaration' ('secretary_keyed' allowed). If a recorded row already exists for the same member and code, it is marked record_status 'retracted' with reason_code 'superseded_by_new_declaration' and the new row carries supersedes_requirement_reference. Other codes are untouched; a member may hold several. A merged-away duplicate is refused (member_merged). Returns the new requirement row plus the member's current live requirement_codes. Issued versions are unaffected until a new version is issued.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member declaring the requirement, e.g. mem_0002.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "vegetarian, gluten_free or tree_nut_allergy.",
+          "enum": [
+            "vegetarian",
+            "gluten_free",
+            "tree_nut_allergy"
+          ],
+          "name": "requirement_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York declaration date, YYYY-MM-DD, not later than today's local date; omit for today.",
+          "nullable": true,
+          "name": "declared_on",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "member_self_declaration (default) or secretary_keyed.",
+          "enum": [
+            "member_self_declaration",
+            "secretary_keyed"
+          ],
+          "name": "source",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requirement_reference": "req_0044",
+            "member_reference": "mem_0002",
+            "requirement_code": "vegetarian",
+            "declared_on": "2026-07-20",
+            "source": "member_self_declaration",
+            "record_status": "recorded",
+            "retraction_reason_code": null,
+            "retracted_at": null,
+            "supersedes_requirement_reference": null,
+            "recorded_at": "2026-07-20T14:00:00+00:00",
+            "member_live_requirement_codes": [
+              "vegetarian",
+              "tree_nut_allergy"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_requirement_code",
+              "message": "requirement_code must be one of vegetarian, gluten_free, tree_nut_allergy.",
+              "field": "requirement_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_consent",
+      "goal": "Retires a consent row that was never the member's real consent, keeping it readable instead of deleting it.",
+      "behavior": "Requires consent_record_reference and reason_code ('wrong_member' | 'wrong_channel' | 'bad_evidence'). Sets record_status 'retracted', retracted_at = current_time and the reason; a previously withdrawn row may also be retracted, and the row stays readable. Only a row that was never valid evidence may be retracted; a valid but superseded destination's granted row is left granted and simply does not match. Refuses an already retracted row (consent_already_retracted). Returns the retracted row and the member's per-channel consent standing, which reads 'no_consent' for that channel if no other granted row matches the current destination.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Consent row to retract, e.g. con_0011; from get_member.",
+          "name": "consent_record_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_member, wrong_channel or bad_evidence.",
+          "enum": [
+            "wrong_member",
+            "wrong_channel",
+            "bad_evidence"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent_record_reference": "con_0011",
+            "member_reference": "mem_0010",
+            "channel": "email",
+            "consented_destination": "old.address@example.com",
+            "record_status": "retracted",
+            "retracted_at": "2026-07-20T14:00:00+00:00",
+            "retraction_reason_code": "wrong_member",
+            "member_channel_standing": [
+              {
+                "channel": "email",
+                "destination": "current.address@example.com",
+                "consent_standing": "no_consent"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "consent_already_retracted",
+              "message": "con_0011 is already retracted.",
+              "field": "consent_record_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_dietary_requirement",
+      "goal": "Retires a requirement row recorded against the wrong member, wrong code or wrong declaration date, keeping the row readable so history stays defensible.",
+      "behavior": "Requires requirement_reference and reason_code ('wrong_member' | 'wrong_code' | 'member_withdrew_declaration' | 'administrative_correction'). Sets record_status 'retracted', retracted_at = current_time and the reason; the row stays readable through get_member. Refuses a row already retracted (requirement_already_retracted). The member's other codes are untouched. A retracted row is no longer live, so a corrected declaration can be recorded with record_dietary_requirement under the right member, code or earlier declared_on. Returns the retracted row plus the member's remaining live requirement_codes. Issued roster versions keep their snapshotted codes; issue a new version to reflect the change.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The row to retract, e.g. req_0019; from get_member.",
+          "name": "requirement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_member, wrong_code, member_withdrew_declaration or administrative_correction.",
+          "enum": [
+            "wrong_member",
+            "wrong_code",
+            "member_withdrew_declaration",
+            "administrative_correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requirement_reference": "req_0019",
+            "member_reference": "mem_0006",
+            "requirement_code": "gluten_free",
+            "record_status": "retracted",
+            "retraction_reason_code": "wrong_code",
+            "retracted_at": "2026-07-20T14:00:00+00:00",
+            "member_live_requirement_codes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "requirement_already_retracted",
+              "message": "req_0019 is already retracted.",
+              "field": "requirement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_membership_status",
+      "goal": "Sets whether a member is active or inactive, so a lapsed member cannot silently enter a new roster version while issued versions keep their original status.",
+      "behavior": "Requires member_reference, membership_status ('active' or 'inactive') and reason_code ('dues_lapsed' | 'member_rejoined' | 'administrative_correction'). Sets membership_status_effective_at to current_time and records the reason. Refuses a merged-away duplicate (member_merged) and an unchanged status with the same reason (status_unchanged). Already-issued RosterVersion lines keep membership_status_at_issue 'active'. Returns the member object; new issue_roster_version calls then refuse this member with member_not_active until reactivated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member whose standing changes, e.g. mem_0007.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New standing, active or inactive.",
+          "enum": [
+            "active",
+            "inactive"
+          ],
+          "name": "membership_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "dues_lapsed, member_rejoined or administrative_correction.",
+          "enum": [
+            "dues_lapsed",
+            "member_rejoined",
+            "administrative_correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "mem_0007",
+            "display_name": "Greta Lindqvist",
+            "membership_status": "inactive",
+            "membership_status_effective_at": "2026-07-20T14:00:00+00:00",
+            "membership_status_reason_code": "dues_lapsed",
+            "merged_into_member_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "status_unchanged",
+              "message": "mem_0007 is already inactive with reason dues_lapsed.",
+              "field": "membership_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "split_member",
+      "goal": "Recovers from a wrong merge by clearing the duplicate's redirect so the two identities govern separately again.",
+      "behavior": "Requires merged_member_reference (a member currently carrying merged_into_member_reference) and reason_code ('wrong_merge' | 'administrative_correction'). Clears merged_into_member_reference and merged_at, leaving both members with their own existing requirement, ceiling, channel and consent rows untouched. Issued roster versions are never edited; a version that counted only the survivor needs a new issue_roster_version (or void + reissue) to include the restored member. Returns both member objects. Refuses a reference that is not merged (member_not_merged).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The duplicate currently carrying a redirect, e.g. mem_0009.",
+          "name": "merged_member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_merge or administrative_correction.",
+          "enum": [
+            "wrong_merge",
+            "administrative_correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "restored_member": {
+              "member_reference": "mem_0009",
+              "display_name": "C. Vasquez",
+              "membership_status": "active",
+              "merged_into_member_reference": null,
+              "merged_at": null
+            },
+            "former_survivor": {
+              "member_reference": "mem_0003",
+              "display_name": "Corinne Vasquez",
+              "membership_status": "active",
+              "merged_into_member_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "member_not_merged",
+              "message": "mem_0003 is not a merged duplicate.",
+              "field": "merged_member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_member_identity",
+      "goal": "Repairs a member's name or join date without touching requirements, ceilings, destinations, consent or any already-issued roster version.",
+      "behavior": "Resolves member_reference (a merged-away duplicate resolves to its survivor for reading but is refused for editing with code member_merged). Accepts any subset of first_name, last_name, display_name, joined_on; at least one must be supplied or code no_fields_to_update. A joined_on later than the current America/New_York date is refused with invalid_joined_on; an earlier date is accepted, which is how a member wrongly dated after a dinner is repaired. display_name is not re-derived when names change, so it must be sent explicitly to change. Only the Member row changes; DietaryRequirement, BudgetCeiling, ContactChannel, ConsentRecord and every issued RosterVersion keep their values. Returns the full member object (current facts plus history arrays).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member to correct, from enrol_member, list_members or get_member.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected given name; omit to keep the current value.",
+          "nullable": true,
+          "name": "first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected family name; omit to keep the current value.",
+          "nullable": true,
+          "name": "last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected display name; omit to keep the current value.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/New_York join date, YYYY-MM-DD, not later than today's local date; omit to keep it.",
+          "nullable": true,
+          "name": "joined_on",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "mem_0004",
+            "first_name": "Dov",
+            "last_name": "Halberstam",
+            "display_name": "Dov Halberstam",
+            "joined_on": "2024-09-06",
+            "membership_status": "active",
+            "merged_into_member_reference": null,
+            "dietary_requirements": [
+              {
+                "requirement_reference": "req_0007",
+                "requirement_code": "gluten_free",
+                "record_status": "recorded"
+              }
+            ],
+            "budget_ceilings": [
+              {
+                "ceiling_reference": "ceil_0004",
+                "ceiling_usd": "48.00",
+                "record_status": "current"
+              }
+            ],
+            "contact_channels": [
+              {
+                "channel_reference": "ch_0004",
+                "channel": "email",
+                "destination": "dov.halberstam@example.com",
+                "record_status": "current",
+                "consent_standing": "consented"
+              }
+            ],
+            "consent_records": [
+              {
+                "consent_record_reference": "con_0004",
+                "channel": "email",
+                "consented_destination": "dov.halberstam@example.com",
+                "record_status": "granted"
+              }
+            ],
+            "reachable_channels": [
+              "email"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "member_merged",
+              "message": "mem_0009 was merged into mem_0003 and cannot be edited; edit the survivor.",
+              "field": "member_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_roster_version",
+      "goal": "Retires a version issued in error so it stays readable but is no longer pinnable, forcing the dinner case to re-pin a replacement.",
+      "behavior": "Requires version_reference and reason_code ('wrong_dinner_date' | 'wrong_attendance_set' | 'duplicate_headcount' | 'superseded_by_correction'). Only a version with status 'issued' may be voided; a superseded version is refused with version_not_voidable and an already voided one with version_already_voided. Sets status 'voided', voided_at = current_time and the reason; lines, headcount, counts and lowest_per_head_ceiling_usd are unchanged and remain readable. Voiding does not itself create a replacement and does not touch any downstream case: the coordinator must call issue_roster_version, which numbers the next version for that dinner_date without a supersession link to the voided one. Returns the voided version header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued version to retire, e.g. 'rv_2026-07-24-v1'.",
+          "name": "version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_dinner_date, wrong_attendance_set, duplicate_headcount or superseded_by_correction.",
+          "enum": [
+            "wrong_dinner_date",
+            "wrong_attendance_set",
+            "duplicate_headcount",
+            "superseded_by_correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_reference": "rv_2026-07-24-v1",
+            "dinner_date": "2026-07-24",
+            "version_number": 1,
+            "status": "voided",
+            "pinnable": false,
+            "void_reason_code": "wrong_attendance_set",
+            "voided_at": "2026-07-20T14:00:00+00:00",
+            "headcount": 12,
+            "requirement_counts": {
+              "vegetarian": 3,
+              "gluten_free": 2,
+              "tree_nut_allergy": 1
+            },
+            "lowest_per_head_ceiling_usd": "45.00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_already_voided",
+              "message": "rv_2026-07-24-v1 is already voided.",
+              "field": "version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_consent",
+      "goal": "Honours a member opt-out by withdrawing granted consent for one channel or every channel, effective at the recorded instant and not undone by later corrections.",
+      "behavior": "Requires member_reference and reason_code ('member_opt_out' | 'administrative_correction'); channel ('email' | 'sms') withdraws every granted row on that channel, omitting it withdraws every granted row for the member. Each affected row becomes record_status 'withdrawn' with withdrawn_at = current_time and the reason; destinations, channel rows and other consent rows are untouched. Refuses when no granted row matches (no_granted_consent). A later update_member_identity, record_budget_ceiling, record_dietary_requirement or record_contact_channel never restores consent; only a fresh record_consent on a current destination does. Returns the affected rows and the member's per-channel consent standing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member withdrawing consent, e.g. mem_0008.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "member_opt_out or administrative_correction.",
+          "enum": [
+            "member_opt_out",
+            "administrative_correction"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "email or sms; omit to withdraw every granted channel for the member.",
+          "enum": [
+            "email",
+            "sms",
+            null
+          ],
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "member_reference": "mem_0008",
+            "withdrawn": [
+              {
+                "consent_record_reference": "con_0008",
+                "channel": "sms",
+                "consented_destination": "+18285550199",
+                "record_status": "withdrawn",
+                "withdrawn_at": "2026-07-20T14:00:00+00:00",
+                "withdrawn_reason_code": "member_opt_out"
+              }
+            ],
+            "member_channel_standing": [
+              {
+                "channel": "sms",
+                "destination": "+18285550199",
+                "consent_standing": "withdrawn"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_granted_consent",
+              "message": "mem_0008 has no granted consent on sms.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

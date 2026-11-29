@@ -1,0 +1,2805 @@
+{
+  "name": "StudyDesk",
+  "description": "Engagement-manager desk of Tilden Survey for study case CVT-2026-07. Owns the client and its contacts, numbered brief versions with the client's editable-handover spec, and the deliverable register: it records the analysts' workbook and deck version declarations, checks sheet names and order, editability and slide positions, assembles numbered deliverables, records delivery and the client's acceptance or revision request.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ClientOrganization",
+      "role": "The client of record for the study; supplies the client_reference that contacts, cases and briefs cite.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening as the active client Crescent Valley Transit and read through get_client and get_study_case; no tool edits it in this scope, so a different client means a different study case rather than an update.",
+      "fields": [
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Stable client identifier cited by contacts, cases and briefs; seeded value CLI-CVT."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Registered client name, 'Crescent Valley Transit'."
+        },
+        {
+          "name": "short_name",
+          "type": "string",
+          "description": "Short form used on the workbook and deck, 'CVT'."
+        },
+        {
+          "name": "sector",
+          "type": "string",
+          "description": "Client sector, 'public transit authority'."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Client city, 'Corvallis'."
+        },
+        {
+          "name": "region",
+          "type": "string",
+          "description": "Client region, 'Oregon'."
+        },
+        {
+          "name": "country",
+          "type": "string",
+          "description": "ISO 3166-1 alpha-2 country code, 'US'."
+        },
+        {
+          "name": "default_time_zone",
+          "type": "string",
+          "description": "IANA zone used for the client's local dates, 'America/Los_Angeles'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE for the seeded client; observed by get_client."
+        }
+      ]
+    },
+    {
+      "name": "ClientContact",
+      "role": "The named person at the client who receives the deliverable and whose written reply is the only valid acceptance or revision request.",
+      "visibility": "direct",
+      "lifecycle": "add_client_contact creates an ACTIVE contact and, when it names a predecessor, marks that predecessor SUPERSEDED with superseded_by_contact_reference and a change_reason; only ACTIVE contacts may be a brief recipient or a delivery recipient, and record_client_response names the contact whose reply is recorded.",
+      "fields": [
+        {
+          "name": "contact_reference",
+          "type": "string",
+          "description": "Contact identifier allocated in sequence as CON-0001, CON-0002, ...; cited by briefs, deliveries and responses."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Owning client, always CLI-CVT here."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Person's full name as supplied by the manager."
+        },
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "Closed catalog: PRIMARY_CONTACT, DATA_OWNER, EXECUTIVE_SPONSOR."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Contact e-mail; snapshotted onto each delivery record."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Optional telephone number; null when not supplied."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE, SUPERSEDED or INACTIVE; only ACTIVE contacts can receive a brief or a delivery."
+        },
+        {
+          "name": "superseded_by_contact_reference",
+          "type": "string",
+          "description": "The replacement contact that retired this one; null while ACTIVE."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Why this contact was retired, carried from the superseding call; null while ACTIVE."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the contact record was created."
+        }
+      ]
+    },
+    {
+      "name": "StudyCase",
+      "role": "The case of record CVT-2026-07 and the shared handoff key every peer cites.",
+      "visibility": "direct",
+      "lifecycle": "Seeded OPEN with brief version 2 current (version 1 superseded); issue_brief_version advances current_brief_version, record_client_response sets REVISION_REQUESTED or ACCEPTED, and record_delivery of a superseding version returns a REVISION_REQUESTED case to OPEN; read by list_study_cases and get_study_case.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07, cited by every brief, citation, deliverable, delivery and response."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Client of record for the case, CLI-CVT."
+        },
+        {
+          "name": "study_title",
+          "type": "string",
+          "description": "'Summer 2026 Rider Survey'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN (brief amendable, deliverables assemblable and deliverable), REVISION_REQUESTED (a client revision request is open) or ACCEPTED (the client accepted a delivered version; no further assembly or delivery)."
+        },
+        {
+          "name": "current_brief_version",
+          "type": "integer",
+          "description": "Highest issued brief version; 2 at opening, advanced only by issue_brief_version, and the version every handover check and assembly is evaluated against."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "UTC instant the case was opened; precedes every brief version."
+        }
+      ]
+    },
+    {
+      "name": "BriefVersion",
+      "role": "Numbered, immutable snapshot of what Tilden Survey committed to for the case, including the client's editable-handover spec.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 (issued 2026-06-24, superseded) and version 2 (issued 2026-07-02, current) are seeded; issue_brief_version mints immutable version n+1 with a change_reason; get_brief_version reads any version including superseded ones, and every deliverable records the version in force at assembly.",
+      "fields": [
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Brief version number, ordered by issuance; 2 is current at opening."
+        },
+        {
+          "name": "issued_on",
+          "type": "string",
+          "description": "America/Los_Angeles calendar date the version was issued; v2 = 2026-07-02."
+        },
+        {
+          "name": "change_reason",
+          "type": "string",
+          "description": "Mandatory statement of what moved relative to the superseded version."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Previous brief version this one replaces; null on version 1."
+        },
+        {
+          "name": "client_request_reference",
+          "type": "string",
+          "description": "Client response reference that prompted the amendment; null when the amendment was not client-driven."
+        },
+        {
+          "name": "fieldwork_window_start",
+          "type": "string",
+          "description": "First fieldwork date, 2026-07-06."
+        },
+        {
+          "name": "fieldwork_window_end",
+          "type": "string",
+          "description": "Last fieldwork date, 2026-07-17."
+        },
+        {
+          "name": "question_scope",
+          "type": "array",
+          "description": "Ordered question codes of form version 4: Q1 through Q8."
+        },
+        {
+          "name": "site_scope",
+          "type": "array",
+          "description": "Ordered site codes S01 through S12."
+        },
+        {
+          "name": "zone_scope",
+          "type": "array",
+          "description": "Ordered zone objects {code, label}: Z1 North, Z2 Central, Z3 South."
+        },
+        {
+          "name": "rating_scale",
+          "type": "object",
+          "description": "{min: 1, max: 5, integer: true} — the only rating scale used downstream."
+        },
+        {
+          "name": "output_content_rule",
+          "type": "string",
+          "description": "Client-facing content rule: counts, percentages and 1-5 rating means only; no currency amounts."
+        },
+        {
+          "name": "recipient_contact_reference",
+          "type": "string",
+          "description": "Active client contact who receives the deliverable, CON-0001 in version 2."
+        },
+        {
+          "name": "deliverable_due_date",
+          "type": "string",
+          "description": "America/Los_Angeles calendar date the client receives the deliverable, 2026-07-22."
+        },
+        {
+          "name": "editable_handover_spec",
+          "type": "object",
+          "description": "Nested {workbook: {format, media_type, sheets (ordered exact names), required_tables[{sheet_name, table_name, editable}]}, deck: {format, media_type, slide_count (6), slides[{position, title, required_content[slide content keys], required_bound_ranges[named ranges], must_bind_cited_workbook}]}}; slide 4 requires ZONE_HEADLINE_FIGURE and ZONE_TABLE bound to ZoneHeadlineMean and ZoneSummaryTable on the cited workbook version."
+        }
+      ]
+    },
+    {
+      "name": "WorkbookVersionCitation",
+      "role": "StudyDesk's mirror of the workbook version the analyst hands over: the declared sheet order, per-sheet table and editability, and the result sets each sheet cites.",
+      "visibility": "direct",
+      "lifecycle": "record_workbook_citation stores one declaration per case and workbook version number and never edits it; check_handover and assemble_deliverable read it to produce findings; a corrected workbook is a new citation naming the version it supersedes.",
+      "fields": [
+        {
+          "name": "workbook_version_reference",
+          "type": "string",
+          "description": "The analyst's workbook version reference, recorded verbatim (for example WB-CVT-2026-07-V1); never renumbered by this desk."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The analyst's workbook version number, recorded as given; unique per case."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the citation belongs to; must match the case it is checked or assembled against."
+        },
+        {
+          "name": "sheet_names_in_order",
+          "type": "array",
+          "description": "Declared sheet names in workbook order, compared element by element with the brief's required sheet list."
+        },
+        {
+          "name": "sheet_details",
+          "type": "array",
+          "description": "One entry per declared sheet: {sheet_name, table_or_range_name, editable, result_set_citations[{result_set_reference, label, base_count, includes_percentages}]}."
+        },
+        {
+          "name": "file_checksum",
+          "type": "string",
+          "description": "Optional checksum of the handed-over file; null when not declared."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Algorithm for file_checksum, for example SHA-256; null when no checksum is declared."
+        },
+        {
+          "name": "declares_currency_amounts",
+          "type": "boolean",
+          "description": "Whether the workbook declares any currency or amount content; true is a blocking CURRENCY_CONTENT_PRESENT finding."
+        },
+        {
+          "name": "supersedes_workbook_version_reference",
+          "type": "string",
+          "description": "Earlier workbook version this one replaces, as declared by the analyst; null for the first version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the citation was recorded."
+        }
+      ]
+    },
+    {
+      "name": "DeckVersionCitation",
+      "role": "StudyDesk's mirror of the deck version the analyst hands over: slide count, per-position title, content keys, editability and the workbook version and named ranges each slide binds.",
+      "visibility": "direct",
+      "lifecycle": "record_deck_citation stores one declaration per case and deck version number and never edits it; check_handover and assemble_deliverable compare its positions and bindings with the brief and with the workbook citation being paired; a corrected deck is a new citation.",
+      "fields": [
+        {
+          "name": "deck_version_reference",
+          "type": "string",
+          "description": "The analyst's deck version reference, recorded verbatim (for example DK-CVT-2026-07-V1)."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The analyst's deck version number, recorded as given; unique per case."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the citation belongs to."
+        },
+        {
+          "name": "slide_count",
+          "type": "integer",
+          "description": "Derived from the length of slides; compared with the brief's six positions."
+        },
+        {
+          "name": "slides",
+          "type": "array",
+          "description": "Ordered slide declarations: {position, title, editable, content_kind (text|table|chart), content_keys[slide content keys], bound_workbook_version_reference, bound_range_names[named ranges]}."
+        },
+        {
+          "name": "bound_workbook_version_reference",
+          "type": "string",
+          "description": "Workbook version the deck is bound to; must equal the workbook version it is assembled with."
+        },
+        {
+          "name": "result_set_citations",
+          "type": "array",
+          "description": "Result sets the deck cites: {result_set_reference, label, base_count, includes_percentages}."
+        },
+        {
+          "name": "declares_currency_amounts",
+          "type": "boolean",
+          "description": "Whether the deck declares any currency or amount content; true is a blocking finding."
+        },
+        {
+          "name": "supersedes_deck_version_reference",
+          "type": "string",
+          "description": "Earlier deck version this one replaces, as declared by the analyst; null for the first version."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the citation was recorded."
+        }
+      ]
+    },
+    {
+      "name": "DeliverableVersion",
+      "role": "The immutable, numbered, client-facing record that freezes one brief version with one workbook citation and one deck citation plus the handover-check result.",
+      "visibility": "direct",
+      "lifecycle": "assemble_deliverable mints the next version as ASSEMBLED with the recorded check result; record_delivery sets DELIVERED; record_client_response sets ACCEPTED or REVISION_REQUESTED; delivering a superseding version sets the predecessor SUPERSEDED with superseded_by_version_number and superseded_at; void_deliverable voids only an ASSEMBLED version; every version stays readable through get_deliverable_version and list_deliverable_versions.",
+      "fields": [
+        {
+          "name": "deliverable_reference",
+          "type": "string",
+          "description": "Deliverable identifier, DLV-CVT-2026-07-V1, DLV-CVT-2026-07-V2, ..."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the deliverable belongs to, CVT-2026-07."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Deliverable version number in assembly order; never reused even after a void."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ASSEMBLED, DELIVERED, ACCEPTED, REVISION_REQUESTED, SUPERSEDED or VOID."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version in force at assembly; a later brief version makes this deliverable undeliverable."
+        },
+        {
+          "name": "workbook_version_reference",
+          "type": "string",
+          "description": "Frozen workbook citation reference."
+        },
+        {
+          "name": "workbook_version_number",
+          "type": "integer",
+          "description": "The analyst's workbook version number as cited."
+        },
+        {
+          "name": "deck_version_reference",
+          "type": "string",
+          "description": "Frozen deck citation reference."
+        },
+        {
+          "name": "deck_version_number",
+          "type": "integer",
+          "description": "The analyst's deck version number as cited."
+        },
+        {
+          "name": "handover_check_findings",
+          "type": "array",
+          "description": "Findings produced at assembly: {code, spec_element, detail}; always empty on a stored version because any blocking finding refuses assembly."
+        },
+        {
+          "name": "verified_spec_elements",
+          "type": "array",
+          "description": "The spec elements the assembly check actually verified, for example ['workbook.sheets', 'workbook.required_tables', 'deck.slide_count', 'deck.slides', 'deck.slides[4].bound_ranges', 'deck.bound_workbook_version', 'content.currency', 'content.base_counts', 'citations.not_stale']."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Deliverable due date copied from the brief, 2026-07-22."
+        },
+        {
+          "name": "assembled_at",
+          "type": "string",
+          "description": "UTC instant of assembly."
+        },
+        {
+          "name": "assembled_at_local",
+          "type": "string",
+          "description": "Assembly instant in America/Los_Angeles, for example 2026-07-20T09:10:00-07:00."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Deliverable version this one replaces; null for version 1."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "RESPONSE_SET_CORRECTION, CLIENT_REVISION_REQUEST, HANDOVER_SPEC_REISSUE or ASSEMBLY_ERROR; null when nothing is superseded."
+        },
+        {
+          "name": "supersession_note",
+          "type": "string",
+          "description": "Stated reason detail for the supersession; null when not supplied."
+        },
+        {
+          "name": "client_request_reference",
+          "type": "string",
+          "description": "Client response reference this version answers; required when the reason code is CLIENT_REVISION_REQUEST."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that superseded this one once it was delivered; null until then."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "UTC instant of the superseding delivery; null until then."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "DUPLICATE, RECORDED_IN_ERROR, WRONG_CASE and related codes; null unless voided."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Stated void detail; null unless voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant of the void; null unless voided."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryRecord",
+      "role": "One recorded handover of one exact deliverable version to one named active client contact, with the recipient details snapshotted at delivery time.",
+      "visibility": "direct",
+      "lifecycle": "record_delivery creates a RECORDED delivery, derives delivered_late from the America/Los_Angeles delivery date against the brief's due date, and marks the deliverable DELIVERED (superseding a predecessor); void_delivery marks a mistaken delivery VOID with a coded reason and returns its deliverable to ASSEMBLED when no other live delivery names it; deliveries stay readable through list_deliveries and get_deliverable_version.",
+      "fields": [
+        {
+          "name": "delivery_reference",
+          "type": "string",
+          "description": "Delivery identifier, DEL-0001, DEL-0002, ..."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the delivery belongs to, CVT-2026-07."
+        },
+        {
+          "name": "deliverable_version_reference",
+          "type": "string",
+          "description": "Exact deliverable version handed over, for example DLV-CVT-2026-07-V1."
+        },
+        {
+          "name": "deliverable_version_number",
+          "type": "integer",
+          "description": "Version number of the delivered deliverable."
+        },
+        {
+          "name": "recipient_contact_reference",
+          "type": "string",
+          "description": "Active client contact who received the deliverable."
+        },
+        {
+          "name": "recipient_name",
+          "type": "string",
+          "description": "Recipient name snapshotted from the contact at delivery time."
+        },
+        {
+          "name": "recipient_email",
+          "type": "string",
+          "description": "Recipient e-mail snapshotted from the contact at delivery time."
+        },
+        {
+          "name": "method_code",
+          "type": "string",
+          "description": "Closed catalog: EMAIL, PORTAL_LINK, SHARED_FOLDER."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "UTC instant the handover happened, supplied by the manager."
+        },
+        {
+          "name": "delivered_at_local",
+          "type": "string",
+          "description": "That instant in America/Los_Angeles, for example 2026-07-20T10:05:00-07:00."
+        },
+        {
+          "name": "delivered_late",
+          "type": "boolean",
+          "description": "Derived: true when the America/Los_Angeles calendar date of delivered_at is after the brief's due date 2026-07-22."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional handover note, for example 'Sent with the editable XLSX and PPTX attached'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant of the void; null unless voided."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_RECIPIENT, WRONG_DELIVERY_METHOD, WRONG_DELIVERY_INSTANT, DUPLICATE, RECORDED_IN_ERROR or WRONG_CASE; null unless voided."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Stated void detail; null unless voided."
+        }
+      ]
+    },
+    {
+      "name": "ClientResponse",
+      "role": "The client contact's written acceptance of a delivered version or revision request against it, recorded by the manager on the contact's behalf as a fact about the client.",
+      "visibility": "direct",
+      "lifecycle": "record_client_response creates an OPEN response against a DELIVERED version and sets the deliverable to ACCEPTED or REVISION_REQUESTED plus the case to ACCEPTED or REVISION_REQUESTED; assembling a version that cites an OPEN revision request marks that request ADDRESSED with addressed_by_deliverable_version_reference; void_client_response retires a mis-recorded reply; responses stay readable through list_client_responses and get_deliverable_version.",
+      "fields": [
+        {
+          "name": "response_reference",
+          "type": "string",
+          "description": "Response identifier, CR-0001, CR-0002, ...; cited by a superseding assembly."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the reply concerns, CVT-2026-07."
+        },
+        {
+          "name": "deliverable_version_reference",
+          "type": "string",
+          "description": "Exact delivered version the reply names."
+        },
+        {
+          "name": "deliverable_version_number",
+          "type": "integer",
+          "description": "Version number of the replied-to deliverable."
+        },
+        {
+          "name": "response_type",
+          "type": "string",
+          "description": "ACCEPTANCE or REVISION_REQUEST."
+        },
+        {
+          "name": "stated_by_contact_reference",
+          "type": "string",
+          "description": "Active client contact whose written reply this is."
+        },
+        {
+          "name": "stated_by_name",
+          "type": "string",
+          "description": "That contact's name at recording time."
+        },
+        {
+          "name": "stated_at",
+          "type": "string",
+          "description": "UTC instant the contact stated the reply, which must not be after the desk clock."
+        },
+        {
+          "name": "stated_at_local",
+          "type": "string",
+          "description": "That instant in America/Los_Angeles."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "UTC instant the manager recorded the reply."
+        },
+        {
+          "name": "request_category",
+          "type": "string",
+          "description": "For REVISION_REQUEST only: FIGURE_CORRECTION, PRESENTATION_LAYOUT, SHEET_OR_SLIDE_STRUCTURE, ADDITIONAL_ANALYSIS or SCOPE_CHANGE; null for ACCEPTANCE."
+        },
+        {
+          "name": "reason_text",
+          "type": "string",
+          "description": "The contact's stated reason, verbatim in summary."
+        },
+        {
+          "name": "affected_area",
+          "type": "string",
+          "description": "What the request touches, for example 'Q5 Ratings sheet and slide 4'.",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN, ADDRESSED, WITHDRAWN or VOID."
+        },
+        {
+          "name": "addressed_by_deliverable_version_reference",
+          "type": "string",
+          "description": "The superseding deliverable that answers this request; null until addressed."
+        },
+        {
+          "name": "resolution_reason",
+          "type": "string",
+          "description": "How the request was resolved when marked ADDRESSED; null until then."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant of the void; null unless voided."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "RECORDED_IN_ERROR, WRONG_RECIPIENT or similar coded reason; null unless voided."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_client_contact",
+      "goal": "Register the named client contact who receives deliverables or whose written reply is recorded, and retire a departed or mis-keyed predecessor in the same act so later briefs and deliveries name the right person.",
+      "behavior": "Preconditions: the client exists. Creates an ACTIVE contact with the next contact_reference CON-000N and records created_at from the desk clock. When supersedes_contact_reference is supplied the predecessor must belong to the same client and be ACTIVE, and change_reason is required; the predecessor becomes SUPERSEDED with superseded_by_contact_reference and that change_reason and stays readable. Refuses an unknown client, an unknown or non-ACTIVE predecessor, a missing change_reason when superseding, a role_code outside PRIMARY_CONTACT/DATA_OWNER/EXECUTIVE_SPONSOR, a blank name or email, or an email already used by an ACTIVE contact of the same client. Returns the new contact and, when applicable, the retired contact.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client that will own the contact, CLI-CVT.",
+          "name": "client_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full name of the person at the client; required, non-blank.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PRIMARY_CONTACT, DATA_OWNER or EXECUTIVE_SPONSOR.",
+          "enum": [
+            "PRIMARY_CONTACT",
+            "DATA_OWNER",
+            "EXECUTIVE_SPONSOR"
+          ],
+          "name": "role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact e-mail, snapshotted onto every delivery to this person.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional telephone number.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active contact being retired, for example CON-0001.",
+          "nullable": true,
+          "name": "supersedes_contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the predecessor is retired; required when superseding.",
+          "nullable": true,
+          "name": "change_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact": {
+              "contact_reference": "CON-0002",
+              "client_reference": "CLI-CVT",
+              "name": "Devon Ashcroft",
+              "role_code": "PRIMARY_CONTACT",
+              "email": "d.ashcroft@crescentvalleytransit.org",
+              "phone": null,
+              "status": "ACTIVE",
+              "superseded_by_contact_reference": null,
+              "change_reason": null,
+              "created_at": "2026-07-20T16:12:00Z"
+            },
+            "superseded_contact": {
+              "contact_reference": "CON-0001",
+              "name": "Marisol Vega",
+              "status": "SUPERSEDED",
+              "superseded_by_contact_reference": "CON-0002",
+              "change_reason": "Left the client; replaced by the planning analyst"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CONTACT_NOT_ACTIVE",
+              "message": "Contact CON-0001 is SUPERSEDED and cannot be superseded again.",
+              "field": "supersedes_contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "assemble_deliverable",
+      "goal": "Mint the next numbered deliverable version freezing the current brief, one workbook citation and one deck citation, after the handover check passes, so there is an exact client-facing record to deliver.",
+      "behavior": "Preconditions: the case is OPEN or REVISION_REQUESTED (never ACCEPTED), both citations are recorded on the case, and the handover check returns no finding — any finding refuses with HANDOVER_CHECK_FAILED and the manager runs check_handover to read the codes. Also refuses when an earlier version was delivered and is not superseded but supersedes_version_number is omitted (SUPERSESSION_REQUIRED); when supersedes_version_number names a missing, VOID or non-delivered version, or is not the latest version on the case; when supersedes_version_number is supplied without supersession_reason_code; and when supersession_reason_code is CLIENT_REVISION_REQUEST without a client_request_reference naming an OPEN revision request against the superseded version. Creates version_number = highest existing + 1 (never reused, even after a void) with status ASSEMBLED, brief_version and due_date copied from the current brief, supersedes_version_number, supersession_reason_code, supersession_note and client_request_reference as supplied, handover_check_findings empty and verified_spec_elements listing what passed, plus assembled_at from the desk clock and assembled_at_local in America/Los_Angeles. When client_request_reference is supplied, that response becomes ADDRESSED with addressed_by_deliverable_version_reference and resolution_reason naming this deliverable; the predecessor version is not changed here and becomes SUPERSEDED only when this version is delivered.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case being assembled, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workbook citation to freeze, from list_version_citations.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deck citation to freeze; it must bind that same workbook version.",
+          "name": "deck_version_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Delivered version this assembly replaces; required once a prior version was delivered and is not yet superseded.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RESPONSE_SET_CORRECTION, CLIENT_REVISION_REQUEST, HANDOVER_SPEC_REISSUE or ASSEMBLY_ERROR; required with supersedes_version_number.",
+          "enum": [
+            "RESPONSE_SET_CORRECTION",
+            "CLIENT_REVISION_REQUEST",
+            "HANDOVER_SPEC_REISSUE",
+            "ASSEMBLY_ERROR",
+            null
+          ],
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated detail of why the earlier version is replaced.",
+          "nullable": true,
+          "name": "supersession_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN revision request this version answers, for example CR-0001; required when the reason code is CLIENT_REVISION_REQUEST.",
+          "nullable": true,
+          "name": "client_request_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliverable_reference": "DLV-CVT-2026-07-V2",
+            "case_reference": "CVT-2026-07",
+            "version_number": 2,
+            "status": "ASSEMBLED",
+            "brief_version": 2,
+            "workbook_version_reference": "WB-CVT-2026-07-V2",
+            "workbook_version_number": 2,
+            "deck_version_reference": "DK-CVT-2026-07-V2",
+            "deck_version_number": 2,
+            "handover_check_findings": [],
+            "verified_spec_elements": [
+              "workbook.sheets",
+              "workbook.required_tables",
+              "deck.slide_count",
+              "deck.slides",
+              "deck.slides[4].bound_ranges",
+              "deck.bound_workbook_version",
+              "content.currency",
+              "content.base_counts",
+              "citations.not_stale"
+            ],
+            "due_date": "2026-07-22",
+            "assembled_at": "2026-07-21T18:05:00Z",
+            "assembled_at_local": "2026-07-21T11:05:00-07:00",
+            "supersedes_version_number": 1,
+            "supersession_reason_code": "CLIENT_REVISION_REQUEST",
+            "supersession_note": "Response-set v3 corrected R-2214 and withdrew R-2308; workbook v2 and deck v2 re-issued",
+            "client_request_reference": "CR-0001",
+            "addressed_client_request_status": "ADDRESSED",
+            "case_status": "REVISION_REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "HANDOVER_CHECK_FAILED",
+              "message": "The cited versions do not satisfy the editable-handover spec; run check_handover to read the coded findings.",
+              "field": "deck_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_handover",
+      "goal": "Run the editable-handover compliance check as a dry run against the brief in force, returning coded findings per spec element before anything is minted so the manager knows exactly what to send back to the analysts.",
+      "behavior": "Preconditions: the case exists and both citations are recorded on it. Compares the declarations with the current brief version and returns one finding per problem, each {code, spec_element, detail}, plus blocking = whether any finding exists and the spec elements that passed. Nothing is stored and no version is minted. Checks: workbook sheet list against the brief's ordered required sheets (SHEET_MISSING, SHEET_EXTRA, SHEET_ORDER_MISMATCH); each required sheet's table name present and editable (TABLE_NOT_EDITABLE); deck slide count equal to the brief's six (SLIDE_COUNT_MISMATCH); every brief slide position present with its required content keys and editable (SLIDE_POSITION_MISMATCH); slide 4 declaring ZONE_HEADLINE_FIGURE and ZONE_TABLE and binding the named ranges ZoneHeadlineMean and ZoneSummaryTable (SLIDE4_RANGE_UNBOUND); the deck's bound workbook version equal to the cited workbook version (DECK_WORKBOOK_VERSION_MISMATCH); any declared currency or amount content in either citation (CURRENCY_CONTENT_PRESENT); any percentage-bearing citation without a base count (BASE_COUNT_MISSING); no result-set citation at all on a sheet or on the deck (RESULT_SET_CITATION_MISSING); a higher workbook or deck version number already recorded on the case than the one cited (CITED_VERSION_NOT_NEWER).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose current brief the check is evaluated against.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workbook citation to check, from list_version_citations.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deck citation to check, from list_version_citations.",
+          "name": "deck_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "workbook_version_reference": "WB-CVT-2026-07-V1",
+            "deck_version_reference": "DK-CVT-2026-07-V2",
+            "blocking": true,
+            "findings": [
+              {
+                "code": "DECK_WORKBOOK_VERSION_MISMATCH",
+                "spec_element": "deck.bound_workbook_version",
+                "detail": "Deck DK-CVT-2026-07-V2 binds WB-CVT-2026-07-V1 but the deliverable cites WB-CVT-2026-07-V2."
+              },
+              {
+                "code": "SLIDE4_RANGE_UNBOUND",
+                "spec_element": "deck.slides[4].bound_ranges",
+                "detail": "Slide 4 declares ZONE_TABLE but binds no named range."
+              }
+            ],
+            "passed_spec_elements": [
+              "workbook.sheets",
+              "workbook.required_tables",
+              "deck.slide_count",
+              "content.currency",
+              "content.base_counts"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CITATION_NOT_FOUND",
+              "message": "No deck citation 'DK-CVT-2026-07-V9' is recorded on case CVT-2026-07.",
+              "field": "deck_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_brief_version",
+      "goal": "Read one exact brief version, including a superseded one, so the manager or a peer can quote the fieldwork window, scopes and editable-handover spec that were actually committed.",
+      "behavior": "Requires an existing case_reference and an issued version number on that case. Returns the full immutable brief, including the ordered question, site and zone scopes, rating scale, output content rule, recipient, due date and the nested editable_handover_spec with the ordered workbook sheet names and per-sheet table names plus the six ordered deck slide positions with their required content and bound ranges. Refuses an unknown case or a version never issued. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version number to read, for example 1 or 2.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "version": 2,
+            "issued_on": "2026-07-02",
+            "change_reason": "Client moved the fieldwork window one week later and fixed the workbook sheet order and six-slide deck order.",
+            "supersedes_version": 1,
+            "client_request_reference": null,
+            "fieldwork_window_start": "2026-07-06",
+            "fieldwork_window_end": "2026-07-17",
+            "question_scope": [
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4",
+              "Q5",
+              "Q6",
+              "Q7",
+              "Q8"
+            ],
+            "site_scope": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "zone_scope": [
+              {
+                "code": "Z1",
+                "label": "North"
+              },
+              {
+                "code": "Z2",
+                "label": "Central"
+              },
+              {
+                "code": "Z3",
+                "label": "South"
+              }
+            ],
+            "rating_scale": {
+              "min": 1,
+              "max": 5,
+              "integer": true
+            },
+            "output_content_rule": "Counts, percentages and 1-5 rating means only; no currency amounts.",
+            "recipient_contact_reference": "CON-0001",
+            "deliverable_due_date": "2026-07-22",
+            "is_current": true,
+            "editable_handover_spec": {
+              "workbook": {
+                "format": "XLSX",
+                "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "sheets": [
+                  "Zone Summary",
+                  "Q3 Frequency",
+                  "Q5 Ratings"
+                ],
+                "required_tables": [
+                  {
+                    "sheet_name": "Zone Summary",
+                    "table_name": "ZoneSummaryTable",
+                    "editable": true
+                  },
+                  {
+                    "sheet_name": "Q3 Frequency",
+                    "table_name": "Q3FrequencyTable",
+                    "editable": true
+                  },
+                  {
+                    "sheet_name": "Q5 Ratings",
+                    "table_name": "Q5RatingsTable",
+                    "editable": true
+                  }
+                ]
+              },
+              "deck": {
+                "format": "PPTX",
+                "media_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "slide_count": 6,
+                "slides": [
+                  {
+                    "position": 4,
+                    "title": "Zone Headline and Zone Table",
+                    "required_content": [
+                      "ZONE_HEADLINE_FIGURE",
+                      "ZONE_TABLE"
+                    ],
+                    "required_bound_ranges": [
+                      "ZoneHeadlineMean",
+                      "ZoneSummaryTable"
+                    ],
+                    "must_bind_cited_workbook": true
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "BRIEF_VERSION_NOT_FOUND",
+              "message": "Brief version 7 was never issued on case CVT-2026-07.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_client",
+      "goal": "Read the client of record with all of its contacts, including superseded ones, so the manager can name a recipient and see who has been retired.",
+      "behavior": "Requires an existing client_reference (CLI-CVT, also returned by get_study_case). Returns the organization with its contacts ordered by contact_reference, each carrying status, role_code, email, superseded_by_contact_reference and change_reason. Refuses an unknown client_reference. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Client identifier, CLI-CVT for this desk (see get_study_case).",
+          "name": "client_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "client_reference": "CLI-CVT",
+            "legal_name": "Crescent Valley Transit",
+            "short_name": "CVT",
+            "sector": "public transit authority",
+            "city": "Corvallis",
+            "region": "Oregon",
+            "country": "US",
+            "default_time_zone": "America/Los_Angeles",
+            "status": "ACTIVE",
+            "contacts": [
+              {
+                "contact_reference": "CON-0001",
+                "name": "Marisol Vega",
+                "role_code": "PRIMARY_CONTACT",
+                "email": "m.vega@crescentvalleytransit.org",
+                "phone": "+1-541-555-0148",
+                "status": "ACTIVE",
+                "superseded_by_contact_reference": null,
+                "change_reason": null,
+                "created_at": "2026-06-20T17:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CLIENT_NOT_FOUND",
+              "message": "No client matches client_reference 'CLI-XXXX'.",
+              "field": "client_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_deliverable_version",
+      "goal": "Read one exact deliverable version with its frozen citations, verified spec elements, every delivery recorded against it and every client response naming it, so the manager can see what the client actually holds and what was said.",
+      "behavior": "Requires an existing case_reference and a deliverable version number on that case. Returns the full immutable deliverable record, the cited brief version's sheet list and slide count as assembled against, the deliveries naming it (live and void) and the client responses naming it, in reference order, plus whether it is the latest version on the case. Refuses an unknown case or a version never assembled. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Deliverable version number to read, for example 1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliverable_reference": "DLV-CVT-2026-07-V1",
+            "case_reference": "CVT-2026-07",
+            "version_number": 1,
+            "status": "ACCEPTED",
+            "brief_version": 2,
+            "workbook_version_reference": "WB-CVT-2026-07-V1",
+            "workbook_version_number": 1,
+            "deck_version_reference": "DK-CVT-2026-07-V1",
+            "deck_version_number": 1,
+            "handover_check_findings": [],
+            "verified_spec_elements": [
+              "workbook.sheets",
+              "workbook.required_tables",
+              "deck.slide_count",
+              "deck.slides",
+              "deck.slides[4].bound_ranges",
+              "deck.bound_workbook_version",
+              "content.currency",
+              "content.base_counts",
+              "citations.not_stale"
+            ],
+            "due_date": "2026-07-22",
+            "assembled_at": "2026-07-20T16:30:00Z",
+            "assembled_at_local": "2026-07-20T09:30:00-07:00",
+            "supersedes_version_number": null,
+            "supersession_reason_code": null,
+            "superseded_by_version_number": null,
+            "superseded_at": null,
+            "void_reason_code": null,
+            "is_latest_version": true,
+            "deliveries": [
+              {
+                "delivery_reference": "DEL-0001",
+                "recipient_contact_reference": "CON-0001",
+                "recipient_name": "Marisol Vega",
+                "method_code": "EMAIL",
+                "delivered_at": "2026-07-20T17:05:00Z",
+                "delivered_at_local": "2026-07-20T10:05:00-07:00",
+                "delivered_late": false,
+                "status": "RECORDED"
+              }
+            ],
+            "client_responses": [
+              {
+                "response_reference": "CR-0001",
+                "response_type": "ACCEPTANCE",
+                "stated_by_contact_reference": "CON-0001",
+                "stated_at": "2026-07-21T16:20:00Z",
+                "request_category": null,
+                "status": "OPEN",
+                "addressed_by_deliverable_version_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DELIVERABLE_NOT_FOUND",
+              "message": "Deliverable version 3 was never assembled on case CVT-2026-07.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Return the closed catalogs and brief-fixed reference values so the manager picks valid codes instead of inventing them before assembling, delivering or recording a client reply.",
+      "behavior": "No parameters and no case state. Returns the desk time zone 'America/Los_Angeles', the two OOXML media types, and every closed catalog other tools validate against: contact_roles, delivery_methods, response_types, request_categories, case_statuses, deliverable_statuses, delivery_statuses, client_response_statuses, supersession_reason_codes, void_reason_codes and handover_finding_codes, plus the fixed study reference values from brief version 2: the three required workbook sheet names in order, the six deck slide positions with their titles and required content keys, the named workbook ranges slide 4 must bind, the shared site codes S01-S12, the zone codes with labels, the question codes Q1-Q8 and the 1-5 rating scale. Pure read; nothing is stored.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Los_Angeles",
+            "media_types": {
+              "XLSX": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              "PPTX": "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            },
+            "contact_roles": [
+              "PRIMARY_CONTACT",
+              "DATA_OWNER",
+              "EXECUTIVE_SPONSOR"
+            ],
+            "delivery_methods": [
+              "EMAIL",
+              "PORTAL_LINK",
+              "SHARED_FOLDER"
+            ],
+            "response_types": [
+              "ACCEPTANCE",
+              "REVISION_REQUEST"
+            ],
+            "request_categories": [
+              "FIGURE_CORRECTION",
+              "PRESENTATION_LAYOUT",
+              "SHEET_OR_SLIDE_STRUCTURE",
+              "ADDITIONAL_ANALYSIS",
+              "SCOPE_CHANGE"
+            ],
+            "case_statuses": [
+              "OPEN",
+              "REVISION_REQUESTED",
+              "ACCEPTED"
+            ],
+            "deliverable_statuses": [
+              "ASSEMBLED",
+              "DELIVERED",
+              "ACCEPTED",
+              "REVISION_REQUESTED",
+              "SUPERSEDED",
+              "VOID"
+            ],
+            "delivery_statuses": [
+              "RECORDED",
+              "VOID"
+            ],
+            "client_response_statuses": [
+              "OPEN",
+              "ADDRESSED",
+              "WITHDRAWN",
+              "VOID"
+            ],
+            "supersession_reason_codes": [
+              "RESPONSE_SET_CORRECTION",
+              "CLIENT_REVISION_REQUEST",
+              "HANDOVER_SPEC_REISSUE",
+              "ASSEMBLY_ERROR"
+            ],
+            "void_reason_codes": [
+              "WRONG_RECIPIENT",
+              "WRONG_DELIVERY_METHOD",
+              "WRONG_DELIVERY_INSTANT",
+              "RECORDED_IN_ERROR",
+              "DUPLICATE",
+              "WRONG_CASE"
+            ],
+            "handover_finding_codes": [
+              "SHEET_MISSING",
+              "SHEET_EXTRA",
+              "SHEET_ORDER_MISMATCH",
+              "TABLE_NOT_EDITABLE",
+              "SLIDE_COUNT_MISMATCH",
+              "SLIDE_POSITION_MISMATCH",
+              "SLIDE4_RANGE_UNBOUND",
+              "DECK_WORKBOOK_VERSION_MISMATCH",
+              "CURRENCY_CONTENT_PRESENT",
+              "BASE_COUNT_MISSING",
+              "RESULT_SET_CITATION_MISSING",
+              "CITED_VERSION_NOT_NEWER"
+            ],
+            "required_workbook_sheets": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "required_deck_slides": [
+              {
+                "position": 1,
+                "title": "Summer 2026 Rider Survey",
+                "required_content": [
+                  "STUDY_TITLE",
+                  "CLIENT_NAME",
+                  "BRIEF_VERSION"
+                ]
+              },
+              {
+                "position": 2,
+                "title": "Objectives and Method",
+                "required_content": [
+                  "OBJECTIVES",
+                  "METHOD"
+                ]
+              },
+              {
+                "position": 3,
+                "title": "Fieldwork and Response Disposition",
+                "required_content": [
+                  "FIELDWORK_WINDOW",
+                  "USABLE_COUNT",
+                  "WITHDRAWN_COUNT"
+                ]
+              },
+              {
+                "position": 4,
+                "title": "Zone Headline and Zone Table",
+                "required_content": [
+                  "ZONE_HEADLINE_FIGURE",
+                  "ZONE_TABLE"
+                ],
+                "required_bound_ranges": [
+                  "ZoneHeadlineMean",
+                  "ZoneSummaryTable"
+                ]
+              },
+              {
+                "position": 5,
+                "title": "Q3 Frequency Findings",
+                "required_content": [
+                  "Q3_FREQUENCY_TABLE"
+                ]
+              },
+              {
+                "position": 6,
+                "title": "Q5 Ratings and Recommendations",
+                "required_content": [
+                  "Q5_RATING_TABLE",
+                  "RECOMMENDATIONS"
+                ]
+              }
+            ],
+            "required_workbook_tables": [
+              {
+                "sheet_name": "Zone Summary",
+                "table_name": "ZoneSummaryTable"
+              },
+              {
+                "sheet_name": "Q3 Frequency",
+                "table_name": "Q3FrequencyTable"
+              },
+              {
+                "sheet_name": "Q5 Ratings",
+                "table_name": "Q5RatingsTable"
+              }
+            ],
+            "site_codes": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "zone_codes": [
+              {
+                "code": "Z1",
+                "label": "North"
+              },
+              {
+                "code": "Z2",
+                "label": "Central"
+              },
+              {
+                "code": "Z3",
+                "label": "South"
+              }
+            ],
+            "question_codes": [
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4",
+              "Q5",
+              "Q6",
+              "Q7",
+              "Q8"
+            ],
+            "rating_scale": {
+              "min": 1,
+              "max": 5,
+              "integer": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_study_case",
+      "goal": "Read study case CVT-2026-07 with its client, its current brief version and every version number issued so far, so the manager can identify the case downstream tools and peers cite.",
+      "behavior": "Requires an existing case_reference. Returns the case record, the owning client's reference, legal and short name, and the current brief version summarized with its fieldwork window, scopes, recipient contact and due date, plus the list of issued brief versions and the highest deliverable version number with its status. Refuses an unknown case_reference. Pure read; nothing is stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "client_reference": "CLI-CVT",
+            "client_legal_name": "Crescent Valley Transit",
+            "client_short_name": "CVT",
+            "study_title": "Summer 2026 Rider Survey",
+            "status": "OPEN",
+            "opened_at": "2026-06-24T18:05:00Z",
+            "current_brief_version": 2,
+            "current_brief": {
+              "version": 2,
+              "issued_on": "2026-07-02",
+              "fieldwork_window_start": "2026-07-06",
+              "fieldwork_window_end": "2026-07-17",
+              "recipient_contact_reference": "CON-0001",
+              "recipient_name": "Marisol Vega",
+              "deliverable_due_date": "2026-07-22",
+              "workbook_sheets": [
+                "Zone Summary",
+                "Q3 Frequency",
+                "Q5 Ratings"
+              ],
+              "deck_slide_count": 6
+            },
+            "brief_versions_issued": [
+              1,
+              2
+            ],
+            "latest_deliverable": {
+              "version_number": null,
+              "status": null,
+              "deliverable_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No study case matches case_reference 'CVT-1999-01'.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_brief_version",
+      "goal": "Issue the next immutable brief version when the client moves the fieldwork window, scopes, editable-handover spec, recipient or due date, keeping every earlier version readable.",
+      "behavior": "Preconditions: the case exists and is OPEN, and recipient_contact_reference names an ACTIVE contact of that client. Any supplied field replaces the current brief's value and any omitted field carries forward from the current version; at least one field must actually differ or the call is refused. issue_brief_version is the only route by which the sheet list, slide order, scopes or due date can move. Creates version n+1 with issued_on set to the America/Los_Angeles calendar date of the desk clock, the mandatory change_reason, supersedes_version = n, the optional client_request_reference, and advances the case's current_brief_version; the prior version stays unchanged and readable. Refuses an ACCEPTED case, a non-ACTIVE recipient, an inverted fieldwork window, an empty or duplicated sheet list, a sheet name that cannot exist in Excel (over 31 characters or containing : \\ / ? * [ ]), a required table whose sheet_name is not in the sheet list, a deck slide count other than 6, or a slide list whose positions are not exactly 1-6 in order. Returns the new brief version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case being amended, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mandatory statement of what moved and why.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Open revision request this amendment answers, for example CR-0001, from list_client_responses.",
+          "nullable": true,
+          "name": "client_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New first fieldwork date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "fieldwork_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New last fieldwork date as YYYY-MM-DD.",
+          "nullable": true,
+          "name": "fieldwork_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New ordered question codes, a subset of Q1-Q8.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "question_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New ordered site codes, a subset of S01-S12.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New ordered workbook sheet names.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "workbook_sheets",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New per-sheet tables as objects {sheet_name, table_name}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "required_tables",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "New ordered slide positions as objects {position, title, required_content, required_bound_ranges}; positions must be 1-6 in order.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "deck_slides",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Active client contact who receives the deliverable.",
+          "nullable": true,
+          "name": "recipient_contact_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New due date as a YYYY-MM-DD local calendar date.",
+          "nullable": true,
+          "name": "deliverable_due_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "version": 3,
+            "issued_on": "2026-07-20",
+            "change_reason": "Client asked for Q3 Frequency before Q5 Ratings.",
+            "supersedes_version": 2,
+            "client_request_reference": "CR-0001",
+            "fieldwork_window_start": "2026-07-06",
+            "fieldwork_window_end": "2026-07-17",
+            "deliverable_due_date": "2026-07-22",
+            "recipient_contact_reference": "CON-0001",
+            "workbook_sheets": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "deck_slide_count": 6,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "BRIEF_UNCHANGED",
+              "message": "No supplied field differs from brief version 2.",
+              "field": "change_reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_brief_versions",
+      "goal": "List every brief version issued for a case, newest first, so the manager can see what was committed, when, and which version is current.",
+      "behavior": "Requires an existing case_reference. Returns one row per version with its issue date, change reason, the version it supersedes and whether it is the current version; superseded versions remain listed and readable. Refuses an unknown case. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "current_brief_version": 2,
+            "brief_versions": [
+              {
+                "version": 2,
+                "issued_on": "2026-07-02",
+                "change_reason": "Client moved the fieldwork window one week later and fixed the workbook sheet order and six-slide deck order.",
+                "supersedes_version": 1,
+                "client_request_reference": null,
+                "is_current": true
+              },
+              {
+                "version": 1,
+                "issued_on": "2026-06-24",
+                "change_reason": "Initial brief issued when the case was opened.",
+                "supersedes_version": null,
+                "client_request_reference": null,
+                "is_current": false
+              }
+            ],
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_client_responses",
+      "goal": "List the client's recorded replies for a case so the manager can find an open revision request to cite when assembling a superseding version, or confirm the acceptance that closed the case.",
+      "behavior": "Requires an existing case_reference; status filters to OPEN, ADDRESSED, WITHDRAWN or VOID and response_type to ACCEPTANCE or REVISION_REQUEST; both filters combine with AND. Returns rows newest stated_at first with reference, type, deliverable version, stating contact, stated_at and local time, request_category, reason_text, affected_area, status and the addressing deliverable. Refuses an unknown case. Pure read; empty array when the client has not replied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to OPEN, ADDRESSED, WITHDRAWN or VOID.",
+          "enum": [
+            "OPEN",
+            "ADDRESSED",
+            "WITHDRAWN",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to ACCEPTANCE or REVISION_REQUEST.",
+          "enum": [
+            "ACCEPTANCE",
+            "REVISION_REQUEST",
+            null
+          ],
+          "nullable": true,
+          "name": "response_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "responses": [
+              {
+                "response_reference": "CR-0001",
+                "response_type": "REVISION_REQUEST",
+                "deliverable_version_reference": "DLV-CVT-2026-07-V1",
+                "deliverable_version_number": 1,
+                "stated_by_contact_reference": "CON-0001",
+                "stated_by_name": "Marisol Vega",
+                "stated_at": "2026-07-21T15:40:00Z",
+                "stated_at_local": "2026-07-21T08:40:00-07:00",
+                "request_category": "FIGURE_CORRECTION",
+                "reason_text": "The Z3 mean on slide 4 does not match the corrected response set we were told about.",
+                "affected_area": "Q5 Ratings sheet and slide 4 zone table",
+                "status": "ADDRESSED",
+                "addressed_by_deliverable_version_reference": "DLV-CVT-2026-07-V2"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No study case matches case_reference 'CVT-1999-01'.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_deliverable_versions",
+      "goal": "List the deliverable versions on a case with their status, cited brief and peer versions, and delivery state, so the manager can see which version is current, which was superseded, and what is still undelivered.",
+      "behavior": "Requires an existing case_reference; status, if supplied, filters to one of ASSEMBLED, DELIVERED, ACCEPTED, REVISION_REQUESTED, SUPERSEDED, VOID. Returns rows newest version first with version number, reference, status, brief_version, workbook and deck version numbers, due_date, assembled_at, delivered_at of the latest live delivery (null when undelivered), delivered_late, supersession fields, whether it is the latest version, and the number of live client responses. Refuses an unknown case. Pure read; empty array when nothing has been assembled.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter to ASSEMBLED, DELIVERED, ACCEPTED, REVISION_REQUESTED, SUPERSEDED or VOID.",
+          "enum": [
+            "ASSEMBLED",
+            "DELIVERED",
+            "ACCEPTED",
+            "REVISION_REQUESTED",
+            "SUPERSEDED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "current_brief_version": 2,
+            "deliverables": [
+              {
+                "version_number": 2,
+                "deliverable_reference": "DLV-CVT-2026-07-V2",
+                "status": "DELIVERED",
+                "brief_version": 2,
+                "workbook_version_number": 2,
+                "deck_version_number": 2,
+                "due_date": "2026-07-22",
+                "assembled_at": "2026-07-21T18:05:00Z",
+                "delivered_at": "2026-07-21T18:40:00Z",
+                "delivered_late": false,
+                "supersedes_version_number": 1,
+                "supersession_reason_code": "CLIENT_REVISION_REQUEST",
+                "superseded_by_version_number": null,
+                "is_latest_version": true,
+                "live_response_count": 0
+              },
+              {
+                "version_number": 1,
+                "deliverable_reference": "DLV-CVT-2026-07-V1",
+                "status": "SUPERSEDED",
+                "brief_version": 2,
+                "workbook_version_number": 1,
+                "deck_version_number": 1,
+                "due_date": "2026-07-22",
+                "assembled_at": "2026-07-20T16:30:00Z",
+                "delivered_at": "2026-07-20T17:05:00Z",
+                "delivered_late": false,
+                "supersedes_version_number": null,
+                "supersession_reason_code": null,
+                "superseded_by_version_number": 2,
+                "is_latest_version": false,
+                "live_response_count": 1
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No study case matches case_reference 'CVT-1999-01'.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_study_cases",
+      "goal": "Discover study cases by client, status or due window so the manager can find CVT-2026-07 and see whether a case is still open for assembly and delivery.",
+      "behavior": "All filters are optional and combined with AND; omitting a filter does not restrict that dimension. status accepts OPEN, REVISION_REQUESTED or ACCEPTED. due_before is an America/Los_Angeles calendar date compared with the current brief's deliverable_due_date, inclusive. Returns one row per case ordered by case_reference, each with the current brief version, its due date and the latest deliverable version number and status (null when nothing has been assembled). Pure read; returns an empty cases array when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one client, for example CLI-CVT.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to OPEN, REVISION_REQUESTED or ACCEPTED.",
+          "enum": [
+            "OPEN",
+            "REVISION_REQUESTED",
+            "ACCEPTED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest acceptable current-brief due date as YYYY-MM-DD in America/Los_Angeles, inclusive.",
+          "nullable": true,
+          "name": "due_before",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_reference": "CVT-2026-07",
+                "client_reference": "CLI-CVT",
+                "study_title": "Summer 2026 Rider Survey",
+                "status": "OPEN",
+                "current_brief_version": 2,
+                "deliverable_due_date": "2026-07-22",
+                "latest_deliverable_version": null,
+                "latest_deliverable_status": null,
+                "opened_at": "2026-06-24T18:05:00Z"
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_citations",
+      "goal": "Read back the workbook and deck version declarations recorded on a case so the manager can quote sheet order, table editability, slide positions and bindings, and pick the references to check or assemble.",
+      "behavior": "Requires an existing case_reference. Returns every workbook citation and every deck citation for the case, newest version number first, each with its full declared structure and a flag for whether a higher version number of the same kind exists on the case (stale). Refuses an unknown case. Pure read; returns empty arrays when nothing has been recorded yet.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case identifier, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "workbook_citations": [
+              {
+                "workbook_version_reference": "WB-CVT-2026-07-V1",
+                "version_number": 1,
+                "sheet_names_in_order": [
+                  "Zone Summary",
+                  "Q3 Frequency",
+                  "Q5 Ratings"
+                ],
+                "sheet_details": [
+                  {
+                    "sheet_name": "Zone Summary",
+                    "table_or_range_name": "ZoneSummaryTable",
+                    "editable": true,
+                    "result_set_citations": [
+                      {
+                        "result_set_reference": "RS-CVT-2026-07-V1",
+                        "label": "Z1",
+                        "base_count": 146,
+                        "includes_percentages": true
+                      }
+                    ]
+                  }
+                ],
+                "declares_currency_amounts": false,
+                "supersedes_workbook_version_reference": null,
+                "has_newer_version": false,
+                "recorded_at": "2026-07-20T16:18:00Z"
+              }
+            ],
+            "deck_citations": [
+              {
+                "deck_version_reference": "DK-CVT-2026-07-V1",
+                "version_number": 1,
+                "bound_workbook_version_reference": "WB-CVT-2026-07-V1",
+                "slide_count": 6,
+                "slides": [
+                  {
+                    "position": 4,
+                    "title": "Zone Headline and Zone Table",
+                    "editable": true,
+                    "content_kind": "table",
+                    "content_keys": [
+                      "ZONE_HEADLINE_FIGURE",
+                      "ZONE_TABLE"
+                    ],
+                    "bound_workbook_version_reference": "WB-CVT-2026-07-V1",
+                    "bound_range_names": [
+                      "ZoneHeadlineMean",
+                      "ZoneSummaryTable"
+                    ]
+                  }
+                ],
+                "result_set_citations": [
+                  {
+                    "result_set_reference": "RS-CVT-2026-07-V1",
+                    "label": "Z1",
+                    "base_count": 146,
+                    "includes_percentages": true
+                  }
+                ],
+                "declares_currency_amounts": false,
+                "has_newer_version": false,
+                "recorded_at": "2026-07-20T16:22:00Z"
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No study case matches case_reference 'CVT-1999-01'.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_client_response",
+      "goal": "Record the client contact's written acceptance of a delivered version or a revision request against it, which closes the loop for the case or opens a request the superseding deliverable must cite.",
+      "behavior": "Preconditions: the deliverable exists and is DELIVERED; a live delivery of that exact version names stated_by_contact_reference, who must be an ACTIVE contact of the case's client; the deliverable is not SUPERSEDED and the case is not ACCEPTED; no live response already names that version; stated_at is not before the delivery's delivered_at and not after the desk clock. ACCEPTANCE requires no category: the deliverable becomes ACCEPTED, the case becomes ACCEPTED and no further assembly or delivery is accepted. REVISION_REQUEST requires request_category (FIGURE_CORRECTION, PRESENTATION_LAYOUT, SHEET_OR_SLIDE_STRUCTURE, ADDITIONAL_ANALYSIS, SCOPE_CHANGE) and reason_text: the deliverable becomes REVISION_REQUESTED, the case becomes REVISION_REQUESTED and an OPEN response is created with a new CR-000N reference, stated_at_local in America/Los_Angeles and received_at from the desk clock. Returns the response record with the resulting case status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the reply concerns, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact DELIVERED version the contact replied about.",
+          "name": "deliverable_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTANCE or REVISION_REQUEST.",
+          "enum": [
+            "ACCEPTANCE",
+            "REVISION_REQUEST"
+          ],
+          "name": "response_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE client contact whose written reply this is; must hold a live delivery of that exact version.",
+          "name": "stated_by_contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the contact stated the reply as an ISO 8601 date-time; it may not precede the delivery nor follow the desk clock.",
+          "format": "date-time",
+          "name": "stated_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The contact's stated reason in their words; required for a revision request.",
+          "nullable": true,
+          "name": "reason_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For a revision request: FIGURE_CORRECTION, PRESENTATION_LAYOUT, SHEET_OR_SLIDE_STRUCTURE, ADDITIONAL_ANALYSIS or SCOPE_CHANGE.",
+          "enum": [
+            "FIGURE_CORRECTION",
+            "PRESENTATION_LAYOUT",
+            "SHEET_OR_SLIDE_STRUCTURE",
+            "ADDITIONAL_ANALYSIS",
+            "SCOPE_CHANGE",
+            null
+          ],
+          "nullable": true,
+          "name": "request_category",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the request touches, for example 'Q5 Ratings sheet and slide 4'.",
+          "nullable": true,
+          "name": "affected_area",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_reference": "CR-0001",
+            "case_reference": "CVT-2026-07",
+            "deliverable_version_reference": "DLV-CVT-2026-07-V1",
+            "deliverable_version_number": 1,
+            "response_type": "REVISION_REQUEST",
+            "stated_by_contact_reference": "CON-0001",
+            "stated_by_name": "Marisol Vega",
+            "stated_at": "2026-07-21T15:40:00Z",
+            "stated_at_local": "2026-07-21T08:40:00-07:00",
+            "received_at": "2026-07-21T15:55:00Z",
+            "request_category": "FIGURE_CORRECTION",
+            "reason_text": "The Z3 mean on slide 4 does not match the corrected response set we were told about.",
+            "affected_area": "Q5 Ratings sheet and slide 4 zone table",
+            "status": "OPEN",
+            "addressed_by_deliverable_version_reference": null,
+            "deliverable_status": "REVISION_REQUESTED",
+            "case_status": "REVISION_REQUESTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NO_LIVE_DELIVERY",
+              "message": "No live delivery of DLV-CVT-2026-07-V1 to CON-0001 exists; the reply must name the version the contact received.",
+              "field": "stated_by_contact_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_deck_citation",
+      "goal": "Record the analyst's handed-over deck version declaration — slide count, per-position title, content keys, editability and the workbook version and named ranges each slide binds — so the check can verify slide order and slide 4's binding.",
+      "behavior": "Preconditions: the case exists and is not ACCEPTED, version_number has not already been recorded as a deck citation on this case, and bound_workbook_version_reference names a workbook citation already recorded on this case. Stores the declaration verbatim with recorded_at from the desk clock; slide_count is derived from the number of slides. Refuses an empty slides list, duplicated or non-positive positions, a slide with no title, a content_kind outside text/table/chart, a version_number below 1, and an unknown bound_workbook_version_reference. Mismatches against the brief are reported later by check_handover, not refused here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the deck was built for, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The analyst's own deck reference, stored verbatim.",
+          "name": "deck_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The analyst's deck version number, unique per case.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workbook citation already recorded on the case that this deck binds; it must equal the workbook cited at assembly.",
+          "name": "bound_workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered slide declarations {position, title, editable, content_kind (text|table|chart), content_keys, bound_workbook_version_reference, bound_range_names}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "name": "slides",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Result sets the deck cites {result_set_reference, label, base_count, includes_percentages}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "result_set_citations",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when any currency or amount content is declared.",
+          "name": "declares_currency_amounts",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier deck version this one replaces.",
+          "nullable": true,
+          "name": "supersedes_deck_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deck_version_reference": "DK-CVT-2026-07-V1",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "bound_workbook_version_reference": "WB-CVT-2026-07-V1",
+            "slide_count": 6,
+            "slides": [
+              {
+                "position": 1,
+                "title": "Summer 2026 Rider Survey",
+                "editable": true,
+                "content_kind": "text",
+                "content_keys": [
+                  "STUDY_TITLE",
+                  "CLIENT_NAME",
+                  "BRIEF_VERSION"
+                ],
+                "bound_workbook_version_reference": null,
+                "bound_range_names": []
+              },
+              {
+                "position": 4,
+                "title": "Zone Headline and Zone Table",
+                "editable": true,
+                "content_kind": "table",
+                "content_keys": [
+                  "ZONE_HEADLINE_FIGURE",
+                  "ZONE_TABLE"
+                ],
+                "bound_workbook_version_reference": "WB-CVT-2026-07-V1",
+                "bound_range_names": [
+                  "ZoneHeadlineMean",
+                  "ZoneSummaryTable"
+                ]
+              }
+            ],
+            "result_set_citations": [
+              {
+                "result_set_reference": "RS-CVT-2026-07-V1",
+                "label": "Z1",
+                "base_count": 146,
+                "includes_percentages": true
+              }
+            ],
+            "declares_currency_amounts": false,
+            "supersedes_deck_version_reference": null,
+            "recorded_at": "2026-07-20T16:22:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "BOUND_WORKBOOK_NOT_RECORDED",
+              "message": "No workbook citation 'WB-CVT-2026-07-V2' is recorded on case CVT-2026-07.",
+              "field": "bound_workbook_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery",
+      "goal": "Record the handover of one assembled deliverable version to one named active client contact, which is the only fact that makes a client reply recordable and which supersedes the predecessor version it replaces.",
+      "behavior": "Preconditions: the case is not ACCEPTED; the deliverable exists on the case and is ASSEMBLED (a VOID, SUPERSEDED, DELIVERED, ACCEPTED or REVISION_REQUESTED version is refused); its brief_version equals the case's current brief version; no live delivery already names that version; recipient_contact_reference is an ACTIVE contact of the case's client; method_code is EMAIL, PORTAL_LINK or SHARED_FOLDER; delivered_at is not after the desk clock and not before the deliverable's assembled_at. Creates a RECORDED delivery with the recipient name and e-mail snapshotted from the contact, delivered_at_local in America/Los_Angeles and delivered_late derived as true when that local calendar date is after the brief's deliverable_due_date 2026-07-22. Sets the deliverable DELIVERED and, when it names supersedes_version_number, sets that predecessor SUPERSEDED with superseded_by_version_number and superseded_at while keeping its own deliveries and responses readable; the case becomes OPEN, clearing a REVISION_REQUESTED state whose request this assembly addressed. Returns the delivery record with the deliverable's new status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case being delivered, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact assembled version to hand over, for example DLV-CVT-2026-07-V1, from list_deliverable_versions.",
+          "name": "deliverable_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE contact of the case's client, from get_client.",
+          "name": "recipient_contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL, PORTAL_LINK or SHARED_FOLDER.",
+          "enum": [
+            "EMAIL",
+            "PORTAL_LINK",
+            "SHARED_FOLDER"
+          ],
+          "name": "method_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant of the handover as an ISO 8601 date-time, for example 2026-07-20T17:05:00Z; it may not be in the future.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional handover note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_reference": "DEL-0001",
+            "case_reference": "CVT-2026-07",
+            "deliverable_version_reference": "DLV-CVT-2026-07-V1",
+            "deliverable_version_number": 1,
+            "recipient_contact_reference": "CON-0001",
+            "recipient_name": "Marisol Vega",
+            "recipient_email": "m.vega@crescentvalleytransit.org",
+            "method_code": "EMAIL",
+            "delivered_at": "2026-07-20T17:05:00Z",
+            "delivered_at_local": "2026-07-20T10:05:00-07:00",
+            "delivered_late": false,
+            "note": "Editable XLSX and PPTX attached",
+            "status": "RECORDED",
+            "deliverable_status": "DELIVERED",
+            "superseded_deliverable_version_number": null,
+            "case_status": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DELIVERABLE_NOT_ASSEMBLED",
+              "message": "Deliverable DLV-CVT-2026-07-V1 is SUPERSEDED and cannot be delivered.",
+              "field": "deliverable_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_workbook_citation",
+      "goal": "Record the analyst's handed-over workbook version declaration — sheet names in order, per-sheet table name and editability, and the result sets each sheet cites — so the handover check and assembly can evaluate it against the brief.",
+      "behavior": "Preconditions: the case exists and is not ACCEPTED, and version_number has not already been recorded as a workbook citation on this case. Stores the declaration verbatim, never renumbering it, with recorded_at from the desk clock. Refuses an empty sheet_names_in_order, a duplicated sheet name, a sheet name that cannot exist in Excel (over 31 characters or containing : \\ / ? * [ ]), a sheet_details entry whose sheet_name is not in sheet_names_in_order, a declared sheet with no sheet_details entry, a detail with no table_or_range_name, a negative or non-integer base_count in a result_set_citation, and a version_number below 1. Returns the stored citation; a corrected workbook is recorded as a new version number naming supersedes_workbook_version_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the workbook was built for, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The analyst's own workbook reference, stored verbatim.",
+          "name": "workbook_version_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The analyst's workbook version number, unique per case.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Declared sheet names in workbook document order.",
+          "items": {
+            "type": "string"
+          },
+          "name": "sheet_names_in_order",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per declared sheet {sheet_name, table_or_range_name, editable, result_set_citations:[{result_set_reference, label, base_count, includes_percentages}]}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "name": "sheet_details",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True when any currency or amount content is declared.",
+          "name": "declares_currency_amounts",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional checksum of the handed-over file.",
+          "nullable": true,
+          "name": "file_checksum",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Algorithm for file_checksum; required with a checksum.",
+          "nullable": true,
+          "name": "checksum_algorithm",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier workbook version this one replaces.",
+          "nullable": true,
+          "name": "supersedes_workbook_version_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "workbook_version_reference": "WB-CVT-2026-07-V1",
+            "version_number": 1,
+            "case_reference": "CVT-2026-07",
+            "sheet_names_in_order": [
+              "Zone Summary",
+              "Q3 Frequency",
+              "Q5 Ratings"
+            ],
+            "sheet_details": [
+              {
+                "sheet_name": "Zone Summary",
+                "table_or_range_name": "ZoneSummaryTable",
+                "editable": true,
+                "result_set_citations": [
+                  {
+                    "result_set_reference": "RS-CVT-2026-07-V1",
+                    "label": "Z1",
+                    "base_count": 146,
+                    "includes_percentages": true
+                  }
+                ]
+              }
+            ],
+            "declares_currency_amounts": false,
+            "file_checksum": "9f2c1b7e5a4d0c3b8e6f1a2d4c5b7e90",
+            "checksum_algorithm": "SHA-256",
+            "supersedes_workbook_version_reference": null,
+            "recorded_at": "2026-07-20T16:18:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SHEET_DETAIL_MISSING",
+              "message": "Declared sheet 'Q5 Ratings' has no sheet_details entry.",
+              "field": "sheet_details"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_client_response",
+      "goal": "Void an acceptance or revision request recorded against the wrong version or from the wrong person so the correct reply can be recorded, keeping the original readable.",
+      "behavior": "Preconditions: the response exists on the case and its status is OPEN. Refuses an ADDRESSED response because a superseding deliverable already cites it, and refuses an already VOID or WITHDRAWN one. Sets the response VOID with voided_at from the desk clock and void_reason_code, and reverses its effect: the deliverable it named returns from ACCEPTED or REVISION_REQUESTED to DELIVERED, and the case returns to OPEN unless another live response or delivery leaves it otherwise. Returns the voided response with the deliverable's and case's resulting status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the reply concerns, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Response to void, for example CR-0001, from get_deliverable_version.",
+          "name": "response_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECORDED_IN_ERROR, WRONG_RECIPIENT, WRONG_CASE or DUPLICATE.",
+          "enum": [
+            "RECORDED_IN_ERROR",
+            "WRONG_RECIPIENT",
+            "WRONG_CASE",
+            "DUPLICATE"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What was wrong and which reply will be recorded instead.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "response_reference": "CR-0001",
+            "status": "VOID",
+            "void_reason_code": "RECORDED_IN_ERROR",
+            "void_note": "Recorded against v1; the contact replied about v2.",
+            "voided_at": "2026-07-22T16:10:00Z",
+            "deliverable_version_reference": "DLV-CVT-2026-07-V1",
+            "deliverable_status": "DELIVERED",
+            "case_status": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "RESPONSE_ALREADY_ADDRESSED",
+              "message": "Response CR-0001 is ADDRESSED by DLV-CVT-2026-07-V2 and cannot be voided.",
+              "field": "response_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_deliverable",
+      "goal": "Void a deliverable version that was assembled with wrong citations or duplicated and was never delivered, so the mistake stays readable and the next assembly is not blocked by it.",
+      "behavior": "Preconditions: the deliverable exists on the case and is ASSEMBLED; it has no live delivery (a delivered version is superseded through a new assembly, never voided) and no live client response. Sets status VOID with void_reason_code (DUPLICATE, RECORDED_IN_ERROR, WRONG_CASE or similar) and void_note and voided_at from the desk clock; the version number is not reused. If the version had marked an OPEN client revision request ADDRESSED, that request returns to OPEN with addressed_by_deliverable_version_reference cleared. A VOID version is never deliverable and never superseded. Returns the voided deliverable and the reopened request reference, if any.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the deliverable belongs to, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Assembled deliverable version number to void, for example 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE, RECORDED_IN_ERROR or WRONG_CASE.",
+          "enum": [
+            "DUPLICATE",
+            "RECORDED_IN_ERROR",
+            "WRONG_CASE"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What was wrong, for example 'Assembled with the stale deck binding'.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "deliverable_reference": "DLV-CVT-2026-07-V1",
+            "version_number": 1,
+            "status": "VOID",
+            "void_reason_code": "RECORDED_IN_ERROR",
+            "void_note": "Assembled with the stale deck binding WB v1",
+            "voided_at": "2026-07-20T16:45:00Z",
+            "reopened_client_request_reference": null,
+            "case_status": "OPEN"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DELIVERABLE_DELIVERED",
+              "message": "DLV-CVT-2026-07-V1 has been delivered; assemble a superseding version instead of voiding it.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery",
+      "goal": "Void a delivery recorded to the wrong recipient, by the wrong method or at the wrong instant so the manager can re-record the correct handover, keeping the original readable.",
+      "behavior": "Preconditions: the delivery exists on the case and is RECORDED; void_reason_code is one of WRONG_RECIPIENT, WRONG_DELIVERY_METHOD, WRONG_DELIVERY_INSTANT, DUPLICATE, RECORDED_IN_ERROR, WRONG_CASE. Refuses a delivery already voided, and refuses while any live client response names the same deliverable version (void that response first). Sets the delivery VOID with voided_at from the desk clock, void_reason_code and void_note. When no other live delivery names that version, the deliverable returns to ASSEMBLED and, if it had superseded a predecessor at delivery, that predecessor returns to DELIVERED and its superseded_by_version_number and superseded_at are cleared; the case status is unchanged. Returns the voided delivery and the deliverable's resulting status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the delivery belongs to, CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Delivery to void, for example DEL-0001, from get_deliverable_version.",
+          "name": "delivery_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_RECIPIENT, WRONG_DELIVERY_METHOD, WRONG_DELIVERY_INSTANT, DUPLICATE, RECORDED_IN_ERROR or WRONG_CASE.",
+          "enum": [
+            "WRONG_RECIPIENT",
+            "WRONG_DELIVERY_METHOD",
+            "WRONG_DELIVERY_INSTANT",
+            "DUPLICATE",
+            "RECORDED_IN_ERROR",
+            "WRONG_CASE"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What was wrong and what will be re-recorded.",
+          "nullable": true,
+          "name": "void_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_reference": "DEL-0001",
+            "status": "VOID",
+            "void_reason_code": "WRONG_RECIPIENT",
+            "void_note": "Sent to the retired contact; re-sending to CON-0002",
+            "voided_at": "2026-07-20T17:20:00Z",
+            "deliverable_version_reference": "DLV-CVT-2026-07-V1",
+            "deliverable_status": "ASSEMBLED",
+            "restored_deliverable_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DELIVERY_HAS_RESPONSE",
+              "message": "A live client response names DLV-CVT-2026-07-V1; void that response before voiding its delivery.",
+              "field": "delivery_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

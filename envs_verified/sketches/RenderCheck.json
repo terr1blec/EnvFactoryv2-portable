@@ -1,0 +1,1366 @@
+{
+  "name": "RenderCheck",
+  "description": "Blue Heron Web Studio's rendered-page inspection desk: the editor files a migration case's handover and domain-check gate, captures a dated render observation of a page at the case hostname, extracts one named public record verbatim from that snapshot, and retires or retakes captures for the studio's client acceptance.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseHandover",
+      "role": "Read-only mirror of the CutoverDesk migration case that every capture and extraction is bound to; it fixes the one hostname a capture may observe and the evidence kinds the case's acceptance requires.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_case_handover (the CutoverDesk handover is filed by the editor); read by read_case and list_cases; consumed by capture_render_observation and extract_public_record as the authoritative case header. Never edited after filing — a different hostname or client must be corrected in CutoverDesk.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "CutoverDesk case identifier supplied by the coordinator, e.g. CK-2026-001; the key all captures, extractions and standings carry."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN of the client's public site (e.g. copperkettlecoffee.com); the only host a capture's final_url may resolve to. Immutable after filing."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client business name as handed over, e.g. Copper Kettle Coffee."
+        },
+        {
+          "name": "source_host",
+          "type": "string",
+          "description": "Host the site is being moved off, as named in the handover."
+        },
+        {
+          "name": "target_host",
+          "type": "string",
+          "description": "Managed host the site is being moved onto, e.g. Juniper Hosting."
+        },
+        {
+          "name": "required_evidence_kinds",
+          "type": "array",
+          "description": "Subset of the shared closed set [domain-delegation, hosting-documentation, rendered-page, public-record, form-return]; must contain rendered-page and public-record, the two kinds this desk supplies."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant the handover was filed into this desk."
+        }
+      ]
+    },
+    {
+      "name": "DomainCheckStanding",
+      "role": "Read-only mirror of the DomainDesk check that acts as the temporal gate for every capture; only its post-change instant and citable/completeness flags are used, never its delegation verdict.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_domain_check_standing; a later check_reference for the same case becomes the current gate and the earlier mirror stays readable with is_current false; consumed by capture_render_observation, which copies post_change_checked_as_of onto the capture.",
+      "fields": [
+        {
+          "name": "check_reference",
+          "type": "string",
+          "description": "DomainDesk check identifier, e.g. DC-2026-001; cited by every capture that follows it."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case this standing belongs to; must match the filed handover."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN the check was made for; must equal the case hostname."
+        },
+        {
+          "name": "post_change_checked_as_of",
+          "type": "string",
+          "description": "UTC ISO 8601 instant of DomainDesk's post-change public delegation read; a capture must be taken strictly after it and copies it as follows_checked_as_of."
+        },
+        {
+          "name": "completeness",
+          "type": "boolean",
+          "description": "True only when the check holds both a pre-change and a post-change delegation read; false blocks all captures."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "False when DomainDesk has voided the check; a non-citable standing blocks all captures and cannot be superseded by itself."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the case's most recently mirrored standing; only the current standing can gate a new capture."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant the standing was filed into this desk."
+        }
+      ]
+    },
+    {
+      "name": "RenderCapture",
+      "role": "The desk's authoritative dated observation of one page of one case's public site — the object downstream acceptance cites as the rendered-page evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created current by capture_render_observation (which voids and links a previous current capture of the same path as RETAKEN); observed by get_capture, list_captures, read_case and compare_snapshots; retired by void_render_capture or by being retaken. Observed facts are never edited; a mistake is corrected by void plus a fresh capture.",
+      "fields": [
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "Local capture identifier, e.g. RC-0001; assigned on creation."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the capture belongs to."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Case hostname copied at capture time; together with page_path it scopes checksum comparability."
+        },
+        {
+          "name": "page_path",
+          "type": "string",
+          "description": "Path observed, leading slash, no scheme/host/fragment; '/' is the site root."
+        },
+        {
+          "name": "captured_at",
+          "type": "string",
+          "description": "UTC ISO 8601 capture instant, strictly later than follows_checked_as_of and never later than the desk clock."
+        },
+        {
+          "name": "follows_check_reference",
+          "type": "string",
+          "description": "Domain check the capture was gated on."
+        },
+        {
+          "name": "follows_checked_as_of",
+          "type": "string",
+          "description": "Copy of that standing's post_change_checked_as_of; retained even after a later standing replaces the gate."
+        },
+        {
+          "name": "http_status",
+          "type": "integer",
+          "description": "Final response status after redirects (100-599); 404 and 503 are legitimate terminal observations."
+        },
+        {
+          "name": "final_url",
+          "type": "string",
+          "description": "Absolute URL actually served after redirects; its host equals the case hostname."
+        },
+        {
+          "name": "redirect_count",
+          "type": "integer",
+          "description": "Number of redirect hops followed, >= 0; defaults to 0."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "Final Content-Type header value; null when not recorded."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title exactly as rendered; may be an empty string."
+        },
+        {
+          "name": "headings",
+          "type": "array",
+          "description": "Ordered [{level: 1-6, text}] of h1-h6 in document order; may be empty."
+        },
+        {
+          "name": "asset_count",
+          "type": "integer",
+          "description": "Subresource fetches the document initiated and completed, excluding the document request itself; >= 0."
+        },
+        {
+          "name": "snapshot_checksum",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 (64 chars) over this single rendered capture; comparable only with another capture of the same hostname + page path."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current or voided; only current captures can be extracted from."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the capture was voided; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Closed code: RETAKEN, WRONG_CASE, WRONG_PAGE_PATH, WRONG_DOMAIN_CHECK_INSTANT, WRONG_CAPTURE_INSTANT or BAD_SNAPSHOT_CHECKSUM; null while current."
+        },
+        {
+          "name": "supersedes_capture_reference",
+          "type": "string",
+          "description": "The capture this one retook (same case, hostname and page path); null when it replaced nothing."
+        },
+        {
+          "name": "retaken_by_capture_reference",
+          "type": "string",
+          "description": "Set on a RETAKEN capture to the capture that replaced it; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the capture record was written."
+        }
+      ]
+    },
+    {
+      "name": "PublicRecordExtraction",
+      "role": "The one client-named public record taken from an exact capture — the object downstream acceptance cites as the public-record evidence.",
+      "visibility": "direct",
+      "lifecycle": "Created by extract_public_record against a current capture, storing that capture's checksum; read by get_public_record_extraction, read_case and list_desk_events; retired by void_public_record_extraction or automatically when its capture is voided. Corrected only by void plus re-extraction against the same current capture.",
+      "fields": [
+        {
+          "name": "extraction_reference",
+          "type": "string",
+          "description": "Local extraction identifier, e.g. PR-0001; assigned on creation."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the record was extracted for."
+        },
+        {
+          "name": "capture_reference",
+          "type": "string",
+          "description": "The capture the record was read from; must be current at extraction time."
+        },
+        {
+          "name": "capture_checksum",
+          "type": "string",
+          "description": "Snapshot checksum of that capture at extraction time; the binding downstream acceptance checks."
+        },
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "Closed code from the record-type catalogue; currently STORE_VISIT (Hillside store visit)."
+        },
+        {
+          "name": "record_label",
+          "type": "string",
+          "description": "Human label of the record type, e.g. 'Hillside store visit'."
+        },
+        {
+          "name": "fields",
+          "type": "object",
+          "description": "Verbatim rendered values keyed by the record type's required keys: name, street_address, address_locality, address_region, postal_code, address_country, and hours (array of {day_of_week, opens, closes} in rendered order, or one verbatim hours string). Never normalized, reformatted or reordered."
+        },
+        {
+          "name": "extracted_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant of extraction."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "current or voided."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant voided; null while current."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "MISKEYED_RECORD_FIELD, RECORD_NOT_ON_CAPTURE, or RETAKEN when voided automatically with its capture; null while current."
+        },
+        {
+          "name": "superseded_by_extraction_reference",
+          "type": "string",
+          "description": "The later extraction that replaced this one for the same record_type; null if none."
+        }
+      ]
+    },
+    {
+      "name": "DeskEvent",
+      "role": "Append-only audit trail so the coordinator and the acceptance desk can see mirrors, captures, retakes and voids, including records that are no longer current.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool; read by list_desk_events. Never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Local event identifier, e.g. EV-0001."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "HANDOVER_MIRRORED, STANDING_MIRRORED, CAPTURE_RECORDED, CAPTURE_RETAKEN, CAPTURE_VOIDED, EXTRACTION_RECORDED or EXTRACTION_VOIDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant of the event (the desk clock for writes, the capture's captured_at for captures)."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Reference of the case mirror, standing, capture or extraction the event concerns."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Void or retake reason code when the event is a retirement; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "capture_render_observation",
+      "goal": "Records the editor's dated observation of one page at the case hostname — final status, final URL, title, headings, asset count and snapshot checksum — as the case's rendered-page evidence, gated on DomainDesk's post-change instant.",
+      "behavior": "Preconditions: the case is filed; a current mirrored standing exists for it with completeness true and citable true; captured_at (default the desk clock) is strictly later than that standing's post_change_checked_as_of and not later than the desk clock. Creates a current RenderCapture copying follows_check_reference and follows_checked_as_of from the standing, and appends CAPTURE_RECORDED. If a current capture already exists for the same case + hostname + page_path it is voided with reason RETAKEN, gets retaken_by_capture_reference, and the new capture records supersedes_capture_reference (a CAPTURE_RETAKEN event is also appended); that earlier capture and any extraction citing it stay readable but non-citable, and its extraction is voided with reason RETAKEN. Refuses: unknown case; no current standing, or completeness false, or citable false; captured_at not strictly later than the gate; future captured_at; page_path with a scheme, host, fragment or no leading '/'; final_url not absolute or whose host is not the case hostname; snapshot_checksum not exactly 64 lowercase hex characters; http_status outside 100-599; asset_count negative; a heading level outside 1-6. Returns the capture object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case whose site was observed.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Path observed, leading '/', no scheme, host or fragment; '/' is the root.",
+          "name": "page_path",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Domain check the capture follows; must be the case's current standing.",
+          "name": "check_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Final response status after redirects, 100-599.",
+          "name": "http_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Absolute URL actually served; its host must equal the case hostname.",
+          "name": "final_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document title exactly as rendered; may be empty.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of {level: 1-6, text} for h1-h6; may be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "headings",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Subresource fetches completed, excluding the document itself; >= 0.",
+          "name": "asset_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase hex SHA-256 of this single capture, 64 characters.",
+          "name": "snapshot_checksum",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO 8601 capture instant; defaults to the desk clock.",
+          "nullable": true,
+          "name": "captured_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Redirect hops followed; default 0.",
+          "nullable": true,
+          "name": "redirect_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Final Content-Type header value; stored as null when omitted.",
+          "nullable": true,
+          "name": "content_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture": {
+              "capture_reference": "RC-0001",
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "page_path": "/hillside",
+              "captured_at": "2026-07-20T21:30:00Z",
+              "follows_check_reference": "DC-2026-001",
+              "follows_checked_as_of": "2026-07-20T21:05:00Z",
+              "http_status": 200,
+              "final_url": "https://copperkettlecoffee.com/hillside",
+              "redirect_count": 1,
+              "content_type": "text/html; charset=utf-8",
+              "title": "Copper Kettle Coffee — Hillside",
+              "headings": [
+                {
+                  "level": 1,
+                  "text": "Copper Kettle Coffee"
+                },
+                {
+                  "level": 2,
+                  "text": "Visit our Hillside store"
+                }
+              ],
+              "asset_count": 12,
+              "snapshot_checksum": "3f1a…64 hex",
+              "state": "current",
+              "voided_at": null,
+              "void_reason_code": null,
+              "supersedes_capture_reference": null,
+              "retaken_by_capture_reference": null,
+              "recorded_at": "2026-07-20T21:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAPTURE_BEFORE_DOMAIN_CHECK",
+              "message": "captured_at must be strictly later than the domain check's post-change instant.",
+              "field": "captured_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "compare_snapshots",
+      "goal": "Tells the editor whether two captures of the same page are byte-identical snapshots, supporting the alternate-path observation of a different title and checksum when the site is still served by the old host.",
+      "behavior": "Pure read. Both captures must exist and share the same hostname and page_path; otherwise refused, because a SHA-256 of one capture is only comparable with another capture of the same page. Returns checksums_equal, both checksum values, both capture instants, both titles and both states; it asserts no host or acceptance verdict. Voided captures may be compared.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "First capture to compare, e.g. RC-0001.",
+          "name": "first_capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Second capture of the same hostname and page path.",
+          "name": "second_capture_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison": {
+              "hostname": "copperkettlecoffee.com",
+              "page_path": "/hillside",
+              "checksums_equal": false,
+              "first": {
+                "capture_reference": "RC-0001",
+                "captured_at": "2026-07-20T21:30:00Z",
+                "snapshot_checksum": "9f2c…64 hex",
+                "title": "Copper Kettle Coffee — Hillside",
+                "state": "voided"
+              },
+              "second": {
+                "capture_reference": "RC-0002",
+                "captured_at": "2026-07-20T21:45:00Z",
+                "snapshot_checksum": "3f1a…64 hex",
+                "title": "Copper Kettle Coffee — Hillside",
+                "state": "current"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INCOMPARABLE_SNAPSHOTS",
+              "message": "The two captures are of different pages; a snapshot checksum is only comparable within the same hostname and page path.",
+              "field": "second_capture_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "extract_public_record",
+      "goal": "Records the one client-named public record read off an exact current capture — its rendered field values verbatim — so downstream acceptance can cite it as the public-record evidence bound to that snapshot.",
+      "behavior": "Preconditions: the case is filed; the capture exists, belongs to that case and is current; no current extraction of the same record_type already exists for the case (an existing one must be voided first). Copies capture_checksum from the capture, stores fields verbatim in the order supplied, and appends EXTRACTION_RECORDED. Refuses: unknown case or capture; capture voided, not current, or from another case; unknown record_type; a required field key missing or empty in fields (reported as record not present on this capture — the outcome when the old host still serves the page); fields containing keys outside the record type's catalogue. Returns the extraction object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the record is extracted for.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current capture the record was read from, e.g. RC-0002.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Record type code from get_reference_data; currently only STORE_VISIT.",
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Verbatim rendered values keyed by the type's required keys: name, street_address, address_locality, address_region, postal_code, address_country (strings) and hours (array of {day_of_week, opens, closes} in rendered order, or one verbatim hours string).",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "name": "fields",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction": {
+              "extraction_reference": "PR-0002",
+              "case_reference": "CK-2026-001",
+              "capture_reference": "RC-0002",
+              "capture_checksum": "3f1a…64 hex",
+              "record_type": "STORE_VISIT",
+              "record_label": "Hillside store visit",
+              "fields": {
+                "name": "Copper Kettle Coffee — Hillside",
+                "street_address": "1200 Cornwall Ave",
+                "address_locality": "Bellingham",
+                "address_region": "WA",
+                "postal_code": "98225",
+                "address_country": "US",
+                "hours": [
+                  {
+                    "day_of_week": "Monday",
+                    "opens": "7:00 AM",
+                    "closes": "5:00 PM"
+                  }
+                ]
+              },
+              "extracted_at": "2026-07-20T21:50:00Z",
+              "state": "current",
+              "voided_at": null,
+              "void_reason_code": null,
+              "superseded_by_extraction_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_NOT_ON_CAPTURE",
+              "message": "A required field for this record type is absent from the supplied values; the record is not present on this capture.",
+              "field": "fields"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_capture",
+      "goal": "Returns one capture in full so the editor can verify what was observed and downstream acceptance can cite it as the rendered-page evidence, including its state and the extractions bound to it.",
+      "behavior": "Pure read. Returns every capture field plus extraction_references (all extractions citing it, current or voided). Refuses an unknown capture_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Capture to read, e.g. RC-0001.",
+          "name": "capture_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture": {
+              "capture_reference": "RC-0002",
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "page_path": "/hillside",
+              "captured_at": "2026-07-20T21:45:00Z",
+              "follows_check_reference": "DC-2026-001",
+              "follows_checked_as_of": "2026-07-20T21:05:00Z",
+              "http_status": 200,
+              "final_url": "https://copperkettlecoffee.com/hillside",
+              "redirect_count": 0,
+              "content_type": "text/html; charset=utf-8",
+              "title": "Copper Kettle Coffee — Hillside",
+              "headings": [
+                {
+                  "level": 1,
+                  "text": "Copper Kettle Coffee"
+                }
+              ],
+              "asset_count": 12,
+              "snapshot_checksum": "3f1a…64 hex",
+              "state": "current",
+              "voided_at": null,
+              "void_reason_code": null,
+              "supersedes_capture_reference": "RC-0001",
+              "retaken_by_capture_reference": null,
+              "recorded_at": "2026-07-20T21:45:00Z",
+              "extraction_references": [
+                "PR-0002"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CAPTURE_NOT_FOUND",
+              "message": "No capture exists for this reference.",
+              "field": "capture_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_record_extraction",
+      "goal": "Returns one extraction in full — verbatim rendered values, the capture checksum it is bound to and its standing — so the editor can verify it and downstream acceptance can cite it as the public-record evidence.",
+      "behavior": "Pure read. Returns every extraction field plus the cited capture's hostname, page_path, captured_at and state so the caller can see whether the snapshot is still current. Refuses an unknown extraction_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Extraction to read, e.g. PR-0002.",
+          "name": "extraction_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction": {
+              "extraction_reference": "PR-0002",
+              "case_reference": "CK-2026-001",
+              "capture_reference": "RC-0002",
+              "capture_checksum": "3f1a…64 hex",
+              "record_type": "STORE_VISIT",
+              "record_label": "Hillside store visit",
+              "fields": {
+                "name": "Copper Kettle Coffee — Hillside",
+                "street_address": "1200 Cornwall Ave",
+                "address_locality": "Bellingham",
+                "address_region": "WA",
+                "postal_code": "98225",
+                "address_country": "US",
+                "hours": [
+                  {
+                    "day_of_week": "Monday",
+                    "opens": "7:00 AM",
+                    "closes": "5:00 PM"
+                  }
+                ]
+              },
+              "extracted_at": "2026-07-20T21:50:00Z",
+              "state": "current",
+              "voided_at": null,
+              "void_reason_code": null,
+              "superseded_by_extraction_reference": null,
+              "capture": {
+                "hostname": "copperkettlecoffee.com",
+                "page_path": "/hillside",
+                "captured_at": "2026-07-20T21:45:00Z",
+                "state": "current"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EXTRACTION_NOT_FOUND",
+              "message": "No public record extraction exists for this reference.",
+              "field": "extraction_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the editor and downstream members the closed vocabularies and format rules needed before any write: capture states, void reason codes with where each applies, the record-type catalogue with its required rendered field keys, the shared evidence kinds, and format rules.",
+      "behavior": "Pure read, no state change. Returns the constants: capture_states ['current','voided']; capture_void_reason_codes ['RETAKEN','WRONG_CASE','WRONG_PAGE_PATH','WRONG_DOMAIN_CHECK_INSTANT','WRONG_CAPTURE_INSTANT','BAD_SNAPSHOT_CHECKSUM']; extraction_void_reason_codes ['MISKEYED_RECORD_FIELD','RECORD_NOT_ON_CAPTURE']; record_types [{record_type:'STORE_VISIT', record_label:'Hillside store visit', required_field_keys:['name','street_address','address_locality','address_region','postal_code','address_country','hours']}]; evidence_kinds ['domain-delegation','hosting-documentation','rendered-page','public-record','form-return']; format_rules {instant:'UTC ISO 8601', snapshot_checksum:'lowercase hex SHA-256, 64 chars', page_path:'leading /, no scheme, host or fragment', hostname:'lowercase FQDN', heading_levels:'1-6'}.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_types": [
+              {
+                "record_type": "STORE_VISIT",
+                "record_label": "Hillside store visit",
+                "required_field_keys": [
+                  "name",
+                  "street_address",
+                  "address_locality",
+                  "address_region",
+                  "postal_code",
+                  "address_country",
+                  "hours"
+                ]
+              }
+            ],
+            "capture_states": [
+              "current",
+              "voided"
+            ],
+            "capture_void_reason_codes": [
+              "RETAKEN",
+              "WRONG_CASE",
+              "WRONG_PAGE_PATH",
+              "WRONG_DOMAIN_CHECK_INSTANT",
+              "WRONG_CAPTURE_INSTANT",
+              "BAD_SNAPSHOT_CHECKSUM"
+            ],
+            "extraction_void_reason_codes": [
+              "MISKEYED_RECORD_FIELD",
+              "RECORD_NOT_ON_CAPTURE"
+            ],
+            "evidence_kinds": [
+              "domain-delegation",
+              "hosting-documentation",
+              "rendered-page",
+              "public-record",
+              "form-return"
+            ],
+            "format_rules": {
+              "instant": "UTC ISO 8601",
+              "snapshot_checksum": "lowercase hex SHA-256, 64 chars",
+              "page_path": "leading /, no scheme, host or fragment",
+              "hostname": "lowercase FQDN",
+              "heading_levels": "1-6"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_captures",
+      "goal": "Keeps earlier captures discoverable after a retake, so the editor and downstream acceptance can find a case's current and retired captures for a page and their states.",
+      "behavior": "Pure read. Returns captures ordered by captured_at ascending, optionally filtered by case_reference, page_path and state (current|voided); each row carries the capture reference, path, instants, status, title, checksum, state and void reason. Supports limit (default 20, 1-100) and offset (default 0). With no filters it lists all captures across cases.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact page-path filter, e.g. /hillside.",
+          "nullable": true,
+          "name": "page_path",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional state filter: current or voided.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return; default 20, range 1-100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for pagination; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "capture_reference": "RC-0001",
+                "case_reference": "CK-2026-001",
+                "hostname": "copperkettlecoffee.com",
+                "page_path": "/hillside",
+                "captured_at": "2026-07-20T21:30:00Z",
+                "follows_checked_as_of": "2026-07-20T21:05:00Z",
+                "http_status": 200,
+                "title": "Copper Kettle Coffee — Hillside",
+                "snapshot_checksum": "9f2c…64 hex",
+                "state": "voided",
+                "void_reason_code": "RETAKEN",
+                "retaken_by_capture_reference": "RC-0002"
+              }
+            ],
+            "total": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Lets the editor find which cases have been handed over to this desk, with their hostnames and capture counts, when the case reference is not already to hand.",
+      "behavior": "Pure read. Returns filed cases ordered by mirrored_at ascending, optionally filtered by hostname, with a count of current captures per case. Supports limit (default 20, 1-100) and offset (default 0).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact lowercase FQDN filter.",
+          "nullable": true,
+          "name": "hostname",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return; default 20, range 1-100.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for pagination; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "case_reference": "CK-2026-001",
+                "hostname": "copperkettlecoffee.com",
+                "client_name": "Copper Kettle Coffee",
+                "target_host": "Juniper Hosting",
+                "current_capture_count": 1,
+                "mirrored_at": "2026-07-20T16:05:00Z"
+              }
+            ],
+            "total": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_desk_events",
+      "goal": "Gives the editor, the coordinator and the acceptance desk the append-only audit trail for a case, including retired captures and extractions that are no longer current.",
+      "behavior": "Pure read. Returns desk events ordered by occurred_at ascending, optionally filtered by case_reference and by subject_reference (a capture or extraction reference); each row names the event type, instant, subject and void/retake reason. Supports limit (default 50, 1-200) and offset (default 0).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case filter.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter on the capture or extraction the event concerns.",
+          "nullable": true,
+          "name": "subject_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows to return; default 50, range 1-200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip for pagination; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_reference": "EV-0007",
+                "event_type": "CAPTURE_RETAKEN",
+                "occurred_at": "2026-07-20T21:45:00Z",
+                "case_reference": "CK-2026-001",
+                "subject_reference": "RC-0001",
+                "reason_code": "RETAKEN"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_case_handover",
+      "goal": "Files the CutoverDesk case handover into this desk so captures and extractions can be bound to the coordinator's case reference and hostname; the editor calls it before any registry-gated capture exists.",
+      "behavior": "Creates the case mirror and appends a HANDOVER_MIRRORED desk event. Refuses when required_evidence_kinds is not a subset of the five shared kinds or lacks 'rendered-page' or 'public-record', when hostname is not a lowercase FQDN, or when a mirror already exists for the case with any different value (the case header must be corrected in CutoverDesk, not re-mirrored here). Repeating the call with identical values returns the existing record unchanged and writes no new event. Returns the case header object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CutoverDesk case identifier, e.g. CK-2026-001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase FQDN of the client's public site.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business name from the handover.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Host the site is being moved off.",
+          "name": "source_host",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Managed host the site is moving onto.",
+          "name": "target_host",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Evidence kinds the acceptance requires, from ['domain-delegation','hosting-documentation','rendered-page','public-record', 'form-return']; must include rendered-page and public-record.",
+          "items": {
+            "type": "string"
+          },
+          "name": "required_evidence_kinds",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "client_name": "Copper Kettle Coffee",
+              "source_host": "old shared host",
+              "target_host": "Juniper Hosting",
+              "required_evidence_kinds": [
+                "domain-delegation",
+                "hosting-documentation",
+                "rendered-page",
+                "public-record",
+                "form-return"
+              ],
+              "mirrored_at": "2026-07-20T16:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_HOSTNAME_CONFLICT",
+              "message": "A handover is already filed for this case with a different hostname; correct the case header in CutoverDesk.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_domain_check_standing",
+      "goal": "Files DomainDesk's domain check as the temporal gate for captures, so every capture records which post-change public delegation read it followed; the editor calls it after the coordinator's post-change read and before capturing.",
+      "behavior": "Files the standing for an existing case and appends a STANDING_MIRRORED desk event. A standing for a new check_reference becomes is_current true and the case's previous standing is set is_current false (its values stay readable and captures keep the instant they actually followed). Re-mirroring the same check_reference with identical values is an idempotent no-op returning the stored record; with different values it replaces that standing's flags/instant in place. Refuses an unknown case_reference, a hostname that is not the case hostname, a post_change_checked_as_of later than the desk clock, and a malformed instant. Returns the standing object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case the check belongs to, already filed by mirror_case_handover.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DomainDesk domain check identifier, e.g. DC-2026-001.",
+          "name": "check_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hostname the check was made for; must equal the case hostname.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO 8601 instant of the post-change public delegation read; a capture must be strictly later and copies it.",
+          "name": "post_change_checked_as_of",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True only when the check holds both a pre-change and a post-change delegation read; false blocks captures.",
+          "name": "completeness",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "False when DomainDesk has voided the check; false blocks captures.",
+          "name": "citable",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "standing": {
+              "check_reference": "DC-2026-001",
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "post_change_checked_as_of": "2026-07-20T21:05:00Z",
+              "completeness": true,
+              "citable": true,
+              "is_current": true,
+              "mirrored_at": "2026-07-20T21:06:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOSTNAME_MISMATCH",
+              "message": "The check hostname is not the hostname filed for this case.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_case",
+      "goal": "Shows the editor the filed case header, every mirrored domain-check standing, and the case's captures and extractions with their states, so they can confirm the hostname and see what already exists before capturing or extracting.",
+      "behavior": "Pure read. Returns the case header, domain_checks ordered oldest first with is_current flags, captures ordered oldest first with their extraction references, and extractions with their states and void codes. Refuses an unknown case_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to read, as filed by mirror_case_handover.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "client_name": "Copper Kettle Coffee",
+              "source_host": "old shared host",
+              "target_host": "Juniper Hosting",
+              "required_evidence_kinds": [
+                "domain-delegation",
+                "hosting-documentation",
+                "rendered-page",
+                "public-record",
+                "form-return"
+              ],
+              "mirrored_at": "2026-07-20T16:05:00Z"
+            },
+            "domain_checks": [
+              {
+                "check_reference": "DC-2026-001",
+                "hostname": "copperkettlecoffee.com",
+                "post_change_checked_as_of": "2026-07-20T21:05:00Z",
+                "completeness": true,
+                "citable": true,
+                "is_current": true,
+                "mirrored_at": "2026-07-20T21:06:00Z"
+              }
+            ],
+            "captures": [
+              {
+                "capture_reference": "RC-0001",
+                "page_path": "/hillside",
+                "captured_at": "2026-07-20T21:30:00Z",
+                "http_status": 200,
+                "snapshot_checksum": "9f2c…64 hex",
+                "state": "current",
+                "extraction_references": [
+                  "PR-0001"
+                ]
+              }
+            ],
+            "extractions": [
+              {
+                "extraction_reference": "PR-0001",
+                "capture_reference": "RC-0001",
+                "record_type": "STORE_VISIT",
+                "state": "current",
+                "void_reason_code": null,
+                "extracted_at": "2026-07-20T21:34:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CASE_NOT_FOUND",
+              "message": "No case handover is filed for this case reference.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_public_record_extraction",
+      "goal": "Retires a mis-keyed extraction or one whose record was not on the capture, keeping it readable, so the same current capture can be re-extracted correctly.",
+      "behavior": "Precondition: the extraction exists and is current. Sets state voided, voided_at to the desk clock and void_reason_code to MISKEYED_RECORD_FIELD or RECORD_NOT_ON_CAPTURE, and appends EXTRACTION_VOIDED. Rendered values are never edited in place. Calling it on an already-voided extraction is a no-op returning the existing record. Refuses an unknown extraction_reference or a code outside the extraction void-reason catalogue. Returns the voided extraction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Extraction to retire, e.g. PR-0001.",
+          "name": "extraction_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of MISKEYED_RECORD_FIELD, RECORD_NOT_ON_CAPTURE, RETAKEN.",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "extraction": {
+              "extraction_reference": "PR-0001",
+              "case_reference": "CK-2026-001",
+              "capture_reference": "RC-0002",
+              "capture_checksum": "3f1a…64 hex",
+              "record_type": "STORE_VISIT",
+              "record_label": "Hillside store visit",
+              "fields": {
+                "name": "Copper Kettle Coffee — Hillside",
+                "street_address": "1200 Cornwall Avenue",
+                "address_locality": "Bellingham",
+                "address_region": "WA",
+                "postal_code": "98225",
+                "address_country": "US",
+                "hours": "Mon-Fri 7-5"
+              },
+              "extracted_at": "2026-07-20T21:48:00Z",
+              "state": "voided",
+              "voided_at": "2026-07-20T21:52:00Z",
+              "void_reason_code": "MISKEYED_RECORD_FIELD",
+              "superseded_by_extraction_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VOID_REASON",
+              "message": "void_reason_code is not in the extraction void-reason catalogue.",
+              "field": "void_reason_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_render_capture",
+      "goal": "Retires a capture taken against the wrong case, page path, domain-check instant or with a mis-keyed checksum, keeping it readable for audit and cascading the retirement to any extraction that cites it, so a corrected capture can be taken.",
+      "behavior": "Precondition: the capture exists and is current. Sets state voided, voided_at to the desk clock, void_reason_code to the supplied closed code, appends CAPTURE_VOIDED, and voids any current PublicRecordExtraction citing the capture with reason RETAKEN (appending EXTRACTION_VOIDED). The capture's observed facts and follows_checked_as_of are unchanged. Calling it on an already-voided capture is a no-op that returns the existing record unchanged. Refuses an unknown capture_reference or a code not in the capture void-reason catalogue. Returns the voided capture with its extraction references.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Capture to retire, from list_captures, read_case or a prior capture.",
+          "name": "capture_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of RETAKEN, WRONG_CASE, WRONG_PAGE_PATH, WRONG_DOMAIN_CHECK_INSTANT, WRONG_CAPTURE_INSTANT, BAD_SNAPSHOT_CHECKSUM.",
+          "name": "void_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "capture": {
+              "capture_reference": "RC-0001",
+              "case_reference": "CK-2026-001",
+              "hostname": "copperkettlecoffee.com",
+              "page_path": "/hilsde",
+              "captured_at": "2026-07-20T21:30:00Z",
+              "follows_check_reference": "DC-2026-001",
+              "follows_checked_as_of": "2026-07-20T21:05:00Z",
+              "http_status": 404,
+              "final_url": "https://copperkettlecoffee.com/hilsde",
+              "redirect_count": 0,
+              "content_type": "text/html; charset=utf-8",
+              "title": "",
+              "headings": [],
+              "asset_count": 3,
+              "snapshot_checksum": "8b02…64 hex",
+              "state": "voided",
+              "voided_at": "2026-07-20T21:40:00Z",
+              "void_reason_code": "WRONG_PAGE_PATH",
+              "supersedes_capture_reference": null,
+              "retaken_by_capture_reference": null,
+              "recorded_at": "2026-07-20T21:30:00Z",
+              "extraction_references": [
+                "PR-0001"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_VOID_REASON",
+              "message": "void_reason_code is not in the capture void-reason catalogue.",
+              "field": "void_reason_code"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
