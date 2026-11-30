@@ -398,12 +398,15 @@ def _gg_unclaimed(claims, drift, initial, final):
             if _GG_NEW in ((drift.get(env) or {}).get(name) or {}):
                 continue
             for key in keys:
+                if claimed(env, name, key):
+                    continue
+                add_scopes = [scope for e, n, k, scope in scoped if (e, n, k) == (env, name, key) and "add" in scope[1]]
+                if not add_scopes:
+                    unclaimed.append({"env": env, "collection": name, "id": key, "added": True})
+                    continue
                 fields = unauthorized(env, name, key, _gg_stable(_gg_records(final[env])[name][key]), "add")
                 if fields:
-                    detail = {"env": env, "collection": name, "id": key, "added": True}
-                    if any((e, n, k) == (env, name, key) for e, n, k, scope in scoped):
-                        detail["fields"] = fields
-                    unclaimed.append(detail)
+                    unclaimed.append({"env": env, "collection": name, "id": key, "added": True, "fields": fields})
     return unclaimed
 
 

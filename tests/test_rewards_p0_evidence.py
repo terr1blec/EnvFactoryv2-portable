@@ -19,6 +19,8 @@ def test_scoped_claims():
         assert not _gg_unclaimed(_gg_claims([{"@record": claim}]), {}, before, after)
     claims |= _gg_claims([{"@record": {**ref, "fields": ["b"]}}])
     assert not _gg_unclaimed(claims, {}, before, after)
+    assert _gg_unclaimed(set(), {}, {"E": {"items": {}}}, {"E": {"items": {"2": {}}}})[0]["added"] is True
+    assert _gg_unclaimed(claims, {}, {"E": {"items": {}}}, {"E": {"items": {"1": {"a": 1}}}})[0]["added"] is True
 
 
 def test_evidence():

@@ -35,6 +35,8 @@ def mark_projection_dirty(run_dir):
     path = output / 'results.json'
     if path.exists():
         bundle = read(path)
+        if bundle.get('projection_dirty') is True:
+            return
         bundle['projection_dirty'] = True
         atomic_write(path, bundle)
 
