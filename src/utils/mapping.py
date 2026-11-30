@@ -1,4 +1,38 @@
 
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class ProviderProfile:
+    extra_body: dict = field(default_factory=dict)
+    non_thinking_extra_body: dict = field(default_factory=dict)
+
+
+PROVIDER_PROFILES = {
+    'deepseek-hpc4': ProviderProfile(non_thinking_extra_body={'chat_template_kwargs': {'thinking': False}}),
+}
+
+
+def deep_merge_extra_body(base, override):
+    result = deepcopy(base)
+    for key, value in override.items():
+        result[key] = deep_merge_extra_body(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) else deepcopy(value)
+    return result
+
+
+def redacted_effective_request_config(config):
+    if isinstance(config, dict):
+        return {key: redacted_effective_request_config(value) for key, value in config.items()
+                if not any(word in key.lower() for word in ('api_key', 'secret', 'authorization', 'password', 'credential'))}
+    if isinstance(config, (list, tuple)):
+        return [redacted_effective_request_config(value) for value in config]
+    if isinstance(config, str):
+        from src.utils.telemetry import redact
+        return redact(config)
+    return config
+
+
 # Provider Mapping
 PROVIDER_MAPPING = {
     "claude": ("CLAUDE_MODEL", "CLAUDE_API_KEY", "CLAUDE_BASE_URL"),

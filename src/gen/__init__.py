@@ -427,6 +427,7 @@ class GenConfig:
 
     # Model configuration
     agent_names: ClassVar[tuple[str, ...]] = ()
+    extra_body: dict = field(default_factory=dict)
     model: str = "deepseek" # Provider alias; agent_settings.<agent>.model overrides it
     temperature: float = 1.0
     top_p: float = 1.0
@@ -648,9 +649,9 @@ class Gen(ABC):
         max_tokens = setting.get("max_tokens", self.config.max_tokens)
         if cap := PROVIDER_MAX_TOKENS.get(self.config.model_alias(name)):
             max_tokens = min(max_tokens, cap)
-        return self._load_model_setting(effort=setting.get("effort"), max_tokens=max_tokens)
+        return self._load_model_setting(effort=setting.get("effort"), max_tokens=max_tokens, provider=self.config.model_alias(name))
 
-    def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None) -> ModelSettings:
+    def _load_model_setting(self, effort: Optional[str] = None, max_tokens: Optional[int] = None, provider=None) -> ModelSettings:
         """Build settings for the selected transport and reasoning effort ("none" disables thinking)."""
         effort = effort or self.config.reasoning_effort
         if effort not in EFFORTS:
@@ -660,17 +661,30 @@ class Gen(ABC):
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)
-        if getattr(getattr(self, "template", None), "responses_api", False):
-            return ModelSettings(
-                reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
-                max_tokens=max_tokens,
-                store=False, response_include=["reasoning.encrypted_content"],
-                extra_args={"timeout": self.config.request_timeout},
-            )
         thinking = effort != "none"
         extra_body = {"enable_thinking": thinking, "thinking": {"type": "enabled" if thinking else "disabled"}}
         if thinking:
             extra_body["reasoning_effort"] = effort
+        from src.utils.mapping import PROVIDER_PROFILES, ProviderProfile, deep_merge_extra_body
+        profile = PROVIDER_PROFILES.get(provider or self.config.model, ProviderProfile())
+        extra_body = deep_merge_extra_body(extra_body, profile.extra_body)
+        if not thinking:
+            extra_body = deep_merge_extra_body(extra_body, profile.non_thinking_extra_body)
+        extra_body = deep_merge_extra_body(extra_body, self.config.extra_body)
+        if not thinking and (extra_body.get('enable_thinking') is True
+                             or extra_body.get('chat_template_kwargs', {}).get('thinking') is True
+                             or extra_body.get('thinking') is True
+                             or isinstance(extra_body.get('thinking'), dict) and extra_body['thinking'].get('type') == 'enabled'):
+            raise ValueError('Thinking override conflicts with effort=none')
+        if getattr(getattr(self, "template", None), "responses_api", False):
+            body = deep_merge_extra_body(profile.extra_body, profile.non_thinking_extra_body if not thinking else {})
+            body = deep_merge_extra_body(body, self.config.extra_body)
+            return ModelSettings(
+                reasoning=Reasoning(effort=effort), parallel_tool_calls=False,
+                max_tokens=max_tokens, extra_body=body or None,
+                store=False, response_include=["reasoning.encrypted_content"],
+                extra_args={"timeout": self.config.request_timeout},
+            )
         return ModelSettings(
             temperature = self.config.temperature,
             top_p = self.config.top_p,

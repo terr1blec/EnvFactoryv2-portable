@@ -1,6 +1,8 @@
 """Atomic JSON writes and the shared run.json merge, below both task_bundle and provenance."""
 import json
 import os
+import fcntl
+import uuid
 from pathlib import Path
 
 RUN = "run.json"
@@ -8,7 +10,7 @@ RUN = "run.json"
 
 def atomic_write(path: Path, value, *, durable: bool = False, default=None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_suffix(path.suffix + ".tmp")
+    pending = path.with_suffix(path.suffix + f".tmp.{os.getpid()}.{uuid.uuid4().hex}")
     if isinstance(value, bytes):
         pending.write_bytes(value)
     else:
@@ -39,6 +41,10 @@ def read_run_metadata(folder: Path) -> dict:
 
 def merge_run_metadata(folder: Path, *, durable: bool = False, remove=(), **fields) -> dict:
     """Atomically update a batch's accounting without replacing other modules' fields."""
-    record = {key: value for key, value in {**read_run_metadata(folder), **fields}.items() if key not in remove}
-    atomic_write(Path(folder) / RUN, record, durable=durable, default=str)
-    return record
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / '.run.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        record = {key: value for key, value in {**read_run_metadata(folder), **fields}.items() if key not in remove}
+        atomic_write(folder / RUN, record, durable=durable, default=str)
+        return record

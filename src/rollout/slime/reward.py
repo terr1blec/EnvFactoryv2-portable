@@ -163,6 +163,10 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
             )
         else:
             result.update(score=0.0, task_score=0.0, success=0.0)
+    result['score_breakdown'] = {
+        'grade_reward': result['raw_partial'], 'strict_success': bool(result['raw_success']),
+        'shaped_task_reward': result['score'], 'group_reward': None, 'advantage': None,
+    }
     return result
 
 

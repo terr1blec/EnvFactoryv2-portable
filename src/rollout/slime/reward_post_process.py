@@ -3,6 +3,7 @@
 import statistics
 import logging
 import math
+from src.rollout.slime.consumption_ledger import record_group
 
 from slime.utils.types import Sample
 from src.rollout.slime.local_feedback import FEEDBACK_SPANS, call_feedback_weights, feedback_enabled, feedback_settings
@@ -43,6 +44,7 @@ def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list
         args.advantage_estimator in ["grpo", "gspo", "cispo", "reinforce_plus_plus_baseline"]
         and args.rewards_normalization
     ):
+        record_group(args, samples, rewards)
         return raw_rewards, rewards
 
     groups = {}
@@ -61,6 +63,7 @@ def post_process_rewards(args, samples: list[Sample]) -> tuple[list[float], list
         scale = std + 1e-6 if normalize_std else 1.0
         for index in indices:
             rewards[index] = (raw_rewards[index] - mean) / scale
+    record_group(args, samples, rewards)
     return raw_rewards, rewards
 
 

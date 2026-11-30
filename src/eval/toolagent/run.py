@@ -29,6 +29,16 @@ def key(task, model, sample):
     return f'{task["id"]}__{model["name"]}__{sample:03d}'
 
 
+def mark_projection_dirty(run_dir):
+    from src.utils.run_metadata import atomic_write
+    output = run_dir.parent if run_dir.name == 'details' else run_dir
+    path = output / 'results.json'
+    if path.exists():
+        bundle = read(path)
+        bundle['projection_dirty'] = True
+        atomic_write(path, bundle)
+
+
 def prepare(config_path, run_dir, **overrides):
     cfg = load(config_path, **overrides)
     existing = evidence_dir(run_dir)
@@ -97,6 +107,7 @@ async def run_rollouts(run_dir, manifest, tasks, display=None):
                     archive(path)
                     kwargs = {'on_event': partial(display.emit, label=label)} if display else {}
                     result = await rollout(task, model, cfg['runtime'], managers[task['id']], sample, path, **kwargs)
+                    mark_projection_dirty(run_dir)
                     if result['status'] != 'complete' and failed_runs(path) <= allowance and display:
                         display.emit('retry', label)
                     if result['status'] == 'complete':
@@ -175,6 +186,7 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
                 kwargs = {'on_event': partial(display.emit, label=label)} if display else {}
                 evaluator = grade_judge if mode == 'grade' else judge
                 result = await evaluator(task, attempt, config, path, private=private.get(task['id'], {}), **kwargs)
+                mark_projection_dirty(run_dir)
                 if result['status'] != 'complete' and failed_runs(path, attempt['session_id']) <= allowance and display:
                     display.emit('retry', label)
                 if result['status'] == 'complete':
@@ -213,7 +225,25 @@ def replay(run_dir, manifest, tasks, display, task_id=None, solver=None, sample=
             display.note('现有 Judge 对应旧轨迹，未作为本次判分展示。', 'yellow')
 
 
-async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary',
+async def execute(run_dir, **kwargs):
+    """Recover the projection on cancellation without masking the original failure."""
+    succeeded = False
+    try:
+        result = await _execute(run_dir, **kwargs)
+        succeeded = True
+        return result
+    finally:
+        if not succeeded:
+            import logging
+            records = evidence_dir(Path(run_dir))
+            try:
+                export_results(records, read(records / 'manifest.json'), read(records / 'tasks.json'),
+                               output_dir=Path(run_dir), projection_status='partial_recovered')
+            except Exception:
+                logging.getLogger(__name__).exception('Could not recover evaluation projection')
+
+
+async def _execute(run_dir, *, command='run', judge_mode=None, judge_id='primary',
                   judge_config_path=None, display=None, task_id=None, solver=None, sample=0):
     """Execute a prepared run; return structured reports without exiting the caller."""
     run_dir = Path(run_dir).resolve()

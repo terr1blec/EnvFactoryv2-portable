@@ -232,3 +232,34 @@ def priced(request: dict, prices: dict) -> dict:
         price, used["prompt_tokens"], used["cache_hit_tokens"], used["completion_tokens"])
     return {**request, "price": dict(price) if price else None,
             "cost": amount, "currency": price["currency"] if price else None}
+class DurableLedgerWriter:
+    """Opt-in process-safe append-only request and event journal."""
+
+    def __init__(self, path):
+        from pathlib import Path
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def append(self, record):
+        import fcntl
+        import json
+        import os
+        from src.utils.mapping import redacted_effective_request_config
+        payload = json.dumps(redacted_effective_request_config(record), sort_keys=True, allow_nan=False) + '\n'
+        with self.path.open('a', encoding='utf-8') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+
+    def request_started(self, request_id, **fields):
+        self.append(dict(fields, record_type='request', transition='started', request_id=request_id))
+
+    def request_finished(self, request_id, *, status, usage=None, usage_status=None, **fields):
+        if status not in {'ok', 'failed', 'cancelled'}:
+            raise ValueError('Invalid request status')
+        self.append(dict(fields, record_type='request', transition='finished', request_id=request_id,
+                         status=status, usage=usage, usage_status=usage_status or ('known' if usage is not None else 'unknown')))
+
+    def event(self, **fields):
+        self.append(dict(fields, record_type='event'))

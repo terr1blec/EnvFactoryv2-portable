@@ -1,5 +1,6 @@
 """One readable JSON export; per-attempt files remain the resumable evidence."""
 import json
+import hashlib
 from pathlib import Path
 
 from .storage import now, read, write
@@ -61,10 +62,15 @@ def report_from_results(bundle):
     return report
 
 
-def export_results(run_dir, manifest, tasks, *, output_dir=None, judge_ids=None, reports=None):
+def export_results(run_dir, manifest, tasks, *, output_dir=None, judge_ids=None, reports=None, projection_status=None):
     """Export a current snapshot, including missing samples and stale judgment markers."""
     run_dir = Path(run_dir)
     output_dir = Path(output_dir or run_dir)
+    evidence = []
+    def read_evidence(path):
+        record = read(path)
+        evidence.append((str(path.relative_to(run_dir)), record))
+        return record
     private = read(run_dir / 'private.json') if (run_dir / 'private.json').exists() else {}
     judge_ids = judge_ids or {mode: 'grade' if mode == 'grade' else 'primary'
                              for mode in manifest['config'].get('judge_modes', ['llm'])}
@@ -86,14 +92,14 @@ def export_results(run_dir, manifest, tasks, *, output_dir=None, judge_ids=None,
                 path = run_dir / 'attempts' / f'{key}.json'
                 entry = {'solver': model['name'], 'sample_index': sample, 'status': 'pending', 'judgments': {}}
                 if path.exists():
-                    entry.update(_attempt(read(path)))
+                    entry.update(_attempt(read_evidence(path)))
                 history = sorted((path.parent / 'history' / path.stem).glob('*.json'))
                 if history:
-                    entry['previous_attempts'] = [_attempt(read(p)) for p in history]
+                    entry['previous_attempts'] = [_attempt(read_evidence(p)) for p in history]
                 for mode, judge_id in judge_ids.items():
                     judgment_path = run_dir / 'judgments' / judge_id / f'{key}.json'
                     if judgment_path.exists():
-                        judgment = read(judgment_path)
+                        judgment = read_evidence(judgment_path)
                         entry['judgments'][mode] = {
                             'status': judgment['status'], 'verdict': judgment.get('verdict'),
                             'grade_report': judgment.get('grade_report'), 'error': judgment.get('error'),
@@ -102,6 +108,13 @@ def export_results(run_dir, manifest, tasks, *, output_dir=None, judge_ids=None,
                         entry['judgments'][mode] = {'status': 'pending'}
                 item['samples'].append(entry)
         bundle['tasks'].append(item)
+    samples = [sample for task in bundle['tasks'] for sample in task['samples']]
+    complete = all(sample['status'] == 'complete' and all(
+        judgment['status'] == 'complete' and judgment.get('applies_to_current_attempt')
+        for judgment in sample['judgments'].values()) for sample in samples)
+    bundle['projection_status'] = projection_status or ('complete' if complete else 'partial_recovered' if any(s['status'] != 'pending' for s in samples) else 'pending_initial')
+    bundle['projection_dirty'] = False
+    bundle['evidence_digest'] = hashlib.sha256(json.dumps(sorted(evidence), sort_keys=True, separators=(',', ':')).encode()).hexdigest()
     write(output_dir / 'results.json', bundle)
     write(output_dir / 'report.json', report_from_results(bundle))
     return bundle
