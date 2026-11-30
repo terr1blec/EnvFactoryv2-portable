@@ -35,8 +35,8 @@ def request_sentences(request: str) -> list[str]:
     parts = []
     for line in request.splitlines():
         line = re.sub(r"^\s*(?:[-*\u2022]|\d+[.)])\s+", "", line).strip()
-        parts.extend(part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Z0-9\"'(])", line) if part.strip())
-    return [part for part in parts if len(part.split()) >= 2]
+        parts.extend(part.strip() for part in re.split(r"(?<=[。！？；])\s*|(?<=[.!?;])\s+(?=[A-Z0-9\"'(])", line) if part.strip())
+    return [part for part in parts if any(char.isalnum() for char in part)]
 
 
 def get_review_agent_instructions(context, agent) -> str:
@@ -68,7 +68,7 @@ def get_review_agent_instructions(context, agent) -> str:
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
 
-# Assertion-Local Source Catalog (indexes restart at zero for EACH assertion)
+# Assertion-Local Source Catalog (cite handle strings; legacy local zero-based indexes also accepted)
 {json.dumps(value_source_catalog(ctx.evidence, ctx.preserved_check_ids or []), ensure_ascii=False)}
 
 # Frozen Value Cells Requiring Public Selection Grounds

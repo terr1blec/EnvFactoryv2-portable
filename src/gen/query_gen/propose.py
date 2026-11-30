@@ -22,6 +22,16 @@ if TYPE_CHECKING:
     from .run import QueryGenContext
 
 
+def build_evidence_scaffold(spec) -> dict:
+    """Required check slots only: the host never supplies business answers."""
+    return {check.id: {} for check in spec.checks}
+
+
+def build_source_catalog(evidence: dict) -> list[dict]:
+    from .value_grounding import value_source_catalog
+    return value_source_catalog(evidence)
+
+
 def render_context(gen, context: QueryGenContext) -> str:
     """Render public lifecycle context; state discovery happens through tools."""
     pending = context.current_scenario.pending_phases
@@ -66,6 +76,7 @@ async def propose(
         ),
         max_plan_calls=gen.config.max_plan_calls,
     )
+    prompt += "\n# Required Evidence Check IDs (fill every slot from public evidence)\n" + json.dumps(build_evidence_scaffold(task.spec))
     if blocked_routes:
         prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
     reset_note = (

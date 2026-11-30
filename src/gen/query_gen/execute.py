@@ -1067,6 +1067,7 @@ async def judge_candidate(
         require_reference_delivery(entries, task.reference.trajectory)
     except ModelOutputValidationError as exc:
         result = {"accepted": False, "route": "propose", "reason": "defect",
+                  "content_status": "defect", "verification_status": "partial",
                   "feedback": [{"owner": "propose", "check_id": "binding", "evidence": str(exc)}]}
         task.construction["review"] = result
         return result
@@ -1259,6 +1260,8 @@ async def judge_candidate(
     )
     result = {
         "accepted": not findings,
+        "content_status": "defect" if owners - {"infrastructure"} else "unknown" if findings else "passed",
+        "verification_status": "unverified" if "infrastructure" in owners else "complete" if not findings else "partial",
         # A leaked lever makes the task easier but not wrong: run.py accepts it once repairs run out
         "leaks_only": bool(findings) and all("lever" in item for item in findings),
         "route": route,

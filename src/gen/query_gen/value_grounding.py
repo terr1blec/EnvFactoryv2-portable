@@ -10,6 +10,18 @@ CLASSIFICATIONS = {
 }
 
 
+def source_handle(check_id: str, assertion_id: str, index: int) -> str:
+    from urllib.parse import quote
+    return f"{quote(check_id, safe='')}:{quote(assertion_id, safe='')}:s{index}"
+
+
+def _protocol_error(message):
+    error = ModelOutputValidationError(message)
+    error.error_kind = "protocol_error"
+    error.diagnostics = {"error_kind": "protocol_error", "message": message}
+    return error
+
+
 def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
     return [
         {"check_id": check_id, "assertion_id": assertion["id"], "row": row, "field": field}
@@ -24,7 +36,8 @@ def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
 def value_source_catalog(evidence: dict, preserved_check_ids=()) -> list[dict]:
     return [
         {"check_id": check_id, "assertion_id": assertion["id"],
-         "sources": [{"index": index, "source": source} for index, source in enumerate(assertion["sources"])]}
+         "sources": [{"index": index, "source": source,
+                      "handle": source_handle(check_id, assertion["id"], index)} for index, source in enumerate(assertion["sources"])]}
         for check_id, entry in evidence.items() if check_id not in preserved_check_ids
         for assertion in entry.get("binding", {}).get("assertions", [])
         if assertion["op"] in {"rows_equal", "rows_include"} and assertion["expected"]
@@ -35,7 +48,7 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
     """Check complete cell coverage, not natural-language entailment or literal occurrence."""
     def require(condition, message):
         if not condition:
-            raise ModelOutputValidationError(f"Review.value_grounding {message}")
+            raise _protocol_error(f"Review.value_grounding {message}")
 
     require(isinstance(items, list), "must be a list.")
     targets = frozen_value_targets(evidence, preserved_check_ids)
@@ -63,10 +76,12 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         if not isinstance(sources, list):
             errors.append("sources must be a list of local integer indexes")
         else:
-            invalid = [index for index in sources if type(index) is not int or not 0 <= index < source_count]
+            handles = {source_handle(item["check_id"], item["assertion_id"], i): i for i in range(source_count)}
+            resolved = [handles.get(index, -1) if isinstance(index, str) else index for index in sources]
+            invalid = [index for index, local in zip(sources, resolved) if type(local) is not int or not 0 <= local < source_count]
             if invalid:
                 errors.append(f"sources must index this frozen assertion's public sources (zero-based); invalid {invalid!r}")
-            valid = [index for index in sources if type(index) is int and 0 <= index < source_count]
+            valid = [index for index in resolved if type(index) is int and 0 <= index < source_count]
             if len(valid) != len(set(valid)):
                 errors.append("sources must not repeat indexes")
         alternatives = item["alternatives"]
@@ -92,6 +107,7 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         if classification in {"unique_derivation", "reasoning_disagreement"}:
             continue
         feedback.append({
+            "error_kind": "semantic_finding",
             "check_id": item["check_id"], "owner": "propose", "category": classification,
             "assertion_id": item["assertion_id"], "row": item["row"], "field": item["field"],
             "problem": f"Frozen value {coordinate!r}: {classification}: {item['reason']}",
@@ -106,7 +122,7 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
     if cell_errors:
         catalogs = [entry for entry in value_source_catalog(evidence, preserved_check_ids)
                     if (entry["check_id"], entry["assertion_id"]) in invalid_assertions]
-        raise ModelOutputValidationError(
+        raise _protocol_error(
             "Review.value_grounding cell errors (no candidate verdict or content finding established):\n"
             + "\n".join(cell_errors)
             + "\nAllowed assertion-local sources with original definitions: "

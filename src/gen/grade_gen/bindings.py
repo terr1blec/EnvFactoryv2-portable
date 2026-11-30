@@ -558,20 +558,39 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
     cases own source authority and semantic completeness.
     """
     from src.gen.evidence import normalize_trajectory
-    compared, expected, unbound = set(), [], set()
+    assertions, unbound = [], set()
     for entry in evidence.values():
         binding = entry.get("binding") or {}
         unbound.update(binding.get("unbound_fields") or {})
         for assertion in binding.get("assertions", []):
-            compared.update(assertion.get("fields") or ())
-            expected.extend(value for row in assertion.get("expected") or ()
-                            for _, value in _gg_leaves(row))
+            scopes = [(source["env"], source["path"]) for source in assertion.get("sources", [])
+                      if source.get("env") and source.get("path")]
+            # Derived joins may intentionally compare producers in different collections.
+            if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS
+                                      for f in assertion.get("fields", [])):
+                scopes = [(parts[0], [parts[1]]) for waived in binding.get("unbound_fields", {})
+                          if len(parts := waived.split(".", 2)) == 3]
+            assertions.append((assertion, scopes))
     choices = []
     for env, name, key, path, value in sorted(
             _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]):
         field = path
         leaf = field.rsplit(".", 1)[-1]
         qualified = f"{env}.{name}.{field}"
+        compared, expected = set(), []
+        for assertion, scopes in assertions:
+            if scopes and not any(e == env and p[0] == name and (len(p) < 2 or str(p[1]) == str(key))
+                                  for e, p in scopes):
+                continue
+            rows = assertion.get("expected") or []
+            identities = [row[identity] for row in rows for identity in ("id", "record_id", "key") if identity in row]
+            if identities and not any(_gg_same(identity, key) for identity in identities):
+                continue
+            if identities:
+                rows = [row for row in rows if any(_gg_same(row[identity], key)
+                        for identity in ("id", "record_id", "key") if identity in row)]
+            compared.update(assertion.get("fields") or ())
+            expected.extend(v for row in rows for _, v in _gg_leaves(row))
         if (field.split(".", 1)[0] in compared or leaf in compared
                 or _compared_via_join(leaf, compared)
                 or any(_waived_matches(qualified, waived) for waived in unbound)
