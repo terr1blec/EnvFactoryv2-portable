@@ -7,6 +7,7 @@ import threading
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
+from dataclasses import dataclass
 
 from src.rewards.grade_runtime import GRADE_TIMEOUT, GradeFCN, compile_grade_fcn, enforceable_timeout
 from src.rewards.penalty import calculate_penalty, parse_tool_calls
@@ -18,13 +19,16 @@ logger = logging.getLogger(__name__)
 logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
 
 
-def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0, grader_error=0.0) -> dict:
+def _reward(score=0.0, success=0.0, penalty=0.0, graded=0.0, success_bonus=0.0, grader_error=0.0, **metadata) -> dict:
     return {
         "score": max(0.0, score + success_bonus * success),
         "success": success,
         "penalty": penalty,
         "graded": graded,
         "grader_error": grader_error,
+        "grade_reward": score + penalty,
+        "length_penalty": penalty,
+        **metadata,
     }
 
 
@@ -47,7 +51,7 @@ def _grade_in_worker(payload: dict) -> dict:
         input=json.dumps(payload), text=True, stdout=subprocess.PIPE, timeout=GRADE_TIMEOUT, check=True,
         cwd=Path(__file__).resolve().parents[2],
         # One hash seed for every grading, so set-order-dependent graders score identical rollouts alike.
-        env={"PYTHONHASHSEED": "0", **os.environ},
+        env={**os.environ, "PYTHONHASHSEED": "0"},
     )
     return json.loads(result.stdout)
 
@@ -68,6 +72,33 @@ def get_grade_states(extra_info: dict) -> tuple[dict, dict]:
     return initial_state, final_state
 
 
+@dataclass(frozen=True)
+class AttemptEvidence:
+    initial_state: dict
+    final_state: dict
+    events: list
+    final_reply: str
+    provenance: str
+    completeness: str
+    backend: str
+    protocol_version: int = 1
+
+
+def parse_attempt_evidence(extra_info, solution_str, tool_format="qwen3", strict_evidence=False):
+    host = "executed_trajectory" in extra_info
+    present = "rollout_state" in extra_info and isinstance(to_JSON(extra_info["rollout_state"]), dict)
+    if strict_evidence and (not host or not present):
+        raise ValueError("strict evidence requires executed_trajectory and rollout_state")
+    events = extra_info["executed_trajectory"] if host else get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
+    if not isinstance(events, list):
+        raise ValueError("executed_trajectory must be a list")
+    initial, final = get_grade_states(extra_info)
+    return AttemptEvidence(initial, final, events, solution_str,
+                           "host_executed" if host else "legacy_reconstructed",
+                           "missing_rollout_state" if not present else "no_op" if initial == final and not events else "complete",
+                           "bound_fcn" if extra_info.get("grade_fcn") else "legacy_rule")
+
+
 def compute_tool_reward_fcn(
     data_source,
     solution_str,
@@ -79,11 +110,20 @@ def compute_tool_reward_fcn(
     tool_format: str = "qwen3",
     length_tolerance_ratio: float = 0.0,
     apply_penalty: bool = True,
+    strict_evidence: bool = False,
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using function-based method."""
     extra_info = extra_info or {}
     code = extra_info.get("grade_fcn") or ""
+    metadata = dict(evidence_provenance="host_executed" if "executed_trajectory" in extra_info else "legacy_reconstructed",
+                    state_completeness="missing_rollout_state", grader_backend="bound_fcn" if code else "legacy_rule",
+                    error_category="none")
+    try:
+        evidence = parse_attempt_evidence(extra_info, solution_str, tool_format, strict_evidence)
+        metadata["state_completeness"] = evidence.completeness
+    except Exception:
+        return _reward(grader_error=1.0, **{**metadata, "error_category": "runtime_error"})
     if not code:
         rule = compute_tool_reward_rule(
             data_source,
@@ -103,6 +143,7 @@ def compute_tool_reward_fcn(
             penalty=rule["penalty"],
             graded=0.0,
             success_bonus=success_bonus,
+            **metadata,
         )
 
     try:
@@ -120,18 +161,12 @@ def compute_tool_reward_fcn(
                 "success_bonus": success_bonus, "tool_format": tool_format,
                 "length_tolerance_ratio": length_tolerance_ratio,
                 "apply_penalty": apply_penalty,
+                "strict_evidence": strict_evidence,
                 **kwargs,
             })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
-        if "executed_trajectory" in extra_info:
-            trajectory = extra_info["executed_trajectory"]
-            if not isinstance(trajectory, list):
-                raise ValueError("executed_trajectory must be the host-recorded tool trajectory")
-        else:
-            # Legacy offline callers have no rollout host; Slime requires the
-            # authoritative field before invoking this shared reward function.
-            trajectory = get_tool_parser(tool_format).reconstruct_trajectory(solution_str)
-        initial_state, final_state = get_grade_states(extra_info)
+        trajectory = evidence.events
+        initial_state, final_state = evidence.initial_state, evidence.final_state
         if not get_state(extra_info):
             logger.warning(
                 "⚠️ compute_tool_reward_fcn: rollout_state missing; "
@@ -142,7 +177,8 @@ def compute_tool_reward_fcn(
             # Keep crashes distinguishable from timeouts. graded=0 marks an
             # invalid result that the Slime adapter excludes from learning.
             logger.warning(f"⚠️ compute_tool_reward_fcn: grade function failed: {report.error}")
-            return _reward(grader_error=0.0 if report.timed_out else 1.0)
+            return _reward(grader_error=0.0 if report.timed_out else 1.0,
+                           **{**metadata, "error_category": "timeout" if report.timed_out else "runtime_error"})
 
         penalty = 0.0
         if apply_penalty:
@@ -158,7 +194,9 @@ def compute_tool_reward_fcn(
             penalty=penalty,
             graded=1.0,
             success_bonus=success_bonus,
+            **metadata,
         )
     except Exception as e:
         logger.warning(f"⚠️ compute_tool_reward_fcn failed: {e}")
-        return _reward()
+        category = "timeout" if isinstance(e, (subprocess.TimeoutExpired, TimeoutError)) else "worker_error" if isinstance(e, (subprocess.CalledProcessError, json.JSONDecodeError)) else "runtime_error"
+        return _reward(grader_error=float(category != "timeout"), **{**metadata, "error_category": category})

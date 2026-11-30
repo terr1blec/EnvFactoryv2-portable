@@ -328,12 +328,21 @@ def _gg_claims(rows):
         if value is None or value == []: # A row derived from no stored record claims nothing
             continue
         refs = value if isinstance(value, (list, tuple)) and value and all(
-            isinstance(item, (list, tuple)) for item in value) else [value]
+            isinstance(item, (list, tuple, dict)) for item in value) else [value]
         for ref in refs:
+            scope = None
+            if isinstance(ref, dict):
+                if "fields" in ref or "ops" in ref:
+                    fields, ops = ref.get("fields"), ref.get("ops", ["update", "add", "delete"])
+                    if (fields is not None and (not isinstance(fields, (list, tuple)) or
+                            not all(isinstance(f, str) for f in fields))) or not isinstance(ops, (list, tuple)) or any(op not in ("update", "add", "delete") for op in ops):
+                        raise ValueError("invalid @record fields or ops")
+                    scope = (None if fields is None else tuple(fields), tuple(ops))
+                ref = (ref.get("env"), ref.get("collection"), ref.get("id"))
             if not (isinstance(ref, (list, tuple)) and len(ref) == 3 and (ref[0] is None or isinstance(ref[0], str))
                     and isinstance(ref[1], str) and isinstance(ref[2], (str, int))):
                 raise ValueError(f"@record must be [env, collection, record_id] from table(), or a list of them: {ref!r}")
-            claims.add((ref[0], ref[1], str(ref[2])))
+            claims.add((ref[0], ref[1], str(ref[2])) + (() if scope is None else (scope,)))
     return claims
 
 
@@ -345,7 +354,9 @@ def _gg_unclaimed(claims, drift, initial, final):
     A payload-level claim with env=None is valid only when that collection/id has one owner
     across both snapshots; otherwise require table(..., env=...) to avoid cross-env claims.
     """
-    unscoped = {(name, key) for env, name, key in claims if env is None}
+    scoped = [ref for ref in claims if len(ref) == 4]
+    claims = {ref for ref in claims if len(ref) == 3}
+    unscoped = {(ref[1], ref[2]) for ref in list(claims) + scoped if ref[0] is None}
     if unscoped:
         owners = {ref: set() for ref in unscoped}
         for state in (initial, final):
@@ -354,10 +365,24 @@ def _gg_unclaimed(claims, drift, initial, final):
                 for name, key in unscoped:
                     if key in records.get(name, {}):
                         owners[name, key].add(env)
-        claims = claims | {(next(iter(envs)), name, key) for (name, key), envs in owners.items() if len(envs) == 1}
+        claims |= {(next(iter(owners[name, key])), name, key) for env, name, key in list(claims)
+                   if env is None and len(owners[name, key]) == 1}
+        scoped += [(next(iter(owners[name, key])), name, key, scope) for env, name, key, scope in list(scoped)
+                   if env is None and len(owners[name, key]) == 1]
 
     def claimed(env, name, key):
         return (env, name, key) in claims
+
+    def unauthorized(env, name, key, fields, op):
+        if claimed(env, name, key):
+            return []
+        allowed = set()
+        for e, n, k, (permitted, ops) in scoped:
+            if (e, n, k) == (env, name, key) and op in ops:
+                if permitted is None or op == "delete":
+                    return []
+                allowed.update(permitted)
+        return sorted(set(fields) - allowed)
 
     unclaimed = []
     for env, collections in _gg_touched(initial, final).items():
@@ -365,14 +390,20 @@ def _gg_unclaimed(claims, drift, initial, final):
             opened = (drift.get(env) or {}).get(name) or {}
             for key, fields in records.items():
                 extra = sorted(set(fields) - set(opened.get(key) or ()))
+                extra = unauthorized(env, name, key, extra, "delete" if "*" in fields else "update")
                 if extra and "*" not in (opened.get(key) or ()) and not claimed(env, name, key):
                     unclaimed.append({"env": env, "collection": name, "id": key, "fields": extra})
     for env, collections in _gg_added(initial, final).items():
         for name, keys in collections.items():
             if _GG_NEW in ((drift.get(env) or {}).get(name) or {}):
                 continue
-            unclaimed.extend({"env": env, "collection": name, "id": key, "added": True}
-                             for key in keys if not claimed(env, name, key))
+            for key in keys:
+                fields = unauthorized(env, name, key, _gg_stable(_gg_records(final[env])[name][key]), "add")
+                if fields:
+                    detail = {"env": env, "collection": name, "id": key, "added": True}
+                    if any((e, n, k) == (env, name, key) for e, n, k, scope in scoped):
+                        detail["fields"] = fields
+                    unclaimed.append(detail)
     return unclaimed
 
 
