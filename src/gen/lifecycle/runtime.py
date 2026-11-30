@@ -25,7 +25,7 @@ def render_materialized_boundary(context, phase_id: str) -> str:
     return "No earlier boundary for this phase; Seed materializes its opening."
 
 
-def replay_author_calls(manager, state, calls, *, mode, envs):
+def replay_author_calls(manager, state, calls, *, mode, envs, world_validation_hook=None):
     """Replay the current scoped authoring records; reads are never persisted."""
     author = WorldAuthor(manager, state, envs, mode)
     for call in calls:
@@ -40,14 +40,18 @@ def replay_author_calls(manager, state, calls, *, mode, envs):
             raise ValueError("Invalid authoring arguments")
         author.apply(args["edits"])
     author.validate()
+    if world_validation_hook is not None:
+        world_validation_hook(manager, deepcopy(author.state))
     return deepcopy(author.state)
 
 
 class LifecycleRuntime:
     """Move every environment clock between Phases and replay Advance tool calls."""
 
-    def __init__(self, tool_manager: ToolManager):
+    def __init__(self, tool_manager: ToolManager, *, world_validation_hook=None):
         self.tool_manager = tool_manager
+        self.world_validation_hook = world_validation_hook
+        self.world_validation_receipt = None
 
     @staticmethod
     def _time(value: str) -> datetime | None:
@@ -88,8 +92,11 @@ class LifecycleRuntime:
 
     def advance_clocks(self, state: State, new_time: str) -> State:
         """Move every environment to `new_time`; environments without a clock pass through unchanged."""
-        return {
+        result = {
             env: self.tool_manager.advance_state(env, env_state, new_time)
             for env, env_state in state.items()
         }
+        if self.world_validation_hook is not None:
+            self.world_validation_receipt = self.world_validation_hook(self.tool_manager, deepcopy(result))
+        return result
 

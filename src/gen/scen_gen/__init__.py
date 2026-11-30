@@ -181,6 +181,8 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
 @dataclass
 class ScenGenConfig(GenConfig):
     agent_names = ("plan", "seed")
+    world_validation_mode: str = "shadow"
+    world_validation_options: dict = field(default_factory=dict)
 
     # Pipeline configuration
     seed: Optional[int] = None
@@ -202,6 +204,8 @@ class ScenGenConfig(GenConfig):
 
     def __post_init__(self):
         super().__post_init__()
+        if self.world_validation_mode not in {"shadow", "strict"}:
+            raise ValueError("Invalid world_validation_mode")
         validate_goal_weights(self.goal_weights)
         validate_writing_weights(self.writing_weights)
         if type(self.writing_diversity_enabled) is not bool:
@@ -629,6 +633,12 @@ class ScenGen(Gen):
         # A later situation may rest on existing environments, which Advance edits after Seed
         receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
         drafts.pop(sub_id, None)
+        from src.gen.world_validation import validate_world
+        receipt["world_validation"] = validate_world(
+            self.tool_manager, {**(existing_state or {}), **state},
+            mode=getattr(self.config, "world_validation_mode", "shadow"),
+            **getattr(self.config, "world_validation_options", {}),
+        ).to_dict()
         return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:
