@@ -49,9 +49,10 @@ def build_binding_draft(spec, initial_state, final_state, executed_trajectory):
     raw = executed_trajectory or []
     events = calls(raw if all(isinstance(e, dict) and 'arguments' in e and 'result' in e for e in raw)
                    else normalize_trajectory(raw))
-    args = [(p.rsplit('.', 1)[-1], v, e) for e in events
+    args = [(idx, p.rsplit('.', 1)[-1], v, e) for idx, e in enumerate(events)
             for p, v in _gg_leaves(e['arguments'])]
-    results = [(v, e) for e in events for _, v in _gg_leaves(e['result'])]
+    results = [(idx, v, e) for idx, e in enumerate(events) for _, v in _gg_leaves(e['result'])]
+    initial_leaves = [v for _, v in _gg_leaves(initial_state)]
     draft = BindingDraft([], [], [], [], {c.id: {} for c in spec.checks})
     for env in sorted(set(initial_state) | set(final_state)):
         old, new = _gg_records(initial_state.get(env)), _gg_records(final_state.get(env))
@@ -69,21 +70,38 @@ def build_binding_draft(spec, initial_state, final_state, executed_trajectory):
                     if field in before and field in after and _gg_same(before[field], after[field]):
                         continue
                     value = after.get(field)
-                    supplied = next((e for p, v, e in args if field in after and _gg_same(v, value)
-                                     and (p == field.rsplit('.', 1)[-1] or isinstance(value, str))), None)
-                    returned = next((e for v, e in results if field in after and _gg_same(v, value)), None)
-                    identity = bool(re.search(r'(^|_)(id|number|code|version|timestamp)$', field.rsplit('.', 1)[-1]))
-                    origin = 'call_arg' if supplied else 'tool_generated' if returned and identity else 'derived_or_unknown'
+                    leaf = field.rsplit('.', 1)[-1]
+                    sup_hit = next(((idx, e) for idx, p, v, e in args if field in after and _gg_same(v, value)
+                                    and (p == leaf or isinstance(value, str))), None)
+                    ret_hit = next(((idx, e) for idx, v, e in results if field in after and _gg_same(v, value)), None)
+                    supplied = sup_hit[1] if sup_hit else None
+                    returned = ret_hit[1] if ret_hit else None
+                    identity = bool(re.search(r'(^|_)(id|number|code|version|revision|timestamp)$', leaf))
+                    is_revision = leaf in {'version', 'previous_version', 'revision'}
+                    existed_in_initial = any(_gg_same(value, iv) for iv in initial_leaves)
+                    allocated_first = (
+                        returned is not None and identity
+                        and (is_revision or not existed_in_initial)
+                        and (sup_hit is None or ret_hit[0] < sup_hit[0])
+                    )
+                    if allocated_first:
+                        origin = 'tool_generated'
+                    elif supplied:
+                        origin = 'call_arg'
+                    elif returned and identity and (is_revision or not existed_in_initial):
+                        origin = 'tool_generated'
+                    else:
+                        origin = 'derived_or_unknown'
                     path = f'{env}.{collection}.{field}'
                     if origin == 'tool_generated':
                         draft.generated_id_fields.append(path)
-                    event = supplied or returned or (events[-1] if events else {})
+                    event = (returned if origin == 'tool_generated' else supplied or returned) or (events[-1] if events else {})
                     handle = {**ref, 'path': path, 'tool': event.get('name'), 'call_id': event.get('call_id')}
                     draft.mutations.append(FieldMutation(
                         f'm{len(draft.mutations)}', env, collection, rid, field,
                         'add' if field not in before else 'delete' if field not in after else 'update',
                         deepcopy(before.get(field)), deepcopy(value), origin,
-                        'exact' if supplied else 'join_key' if origin == 'tool_generated' else 'unbound', handle))
+                        'join_key' if origin == 'tool_generated' else 'exact' if origin == 'call_arg' else 'unbound', handle))
     draft.generated_id_fields = sorted(set(draft.generated_id_fields))
     return draft
 

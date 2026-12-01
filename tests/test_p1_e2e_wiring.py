@@ -229,3 +229,70 @@ def test_auto_sync_marks_newly_created_record_version_one_unbound():
     assert "version" not in evidence["transport_ok"]["binding"]["assertions"][0]["fields"]
     assert "HB.transport_requests.version" in evidence["transport_ok"]["binding"]["unbound_fields"]
     assert undisposed_choices(evidence, initial, final, traj) == []
+
+
+def test_tool_allocated_version_forwarded_to_later_call_is_auto_unpinned():
+    from src.gen.query_gen.propose import _auto_unpin_generated_ids
+
+    spec = TaskSpec(
+        goal="Prepare and export offer correction",
+        rationale="test",
+        levers=[],
+        checks=[TaskCheck(id="offer_ok", kind="subgoal", intent="Offer corrected", evidence_kind="state", mistake="wrong")],
+    )
+    initial = {
+        "NG": {
+            "offer_versions": {
+                "DON-1:1": {"offer_id": "DON-1", "store_id": "ST-1", "version": 1, "estimated_pounds": 640}
+            }
+        }
+    }
+    final = {
+        "NG": {
+            "offer_versions": {
+                "DON-1:1": {"offer_id": "DON-1", "store_id": "ST-1", "version": 1, "estimated_pounds": 640},
+                "DON-1:2": {"offer_id": "DON-1", "store_id": "ST-1", "version": 2, "previous_version": 1, "estimated_pounds": 545},
+            }
+        }
+    }
+    traj = [
+        {
+            "call_id": "c1",
+            "name": "ng_prepare_correction",
+            "arguments": {"offer_id": "DON-1"},
+            "result": {"offer_id": "DON-1", "store_id": "ST-1", "version": 2, "previous_version": 1},
+            "ok": True,
+        },
+        {
+            "call_id": "c2",
+            "name": "ng_update_draft",
+            "arguments": {"offer_id": "DON-1", "version": 2, "estimated_pounds": 545},
+            "result": {"offer_id": "DON-1", "version": 2, "estimated_pounds": 545},
+            "ok": True,
+        },
+    ]
+    draft = build_binding_draft(spec, initial, final, traj)
+    assert "NG.offer_versions.version" in draft.generated_id_fields
+    assert "NG.offer_versions.previous_version" in draft.generated_id_fields
+    assert "NG.offer_versions.offer_id" not in draft.generated_id_fields
+
+    evidence = {
+        "offer_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a_offer",
+                    "op": "rows_equal",
+                    "scope": "NG.offer_versions current",
+                    "fields": ["offer_id", "version", "previous_version", "estimated_pounds"],
+                    "expected": [{"offer_id": "DON-1", "version": 2, "previous_version": 1, "estimated_pounds": 545}],
+                    "sources": [{"kind": "tool", "tool": "ng_update_draft"}],
+                }]
+            }
+        }
+    }
+    unpinned = _auto_unpin_generated_ids(evidence, draft)
+    assert "offer_ok/a_offer:NG.offer_versions.version" in unpinned
+    assert "offer_ok/a_offer:NG.offer_versions.previous_version" in unpinned
+    assert evidence["offer_ok"]["binding"]["assertions"][0]["fields"] == ["offer_id", "estimated_pounds"]
+    assert "NG.offer_versions.version" in evidence["offer_ok"]["binding"]["unbound_fields"]
+    assert "NG.offer_versions.previous_version" in evidence["offer_ok"]["binding"]["unbound_fields"]

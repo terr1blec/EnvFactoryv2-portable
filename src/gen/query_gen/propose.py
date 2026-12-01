@@ -250,12 +250,15 @@ def _pinned_generated_id_problems(evidence: dict, draft) -> list[str]:
 
 
 def _auto_unpin_generated_ids(evidence: dict, draft) -> list[str]:
-    """Deterministically unpin freshly tool-generated IDs when business fields remain."""
+    """Deterministically unpin freshly tool-generated IDs and monotonic revision counters when business fields remain."""
     generated = {
         (m.field.rsplit(".", 1)[-1], json.dumps(m.after, sort_keys=True, default=str)): m
         for m in draft.mutations
         if m.value_origin == "tool_generated" and m.op == "add"
-        and m.field.rsplit(".", 1)[-1].endswith("_id")
+        and (
+            m.field.rsplit(".", 1)[-1].endswith("_id")
+            or m.field.rsplit(".", 1)[-1] in {"version", "previous_version", "revision"}
+        )
     }
     if not generated:
         return []
