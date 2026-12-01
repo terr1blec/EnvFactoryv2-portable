@@ -400,15 +400,16 @@ For an essential unobservable outcome reject the Design as inaccessible_evidence
 A preservation check's assertions must hold on the unchanged opening state. Protect records and
 fields outside authorized changes, including protected fields on active subjects; put required
 new effects in state checks instead.
-Requested answer facts: when the request explicitly asks to be told identifiers, statuses, money
-amounts or instants (a list, table, worksheet or stated time), first bind the read or state that
+Requested answer facts: when the request explicitly asks to be told identifiers, statuses,
+quantities/numbers (with optional unit like "number:each", "number:%", "number:hours"), reason codes,
+money amounts or instants (a list, table, worksheet or stated time), first bind the read or state that
 establishes them as a rows_equal/rows_include assertion with literal expected rows, then add to
 that binding "answer_facts": [{"assertion": "that assertion id", "quote": "exact request words
 asking to be told", "key": "identifier field naming each row, or null for a single row",
-"fields": {"field": "id" | "status" | "instant" | "amount:USD"}}]. The host, not the grader,
+"fields": {"field": "id" | "status" | "instant" | "number" | "number:<unit>" | "reason" | "amount:USD"}}]. The host, not the grader,
 checks every frozen row's listed values in the final reply, associated with that row's key; an
-instant needs an explicit zone and an amount its ISO currency code. Do not use answer_facts for
-facts the user did not ask to be told, for prose or for dynamic expected=[] rows. reference_reply
+instant needs an explicit zone, a money amount its ISO currency code (use "number" or "number:<unit>" for non-currency quantities). Do not use answer_facts for
+facts the user did not ask to be told, for free prose or for dynamic expected=[] rows. reference_reply
 must state every answer_facts value and associate each value with its requested subject. Wording,
 row order and supported table, list or prose presentation are not grading requirements.
 """ + EVIDENCE_RULES

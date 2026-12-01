@@ -266,7 +266,7 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
                 feedback.append({
                     "check_id": ",".join(item["assertions"]) or "task", "owner": "design",
                     "problem": f"Unsupported reply delivery boundary for {obligation['quote']!r}: "
-                               "binding.answer_facts supports only typed identifiers, statuses, amounts and instants; "
+                               "binding.answer_facts supports only typed identifiers, statuses, numbers/units, reason codes, amounts and instants; "
                                "state coverage does not establish delivery of this requested result.",
                     "suggestion": "Redesign around independently checkable delivery without losing the requested "
                                   "deliverable. Do not remove the user request, weaken state assertions, or "

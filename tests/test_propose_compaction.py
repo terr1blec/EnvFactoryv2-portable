@@ -228,3 +228,76 @@ def test_compact_tool_payload_preserves_nested_envelope_keys():
     assert "ZZZZ" not in compacted
 
 
+def test_auto_sync_uncovered_choices_handles_versioned_and_multirow_assertions():
+    from src.gen.query_gen.propose import _auto_sync_uncovered_choices
+
+    final_state = {
+        "GearworksSupply": {
+            "shipments": {
+                "SH-2026-0311": [
+                    {
+                        "shipment_id": "SH-2026-0311",
+                        "order_id": "PO-2026-0044",
+                        "version": 1,
+                        "supersedes_version": None,
+                        "carrier": "Summit Haulage",
+                        "unit": "each",
+                    }
+                ],
+                "SH-2026-0312": [
+                    {
+                        "shipment_id": "SH-2026-0312",
+                        "order_id": "PO-2026-0051",
+                        "version": 1,
+                        "supersedes_version": None,
+                        "carrier": "Kestrel Freight",
+                        "unit": "each",
+                    }
+                ],
+            }
+        }
+    }
+    evidence = {
+        "shipments_check": {
+            "binding": {
+                "allowed_variation": "Exact shipments.",
+                "assertions": [
+                    {
+                        "id": "gw_shipments",
+                        "op": "rows_equal",
+                        "scope": "GearworksSupply shipments for both orders",
+                        "sources": [],
+                        "fields": ["order_id"],
+                        "expected": [
+                            {"order_id": "PO-2026-0044"},
+                            {"order_id": "PO-2026-0051"},
+                        ],
+                    }
+                ],
+            }
+        }
+    }
+    choices = [
+        {"field": "GearworksSupply.shipments.carrier", "record": "SH-2026-0311#v1"},
+        {"field": "GearworksSupply.shipments.carrier", "record": "SH-2026-0312#v1"},
+        {"field": "GearworksSupply.shipments.supersedes_version", "record": "SH-2026-0311#v1"},
+    ]
+    draft = SimpleNamespace(
+        generated_id_fields=[],
+        added_records=[
+            {"env": "GearworksSupply", "collection": "shipments", "record_id": "SH-2026-0311#v1"},
+            {"env": "GearworksSupply", "collection": "shipments", "record_id": "SH-2026-0312#v1"},
+        ],
+    )
+    synced = _auto_sync_uncovered_choices(evidence, choices, final_state, draft)
+    assert any("carrier(multi:2)" in s for s in synced)
+    assert any("supersedes_version(unbound)" in s for s in synced)
+    assertion = evidence["shipments_check"]["binding"]["assertions"][0]
+    assert "carrier" in assertion["fields"]
+    assert assertion["expected"] == [
+        {"order_id": "PO-2026-0044", "carrier": "Summit Haulage"},
+        {"order_id": "PO-2026-0051", "carrier": "Kestrel Freight"},
+    ]
+    assert "GearworksSupply.shipments.supersedes_version" in evidence["shipments_check"]["binding"]["unbound_fields"]
+
+

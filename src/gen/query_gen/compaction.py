@@ -176,7 +176,10 @@ class ReadOnlyWorldDossier:
         header = (
             "\n# Verified Opening-State Read-Only Dossier\n"
             "Earlier exploration on this exact opening world already observed these read-only tool results. "
-            "Reuse these facts directly without repeating identical list/get reads unless you need a field omitted from a compacted summary:\n"
+            "Reuse these facts during exploration without repeating identical list/get reads unless you need a field omitted from a compacted summary.\n"
+            "IMPORTANT RULES FOR USING THIS DOSSIER:\n"
+            "1. You MUST still make at least one live exploratory public tool call before returning <proposal> (especially to test your writes).\n"
+            "2. A solver will NOT see this dossier: inside your final `tool_calls` plan, NEVER use record IDs from this dossier as bare literals — always include the `list`/`get` calls that return them and reference them with `$from`.\n"
         )
         lines = []
         budget = max_chars - len(header)

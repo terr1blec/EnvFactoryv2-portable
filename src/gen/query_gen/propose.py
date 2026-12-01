@@ -329,14 +329,73 @@ def _auto_unpin_generated_ids(evidence: dict, draft) -> list[str]:
     return unpinned
 
 
+def _resolve_state_record(col_records: dict, record_key: str) -> dict | None:
+    """Resolve a flat or versioned (`ID#vN` / `ID@vN`) record from `_gg_records`."""
+    direct = col_records.get(record_key)
+    if isinstance(direct, dict):
+        return direct
+    if isinstance(direct, list) and direct and isinstance(direct[-1], dict):
+        return direct[-1]
+    for sep in ("#v", "@v"):
+        if sep in record_key:
+            base, ver_str = record_key.rsplit(sep, 1)
+            versions = col_records.get(base)
+            if isinstance(versions, list) and ver_str.isdigit():
+                ver_num = int(ver_str)
+                for item in versions:
+                    if isinstance(item, dict) and item.get("version") == ver_num:
+                        return item
+                if 1 <= ver_num <= len(versions) and isinstance(versions[ver_num - 1], dict):
+                    return versions[ver_num - 1]
+    return None
+
+
+def _all_state_record_dicts(col_records: dict) -> list[dict]:
+    """Flatten flat and versioned (`{id: [v1, v2]}`) collection records into individual dicts."""
+    out = []
+    for val in col_records.values():
+        if isinstance(val, dict):
+            out.append(val)
+        elif isinstance(val, list):
+            out.extend(item for item in val if isinstance(item, dict))
+    return out
+
+
+def _match_rows_to_records(rows: list[dict], predicates: dict, candidate_recs: list[dict]) -> list[dict] | None:
+    """Match every expected row 1-to-1 unambiguously against `candidate_recs` on existing non-predicate fields."""
+    from src.gen.grade_gen.helpers import _gg_same
+
+    if not rows or not all(isinstance(r, dict) for r in rows):
+        return None
+    if len(rows) == 1 and len(candidate_recs) == 1:
+        return [candidate_recs[0]]
+    matched: list[dict] = []
+    used_indices: set[int] = set()
+    for row in rows:
+        compare_keys = [k for k in row if k not in (predicates or {})]
+        if not compare_keys:
+            return None
+        hits = [
+            idx for idx, rec in enumerate(candidate_recs)
+            if idx not in used_indices
+            and all(k in rec and _gg_same(rec[k], row[k]) for k in compare_keys)
+        ]
+        if len(hits) != 1:
+            return None
+        used_indices.add(hits[0])
+        matched.append(candidate_recs[hits[0]])
+    return matched
+
+
 def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_state: dict, draft) -> list[str]:
-    """Deterministically add omitted call-arg fields into an existing single-row assertion for the same collection."""
+    """Deterministically sync omitted call-arg fields into matching single-row or multi-row assertions."""
     from src.gen.grade_gen.bindings import _scope_mentions_collection
     from src.gen.grade_gen.helpers import _gg_records
 
     gen_paths = set(draft.generated_id_fields)
     added_keys = {(r["env"], r["collection"], r["record_id"]) for r in (draft.added_records or [])}
     synced = []
+    processed_multi: set[tuple[str, str, str, str, str]] = set()
     for item in choices:
         qualified = item["field"]
         parts = qualified.split(".", 2)
@@ -344,10 +403,11 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
             continue
         env, col, attr = parts
         top_field = attr.split(".", 1)[0]
-        rec = (_gg_records(final_state.get(env)).get(col) or {}).get(item["record"])
+        col_records = _gg_records(final_state.get(env)).get(col) or {}
+        rec = _resolve_state_record(col_records, item["record"])
         if not isinstance(rec, dict) or top_field not in rec:
             continue
-        # Find an unambiguous single-row assertion already targeting `(env, col)`.
+        # Find an assertion already targeting `(env, col)` (prefer exact collection mention / source path).
         target = None
         for check_id, entry in evidence.items():
             binding = entry.get("binding") or {}
@@ -356,7 +416,7 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
                     continue
                 scope_text = assertion.get("scope") or ""
                 rows = assertion.get("expected") or []
-                if len(rows) != 1 or not isinstance(rows[0], dict):
+                if not rows or not all(isinstance(r, dict) for r in rows):
                     continue
                 if _scope_mentions_collection(scope_text, env, col) or any(
                     isinstance(s, dict) and s.get("env") == env and (s.get("path") or [None])[0] == col
@@ -384,18 +444,39 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
         if target is None:
             continue
         check_id, assertion = target
-        if top_field in {"version", "revision"} and rec.get(top_field) == 1 and (env, col, item["record"]) in added_keys:
+        is_added = (env, col, item["record"]) in added_keys or any(
+            (env, col, k) in added_keys for k in (item["record"].split("#v")[0], item["record"].split("@v")[0])
+        )
+        if is_added and (
+            (top_field in {"version", "revision"} and rec.get(top_field) == 1)
+            or (top_field == "supersedes_version" and rec.get(top_field) is None)
+        ):
             binding = evidence[check_id].setdefault("binding", {})
             binding.setdefault("unbound_fields", {}).setdefault(
                 f"{env}.{col}.{top_field}",
-                "Revision number on a newly created record may exceed 1 if revised during a valid recovery route.",
+                "Initial version/supersedes metadata on a newly created record may advance during a valid recovery route.",
             )
             synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}(unbound)")
             continue
+        rows = assertion["expected"]
+        if len(rows) == 1:
+            if top_field not in assertion["fields"]:
+                assertion["fields"].append(top_field)
+            rows[0][top_field] = deepcopy(rec[top_field])
+            synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}")
+            continue
+        dedup_key = (check_id, assertion["id"], env, col, top_field)
+        if dedup_key in processed_multi:
+            continue
+        matched = _match_rows_to_records(rows, assertion.get("predicates") or {}, _all_state_record_dicts(col_records))
+        if matched is None or not all(top_field in m for m in matched):
+            continue
+        processed_multi.add(dedup_key)
         if top_field not in assertion["fields"]:
             assertion["fields"].append(top_field)
-        assertion["expected"][0][top_field] = deepcopy(rec[top_field])
-        synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}")
+        for row, mrec in zip(rows, matched):
+            row[top_field] = deepcopy(mrec[top_field])
+        synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}(multi:{len(rows)})")
     return synced
 
 
