@@ -27,6 +27,12 @@ def build_evidence_scaffold(spec) -> dict:
     return {check.id: {} for check in spec.checks}
 
 
+def draft_binding_from_execution(spec, initial_state, final_state, trajectory):
+    """Opt-in host diff inventory; leaves the default Propose protocol unchanged."""
+    from .binding_draft import build_binding_draft
+    return build_binding_draft(spec, initial_state, final_state, trajectory)
+
+
 def build_source_catalog(evidence: dict) -> list[dict]:
     from .value_grounding import value_source_catalog
     return value_source_catalog(evidence)

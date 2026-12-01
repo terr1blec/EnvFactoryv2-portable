@@ -8,10 +8,11 @@ from .writing import ORIGINAL_WRITING_RULE, render_writing_rules
 def get_propose_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
     """Give Propose the public tool syntax and active tool boundary."""
     ctx = context.context
+    guidance = "\nWhen filling the evidence scaffold, never freeze tool-allocated IDs as literal expected values; compare their relationships using dynamic join keys instead."
     style = getattr(ctx, "_propose_writing_style", None)
     if style is None:
-        return ctx.propose_prompt
-    return ctx.propose_prompt.replace(ORIGINAL_WRITING_RULE, render_writing_rules(style), 1)
+        return ctx.propose_prompt + guidance
+    return ctx.propose_prompt.replace(ORIGINAL_WRITING_RULE, render_writing_rules(style), 1) + guidance
 
 
 def get_backward_judge_agent_instructions(context: RunContextWrapper, agent: Agent) -> str:
