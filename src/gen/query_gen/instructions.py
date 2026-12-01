@@ -18,8 +18,9 @@ def get_propose_agent_instructions(context: RunContextWrapper, agent: Agent) -> 
         "that are legally bounded rather than uniquely fixed to one literal, OR state the user's explicit "
         "selection criterion in task.request so every exact literal cell is uniquely grounded; "
         "(3) only declare binding.supported_variations when a distinct whole-task alternative route truly "
-        "satisfies EVERY check in the task (never declare a single-check shortcut that violates another check); "
-        "use [] when no separate whole-task variation is needed."
+        "satisfies EVERY check AND yields a different final business state (e.g. a higher revision version "
+        "or an optional faithful peer mirror; never declare an in-place edit that ends in the identical final state "
+        "or a single-check shortcut that violates another check); use [] otherwise."
         if auto_diff else ""
     )
     style = getattr(ctx, "_propose_writing_style", None)
