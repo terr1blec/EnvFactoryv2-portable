@@ -486,7 +486,10 @@ handled the same way is breadth, not difficulty.
   preservation checks <= min(""" + str(MAX_PRESERVATION_CHECKS) + """, state_checks - 1) so a single-write
   task does not hide behind preservation checks. At least one check is state and at most """ + str(MAX_PRESERVATION_CHECKS) + """ are preservation: a prohibition earns its
   place only when the request tempts a solver to break it. Preservation must hold on the
-  unchanged opening; required new work belongs in state checks. These checks never grade the
+  unchanged opening; required new work belongs in state checks. Phrase every preservation intent
+  purely as what must not be altered, deleted, withdrawn, or violated on existing opening state
+  (never phrase it as "the corrected/updated/new record retains ...", which evaluates false when
+  no correction has happened yet). These checks never grade the
   final reply; Propose may bind separately host-graded answer_facts only when explicitly requested.
 - Every check is decided by structured values: ids, links, statuses, enums, flags, numbers,
   amounts and dates in initial/final state or recorded tool arguments/results. Link action
