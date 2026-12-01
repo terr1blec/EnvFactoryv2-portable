@@ -92,7 +92,7 @@ async def propose(
         "needs no further exploration; preserve valid calls and evidence bindings."
     )
     auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
-    max_binding_repairs = 3 if auto_diff else 2
+    max_binding_repairs = 2
     for repair_attempt in range(max_binding_repairs + 1):
         trajectory, _, reason, _ = await run_public_tool_loop(
             gen, context, agent, prompt, sub_id=sub_id,
@@ -277,7 +277,7 @@ def _require_disposed_choices(
                 "Binding pins tool-generated IDs as literal expected values:\n- "
                 + "\n- ".join(pinned)
                 + "\nRemove the generated ID from fields/expected (select the record by business keys and declare the generated ID unbound or join-only).\n"
-                + render_binding_draft_for_prompt(draft)
+                + render_binding_draft_for_prompt(draft, only_paths=set(draft.generated_id_fields))
             )
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
@@ -285,7 +285,8 @@ def _require_disposed_choices(
         draft_hint = ""
         if draft is not None:
             from .binding_draft import render_binding_draft_for_prompt
-            draft_hint = "\n\nHost-computed state diff inventory (use these exact paths and do not pin tool-generated IDs):\n" + render_binding_draft_for_prompt(draft)
+            missing_paths = {item["field"] for item in choices}
+            draft_hint = "\n\nHost-computed diff for uncovered fields (do not pin tool-generated IDs):\n" + render_binding_draft_for_prompt(draft, only_paths=missing_paths)
         raise ModelOutputValidationError(
             "Your reference calls set these stored values (grouped by Env.collection[record_id]), "
             f"but no assertion compares them and no binding declares them unbound: "

@@ -570,6 +570,24 @@ def _compared_via_join(leaf: str, compared: set[str]) -> bool:
     return False
 
 
+def _version_base(record_key: str) -> str:
+    """Base business key before a version delimiter (`:2` or `#2`)."""
+    text = str(record_key)
+    for sep in (":", "#"):
+        if sep in text:
+            head, tail = text.rsplit(sep, 1)
+            if tail.isdigit():
+                return head
+    return text
+
+
+def _scope_mentions_collection(scope_text: str, env: str, collection: str) -> bool:
+    """Whether an assertion's scope prose/JSON explicitly targets `(env, collection)`."""
+    if not scope_text or not isinstance(scope_text, str):
+        return False
+    return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(collection)}(?![A-Za-z0-9_])", scope_text))
+
+
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Values the reference chose that no assertion compares and no binding declares unbound.
 
@@ -579,36 +597,63 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
     cases own source authority and semantic completeness.
     """
     from src.gen.evidence import normalize_trajectory
+    raw_choices = sorted(
+        _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]
+    )
+    mutated_collections = {(env, name) for env, name, _, _, _ in raw_choices}
     assertions, unbound = [], set()
     for entry in evidence.values():
         binding = entry.get("binding") or {}
         unbound.update(binding.get("unbound_fields") or {})
         for assertion in binding.get("assertions", []):
-            scopes = [(source["env"], source["path"]) for source in assertion.get("sources", [])
-                      if source.get("env") and source.get("path")]
+            scope_text = assertion.get("scope") or ""
+            # Prefer explicit target collections named in assertion.scope over read-only lookup sources
+            # (e.g. a contact read from `store_contacts` and written into `offer_versions`).
+            scope_targets = [
+                (env, [col]) for env, col in sorted(mutated_collections)
+                if _scope_mentions_collection(scope_text, env, col)
+                and (env in scope_text or sum(1 for _, c in mutated_collections if c == col) == 1)
+            ]
+            if scope_targets:
+                scopes = scope_targets
+            else:
+                # Only treat `sources` pointing into actually mutated collections as target-scope constraints;
+                # citations to unmutated lookup tables describe value provenance, not the written target.
+                scopes = [
+                    (source["env"], source["path"]) for source in assertion.get("sources", [])
+                    if source.get("env") and source.get("path")
+                    and (source["env"], source["path"][0]) in mutated_collections
+                ]
             # Derived joins may intentionally compare producers in different collections.
             if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS
                                       for f in assertion.get("fields", [])):
                 scopes = [(parts[0], [parts[1]]) for waived in binding.get("unbound_fields", {})
-                          if len(parts := waived.split(".", 2)) == 3]
+                          if len(parts := waived.split(".", 2)) == 3
+                          and (parts[0], parts[1]) in mutated_collections]
             assertions.append((assertion, scopes))
     choices = []
-    for env, name, key, path, value in sorted(
-            _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]):
+    for env, name, key, path, value in raw_choices:
         field = path
         leaf = field.rsplit(".", 1)[-1]
         qualified = f"{env}.{name}.{field}"
         compared, expected = set(), []
+        key_base = _version_base(key)
         for assertion, scopes in assertions:
-            if scopes and not any(e == env and p[0] == name and (len(p) < 2 or str(p[1]) == str(key))
-                                  for e, p in scopes):
+            if scopes and not any(
+                e == env and p[0] == name and (
+                    len(p) < 2
+                    or str(p[1]) == str(key)
+                    or (key_base != str(key) and _version_base(p[1]) == key_base)
+                )
+                for e, p in scopes
+            ):
                 continue
             rows = assertion.get("expected") or []
             identities = [row[identity] for row in rows for identity in ("id", "record_id", "key") if identity in row]
-            if identities and not any(_gg_same(identity, key) for identity in identities):
+            if identities and not any(_gg_same(identity, key) or _gg_same(identity, key_base) for identity in identities):
                 continue
             if identities:
-                rows = [row for row in rows if any(_gg_same(row[identity], key)
+                rows = [row for row in rows if any(_gg_same(row[identity], key) or _gg_same(row[identity], key_base)
                         for identity in ("id", "record_id", "key") if identity in row)]
             compared.update(assertion.get("fields") or ())
             expected.extend(v for row in rows for _, v in _gg_leaves(row))

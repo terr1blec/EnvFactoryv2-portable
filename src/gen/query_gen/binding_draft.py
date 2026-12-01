@@ -129,5 +129,20 @@ def apply_field_annotations(draft, annotations, spec):
     return evidence
 
 
-def render_binding_draft_for_prompt(draft):
-    return 'Tool-generated IDs are join keys: do not freeze them as literal expected values.\n' + json.dumps(draft.to_dict(), ensure_ascii=False, separators=(',', ':'))
+def render_binding_draft_for_prompt(draft, *, only_paths: set[str] | None = None):
+    """Render a compact prompt summary (~200-400 tokens) instead of dumping full handles."""
+    grouped = {}
+    for m in draft.mutations:
+        path = m.source_handle["path"]
+        if only_paths is not None and path not in only_paths:
+            continue
+        bucket = grouped.setdefault(f"{m.env}.{m.collection}[{m.record_id}]", {})
+        bucket[m.field] = {"val": m.after, "origin": m.value_origin, "hint": m.suggested_disposition}
+    summary = {
+        "generated_id_fields_do_not_pin": draft.generated_id_fields,
+        "mutated_fields": grouped,
+    }
+    return (
+        "Tool-generated IDs are join keys: do not freeze them as literal expected values.\n"
+        + json.dumps(summary, ensure_ascii=False, separators=(",", ":"))
+    )

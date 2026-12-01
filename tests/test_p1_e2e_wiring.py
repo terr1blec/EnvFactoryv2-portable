@@ -86,3 +86,41 @@ def test_run_gen_cli_parses_p1_flags():
     assert args.p1_auto_diff_binding is True
     assert args.p1_blind_collision_samples == 2
     assert args.p1_contrastive_family is True
+
+
+def test_undisposed_choices_handles_versioned_records_and_lookup_sources():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    initial = {
+        "NorthfieldGrocers": {
+            "store_contacts": {"NG-MADISON-03": {"contact_name": "Luis Ortega"}},
+            "offer_versions": {"DON-2026-0041:1": {"offer_id": "DON-2026-0041", "version": 1, "contact_name": "Dana"}},
+        }
+    }
+    final = {
+        "NorthfieldGrocers": {
+            "store_contacts": {"NG-MADISON-03": {"contact_name": "Luis Ortega"}},
+            "offer_versions": {
+                "DON-2026-0041:1": {"offer_id": "DON-2026-0041", "version": 1, "contact_name": "Dana"},
+                "DON-2026-0041:2": {"offer_id": "DON-2026-0041", "version": 2, "contact_name": "Luis Ortega"},
+            },
+        }
+    }
+    calls = [{"role": "assistant", "tools": [{"arguments": {"offer_id": "DON-2026-0041", "version": 2, "contact_name": "Luis Ortega"}}]}]
+    ev = {
+        "contact_updated": {
+            "binding": {
+                "assertions": [{
+                    "id": "a1",
+                    "op": "rows_equal",
+                    "scope": "NorthfieldGrocers.offer_versions for DON-2026-0041 version 2",
+                    "fields": ["offer_id", "version", "contact_name"],
+                    "expected": [{"offer_id": "DON-2026-0041", "version": 2, "contact_name": "Luis Ortega"}],
+                    "sources": [
+                        {"kind": "initial", "env": "NorthfieldGrocers", "path": ["store_contacts", "NG-MADISON-03"]},
+                        {"kind": "initial", "env": "NorthfieldGrocers", "path": ["offer_versions", "DON-2026-0041:1"]},
+                    ],
+                }]
+            }
+        }
+    }
+    assert undisposed_choices(ev, initial, final, calls) == []
