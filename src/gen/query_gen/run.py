@@ -115,6 +115,7 @@ class QueryGenConfig(GenConfig):
 
     # P1 pipeline controls (opt-in; default off preserves legacy baseline behavior)
     enable_auto_diff_binding: bool = False
+    enable_propose_compaction: bool = False
     blind_collision_samples: int = 0
     contrastive_family_enabled: bool = False
 
@@ -141,6 +142,8 @@ class QueryGenConfig(GenConfig):
             raise ValueError("max_task_evolve must be a non-negative integer.")
         if type(self.enable_auto_diff_binding) is not bool:
             raise ValueError("enable_auto_diff_binding must be a boolean.")
+        if type(self.enable_propose_compaction) is not bool:
+            raise ValueError("enable_propose_compaction must be a boolean.")
         if type(self.contrastive_family_enabled) is not bool:
             raise ValueError("contrastive_family_enabled must be a boolean.")
         if type(self.blind_collision_samples) is not int or self.blind_collision_samples < 0:

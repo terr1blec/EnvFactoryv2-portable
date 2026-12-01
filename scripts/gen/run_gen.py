@@ -120,6 +120,8 @@ def parser():
     result.add_argument("--resume", nargs="+", type=Path, default=[], help="Resume saved tasks or branch from saved phases.")
     result.add_argument("--p1-auto-diff-binding", action="store_true", default=False,
                         help="Enable host auto-diff binding draft and generated-ID pin guard during Propose.")
+    result.add_argument("--p1-propose-compaction", action="store_true", default=False,
+                        help="Enable structured sliding-window tool-output compaction and cross-candidate read-only dossier during Propose.")
     result.add_argument("--p1-blind-collision-samples", type=int, default=0,
                         help="Run N isolated blind rollouts before GradeGen to detect stalls/ambiguities and harvest witnesses.")
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
@@ -233,6 +235,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 environment_config_path=evo_config.environment_config_path,
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                 enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
+                enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",

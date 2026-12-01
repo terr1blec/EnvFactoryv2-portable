@@ -24,6 +24,7 @@ from src.tools.tool_manager import ToolManager
 from src.tools.tool_template import render_tools
 from src.tools.tool_parser import ResponsesToolParser
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
+from src.utils.hashing import sha256_json
 from src.utils.parser import strip_code_fences, truncate
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
@@ -684,6 +685,8 @@ async def run_public_tool_loop(
     shown: Optional[str] = None,
     use_mailbox: bool = False, raise_on_error: bool = False, budget_hint: bool = False,
     reset_note: str = WORLD_RESET_NOTE,
+    compact_session: bool = False,
+    readonly_dossier=None,
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
     if use_mailbox:
@@ -708,16 +711,43 @@ async def run_public_tool_loop(
     repeat_counts: Dict[Tuple[str, str, str], int] = {}
     fuse_limit = gen.config.max_repeated_results
     output_json = {}
+    dirty_envs: set[str] = set()
 
     def call_tool(tc) -> str:
+        before_sha = None
+        env_name = None
+        if readonly_dossier is not None:
+            try:
+                env_name = gen.tool_manager.resolve_server(tc.name)
+                if env_name not in dirty_envs:
+                    if env_name in clients:
+                        before_sha = sha256_json(gen.tool_manager.get_config(clients[env_name]))
+                    elif env_name in init_state:
+                        before_sha = sha256_json(init_state[env_name])
+            except Exception:
+                env_name = None
         result = _call_public_tool(
             gen.tool_manager, clients, init_state, active_envs, f"{context.id}-{sub_id}", tc.name, tc.arguments,
         )
+        if readonly_dossier is not None and env_name is not None and env_name not in dirty_envs and env_name in clients and before_sha is not None:
+            try:
+                after_sha = sha256_json(gen.tool_manager.get_config(clients[env_name]))
+                state_changed = after_sha != before_sha
+                if state_changed:
+                    dirty_envs.add(env_name)
+                readonly_dossier.record_if_readonly(tc.name, tc.arguments, result, state_changed=state_changed)
+            except Exception:
+                pass
         return _fused_result(repeat_counts, fuse_limit, tc.name, tc.arguments, result)
 
     shown_len = gen.config.max_tool_result_chars
 
     async def fit_context(pending) -> None:
+        if compact_session and interaction_step >= 2:
+            from .compaction import compact_session_tool_outputs
+            compacted = await compact_session_tool_outputs(session, keep_recent_outputs=4, min_chars=1200)
+            if compacted:
+                gen.logger.logger.info("🗜️ %s: structured-compacted %d earlier tool outputs", sub_id, compacted)
         if not gen.config.max_history_chars:
             return
         shrunk = await bound_history(session, gen.template.tool_parser, pending, gen.config.max_history_chars)

@@ -93,8 +93,20 @@ async def propose(
         "needs no further exploration; preserve valid calls and evidence bindings."
     )
     auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
+    compact_enabled = bool(getattr(gen.config, "enable_propose_compaction", False) or auto_diff)
+    dossier = None
+    if compact_enabled and getattr(context, "current_turn", None) is not None:
+        from .compaction import get_turn_readonly_dossier
+        dossier = get_turn_readonly_dossier(context.current_turn, context.current_turn.init_state)
+        dossier_block = dossier.render_for_prompt()
+        if dossier_block:
+            prompt += dossier_block
     max_binding_repairs = 2
     for repair_attempt in range(max_binding_repairs + 1):
+        loop_kwargs = {}
+        if compact_enabled:
+            loop_kwargs["compact_session"] = True
+            loop_kwargs["readonly_dossier"] = dossier
         trajectory, _, reason, _ = await run_public_tool_loop(
             gen, context, agent, prompt, sub_id=sub_id,
             use_mailbox=True, raise_on_error=True, budget_hint=True,
@@ -103,6 +115,7 @@ async def propose(
                 "<proposal> (preserve valid task and tool_calls)."
                 if repair_attempt else reset_note
             ),
+            **loop_kwargs,
         )
         # Recorded on the task so a kept-session retry keeps the exploration of its earlier run
         exploration = task.construction.setdefault("exploration", {"tools": []})

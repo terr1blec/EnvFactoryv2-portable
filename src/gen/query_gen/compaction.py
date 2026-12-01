@@ -1,0 +1,232 @@
+"""Structured, key-preserving compaction and cross-candidate read-only dossier for ProposeAgent."""
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from src.utils.hashing import sha256_json
+from src.utils.tool_result import is_tool_error
+
+_KEEP_KEY_EXACT = frozenset({
+    "id", "key", "code", "name", "title", "type", "kind", "status", "state", "stage",
+    "version", "previous_version", "revision", "is_current", "active", "enabled",
+    "date", "created_at", "updated_at", "scheduled_at", "effective_at", "due_date",
+    "amount", "total", "total_amount", "subtotal", "price", "unit_price", "quantity",
+    "count", "weight", "pounds", "estimated_pounds", "currency", "zone", "window",
+    "email", "phone", "ok", "success", "error", "reason", "decision", "outcome",
+})
+
+_KEEP_KEY_PATTERN = re.compile(
+    r"(^|_)(id|ids|code|codes|number|version|revision|status|state|stage|date|time|window|"
+    r"amount|cents|price|cost|qty|quantity|count|pounds|weight|total|name|email|phone|"
+    r"type|kind|zone|site|store|donor|vendor|customer|account|order|offer|transport|batch|"
+    r"source|target|ref|active|enabled|allowed|blocked|verified|approved|paid|current)$",
+    re.IGNORECASE,
+)
+
+
+def _is_key_field(name: str) -> bool:
+    if name in _KEEP_KEY_EXACT:
+        return True
+    if name.startswith(("is_", "has_", "can_")):
+        return True
+    return bool(_KEEP_KEY_PATTERN.search(name))
+
+
+def _compact_scalar(value: Any, *, max_str: int = 120) -> Any:
+    if isinstance(value, str):
+        if len(value) <= max_str:
+            return value
+        return value[:max_str] + f"...({len(value)} chars)"
+    if isinstance(value, list):
+        if len(value) <= 6 and all(not isinstance(x, (dict, list)) for x in value):
+            return [_compact_scalar(x, max_str=60) for x in value]
+        return [_compact_scalar(x, max_str=60) for x in value[:4]] + [f"...(+{len(value) - 4} items)"]
+    if isinstance(value, dict):
+        kept = {
+            k: _compact_scalar(v, max_str=80)
+            for k, v in value.items()
+            if _is_key_field(str(k))
+        }
+        return kept if kept else {k: _compact_scalar(v, max_str=60) for k, v in list(value.items())[:5]}
+    return value
+
+
+def _compact_record_row(row: dict) -> dict:
+    kept = {}
+    for k, v in row.items():
+        if _is_key_field(str(k)):
+            kept[k] = _compact_scalar(v)
+    if not kept:
+        for k, v in list(row.items())[:6]:
+            kept[k] = _compact_scalar(v)
+    elif len(kept) < len(row):
+        omitted = len(row) - len(kept)
+        kept["_omitted_fields"] = omitted
+    return kept
+
+
+def _compact_value(value: Any, *, max_rows: int = 20) -> Any:
+    if isinstance(value, list):
+        if not value:
+            return []
+        if all(isinstance(item, dict) for item in value):
+            rows = [_compact_record_row(item) for item in value[:max_rows]]
+            out: dict[str, Any] = {"_row_count": len(value), "rows": rows}
+            if len(value) > max_rows:
+                out["_omitted_rows"] = len(value) - max_rows
+            return out
+        return _compact_scalar(value)
+    if isinstance(value, dict):
+        # Dict keyed by record IDs -> dict records
+        if value and len(value) > 2 and all(isinstance(v, dict) for v in value.values()):
+            items = list(value.items())
+            rows = [{"_key": k, **_compact_record_row(v)} for k, v in items[:max_rows]]
+            out = {"_row_count": len(items), "rows": rows}
+            if len(items) > max_rows:
+                out["_omitted_rows"] = len(items) - max_rows
+            return out
+        compacted = {}
+        for k, v in value.items():
+            if isinstance(v, (list, dict)):
+                compacted[k] = _compact_value(v, max_rows=max_rows)
+            else:
+                compacted[k] = _compact_scalar(v)
+        return compacted
+    return _compact_scalar(value)
+
+
+def compact_tool_payload(raw_text: str, *, max_chars: int = 1200, max_rows: int = 20) -> str:
+    """Compact a large tool output while preserving counts, record IDs, statuses, versions, and key numbers."""
+    if not isinstance(raw_text, str) or len(raw_text) <= max_chars:
+        return raw_text
+    if '"_compacted":true' in raw_text or '"_compacted": true' in raw_text:
+        return raw_text
+    try:
+        parsed = json.loads(raw_text)
+    except (json.JSONDecodeError, TypeError):
+        half = max(200, (max_chars - 80) // 2)
+        return (
+            raw_text[:half]
+            + f"\n... [compacted {len(raw_text) - 2 * half} chars; re-read specific record if full text needed] ...\n"
+            + raw_text[-half:]
+        )
+
+    for rows_limit in (max_rows, 10, 5):
+        body = _compact_value(parsed, max_rows=rows_limit)
+        envelope = {
+            "_compacted": True,
+            "_original_chars": len(raw_text),
+            "summary": body,
+        }
+        rendered = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+        if len(rendered) <= max_chars or rows_limit == 5:
+            if len(rendered) > max_chars:
+                rendered = rendered[: max_chars - 40] + "...\"}\n[compacted; call getter for full row]"
+            return rendered
+    return raw_text[:max_chars]
+
+
+class ReadOnlyWorldDossier:
+    """Per-opening-state cache of verified read-only tool observations shared across candidates."""
+
+    def __init__(self, state_sha256: str):
+        self.state_sha256 = state_sha256
+        self.entries: dict[tuple[str, str], dict[str, str]] = {}
+
+    @staticmethod
+    def _canonical_args(arguments: Any) -> str:
+        if isinstance(arguments, str):
+            try:
+                arguments = json.loads(arguments)
+            except json.JSONDecodeError:
+                return arguments.strip()
+        try:
+            return json.dumps(arguments if arguments is not None else {}, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        except TypeError:
+            return str(arguments)
+
+    def record_if_readonly(self, tool_name: str, arguments: Any, result_text: str, *, state_changed: bool) -> bool:
+        if state_changed or not tool_name or not isinstance(result_text, str):
+            return False
+        if is_tool_error(result_text):
+            return False
+        canon = self._canonical_args(arguments)
+        key = (tool_name, canon)
+        self.entries[key] = {
+            "tool": tool_name,
+            "arguments": canon,
+            "result": compact_tool_payload(result_text, max_chars=900, max_rows=15),
+        }
+        return True
+
+    def render_for_prompt(self, *, max_chars: int = 6000) -> str:
+        if not self.entries:
+            return ""
+        header = (
+            "\n# Verified Opening-State Read-Only Dossier\n"
+            "Earlier exploration on this exact opening world already observed these read-only tool results. "
+            "Reuse these facts directly without repeating identical list/get reads unless you need a field omitted from a compacted summary:\n"
+        )
+        lines = []
+        budget = max_chars - len(header)
+        for entry in self.entries.values():
+            line = f"- {entry['tool']}({entry['arguments']}) -> {entry['result']}"
+            if len(line) + 1 > budget:
+                break
+            lines.append(line)
+            budget -= len(line) + 1
+        if not lines:
+            return ""
+        return header + "\n".join(lines) + "\n"
+
+
+def get_turn_readonly_dossier(turn, init_state: dict) -> ReadOnlyWorldDossier:
+    """Return or initialize a ReadOnlyWorldDossier bound to `turn` and exact `init_state` hash."""
+    digest = sha256_json(init_state)
+    existing = getattr(turn, "_readonly_dossier", None)
+    if isinstance(existing, ReadOnlyWorldDossier) and existing.state_sha256 == digest:
+        return existing
+    dossier = ReadOnlyWorldDossier(digest)
+    setattr(turn, "_readonly_dossier", dossier)
+    return dossier
+
+
+async def compact_session_tool_outputs(
+    session,
+    *,
+    keep_recent_outputs: int = 4,
+    min_chars: int = 1200,
+) -> int:
+    """Compact older verbose tool outputs in the model's session without altering the raw replay trajectory."""
+    items = await session.get_items()
+    output_indices = [
+        idx for idx, item in enumerate(items)
+        if isinstance(item, dict) and (
+            item.get("type") == "function_call_output"
+            or item.get("role") == "tool"
+        )
+    ]
+    if len(output_indices) <= keep_recent_outputs:
+        return 0
+    older_indices = output_indices[: len(output_indices) - keep_recent_outputs]
+    compacted_count = 0
+    for idx in older_indices:
+        item = items[idx]
+        field = "output" if "output" in item else ("content" if "content" in item else None)
+        if field is None:
+            continue
+        raw = item.get(field)
+        if not isinstance(raw, str) or len(raw) <= min_chars:
+            continue
+        if '"_compacted":true' in raw or '"_compacted": true' in raw:
+            continue
+        shrunk = compact_tool_payload(raw, max_chars=min_chars)
+        if len(shrunk) < len(raw):
+            item[field] = shrunk
+            compacted_count += 1
+    if compacted_count:
+        await session.clear_session()
+        await session.add_items(items)
+    return compacted_count
