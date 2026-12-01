@@ -110,7 +110,28 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
         if op == "rows_include" and (tools is not None or "extras" in item):
             required |= {"extras"}
-        optional = {"trajectory"} if op != "unchanged" else set()
+        optional = {"modality", "predicates"} | ({"trajectory"} if op != "unchanged" else set())
+        modality = item.get("modality", "required")
+        _require(isinstance(modality, str) and modality in ("required", "optional", "forbidden", "unresolved"), "Invalid modality")
+        _require(modality != "unresolved", "unresolved modality cannot be frozen")
+        predicates = item.get("predicates", {})
+        _require(isinstance(predicates, dict), "predicates must be a dictionary")
+        for field, spec in predicates.items():
+            _require(isinstance(field, str) and field in item.get("fields", []), "predicate field must be a frozen field")
+            _require(isinstance(spec, dict), "predicate must be an object")
+            pop = spec.get("op")
+            keys = {"non_empty": {"op"}, "one_of": {"op", "values"}, "numeric_range": {"op", "min", "max"}, "contains_tokens": {"op", "tokens", "case_sensitive"}}
+            _require(isinstance(pop, str) and pop in keys, "Unknown predicate op")
+            _require(set(spec) <= keys[pop] and keys[pop] - {"case_sensitive"} <= set(spec), "Invalid predicate keys")
+            if pop == "one_of":
+                _require(isinstance(spec["values"], list) and bool(spec["values"]), "one_of values must be nonempty")
+            if pop == "contains_tokens":
+                _require(isinstance(spec["tokens"], list) and bool(spec["tokens"]) and all(isinstance(t, str) and t.strip() for t in spec["tokens"]), "tokens must be nonempty strings")
+                _require(type(spec.get("case_sensitive", False)) is bool, "case_sensitive must be boolean")
+            if pop == "numeric_range":
+                import math
+                _require(all(type(spec[k]) in (int, float) and math.isfinite(spec[k]) for k in ("min", "max")), "range bounds must be finite numbers")
+                _require(spec["min"] <= spec["max"], "range bounds reversed")
         _require(required <= set(item) <= (required | optional),
                  f"{op} assertion has extra keys {sorted(set(item) - (required | optional), key=str)} "
                  f"and missing keys {sorted(required - set(item))}."

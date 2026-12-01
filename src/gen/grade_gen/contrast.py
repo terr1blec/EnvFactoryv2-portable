@@ -284,7 +284,8 @@ async def execute_contrast_case(
     return case
 
 
-async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> None:
+async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, external_witnesses=None,
+                               dedicated_receipt_slot=False, mirror_pairs=None) -> None:
     """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
     Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
@@ -403,14 +404,22 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
             receipt = receipt_variation(
                 task.construction["tool_calls"], _executed_calls(reference_case),
                 context.assistant_tools, task.construction["reference_reply"],
+                mirror_pairs=mirror_pairs,
             )
             if receipt is not None:
-                variations = [receipt, *variations[:2]]
-                if len(edits["variations"]) == 3:
-                    task.construction.setdefault("variation_rejections", []).append({
-                        "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
-                        "variation_claim": edits["variations"][2]["claim"],
-                    })
+                if (supported_variations(task.construction.get("evidence", {}))
+                        or dedicated_receipt_slot or external_witnesses is not None):
+                    variations.append(receipt)
+                else:
+                    # Preserve the stored legacy contract for unbound alternatives.
+                    variations = [receipt, *variations[:2]]
+                    if len(edits["variations"]) == 3:
+                        task.construction.setdefault("variation_rejections", []).append({
+                            "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
+                            "variation_claim": edits["variations"][2]["claim"],
+                        })
+        if not redo:
+            variations.extend(external_witnesses or [])
         jobs += [asyncio.ensure_future(variation(index, edit))
                  for index, edit in enumerate(variations, 1)]
         try:

@@ -114,7 +114,36 @@ def _gg_same(left, right):
 
 
 
-def same_records(actual, expected, fields):
+def _gg_match_predicate(value, spec):
+    op = spec.get("op")
+    if op == "non_empty":
+        return bool(value.strip()) if isinstance(value, str) else isinstance(value, (list, dict, tuple)) and bool(value)
+    if op == "one_of":
+        return any(_gg_same(value, candidate) for candidate in spec["values"])
+    if op == "numeric_range":
+        return type(value) in (int, float) and _gg_math.isfinite(value) and spec["min"] <= value <= spec["max"]
+    if op == "contains_tokens" and isinstance(value, str):
+        text = value if spec.get("case_sensitive", False) else value.casefold()
+        for token in spec["tokens"]:
+            token = token if spec.get("case_sensitive", False) else token.casefold()
+            positions = range(len(text) - len(token) + 1)
+            if not any(text.startswith(token, i)
+                       and (i == 0 or not (text[i-1].isalnum() or text[i-1] == "_"))
+                       and (i + len(token) == len(text) or not (text[i+len(token)].isalnum() or text[i+len(token)] == "_"))
+                       for i in positions):
+                return False
+        return True
+    return False
+
+
+def _gg_match_row_with_predicates(observed_row, expected_row, fields, predicates=None):
+    predicates = predicates or {}
+    return all(field in observed_row and field in expected_row and (
+        _gg_match_predicate(observed_row[field], predicates[field]) if field in predicates
+        else _gg_same(observed_row[field], expected_row[field])) for field in fields)
+
+
+def same_records(actual, expected, fields, predicates=None):
     """Unordered multiset of record dictionaries projected onto explicit fields.
 
     Pass lists/tuples of rows, already selected to the requested scope. Extra, missing and
@@ -137,7 +166,7 @@ def same_records(actual, expected, fields):
     for row in actual:
         match = next((index for index, candidate in enumerate(expected)
                       if index not in matched
-                      and all(_gg_same(row[field], candidate[field]) for field in fields)), None)
+                      and _gg_match_row_with_predicates(row, candidate, fields, predicates)), None)
         if match is None:
             return False
         matched.add(match)
@@ -211,13 +240,14 @@ def _gg_preserved(assertion, initial, final):
     return _gg_same(before, after), {"expected": before, "observed": after}
 
 
-def _gg_compare_rows(assertion, actual):
+def _gg_compare_rows(assertion, actual, predicates=None):
+    predicates = assertion.get("predicates", {}) if predicates is None else predicates
     fields, expected = assertion["fields"], assertion["expected"]
     if not isinstance(actual, list) or any(not isinstance(row, dict) for row in actual):
         raise ValueError("observe must return a list of fact dictionaries")
     # Missing business fields fail the assertion; malformed producer containers are errors.
     if assertion["op"] == "rows_equal":
-        passed = same_records(actual, expected, fields)
+        passed = same_records(actual, expected, fields, predicates)
     elif any(any(field not in row for field in fields) for row in actual):
         passed = False
     else:
@@ -225,7 +255,7 @@ def _gg_compare_rows(assertion, actual):
         passed = True
         for row in expected:
             match = next((index for index, candidate in enumerate(remaining)
-                          if same_records([candidate], [row], fields)), None)
+                          if same_records([candidate], [row], fields, predicates)), None)
             if match is None:
                 passed = False
                 break
@@ -318,6 +348,58 @@ def _gg_added(initial, final):
             if keys := sorted(set(rows) - set(before.get(name, {}))):
                 added.setdefault(env, {})[name] = keys
     return added
+
+
+def faithful_mirror_claims(trajectory, initial_state, final_state, *, mirror_pairs=None, forbidden_envs=()):
+    """Conservative authorization for flat whole-wire records, never inferred business effects.
+
+    Receivers must store exactly the wire. Schemas that transform or enrich it require
+    an explicit observer rather than guessing which additional effects were authorized.
+    """
+    events = calls(trajectory)
+    declared = set(tuple(pair) for pair in (mirror_pairs or []))
+    claims = []
+    def action(name):
+        for verb in ("export", "send", "report", "import", "receive"):
+            if "_" + verb + "_" in name:
+                member, subject = name.split("_" + verb + "_", 1)
+                return member, verb, subject
+        return None
+    for index, received in enumerate(events):
+        target = action(received["name"])
+        if target is None and any(receiver == received["name"] for _, receiver in declared):
+            candidates = [env for env in final_state
+                          if received["name"].casefold().startswith(env.casefold() + "_")]
+            if len(candidates) == 1:
+                target = (candidates[0], "receive", "")
+        if not target:
+            continue
+        envs = [env for env in final_state if env.casefold() == target[0].casefold()]
+        if len(envs) != 1:
+            continue
+        env = envs[0]
+        if env.casefold() in {name.casefold() for name in forbidden_envs}:
+            continue
+        wire = _gg_decode(received["arguments"])
+        if not isinstance(wire, dict) or not wire:
+            continue
+        faithful = any(_gg_same(sent["result"], wire) and (
+            (sent["name"], received["name"]) in declared or
+            (action(sent["name"]) and action(sent["name"])[0] != target[0]
+             and action(sent["name"])[1] in ("export", "send", "report")
+             and target[1] in ("import", "receive")
+             and action(sent["name"])[2] == target[2])) for sent in events[:index])
+        if not faithful:
+            continue
+        # Without per-call snapshots, later target calls invalidate attribution.
+        if any(event["name"].startswith(target[0] + "_") for event in events[index + 1:]):
+            continue
+        for collection, records in _gg_records(final_state.get(env, {})).items():
+            for key, record in records.items():
+                if key not in _gg_records(initial_state.get(env, {})).get(collection, {}) and _gg_same(record, wire):
+                    claims.append({"@record": {"env": env, "collection": collection,
+                                               "id": key, "fields": list(wire), "ops": ["add", "update"]}})
+    return claims
 
 
 def _gg_claims(rows):
