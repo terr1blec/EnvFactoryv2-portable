@@ -337,11 +337,31 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 1.0):
     if not samples:
         return [], []
     # A hash of the lifecycle id, not folder order: sorted names put one domain's last folders in val
-    groups = sorted(dict.fromkeys(sample.get("id") or path for path, sample in samples),
+    parent = {}
+    def root(key):
+        parent.setdefault(key, key)
+        while parent[key] != key:
+            key = parent[key]
+        return key
+    keys = []
+    for path, sample in samples:
+        tokens = []
+        for record in _family_records(sample):
+            tokens.extend("family:" + str(record[k]) for k in ("family_id", "split_group") if record.get(k))
+        legacy = sample.get("id") or path
+        if not tokens:
+            tokens = [legacy]
+        else:
+            tokens.append(legacy)
+        for token in tokens[1:]:
+            parent[root(token)] = root(tokens[0])
+        keys.append(tokens[0])
+    keys = [root(key) for key in keys]
+    groups = sorted(dict.fromkeys(keys),
                     key=lambda group: sha256_text(str(group)))
     train_ids = set(groups[:int(len(groups) * train_val_split_ratio)])
-    train = [item for item in samples if (item[1].get("id") or item[0]) in train_ids]
-    val = [item for item in samples if (item[1].get("id") or item[0]) not in train_ids]
+    train = [item for item, key in zip(samples, keys) if key in train_ids]
+    val = [item for item, key in zip(samples, keys) if key not in train_ids]
     print(f"✅ Split {len(samples)} file(s) into {len(train)} train / {len(val)} val")
     return train, val
 
@@ -370,6 +390,28 @@ def _task_difficulty(task: dict, reference: dict) -> dict:
     }
 
 
+def _family_records(record):
+    """Visit only known sample/task containers, never arbitrary environment state."""
+    if not isinstance(record, dict):
+        return
+    yield record
+    for key in ("metadata", "task", "construction", "best_task"):
+        yield from _family_records(record.get(key))
+    for key in ("scenarios", "turns", "tasks"):
+        for child in record.get(key) or []:
+            yield from _family_records(child)
+
+
+def _family_metadata(*records):
+    result = {}
+    for source in records:
+        for record in _family_records(source):
+            for key in ("family_id", "split_group", "variant_id", "archetype", "base_world_sha256"):
+                if key in record:
+                    result[key] = record[key]
+    return result
+
+
 def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
     """Persist the phase clock, verified qualification identity and curation decision."""
     phase_id = (task.get("covered") or [None])[0]
@@ -385,6 +427,8 @@ def _row_identity(sample: dict, turn: dict, task: dict) -> dict:
         "grade_fcn_sha256": task["construction"]["qualification"]["grade_fcn_sha256"],
         "assessment_verdict": assessment_verdict(task["construction"]),
         "curation": {"decision": "admit", "reason": "current_qualification"},
+        **_family_metadata({k: v for k, v in sample.items() if k not in {"scenarios", "turns", "tasks"}},
+                           task),
     }
 
 
@@ -658,6 +702,9 @@ def convert_to_swift_format(
                 )
                 rows.append({
                     "messages": messages, "tools": tools,
+                    **({"metadata": metadata} if (metadata := _family_metadata(
+                        {k: v for k, v in sample.items() if k not in {"scenarios", "turns", "tasks"}}, task,
+                    )) else {}),
                 })
 
         # Add best attempt messages to history
