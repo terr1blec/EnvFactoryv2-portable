@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from src.utils.hashing import sha256_json
 from typing import TYPE_CHECKING
 
 from src.gen import past_soft_deadline
@@ -16,6 +17,33 @@ from . import design, execute, propose
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
+
+
+@dataclass
+class TypedRouteBlocker:
+    opening_sha256: str
+    env: str
+    tool: str
+    error_code: str
+    error_field: str
+    reason: str
+    evidence: object
+    round_index: int
+
+
+def _collect_route_blockers(turn, record):
+    opening = sha256_json(turn.init_state)
+    blockers = record.setdefault('typed_route_blockers', [])
+    for candidate in turn.tasks:
+        for block in (candidate.construction or {}).get('hard_blocks', []):
+            item = asdict(TypedRouteBlocker(
+                opening, block.get('env', ''), block.get('tool', ''),
+                block.get('error_code', block.get('category', '')),
+                block.get('error_field', ''), block.get('reason', block.get('goal', '')),
+                {'design': block.get('design'), 'evidence': block.get('evidence')}, record.get('round', 0)))
+            if not any(all(old.get(k) == v for k, v in item.items() if k != 'round_index') for old in blockers):
+                blockers.append(item)
+    return [b for b in blockers if b['opening_sha256'] == opening]
 
 
 def _write_call_signature(task: Task) -> str:
@@ -147,6 +175,7 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     try:
         rejected_attempt = ""
         for design_attempt in range(2):
+            blockers = _collect_route_blockers(turn, record)
             evolve_kwargs = {
                 "headroom": json.dumps({
                     "level": record["level"], **profile, "max_plan_calls": gen.config.max_plan_calls,
@@ -159,6 +188,8 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
             }
             if rejected_attempt:
                 evolve_kwargs["rejected_attempt"] = rejected_attempt
+            if blockers:
+                evolve_kwargs['rejected_attempt'] = evolve_kwargs.get('rejected_attempt', '') + '\nAvoid these evidenced routes only in their exact opening/design/tool scope; error codes are not global bans:\n' + json.dumps(blockers, ensure_ascii=False)
             proposal = await design.evolve_design(gen, context, parent, **evolve_kwargs)
             if proposal is None:
                 record["outcome"] = "no_supported_change"
@@ -176,6 +207,7 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
                 preserved_evidence=preserved_evidence,
             )
             if child is None:
+                _collect_route_blockers(turn, record)
                 if design_attempt == 0 and not past_soft_deadline():
                     rejected_attempt = (
                         f"Operator {json.dumps(operator, ensure_ascii=False)} failed: "
@@ -199,6 +231,7 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}
         child.construction.setdefault("evolution", {}).update({
+            "typed_route_blockers": deepcopy(record.get('typed_route_blockers', [])),
             "role": "child", "parent": parent.candidate_index, "round": record.get("round", 0) + 1,
             "operator": operator, "profile": child_profile,
             "level": difficulty_level(child_profile, child.spec.checks), "witness": witness,
