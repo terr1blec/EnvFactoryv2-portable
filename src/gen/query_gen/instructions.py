@@ -10,8 +10,13 @@ def get_propose_agent_instructions(context: RunContextWrapper, agent: Agent) -> 
     ctx = context.context
     auto_diff = bool(getattr(getattr(ctx, "config", None), "enable_auto_diff_binding", False))
     guidance = (
-        "\nWhen filling the evidence scaffold, never freeze tool-allocated IDs as literal expected values; "
-        "compare their relationships using dynamic join keys instead."
+        "\nWhen filling the evidence scaffold: (1) never freeze tool-allocated or operator-invented IDs "
+        "(e.g. allocation_id, order_id, version) as exact literals — compare relationships via dynamic joins "
+        "or attach structured predicates; (2) on rows_equal/rows_include assertions you may use optional "
+        "\"predicates\": {\"field\": {\"op\": \"non_empty\" | \"one_of\" (with \"values\":[...]) | "
+        "\"numeric_range\" (with \"min\",\"max\") | \"contains_tokens\" (with \"tokens\":[...])}} for fields "
+        "that are legally bounded rather than uniquely fixed to one literal, OR state the user's explicit "
+        "selection criterion in task.request so every exact literal cell is uniquely grounded."
         if auto_diff else ""
     )
     style = getattr(ctx, "_propose_writing_style", None)

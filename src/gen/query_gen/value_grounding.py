@@ -30,6 +30,7 @@ def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
         if assertion["op"] in {"rows_equal", "rows_include"}
         for row, _ in enumerate(assertion["expected"])
         for field in assertion["fields"]
+        if field not in (assertion.get("predicates") or {})
     ]
 
 
@@ -41,6 +42,7 @@ def value_source_catalog(evidence: dict, preserved_check_ids=()) -> list[dict]:
         for check_id, entry in evidence.items() if check_id not in preserved_check_ids
         for assertion in entry.get("binding", {}).get("assertions", [])
         if assertion["op"] in {"rows_equal", "rows_include"} and assertion["expected"]
+        and any(field not in (assertion.get("predicates") or {}) for field in assertion.get("fields", []))
     ]
 
 

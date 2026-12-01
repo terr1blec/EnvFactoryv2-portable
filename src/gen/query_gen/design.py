@@ -53,7 +53,7 @@ def _strip_design_commentary(raw):
 
 def _base_record_key(key: str) -> str:
     text = str(key)
-    for sep in (":", "#"):
+    for sep in ("@v", "@", ":", "#"):
         if sep in text:
             head, tail = text.rsplit(sep, 1)
             if tail.isdigit():

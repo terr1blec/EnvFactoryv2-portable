@@ -389,3 +389,33 @@ def test_design_commentary_strip_and_link_coverage_summary():
     assert "1 donation_offers have no linked transport_requests" in summary
     # Zero record IDs leaked
     assert "DON-1" not in summary and "DON-3" not in summary and "TR-1" not in summary
+
+
+def test_predicates_exempt_from_literal_value_grounding_and_at_v_version_base():
+    from src.gen.grade_gen.bindings import _version_base, validate_binding
+    from src.gen.query_gen.value_grounding import frozen_value_targets, value_source_catalog
+
+    assert _version_base("ATMREQ-2026-09-14-0142@v2") == "ATMREQ-2026-09-14-0142"
+    assert _version_base("ALLOC-ATM-0142-0916@v1") == "ALLOC-ATM-0142-0916"
+
+    binding = {
+        "allowed_variation": "Any non-empty allocation_id and approved amount in 1..6000000.",
+        "assertions": [{
+            "id": "alloc",
+            "op": "rows_equal",
+            "scope": "SaginawCommerce.atm_allocations for ATM-0142",
+            "fields": ["allocation_id", "site_id", "approved_amount_cents"],
+            "expected": [{"allocation_id": "ALLOC-1", "site_id": "ATM-0142", "approved_amount_cents": 6000000}],
+            "predicates": {
+                "allocation_id": {"op": "non_empty"},
+                "approved_amount_cents": {"op": "numeric_range", "min": 1, "max": 6000000},
+            },
+            "sources": [{"kind": "tool", "tool": "saginaw_export_allocation"}],
+        }]
+    }
+    validate_binding(binding, request="Authorize ATM-0142", tools={"saginaw_export_allocation"})
+    ev = {"alloc_ok": {"binding": binding}}
+    targets = frozen_value_targets(ev)
+    assert targets == [{"check_id": "alloc_ok", "assertion_id": "alloc", "row": 0, "field": "site_id"}]
+    catalog = value_source_catalog(ev)
+    assert len(catalog) == 1 and catalog[0]["assertion_id"] == "alloc"

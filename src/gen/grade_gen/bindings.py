@@ -571,9 +571,9 @@ def _compared_via_join(leaf: str, compared: set[str]) -> bool:
 
 
 def _version_base(record_key: str) -> str:
-    """Base business key before a version delimiter (`:2` or `#2`)."""
+    """Base business key before a version delimiter (`:2`, `#2`, `@v2`, or `@2`)."""
     text = str(record_key)
-    for sep in (":", "#"):
+    for sep in ("@v", "@", ":", "#"):
         if sep in text:
             head, tail = text.rsplit(sep, 1)
             if tail.isdigit():
