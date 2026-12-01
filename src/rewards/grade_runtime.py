@@ -68,6 +68,8 @@ class GradeReport:
     # Host collateral check: {"passed", "evidence"}; empty when the grader has no collateral policy
     collateral: dict = field(default_factory=dict)
     delivery: dict = field(default_factory=dict)
+    # Dense RL-ready reward: 0.0 on any constraint/collateral breach; assertion- and delivery-row-granular otherwise
+    shaped_reward: float = 0.0
 
     @property
     def state_success(self) -> bool:
@@ -89,6 +91,7 @@ class GradeReport:
             "constraints": self.constraints,
             "subgoals": self.subgoals,
             "reward": self.reward,
+            "shaped_reward": self.shaped_reward,
             "success": self.success,
             "error": self.error,
             **({"collateral": self.collateral} if self.collateral else {}),
@@ -271,10 +274,37 @@ class GradeFCN:
                 units += 1
             reward = (passed / units) if constraints_ok and subgoals else 0.0
             success = constraints_ok and bool(subgoals) and passed == units
+
+            # Dense shaped_reward: hard safety fuse on constraints + collateral; granular progress on subgoals + delivery.
+            if constraints_ok and subgoals:
+                shaped_units = 0.0
+                for item in subgoals:
+                    ev = item.get("evidence")
+                    assertion_outcomes = [
+                        v["passed"] for k, v in (ev.items() if isinstance(ev, dict) else ())
+                        if not str(k).startswith("_") and isinstance(v, dict) and isinstance(v.get("passed"), bool)
+                    ]
+                    if assertion_outcomes:
+                        shaped_units += sum(assertion_outcomes) / len(assertion_outcomes)
+                    else:
+                        shaped_units += 1.0 if item["passed"] else 0.0
+                if delivery:
+                    dev = delivery.get("evidence") or {}
+                    total_rows = dev.get("total_rows", 0)
+                    matched_rows = dev.get("matched_rows", 0)
+                    if isinstance(total_rows, int) and total_rows > 0:
+                        shaped_units += matched_rows / total_rows
+                    else:
+                        shaped_units += 1.0 if delivery["passed"] else 0.0
+                shaped_reward = round(shaped_units / units, 6)
+            else:
+                shaped_reward = 0.0
+
             return GradeReport(
                 constraints=constraints,
                 subgoals=subgoals,
                 reward=reward,
+                shaped_reward=shaped_reward,
                 success=success,
                 collateral=json.loads(json.dumps(collateral, default=str)) if collateral else {},
                 delivery=delivery,

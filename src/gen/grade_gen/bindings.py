@@ -68,9 +68,9 @@ def supported_variations(evidence: dict) -> dict:
 def validate_binding(value, request: str, *, tools: set[str] | None = None) -> dict:
     """Validate authored parameters; Review still owns authority and semantic completeness."""
     _require(isinstance(value, dict) and {"assertions", "allowed_variation"} <= set(value)
-             <= {"assertions", "allowed_variation", "unbound_fields", "answer_facts", "supported_variations"},
+             <= {"assertions", "allowed_variation", "unbound_fields", "answer_facts", "supported_variations", "any_of"},
              "binding needs exactly assertions and allowed_variation, and optionally unbound_fields, "
-             "answer_facts and supported_variations.")
+             "answer_facts, supported_variations and any_of.")
     if "supported_variations" in value:
         routes = value["supported_variations"]
         _require(isinstance(routes, list) and len(routes) <= MAX_VARIATIONS,
@@ -101,75 +101,86 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
     _require(isinstance(assertions, list) and bool(assertions),
              "binding needs a non-empty list of assertions.")
     seen = set()
-    for item in assertions:
-        _require(isinstance(item, dict), "binding assertion must be an object.")
-        op = item.get("op")
-        _require(isinstance(op, str) and op in OPS, f"binding op must be one of {sorted(OPS)}.")
-        required = {"id", "op", "scope", "sources"}
-        required |= {"env", "path", "shape", "where", "ignore_fields"} if op == "unchanged" else {"fields", "expected"}
-        # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
-        if op == "rows_include" and (tools is not None or "extras" in item):
-            required |= {"extras"}
-        optional = {"modality", "predicates"} | ({"trajectory"} if op != "unchanged" else set())
-        modality = item.get("modality", "required")
-        _require(isinstance(modality, str) and modality in ("required", "optional", "forbidden", "unresolved"), "Invalid modality")
-        _require(modality != "unresolved", "unresolved modality cannot be frozen")
-        predicates = item.get("predicates", {})
-        _require(isinstance(predicates, dict), "predicates must be a dictionary")
-        for field, spec in predicates.items():
-            _require(isinstance(field, str) and field in item.get("fields", []), "predicate field must be a frozen field")
-            _require(isinstance(spec, dict), "predicate must be an object")
-            pop = spec.get("op")
-            keys = {"non_empty": {"op"}, "one_of": {"op", "values"}, "numeric_range": {"op", "min", "max"}, "contains_tokens": {"op", "tokens", "case_sensitive"}}
-            _require(isinstance(pop, str) and pop in keys, "Unknown predicate op")
-            _require(set(spec) <= keys[pop] and keys[pop] - {"case_sensitive"} <= set(spec), "Invalid predicate keys")
-            if pop == "one_of":
-                _require(isinstance(spec["values"], list) and bool(spec["values"]), "one_of values must be nonempty")
-            if pop == "contains_tokens":
-                _require(isinstance(spec["tokens"], list) and bool(spec["tokens"]) and all(isinstance(t, str) and t.strip() for t in spec["tokens"]), "tokens must be nonempty strings")
-                _require(type(spec.get("case_sensitive", False)) is bool, "case_sensitive must be boolean")
-            if pop == "numeric_range":
-                import math
-                _require(all(type(spec[k]) in (int, float) and math.isfinite(spec[k]) for k in ("min", "max")), "range bounds must be finite numbers")
-                _require(spec["min"] <= spec["max"], "range bounds reversed")
-        _require(required <= set(item) <= (required | optional),
-                 f"{op} assertion has extra keys {sorted(set(item) - (required | optional), key=str)} "
-                 f"and missing keys {sorted(required - set(item))}."
-                 f" Assertion id: {item.get('id')!r}. Every {op} assertion needs exactly "
-                 f"{sorted(required)}"
-                 + (f" (optional: {sorted(optional)})" if optional else "")
-                 + "; check every assertion in the packet."
-                 + (" rows_include needs extras: why extra or leftover rows in this scope are harmless; "
-                    "use rows_equal when they are not." if op == "rows_include" else ""))
-        if "trajectory" in item:
-            _require(type(item["trajectory"]) is bool, f"{item.get('id')}.trajectory must be boolean.")
-        if "extras" in required:
-            _require(isinstance(item["extras"], str) and bool(item["extras"].strip()),
-                     f"{item.get('id')}.extras must say why extra or leftover rows are harmless.")
-        aid = item["id"]
-        _require(isinstance(aid, str) and aid.isidentifier() and aid.isascii() and not aid.startswith("_")
-                 and aid not in seen, "Assertion ids must be unique simple identifiers within each check.")
-        seen.add(aid)
-        _require(isinstance(item["scope"], str) and bool(item["scope"].strip()),
-                 f"{aid}.scope must describe the complete subject/relationship selection.")
-        _validate_sources(item["sources"], aid, request, tools)
-        if op == "unchanged":
-            _require(isinstance(item["env"], str) and bool(item["env"]), f"{aid}.env is required.")
-            _path(item["path"], f"{aid}.path")
-            _fields(item["ignore_fields"], f"{aid}.ignore_fields", empty=True)
-            _require(isinstance(item["where"], dict) and all(isinstance(key, str) and key for key in item["where"]),
-                     f"{aid}.where must be field/value equalities; use {{}} for the whole collection.")
-            _require(item["shape"] in ("object", "collection"), f"{aid}.shape must be object or collection.")
-            _require(item["shape"] == "collection" or not item["where"], "Object preservation cannot use where.")
-            _require(not set(item["where"]) & set(item["ignore_fields"]),
-                     "Preservation cannot ignore relationship selector fields.")
-        else:
-            _fields(item["fields"], f"{aid}.fields")
-            rows = item["expected"]
-            _require(isinstance(rows, list) and (op != "rows_include" or bool(rows)),
-                     f"{aid}.expected must be rows; inclusion cannot be vacuous.")
-            _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
-                     f"{aid}.expected rows must contain exactly the frozen fields.")
+
+    def _validate_assertion_list(items, label: str) -> None:
+        _require(isinstance(items, list) and bool(items), f"{label} must be a non-empty list of assertions.")
+        for item in items:
+            _require(isinstance(item, dict), "binding assertion must be an object.")
+            op = item.get("op")
+            _require(isinstance(op, str) and op in OPS, f"binding op must be one of {sorted(OPS)}.")
+            required = {"id", "op", "scope", "sources"}
+            required |= {"env", "path", "shape", "where", "ignore_fields"} if op == "unchanged" else {"fields", "expected"}
+            # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
+            if op == "rows_include" and (tools is not None or "extras" in item):
+                required |= {"extras"}
+            optional = {"modality", "predicates"} | ({"trajectory"} if op != "unchanged" else set())
+            modality = item.get("modality", "required")
+            _require(isinstance(modality, str) and modality in ("required", "optional", "forbidden", "unresolved"), "Invalid modality")
+            _require(modality != "unresolved", "unresolved modality cannot be frozen")
+            predicates = item.get("predicates", {})
+            _require(isinstance(predicates, dict), "predicates must be a dictionary")
+            for field, spec in predicates.items():
+                _require(isinstance(field, str) and field in item.get("fields", []), "predicate field must be a frozen field")
+                _require(isinstance(spec, dict), "predicate must be an object")
+                pop = spec.get("op")
+                keys = {"non_empty": {"op"}, "one_of": {"op", "values"}, "numeric_range": {"op", "min", "max"}, "contains_tokens": {"op", "tokens", "case_sensitive"}}
+                _require(isinstance(pop, str) and pop in keys, "Unknown predicate op")
+                _require(set(spec) <= keys[pop] and keys[pop] - {"case_sensitive"} <= set(spec), "Invalid predicate keys")
+                if pop == "one_of":
+                    _require(isinstance(spec["values"], list) and bool(spec["values"]), "one_of values must be nonempty")
+                if pop == "contains_tokens":
+                    _require(isinstance(spec["tokens"], list) and bool(spec["tokens"]) and all(isinstance(t, str) and t.strip() for t in spec["tokens"]), "tokens must be nonempty strings")
+                    _require(type(spec.get("case_sensitive", False)) is bool, "case_sensitive must be boolean")
+                if pop == "numeric_range":
+                    import math
+                    _require(all(type(spec[k]) in (int, float) and math.isfinite(spec[k]) for k in ("min", "max")), "range bounds must be finite numbers")
+                    _require(spec["min"] <= spec["max"], "range bounds reversed")
+            _require(required <= set(item) <= (required | optional),
+                     f"{op} assertion has extra keys {sorted(set(item) - (required | optional), key=str)} "
+                     f"and missing keys {sorted(required - set(item))}."
+                     f" Assertion id: {item.get('id')!r}. Every {op} assertion needs exactly "
+                     f"{sorted(required)}"
+                     + (f" (optional: {sorted(optional)})" if optional else "")
+                     + "; check every assertion in the packet."
+                     + (" rows_include needs extras: why extra or leftover rows in this scope are harmless; "
+                        "use rows_equal when they are not." if op == "rows_include" else ""))
+            if "trajectory" in item:
+                _require(type(item["trajectory"]) is bool, f"{item.get('id')}.trajectory must be boolean.")
+            if "extras" in required:
+                _require(isinstance(item["extras"], str) and bool(item["extras"].strip()),
+                         f"{item.get('id')}.extras must say why extra or leftover rows are harmless.")
+            aid = item["id"]
+            _require(isinstance(aid, str) and aid.isidentifier() and aid.isascii() and not aid.startswith("_")
+                     and aid not in seen, "Assertion ids must be unique simple identifiers within each check.")
+            seen.add(aid)
+            _require(isinstance(item["scope"], str) and bool(item["scope"].strip()),
+                     f"{aid}.scope must describe the complete subject/relationship selection.")
+            _validate_sources(item["sources"], aid, request, tools)
+            if op == "unchanged":
+                _require(isinstance(item["env"], str) and bool(item["env"]), f"{aid}.env is required.")
+                _path(item["path"], f"{aid}.path")
+                _fields(item["ignore_fields"], f"{aid}.ignore_fields", empty=True)
+                _require(isinstance(item["where"], dict) and all(isinstance(key, str) and key for key in item["where"]),
+                         f"{aid}.where must be field/value equalities; use {{}} for the whole collection.")
+                _require(item["shape"] in ("object", "collection"), f"{aid}.shape must be object or collection.")
+                _require(item["shape"] == "collection" or not item["where"], "Object preservation cannot use where.")
+                _require(not set(item["where"]) & set(item["ignore_fields"]),
+                         "Preservation cannot ignore relationship selector fields.")
+            else:
+                _fields(item["fields"], f"{aid}.fields")
+                rows = item["expected"]
+                _require(isinstance(rows, list) and (op != "rows_include" or bool(rows)),
+                         f"{aid}.expected must be rows; inclusion cannot be vacuous.")
+                _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
+                         f"{aid}.expected rows must contain exactly the frozen fields.")
+
+    _validate_assertion_list(assertions, "binding.assertions")
+    if "any_of" in value:
+        alt_branches = value["any_of"]
+        _require(isinstance(alt_branches, list) and 1 <= len(alt_branches) <= 2,
+                 "binding.any_of must be a list of 1 to 2 alternative assertion lists (at most 3 total branches).")
+        for idx, branch in enumerate(alt_branches):
+            _validate_assertion_list(branch, f"binding.any_of[{idx}]")
     if "answer_facts" in value:
         _validate_answer_facts(value["answer_facts"], {item["id"]: item for item in assertions}, request)
     # No Python objects, NaN/Infinity, or non-string mapping keys in authored facts.

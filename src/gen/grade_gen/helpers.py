@@ -266,21 +266,41 @@ def _gg_compare_rows(assertion, actual, predicates=None):
     }
 
 
+def _gg_eval_branch(check_id, assertions, observer, trajectory, initial, final):
+    facts, passed, branch_observed = {}, True, []
+    for assertion in assertions:
+        if assertion["op"] == "unchanged":
+            good, evidence = _gg_preserved(assertion, initial, final)
+        else:
+            # An observation cannot mutate another assertion's inputs or expected facts.
+            actual = observer(check_id, assertion["id"], _gg_copy.deepcopy(trajectory),
+                              _gg_copy.deepcopy(initial), _gg_copy.deepcopy(final))
+            good, evidence = _gg_compare_rows(assertion, actual)
+            branch_observed.extend(actual)
+        facts[assertion["id"]] = {"passed": good, **evidence}
+        passed = passed and good
+    return passed, facts, branch_observed
+
+
 def _gg_evaluate(bindings, observer, trajectory, initial, final, drift=None):
     results, observed = {}, []
     for check_id, binding in bindings.items():
-        facts, passed = {}, True
-        for assertion in binding["assertions"]:
-            if assertion["op"] == "unchanged":
-                good, evidence = _gg_preserved(assertion, initial, final)
-            else:
-                # An observation cannot mutate another assertion's inputs or expected facts.
-                actual = observer(check_id, assertion["id"], _gg_copy.deepcopy(trajectory),
-                                  _gg_copy.deepcopy(initial), _gg_copy.deepcopy(final))
-                good, evidence = _gg_compare_rows(assertion, actual)
-                observed.extend(actual)
-            facts[assertion["id"]] = {"passed": good, **evidence}
-            passed = passed and good
+        passed, facts, branch_observed = _gg_eval_branch(
+            check_id, binding["assertions"], observer, trajectory, initial, final
+        )
+        matched_branch = 0 if passed else None
+        if not passed and binding.get("any_of"):
+            for branch_idx, alt_assertions in enumerate(binding["any_of"], start=1):
+                alt_passed, alt_facts, alt_observed = _gg_eval_branch(
+                    check_id, alt_assertions, observer, trajectory, initial, final
+                )
+                if alt_passed:
+                    passed, facts, branch_observed = alt_passed, alt_facts, alt_observed
+                    matched_branch = branch_idx
+                    break
+        if binding.get("any_of"):
+            facts = {**facts, "_matched_branch": matched_branch}
+        observed.extend(branch_observed)
         results[check_id] = (passed, facts)
     out = verdict(results)
     if drift is not None:

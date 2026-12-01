@@ -151,7 +151,8 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
         needs_trajectory = any(
             assertion.get("trajectory") is True
             for binding in bindings.values()
-            for assertion in binding.get("assertions", [])
+            for branch in [binding.get("assertions", []), *binding.get("any_of", [])]
+            for assertion in branch
         )
         if needs_trajectory:
             traj_arg = observer.args.args[2].arg

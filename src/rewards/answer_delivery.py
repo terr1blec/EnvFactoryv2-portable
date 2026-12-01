@@ -22,7 +22,8 @@ import re
 from decimal import Decimal
 
 
-SCALAR_TYPES = ("id", "status", "instant")
+SCALAR_TYPES = ("id", "status", "instant", "number", "reason")
+_UNIT_RE = re.compile(r"^(?:%|pct|percent|[A-Za-z][A-Za-z0-9_/%-]{0,15})$")
 CURRENCY_CODES = frozenset({
     "USD", "EUR", "GBP", "JPY", "CAD", "AUD", "NZD", "CHF", "CNY", "HKD", "SGD",
     "INR", "MXN", "BRL", "KRW", "SEK", "NOK", "DKK", "ZAR",
@@ -32,13 +33,18 @@ _SYMBOLS = {"US$": "USD", "CA$": "CAD", "C$": "CAD", "AU$": "AUD", "A$": "AUD", 
 
 
 def field_type(text: object) -> tuple[str, str | None]:
-    """("id"|"status"|"instant", None) or ("amount", currency) from an authored type string."""
+    """("id"|"status"|"instant"|"number"|"reason", unit|None) or ("amount", currency)."""
     if text in SCALAR_TYPES:
         return text, None
     if isinstance(text, str) and text.startswith("amount:") and text[len("amount:"):] in CURRENCY_CODES:
         return "amount", text[len("amount:"):]
+    if isinstance(text, str) and text.startswith("number:"):
+        unit = text[len("number:"):].strip()
+        if unit and _UNIT_RE.fullmatch(unit):
+            norm = "%" if unit.casefold() in ("%", "pct", "percent") else unit.casefold()
+            return "number", norm
     raise ValueError(
-        f"answer fact type {text!r} must be one of {list(SCALAR_TYPES)} or amount:<code> with code in "
+        f"answer fact type {text!r} must be one of {list(SCALAR_TYPES)}, number:<unit>, or amount:<code> with code in "
         f"{sorted(CURRENCY_CODES)}"
     )
 
@@ -56,12 +62,18 @@ def expected_instant(value: object) -> _dt.datetime | None:
 
 def expected_value_problem(kind: str, value: object) -> str | None:
     """Why a frozen expected value cannot be delivered as this type, or None."""
-    if kind == "amount":
+    if kind in ("amount", "number"):
         if type(value) not in (int, float) or not math.isfinite(value):
-            return "an amount must be a finite number"
+            return f"a {kind} must be a finite number"
     elif kind == "instant":
         if expected_instant(value) is None:
             return "an instant must be an ISO datetime with an explicit zone or offset"
+    elif kind == "reason":
+        if isinstance(value, list):
+            if not value or not all(isinstance(item, str) and item.strip() for item in value):
+                return "a reason list must contain nonempty text phrases"
+        elif not isinstance(value, str) or not value.strip():
+            return "a reason must be nonempty text or a list of nonempty text phrases"
     elif type(value) is int and kind == "id":
         return None
     elif not isinstance(value, str) or not value.strip():
@@ -91,7 +103,13 @@ def contract_problems(contract: list[dict]) -> list[str]:
         rows = None if entry["key"] is None else {_canonical("id", row[entry["key"]]) for row in entry["expected"]}
         for name, text in entry["fields"].items():
             kind = field_type(text)
-            values = {_canonical(kind[0], row[name]) for row in entry["expected"]}
+            values = set()
+            for row in entry["expected"]:
+                raw_val = row[name]
+                if kind[0] == "reason" and isinstance(raw_val, list):
+                    values.update(_canonical(kind[0], item) for item in raw_val)
+                else:
+                    values.add(_canonical(kind[0], raw_val))
             slots.append((f"{entry['check']}/{entry['assertion']}.{name}", rows, kind, values, name == entry["key"]))
     problems = []
     for index, (label, rows, kind, values, is_key) in enumerate(slots):
@@ -119,16 +137,26 @@ def evaluate_delivery(contract: list[dict], reply: str | None) -> dict:
     """{"passed", "evidence"}: every frozen row's requested facts are stated in the reply."""
     text = _normalize(reply or "")
     missing = []
+    total_rows = 0
     for entry in contract:
         for index, row in enumerate(entry["expected"]):
+            total_rows += 1
             absent = _row_missing(text, entry, row)
             if absent:
                 missing.append({
                     "check": entry["check"], "assertion": entry["assertion"],
                     "row": row[entry["key"]] if entry["key"] else index, "fields": absent,
                 })
-    return {"passed": not missing, "evidence": {"missing": missing[:20], "missing_count": len(missing),
-                                                "reply_chars": len(text)}}
+    return {
+        "passed": not missing,
+        "evidence": {
+            "missing": missing[:20],
+            "missing_count": len(missing),
+            "matched_rows": total_rows - len(missing),
+            "total_rows": total_rows,
+            "reply_chars": len(text),
+        },
+    }
 
 
 _CODE_SPAN = re.compile(r"(?<!`)(`{1,3})(?!`)([^`\n]+?)\1(?!`)")
@@ -143,7 +171,7 @@ def _normalize(text: str) -> str:
 
 def _canonical(kind: str, value) -> str:
     text = str(value).strip().casefold()
-    return " ".join(re.split(r"[\s_\-]+", text)) if kind == "status" else text
+    return " ".join(re.split(r"[\s_\-]+", text)) if kind in ("status", "reason") else text
 
 
 _BEFORE = r"(?<![A-Za-z0-9])(?<![A-Za-z0-9][-_./])"
@@ -152,8 +180,8 @@ _AFTER = r"(?![A-Za-z0-9])(?![-_./][A-Za-z0-9])"
 
 def _token_pattern(kind: str, value) -> re.Pattern:
     text = str(value).strip()
-    separator = r"[\s_\-]+" if kind == "status" else r"\s+"
-    parts = re.split(r"[\s_\-]+" if kind == "status" else r"\s+", text)
+    separator = r"[\s_\-]+" if kind in ("status", "reason") else r"\s+"
+    parts = re.split(r"[\s_\-]+" if kind in ("status", "reason") else r"\s+", text)
     return re.compile(_BEFORE + separator.join(re.escape(part) for part in parts) + _AFTER, re.IGNORECASE)
 
 
@@ -375,8 +403,67 @@ def _clause(text: str, low: int, high: int, start: int, others: list[int], occur
     return start, min(following, default=high)
 
 
+_SIGNED_NUMBER = re.compile(r"(?<![\w.,$€£¥])(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d|[.,]\d)")
+
+
+def _unit_pattern(unit: str) -> str:
+    if unit == "%":
+        return r"(?:%|pct(?![A-Za-z])|percent(?![A-Za-z]))"
+    stem = unit[:-1] if len(unit) > 2 and unit.endswith("s") else unit
+    return r"(?:" + re.escape(unit) + r"|" + re.escape(stem) + r"s?)(?![A-Za-z])"
+
+
+def _numbers(text: str, unit: str | None) -> list[Decimal]:
+    if unit is None:
+        out = []
+        for match in _SIGNED_NUMBER.finditer(text):
+            val = Decimal(match["number"].replace(",", ""))
+            out.append(-val if match["sign"] else val)
+        return out
+    pat = re.compile(
+        r"(?<![\w.,$€£¥])(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*" + _unit_pattern(unit),
+        re.IGNORECASE,
+    )
+    out = []
+    for match in pat.finditer(text):
+        val = Decimal(match["number"].replace(",", ""))
+        out.append(-val if match["sign"] else val)
+    return out
+
+
+def _table_numbers(lines: list[str], index: int, unit: str) -> list[Decimal]:
+    def cells(line):
+        return [cell.strip() for cell in line.strip().strip("|").split("|")]
+
+    row = lines[index]
+    if "|" not in row:
+        return []
+    top = index
+    while top > 0 and "|" in lines[top - 1]:
+        top -= 1
+    header = cells(lines[top])
+    values = cells(row)
+    if top == index or len(header) != len(values):
+        return []
+    unit_re = re.compile(r"(?<![A-Za-z])" + _unit_pattern(unit), re.IGNORECASE)
+    out = []
+    for name, cell in zip(header, values):
+        bare = _BARE_CELL.fullmatch(cell)
+        if bare and unit_re.search(name):
+            val = Decimal(bare["number"].replace(",", ""))
+            out.append(-val if bare["sign"] else val)
+    return out
+
+
+def _decimals_equal(observed: list[Decimal], expected: Decimal) -> bool:
+    if not observed:
+        return False
+    tol = Decimal("1e-6")
+    return all(abs(val - expected) <= tol for val in observed)
+
+
 def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, name: str) -> bool | None:
-    kind, currency = field_type(kind)
+    kind, qualifier = field_type(kind)
     for text, lines, number in scopes:
         if kind in ("id", "status"):
             vocabulary = {_canonical(kind, row[name]): row[name] for row in entry["expected"]}
@@ -386,6 +473,22 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
                     (negated if kind == "status" and _NEGATED.search(text, 0, start) else stated).add(canonical)
             if stated or negated:
                 return stated == {_canonical(kind, expected)} and _canonical(kind, expected) not in negated
+            continue
+        if kind == "reason":
+            expected_list = expected if isinstance(expected, list) else [expected]
+            accepted = {_canonical("reason", item) for item in expected_list}
+            vocabulary = {}
+            for row in entry["expected"]:
+                vals = row[name] if isinstance(row[name], list) else [row[name]]
+                for item in vals:
+                    vocabulary[_canonical("reason", item)] = item
+            stated, negated = set(), set()
+            for canonical, value in vocabulary.items():
+                for start, _ in _spans("reason", value, text):
+                    (negated if _NEGATED.search(text, 0, start) else stated).add(canonical)
+            if stated or negated:
+                foreign = stated - accepted
+                return bool(stated & accepted) and not foreign and not (negated & accepted)
             continue
         instants = _instants(text)
         if kind == "instant":
@@ -397,11 +500,21 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
         spans = [(start, end) for start, end, _ in instants]
         spans += [span for row in entry["expected"] for field, other in entry["fields"].items() if other == "id"
                   for span in _spans("id", row[field], text)]
+        if kind == "number":
+            spans += [match.span() for match in _AMOUNT.finditer(text) if match["before"] or match["after"]]
         for start, end in spans:
             hidden[start:end] = " " * (end - start)
-        marked = _amounts("".join(hidden))
+        masked = "".join(hidden)
+        if kind == "number":
+            found = _numbers(masked, qualifier)
+            if found:
+                return _decimals_equal(found, Decimal(str(expected)))
+            if qualifier is not None and lines is not None and (bare := _table_numbers(lines, number, qualifier)):
+                return _decimals_equal(bare, Decimal(str(expected)))
+            continue
+        marked = _amounts(masked)
         if marked:
-            return {value for code, value in marked if code == currency} == {Decimal(str(expected))}
-        if lines is not None and (bare := _table_amounts(lines, number, currency)):
+            return {value for code, value in marked if code == qualifier} == {Decimal(str(expected))}
+        if lines is not None and (bare := _table_amounts(lines, number, qualifier)):
             return set(bare) == {Decimal(str(expected))}
     return None

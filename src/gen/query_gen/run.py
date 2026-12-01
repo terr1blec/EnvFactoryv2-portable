@@ -881,7 +881,12 @@ class QueryGen(Gen):
         forbidden_env: Optional[str] = None,
     ) -> dict:
         """Build a 2-3 sibling contrastive TaskFamily from one frozen opening world and generate each variant."""
-        from src.gen.task_family import build_contrastive_family, default_contrastive_trio, freeze_world
+        from src.gen.task_family import (
+            build_contrastive_family,
+            default_contrastive_trio,
+            freeze_world,
+            plan_contrastive_family,
+        )
 
         scenario = context.current_scenario
         if scenario is None:
@@ -894,9 +899,16 @@ class QueryGen(Gen):
             clock=scenario.start_time,
             world_validation=(scenario.seed_receipt or {}).get("world_validation"),
         )
-        specs = variant_specs or default_contrastive_trio(
-            situation, conflict_perturbation=conflict_perturbation, forbidden_env=forbidden_env,
-        )
+        if variant_specs is not None:
+            specs = variant_specs
+        elif conflict_perturbation is not None or forbidden_env is not None:
+            specs = default_contrastive_trio(
+                situation, conflict_perturbation=conflict_perturbation, forbidden_env=forbidden_env,
+            )
+        else:
+            specs = plan_contrastive_family(
+                base_world, situation, max_variants=3, tool_manager=self.tool_manager,
+            )
         family = build_contrastive_family(base_world, specs, tool_manager=self.tool_manager)
         outputs = []
         base_folder = self.batch_folder
