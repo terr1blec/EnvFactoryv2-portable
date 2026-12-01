@@ -236,10 +236,13 @@ def _pinned_generated_id_problems(evidence: dict, draft) -> list[str]:
         for assertion in (entry.get("binding") or {}).get("assertions", []):
             if assertion.get("op") not in {"rows_equal", "rows_include"}:
                 continue
+            predicates = assertion.get("predicates") or {}
             for row in assertion.get("expected") or []:
                 if not isinstance(row, dict):
                     continue
                 for field, value in row.items():
+                    if field in predicates:
+                        continue
                     key = (field.rsplit(".", 1)[-1], json.dumps(value, sort_keys=True, default=str))
                     if key in generated:
                         m = generated[key]
@@ -292,6 +295,9 @@ def _auto_unpin_generated_ids(evidence: dict, draft) -> list[str]:
                 ]
                 if matched and len(matched) == len(rows):
                     drop_fields.append((field, matched[0]))
+                elif matched:
+                    assertion.setdefault("predicates", {}).setdefault(field, {"op": "non_empty"})
+                    unpinned.append(f"{check_id}/{assertion['id']}:{matched[0].source_handle['path']}(predicate:non_empty)")
             if not drop_fields or len(drop_fields) >= len(fields):
                 continue
             drop_names = {f for f, _ in drop_fields}
