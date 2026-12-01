@@ -118,6 +118,12 @@ def parser():
     result.add_argument("--batch-soft-timeout", type=_seconds, help="Seconds before stopping new phases; 0 disables.")
     result.add_argument("--health-url", help="Wait for this provider health endpoint before starting batches.")
     result.add_argument("--resume", nargs="+", type=Path, default=[], help="Resume saved tasks or branch from saved phases.")
+    result.add_argument("--p1-auto-diff-binding", action="store_true", default=False,
+                        help="Enable host auto-diff binding draft and generated-ID pin guard during Propose.")
+    result.add_argument("--p1-blind-collision-samples", type=int, default=0,
+                        help="Run N isolated blind rollouts before GradeGen to detect stalls/ambiguities and harvest witnesses.")
+    result.add_argument("--p1-contrastive-family", action="store_true", default=False,
+                        help="Enable contrastive 2-3 sibling TaskFamily generation metadata and controls.")
     return result
 
 
@@ -225,7 +231,10 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                 environment_config_path=evo_config.environment_config_path,
-                save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
+                save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
+                enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
+                blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
+                contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                 log_folder=folder / "logs" / "GradeGen")
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
@@ -559,7 +568,10 @@ async def run_querygen(args) -> None:
                     checkpoint = load_query_sample(path)
                     query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                         environment_config_path=checkpoint["environment_config_path"],
-                        save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen")
+                        save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
+                        enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
+                        blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
+                        contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
                     grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                         log_folder=folder / "logs" / "GradeGen")
                     _describe_configs(record, query_config, grade_config)

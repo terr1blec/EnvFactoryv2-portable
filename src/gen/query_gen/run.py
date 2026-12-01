@@ -30,6 +30,7 @@ from src.gen.query_gen.instructions import (
 from src.gen.query_gen.review import get_review_agent_instructions
 from src.gen.query_gen.query import (
     AdvanceRecord,
+    Event,
     Phase,
     Scenario,
     Task,
@@ -112,6 +113,11 @@ class QueryGenConfig(GenConfig):
     max_task_evolve: int = 2 # Evolution rounds per phase (easy up to 2, medium capped at 1); 0 disables
     task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
 
+    # P1 pipeline controls (opt-in; default off preserves legacy baseline behavior)
+    enable_auto_diff_binding: bool = False
+    blind_collision_samples: int = 0
+    contrastive_family_enabled: bool = False
+
     # File management
     save_folder: str = "tasks"
 
@@ -133,6 +139,12 @@ class QueryGenConfig(GenConfig):
             raise ValueError("Step budgets must satisfy 1 <= max_plan_calls <= max_interaction_steps.")
         if type(self.max_task_evolve) is not int or self.max_task_evolve < 0:
             raise ValueError("max_task_evolve must be a non-negative integer.")
+        if type(self.enable_auto_diff_binding) is not bool:
+            raise ValueError("enable_auto_diff_binding must be a boolean.")
+        if type(self.contrastive_family_enabled) is not bool:
+            raise ValueError("contrastive_family_enabled must be a boolean.")
+        if type(self.blind_collision_samples) is not int or self.blind_collision_samples < 0:
+            raise ValueError("blind_collision_samples must be a non-negative integer.")
         self.task_evolve_levels = tuple(self.task_evolve_levels)
         if not set(self.task_evolve_levels) <= set(DIFFICULTY_LEVELS):
             raise ValueError(f"task_evolve_levels must be drawn from {DIFFICULTY_LEVELS}.")
@@ -590,36 +602,72 @@ class QueryGen(Gen):
                         task.construction["lever_leaks"] = review_result["feedback"]
                         review_result["accepted"] = True
                     if review_result["accepted"]:
-                        task.validity_status = "valid"
-                        task.validity_evidence = (
-                            "Review, Backward Judge, and Forward Judge accepted "
-                            "the executed proposal."
-                        )
-                        turn.best_task = task
-                        return task
-                    failure = json.dumps(review_result["feedback"], ensure_ascii=False)
-                    self._reject(task, review_result["reason"], failure)
-                    if review_result["route"] == "design":
-                        design_feedback = [
-                            item for item in review_result["feedback"]
-                            if item["owner"] == "design"
-                        ]
-                        rejected.append((
-                            design_spec,
-                            json.dumps(design_feedback, ensure_ascii=False),
-                        ))
-                        design_spec = None
-                        feedback = ""
-                        repairs = 0
-                        continue
-                    if review_result["route"] == "infrastructure":
-                        if fixed:
+                        if getattr(self.config, "blind_collision_samples", 0) > 0:
+                            collision = await self._run_live_blind_collision(context, task)
+                            task.construction["blind_collision"] = asdict(collision)
+                            if collision.observability_warning:
+                                failure = json.dumps({
+                                    "judge": "blind_collision", "owner": "design",
+                                    "category": "observability_stall",
+                                    "reason": "All blind rollouts stalled with no business state progress while reference mutated state.",
+                                }, ensure_ascii=False)
+                                self._reject(task, "observability_stall", failure)
+                                rejected.append((design_spec, failure))
+                                design_spec = None
+                                feedback = ""
+                                repairs = 0
+                                continue
+                            if collision.ambiguities:
+                                failure = json.dumps({
+                                    "judge": "blind_collision", "owner": "propose",
+                                    "category": "request_ambiguity",
+                                    "ambiguities": collision.ambiguities,
+                                }, ensure_ascii=False)
+                                self._reject(task, "request_ambiguity", failure)
+                                fixable = True
+                            else:
+                                witnesses = collision.valid_alternatives + collision.hard_negatives
+                                if witnesses:
+                                    task.construction["blind_collision_witnesses"] = witnesses
+                                task.validity_status = "valid"
+                                task.validity_evidence = (
+                                    "Review, Backward Judge, Forward Judge, and Blind Collision "
+                                    "accepted the executed proposal."
+                                )
+                                turn.best_task = task
+                                return task
+                        else:
+                            task.validity_status = "valid"
+                            task.validity_evidence = (
+                                "Review, Backward Judge, and Forward Judge accepted "
+                                "the executed proposal."
+                            )
+                            turn.best_task = task
+                            return task
+                    if not review_result["accepted"]:
+                        failure = json.dumps(review_result["feedback"], ensure_ascii=False)
+                        self._reject(task, review_result["reason"], failure)
+                        if review_result["route"] == "design":
+                            design_feedback = [
+                                item for item in review_result["feedback"]
+                                if item["owner"] == "design"
+                            ]
+                            rejected.append((
+                                design_spec,
+                                json.dumps(design_feedback, ensure_ascii=False),
+                            ))
+                            design_spec = None
+                            feedback = ""
+                            repairs = 0
+                            continue
+                        if review_result["route"] == "infrastructure":
+                            if fixed:
+                                return None
+                            self._discard_turn(
+                                context, task, "judge_infrastructure_failure", failure,
+                            )
                             return None
-                        self._discard_turn(
-                            context, task, "judge_infrastructure_failure", failure,
-                        )
-                        return None
-                    fixable = True
+                        fixable = True
 
             # A failed call, a copied id or a judge finding on the plan is fixable in the kept session
             extra = fixable and not extra_repaired and repairs >= self.config.max_repairs
@@ -650,6 +698,169 @@ class QueryGen(Gen):
             ),
         )
         return None
+
+    async def _run_live_blind_collision(self, context: QueryGenContext, task: Task):
+        """Run isolated blind rollouts against the public request before GradeGen."""
+        from .blind_collision import BlindAttempt, build_adjudication_prompt, run_blind_collision
+        from src.utils.tool_result import is_tool_error
+
+        hooks = getattr(self, "_blind_collision_hooks", None) or {}
+        solver_fn = hooks.get("solver_fn")
+        adjudicator_fn = hooks.get("adjudicator_fn")
+
+        if solver_fn is None:
+            provider = self.config.model_alias("propose")
+            blind_agent = Agent(
+                name="BlindSolverAgent",
+                instructions=(
+                    "You are a careful operations assistant. Inspect the environment through the public tools "
+                    "before making changes, strictly follow every requirement and boundary in the user's request, "
+                    "and summarize what you did."
+                ),
+                model=self._load_model(provider, replay_reasoning=False),
+                model_settings=self._load_model_setting(effort="none", max_tokens=4096, provider=provider),
+            )
+
+            async def solver_fn(sample_index: int, request: str, initial_state: dict) -> BlindAttempt:
+                sub_id = f"BlindSolver:{len(context.turns)}:{task.candidate_index}:{sample_index}"
+                trajectory, final_state, reason, _ = await execute.run_public_tool_loop(
+                    self, context, blind_agent, request, sub_id=sub_id, raise_on_error=False, budget_hint=True,
+                )
+                errors = sum(
+                    1 for step in trajectory if step.get("role") == "assistant"
+                    for call in step.get("tools", []) if is_tool_error(call.get("result"))
+                )
+                reply = trajectory[-1].get("content", "") if trajectory and trajectory[-1].get("role") == "assistant" else ""
+                return BlindAttempt(
+                    sample_index=sample_index,
+                    executed_trajectory=trajectory,
+                    final_state=final_state,
+                    final_reply=reply,
+                    termination_reason=reason,
+                    tool_error_count=errors,
+                )
+
+        if adjudicator_fn is None:
+            provider = self.config.model_alias("review")
+            adj_agent = Agent(
+                name="BlindAdjudicatorAgent",
+                instructions=(
+                    "Return ONLY valid JSON with keys classification, reason, target_check_ids. "
+                    "Evaluate solely whether the listed state divergences relative to the reference state represent "
+                    "valid_alternative, request_ambiguity, authentic_hard_negative, or unverified."
+                ),
+                model=self._load_model(provider, replay_reasoning=False),
+                model_settings=self._load_model_setting(effort="none", max_tokens=1024, provider=provider),
+            )
+
+            async def adjudicator_fn(request: str, diffs, attempt: BlindAttempt, ref_traj):
+                prompt = build_adjudication_prompt(request, diffs, attempt)
+                result = await self._run_agent(
+                    adj_agent, prompt, context=context,
+                    sub_id=f"BlindAdjudicator:{len(context.turns)}:{task.candidate_index}:{attempt.sample_index}",
+                )
+                text = (getattr(result, "final_output", None) or "").strip()
+                if text.startswith("```"):
+                    text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                return json.loads(text)
+
+        return await run_blind_collision(
+            task.query,
+            context.current_turn.init_state,
+            task.reference.final_state,
+            task.reference.trajectory,
+            solver_fn=solver_fn,
+            adjudicator_fn=adjudicator_fn,
+            num_samples=self.config.blind_collision_samples,
+            envs=list(self._active_envs(context)),
+        )
+
+    async def gen_contrastive_family(
+        self,
+        context: QueryGenContext,
+        variant_specs=None,
+        *,
+        base_situation: Optional[str] = None,
+        conflict_perturbation=None,
+        forbidden_env: Optional[str] = None,
+    ) -> dict:
+        """Build a 2-3 sibling contrastive TaskFamily from one frozen opening world and generate each variant."""
+        from src.gen.task_family import build_contrastive_family, default_contrastive_trio, freeze_world
+
+        scenario = context.current_scenario
+        if scenario is None:
+            raise ValueError("Contrastive family generation requires a seeded scenario.")
+        base_phase = scenario.phases[0] if scenario.phases else None
+        situation = base_situation or (base_phase.event.situation if base_phase else scenario.narrative)
+        base_world = freeze_world(
+            scenario.state,
+            list(context.envs),
+            clock=scenario.start_time,
+            world_validation=(scenario.seed_receipt or {}).get("world_validation"),
+        )
+        specs = variant_specs or default_contrastive_trio(
+            situation, conflict_perturbation=conflict_perturbation, forbidden_env=forbidden_env,
+        )
+        family = build_contrastive_family(base_world, specs, tool_manager=self.tool_manager)
+        outputs = []
+        base_folder = self.batch_folder
+        for variant in family.variants:
+            variant_scenario = Scenario(
+                narrative=(
+                    f"{scenario.narrative}\n\n"
+                    f"Contrastive Variant ({variant.archetype} / {variant.comparison_axis}):\n"
+                    + "\n".join(f"- {item}" for item in variant.constraint_overlay)
+                ),
+                start_time=scenario.start_time,
+                state=deepcopy(variant.variant_world.state),
+                phases=[
+                    Phase(
+                        id=f"phase_0_{variant.variant_id}",
+                        envs=list(base_phase.envs if base_phase else context.envs),
+                        event=Event(
+                            description=(base_phase.event.description if base_phase else "Complete the variant objective."),
+                            scheduled_at=scenario.start_time,
+                            situation=variant.design_brief,
+                        ),
+                    )
+                ],
+                seed_receipt={
+                    **(deepcopy(scenario.seed_receipt) if isinstance(scenario.seed_receipt, dict) else {}),
+                    "state_sha256": variant.variant_world.state_sha256,
+                    "family_id": family.family_id,
+                    "variant_id": variant.variant_id,
+                    "delta_sha256": variant.delta_sha256,
+                },
+            )
+            variant_ctx = QueryGenContext(
+                config=context.config,
+                id=f"{context.id}__{variant.variant_id}",
+                persona=context.persona,
+                envs=list(context.envs),
+                scenarios=[variant_scenario],
+            )
+            if base_folder is not None:
+                self.batch_folder = Path(base_folder) / f"variant_{variant.variant_id}"
+                self.batch_folder.mkdir(parents=True, exist_ok=True)
+            try:
+                await self.gen(context=variant_ctx)
+            finally:
+                self.batch_folder = base_folder
+            family_meta = {
+                "family_id": family.family_id,
+                "split_group": family.split_group,
+                "variant_id": variant.variant_id,
+                "archetype": variant.archetype,
+                "comparison_axis": variant.comparison_axis,
+                "expected_action_mode": variant.expected_action_mode,
+                "base_world_sha256": variant.base_world_sha256,
+                "delta_sha256": variant.delta_sha256,
+            }
+            for turn in variant_ctx.turns:
+                for t in turn.tasks:
+                    t.construction["family"] = deepcopy(family_meta)
+            outputs.append({"variant": variant, "context": variant_ctx, "family": family_meta})
+        return {"family": family, "variants": outputs}
 
     async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> Task:
         """Qualify, then repair contract defects without changing the request or reference."""

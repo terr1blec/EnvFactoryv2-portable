@@ -1,0 +1,88 @@
+import asyncio
+from types import SimpleNamespace
+import pytest
+
+from src.gen.grade_gen.grade import HELPER_NAMES
+from src.gen.query_gen.binding_draft import build_binding_draft
+from src.gen.query_gen.blind_collision import BlindAttempt
+from src.gen.query_gen.propose import _pinned_generated_id_problems
+from src.gen.query_gen.run import QueryGenConfig
+from src.gen.task_contract import TaskCheck, TaskSpec
+
+
+def test_p1_config_flags_and_validation():
+    cfg = QueryGenConfig(
+        enable_auto_diff_binding=True,
+        blind_collision_samples=2,
+        contrastive_family_enabled=True,
+    )
+    assert cfg.enable_auto_diff_binding is True
+    assert cfg.blind_collision_samples == 2
+    assert cfg.contrastive_family_enabled is True
+    with pytest.raises(ValueError):
+        QueryGenConfig(blind_collision_samples=-1)
+    assert "faithful_mirror_claims" in HELPER_NAMES
+
+
+def test_pinned_generated_id_guard_catches_tool_allocated_id():
+    spec = TaskSpec(
+        goal="Create transport request",
+        rationale="test",
+        levers=[],
+        checks=[TaskCheck(id="transport_ok", kind="subgoal", intent="Transport exists", evidence_kind="state", mistake="none")],
+    )
+    initial = {"HB": {"transport_requests": {}}}
+    final = {"HB": {"transport_requests": {"TRN-2026-0005": {"transport_id": "TRN-2026-0005", "weight": 545}}}}
+    trajectory = [{
+        "call_id": "c1",
+        "name": "hb_create_transport",
+        "arguments": {"weight": 545},
+        "result": {"transport_id": "TRN-2026-0005", "weight": 545},
+        "ok": True,
+    }]
+    draft = build_binding_draft(spec, initial, final, trajectory)
+    evidence_bad = {
+        "transport_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a1",
+                    "op": "rows_equal",
+                    "fields": ["transport_id", "weight"],
+                    "expected": [{"transport_id": "TRN-2026-0005", "weight": 545}],
+                }]
+            }
+        }
+    }
+    problems = _pinned_generated_id_problems(evidence_bad, draft)
+    assert problems and "TRN-2026-0005" in problems[0]
+
+    evidence_good = {
+        "transport_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a1",
+                    "op": "rows_equal",
+                    "fields": ["weight"],
+                    "expected": [{"weight": 545}],
+                }]
+            }
+        }
+    }
+    assert _pinned_generated_id_problems(evidence_good, draft) == []
+
+
+def test_run_gen_cli_parses_p1_flags():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("run_gen_mod", Path("scripts/gen/run_gen.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    args = mod.parser().parse_args([
+        "--ecosystem", "AirCapitalMRO",
+        "--p1-auto-diff-binding",
+        "--p1-blind-collision-samples", "2",
+        "--p1-contrastive-family",
+    ])
+    assert args.p1_auto_diff_binding is True
+    assert args.p1_blind_collision_samples == 2
+    assert args.p1_contrastive_family is True

@@ -91,7 +91,9 @@ async def propose(
         "facts dependent on those writes or evidence you still lack. A format correction alone "
         "needs no further exploration; preserve valid calls and evidence bindings."
     )
-    for repair_attempt in range(3):
+    auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
+    max_binding_repairs = 3 if auto_diff else 2
+    for repair_attempt in range(max_binding_repairs + 1):
         trajectory, _, reason, _ = await run_public_tool_loop(
             gen, context, agent, prompt, sub_id=sub_id,
             use_mailbox=True, raise_on_error=True, budget_hint=True,
@@ -143,9 +145,11 @@ async def propose(
                 if (task.construction.get("contract_repair")
                         and proposal["task"] == {"request": task.query, "reference_reply": task.construction["reference_reply"]}
                         and proposal["tool_calls"] == task.construction["tool_calls"]):
-                    reference = _require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference)
+                    reference = (_require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference, task=task)
+                                 if auto_diff else _require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference))
                 else:
-                    reference = _require_disposed_choices(gen, context, proposal, sub_id)
+                    reference = (_require_disposed_choices(gen, context, proposal, sub_id, task=task)
+                                 if auto_diff else _require_disposed_choices(gen, context, proposal, sub_id))
                 phases = context.current_scenario.pending_phases[:1]
                 if reference is not None and any(phase.goal_dependencies for phase in phases):
                     from .goal_dependencies import require_goal_dependencies
@@ -153,10 +157,10 @@ async def propose(
                         gen.tool_manager, phases, reference,
                     )
         except ModelOutputValidationError as exc:
-            # Up to two lightweight 1-step in-session repairs per candidate once tools were explored (never multiplied by @retry)
+            # Up to two (or three with auto_diff) lightweight 1-step in-session repairs per candidate once tools were explored
             used = int(task.construction.get("_binding_retries_used") or 0)
             cm = getattr(gen, "context_manager", None)
-            if (repair_attempt < 2 and used < 2 and tool_names.intersection(exploration["tools"])
+            if (repair_attempt < max_binding_repairs and used < max_binding_repairs and tool_names.intersection(exploration["tools"])
                     and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
                 task.construction["_binding_retries_used"] = used + 1
                 cm.set_prompt(context.id, sub_id, str(exc))
@@ -216,8 +220,37 @@ def _preserve_evidence(payload: dict, preserved: dict) -> None:
         entries[check_id] = frozen
 
 
+def _pinned_generated_id_problems(evidence: dict, draft) -> list[str]:
+    """Flag literal expected values that freeze a freshly tool-generated record ID."""
+    generated = {
+        (m.field.rsplit(".", 1)[-1], json.dumps(m.after, sort_keys=True, default=str)): m
+        for m in draft.mutations
+        if m.value_origin == "tool_generated" and m.op == "add"
+        and m.field.rsplit(".", 1)[-1].endswith("_id")
+    }
+    if not generated:
+        return []
+    problems = []
+    for check_id, entry in evidence.items():
+        for assertion in (entry.get("binding") or {}).get("assertions", []):
+            if assertion.get("op") not in {"rows_equal", "rows_include"}:
+                continue
+            for row in assertion.get("expected") or []:
+                if not isinstance(row, dict):
+                    continue
+                for field, value in row.items():
+                    key = (field.rsplit(".", 1)[-1], json.dumps(value, sort_keys=True, default=str))
+                    if key in generated:
+                        m = generated[key]
+                        problems.append(
+                            f"{check_id}/{assertion['id']} pins freshly tool-generated ID "
+                            f"{m.source_handle['path']}={value!r}; select by business keys/version instead of freezing the allocated ID."
+                        )
+    return problems
+
+
 def _require_disposed_choices(
-    gen, context: QueryGenContext, proposal: dict, sub_id: str, *, reference: Attempt | None = None,
+    gen, context: QueryGenContext, proposal: dict, sub_id: str, *, reference: Attempt | None = None, task: Task | None = None,
 ) -> Attempt | None:
     """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
     from src.gen.grade_gen.bindings import format_undisposed_choices, undisposed_choices
@@ -230,9 +263,29 @@ def _require_disposed_choices(
         )
         if error: # The host's own plan execution reports a failing plan
             return
+    auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
+    draft = None
+    if auto_diff and task is not None and getattr(task, "spec", None) is not None:
+        from .binding_draft import render_binding_draft_for_prompt
+        draft = draft_binding_from_execution(
+            task.spec, context.current_turn.init_state, attempt.final_state, attempt.trajectory,
+        )
+        task.construction["binding_draft"] = draft.to_dict()
+        pinned = _pinned_generated_id_problems(proposal["evidence"], draft)
+        if pinned:
+            raise ModelOutputValidationError(
+                "Binding pins tool-generated IDs as literal expected values:\n- "
+                + "\n- ".join(pinned)
+                + "\nRemove the generated ID from fields/expected (select the record by business keys and declare the generated ID unbound or join-only).\n"
+                + render_binding_draft_for_prompt(draft)
+            )
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
     if choices:
+        draft_hint = ""
+        if draft is not None:
+            from .binding_draft import render_binding_draft_for_prompt
+            draft_hint = "\n\nHost-computed state diff inventory (use these exact paths and do not pin tool-generated IDs):\n" + render_binding_draft_for_prompt(draft)
         raise ModelOutputValidationError(
             "Your reference calls set these stored values (grouped by Env.collection[record_id]), "
             f"but no assertion compares them and no binding declares them unbound: "
@@ -241,6 +294,7 @@ def _require_disposed_choices(
             "public rules leave its value open, add it to that check's binding as "
             '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
             "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
+            + draft_hint
         )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt
