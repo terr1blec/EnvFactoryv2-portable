@@ -312,6 +312,7 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
     from src.gen.grade_gen.helpers import _gg_records
 
     gen_paths = set(draft.generated_id_fields)
+    added_keys = {(r["env"], r["collection"], r["record_id"]) for r in (draft.added_records or [])}
     synced = []
     for item in choices:
         qualified = item["field"]
@@ -344,6 +345,14 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
         if target is None:
             continue
         check_id, assertion = target
+        if top_field in {"version", "revision"} and rec.get(top_field) == 1 and (env, col, item["record"]) in added_keys:
+            binding = evidence[check_id].setdefault("binding", {})
+            binding.setdefault("unbound_fields", {}).setdefault(
+                f"{env}.{col}.{top_field}",
+                "Revision number on a newly created record may exceed 1 if revised during a valid recovery route.",
+            )
+            synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}(unbound)")
+            continue
         if top_field not in assertion["fields"]:
             assertion["fields"].append(top_field)
         assertion["expected"][0][top_field] = deepcopy(rec[top_field])

@@ -191,3 +191,41 @@ def test_auto_unpin_and_auto_sync_eliminate_manual_binding_retries():
     synced = _auto_sync_uncovered_choices(evidence, choices, final, draft)
     assert synced == ["offer_ok/a_offer:NG.offer_versions.version"]
     assert undisposed_choices(evidence, initial, final, traj) == []
+
+
+def test_auto_sync_marks_newly_created_record_version_one_unbound():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    from src.gen.query_gen.propose import _auto_sync_uncovered_choices
+
+    spec = TaskSpec(
+        goal="Create new transport request",
+        rationale="test",
+        levers=[],
+        checks=[TaskCheck(id="transport_ok", kind="subgoal", intent="Transport created", evidence_kind="state", mistake="wrong")],
+    )
+    initial = {"HB": {"transport_requests": {}}}
+    final = {"HB": {"transport_requests": {"TRN-9#1": {"source_id": "DON-1", "weight": 545, "version": 1}}}}
+    traj = [
+        {"call_id": "c1", "name": "hb_create", "arguments": {"source_id": "DON-1", "weight": 545, "version": 1}, "result": {"transport_id": "TRN-9", "version": 1}, "ok": True},
+    ]
+    draft = build_binding_draft(spec, initial, final, traj)
+    evidence = {
+        "transport_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a_tr", "op": "rows_equal",
+                    "scope": "HB.transport_requests for DON-1",
+                    "fields": ["source_id", "weight"],
+                    "expected": [{"source_id": "DON-1", "weight": 545}],
+                    "sources": [{"kind": "tool", "tool": "hb_create"}],
+                }],
+            }
+        }
+    }
+    choices = undisposed_choices(evidence, initial, final, traj)
+    assert [c["field"] for c in choices] == ["HB.transport_requests.version"]
+    synced = _auto_sync_uncovered_choices(evidence, choices, final, draft)
+    assert synced == ["transport_ok/a_tr:HB.transport_requests.version(unbound)"]
+    assert "version" not in evidence["transport_ok"]["binding"]["assertions"][0]["fields"]
+    assert "HB.transport_requests.version" in evidence["transport_ok"]["binding"]["unbound_fields"]
+    assert undisposed_choices(evidence, initial, final, traj) == []
