@@ -53,16 +53,25 @@ def _compact_scalar(value: Any, *, max_str: int = 120) -> Any:
     return value
 
 
-def _compact_record_row(row: dict) -> dict:
+def _compact_record_row(row: dict, *, depth: int = 0) -> dict:
     kept = {}
+    omitted = 0
     for k, v in row.items():
-        if _is_key_field(str(k)):
+        if isinstance(v, dict) and depth < 2:
+            nested = _compact_record_row(v, depth=depth + 1)
+            if nested:
+                kept[k] = nested
+            else:
+                omitted += 1
+        elif _is_key_field(str(k)):
             kept[k] = _compact_scalar(v)
+        else:
+            omitted += 1
     if not kept:
+        omitted = max(0, len(row) - 6)
         for k, v in list(row.items())[:6]:
-            kept[k] = _compact_scalar(v)
-    elif len(kept) < len(row):
-        omitted = len(row) - len(kept)
+            kept[k] = _compact_record_row(v, depth=depth + 1) if isinstance(v, dict) and depth < 2 else _compact_scalar(v)
+    if omitted > 0:
         kept["_omitted_fields"] = omitted
     return kept
 

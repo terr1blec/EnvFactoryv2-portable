@@ -203,3 +203,28 @@ def test_run_public_tool_loop_dossier_skips_post_mutation_reads():
     assert "write_status" not in rendered
     assert "read_after" not in rendered
 
+
+def test_compact_tool_payload_preserves_nested_envelope_keys():
+    raw = json.dumps({
+        "records": [
+            {
+                "is_current": True,
+                "envelope": {
+                    "record_id": f"TR-2026-000{i}",
+                    "status": "SENT",
+                    "pickup_date": f"2026-02-1{i}",
+                    "estimated_pounds": 500 + i * 10,
+                    "long_description": "Z" * 400,
+                },
+            }
+            for i in range(4)
+        ]
+    })
+    compacted = compact_tool_payload(raw, max_chars=900, max_rows=20)
+    assert '"_compacted":true' in compacted
+    assert "TR-2026-0000" in compacted
+    assert "2026-02-10" in compacted
+    assert "500" in compacted
+    assert "ZZZZ" not in compacted
+
+

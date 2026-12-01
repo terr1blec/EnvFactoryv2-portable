@@ -93,7 +93,7 @@ async def propose(
         "needs no further exploration; preserve valid calls and evidence bindings."
     )
     auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
-    compact_enabled = bool(getattr(gen.config, "enable_propose_compaction", False) or auto_diff)
+    compact_enabled = bool(getattr(gen.config, "enable_propose_compaction", False))
     dossier = None
     if compact_enabled and getattr(context, "current_turn", None) is not None:
         from .compaction import get_turn_readonly_dossier

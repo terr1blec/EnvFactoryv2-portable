@@ -743,7 +743,7 @@ async def run_public_tool_loop(
     shown_len = gen.config.max_tool_result_chars
 
     async def fit_context(pending) -> None:
-        if compact_session and interaction_step >= 2:
+        if compact_session and interaction_step >= 4 and interaction_step % 4 == 0:
             from .compaction import compact_session_tool_outputs
             compacted = await compact_session_tool_outputs(session, keep_recent_outputs=4, min_chars=1200)
             if compacted:
