@@ -31,6 +31,70 @@ if TYPE_CHECKING:
 _INVENTORY_MAX_COLLECTIONS_PER_ENV = 20
 _INVENTORY_MAX_FACETS = 5
 _OUTCOME_FIELDS = ("status", "state", "stage", "decision", "outcome")
+_DESIGN_COMMENTARY_KEYS = frozenset({"note", "notes", "comment", "comments", "_note", "_comment"})
+
+
+def _is_commentary_key(key: str) -> bool:
+    return key in _DESIGN_COMMENTARY_KEYS or key.endswith(("_note", "_notes", "_comment"))
+
+
+def _strip_design_commentary(raw):
+    """Drop harmless commentary-only keys (e.g. checks_note) when all required spec fields are present."""
+    if not isinstance(raw, dict):
+        return raw
+    required = {"goal", "rationale", "levers", "checks"}
+    if not required <= set(raw):
+        return raw
+    extra = set(raw) - required
+    if extra and all(isinstance(k, str) and _is_commentary_key(k) for k in extra):
+        return {k: v for k, v in raw.items() if k in required}
+    return raw
+
+
+def _base_record_key(key: str) -> str:
+    text = str(key)
+    for sep in (":", "#"):
+        if sep in text:
+            head, tail = text.rsplit(sep, 1)
+            if tail.isdigit():
+                return head
+    return text
+
+
+def render_link_coverage_summary(state: dict, *, max_lines: int = 8) -> str:
+    """Record-independent aggregate link coverage between collections (no record IDs)."""
+    lines = []
+    for env, world in state.items():
+        if not isinstance(world, dict):
+            continue
+        col_ids = {}
+        col_refs = {}
+        for name, value in world.items():
+            if not (isinstance(value, dict) and value and all(isinstance(r, dict) for r in value.values())):
+                continue
+            ids = {_base_record_key(k) for k in value}
+            if ids:
+                col_ids[name] = ids
+            refs = set()
+            for row in value.values():
+                for k, v in row.items():
+                    if isinstance(v, str) and (k.endswith("_id") or k in {"id", "ref", "target"}):
+                        refs.add(_base_record_key(v))
+            if refs:
+                col_refs[name] = refs
+        for child, refs in sorted(col_refs.items()):
+            for parent, pids in sorted(col_ids.items()):
+                if child == parent:
+                    continue
+                linked = len(refs & pids)
+                if 0 < linked < len(pids):
+                    lines.append(
+                        f"- {env}.{child} references {linked}/{len(pids)} distinct {env}.{parent} "
+                        f"({len(pids) - linked} {parent} have no linked {child})"
+                    )
+                    if len(lines) >= max_lines:
+                        return "\n".join(lines)
+    return "\n".join(lines)
 
 
 def _is_outcome(field: str) -> bool:
@@ -120,7 +184,15 @@ def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
             for index, past in enumerate(context.turns)
             if past.best_task and past.best_task.spec
         ) or "No earlier task.",
-        inventory=render_opening_inventory(opening_state),
+        inventory=(
+            render_opening_inventory(opening_state)
+            + (
+                "\n\nPartial link coverage (aggregate counts only; do not assume every upstream record has a downstream counterpart):\n"
+                + coverage
+                if (coverage := render_link_coverage_summary(opening_state))
+                else ""
+            )
+        ),
         manifest=manifest,
         max_plan_calls=gen.config.max_plan_calls,
     )
@@ -164,7 +236,8 @@ async def design(
         bare_json_tag="spec",
         build_prompt=build_prompt,
     )
-    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True, max_checks=MAX_INITIAL_CHECKS)
+    raw_spec = _strip_design_commentary(json_payload(last_payload(output_json["spec"])))
+    spec = parse_task_spec(raw_spec, authoring=True, max_checks=MAX_INITIAL_CHECKS)
     gen.logger.logger.info("✏️ Design | %s", spec.goal)
     return spec
 
@@ -258,9 +331,12 @@ def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
         )
     # The noop judge may relabel idle subgoals past the cap; a child keeps every parent check as it is
     preserved = sum(check.evidence_kind == "preservation" for check in parent.checks)
-    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True,
-                           max_preservation=max(MAX_PRESERVATION_CHECKS, preserved),
-                           max_checks=MAX_CHECKS)
+    spec = parse_task_spec(
+        _strip_design_commentary(json_payload(last_payload(output_json["spec"]))),
+        authoring=True,
+        max_preservation=max(MAX_PRESERVATION_CHECKS, preserved),
+        max_checks=MAX_CHECKS,
+    )
     before = {check.id: check for check in parent.checks}
     after = {check.id: check for check in spec.checks}
     named = set(operator["check_ids"])

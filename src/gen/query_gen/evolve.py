@@ -231,7 +231,8 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         child_profile = reference_profile(child.reference.trajectory)
         witness: dict = {}
         child.construction.setdefault("evolution", {}).update({
-            "typed_route_blockers": deepcopy(record.get('typed_route_blockers', [])),
+            **({"typed_route_blockers": deepcopy(record["typed_route_blockers"])}
+               if record.get("typed_route_blockers") else {}),
             "role": "child", "parent": parent.candidate_index, "round": record.get("round", 0) + 1,
             "operator": operator, "profile": child_profile,
             "level": difficulty_level(child_profile, child.spec.checks), "witness": witness,

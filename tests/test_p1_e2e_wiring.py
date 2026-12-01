@@ -342,3 +342,50 @@ def test_auto_sync_marks_omitted_tool_generated_version_unbound():
     assert "offer_ok/a_offer:NG.offer_versions.version(unbound)" in synced
     assert "NG.offer_versions.version" in evidence["offer_ok"]["binding"]["unbound_fields"]
     assert undisposed_choices(evidence, initial, final, traj) == []
+
+
+def test_design_commentary_strip_and_link_coverage_summary():
+    from src.gen.query_gen.design import _strip_design_commentary, render_link_coverage_summary
+    from src.gen.task_contract import parse_task_spec
+    from src.utils.decorator import ModelOutputValidationError
+
+    raw = {
+        "goal": "Correct the donation offer",
+        "rationale": "Dock count changed",
+        "levers": [
+            {"lever": "derivation", "realization": "sum weights"},
+            {"lever": "implicit_reference", "realization": "store contact"},
+        ],
+        "checks": [
+            {"id": "offer_updated", "evidence_kind": "state", "intent": "offer matches count", "mistake": "stale weight"}
+        ],
+        "checks_note": "extra commentary emitted by model",
+    }
+    cleaned = _strip_design_commentary(raw)
+    assert "checks_note" not in cleaned
+    spec = parse_task_spec(cleaned, authoring=True)
+    assert spec.goal == "Correct the donation offer"
+
+    # Non-commentary unknown keys are still rejected with an actionable key name
+    with pytest.raises(ModelOutputValidationError, match="unexpected keys: \\['required_evidence'\\]"):
+        parse_task_spec(_strip_design_commentary({**cleaned, "required_evidence": []}), authoring=True)
+
+    state = {
+        "HarvestBendFoodBank": {
+            "donation_offers": {
+                "DON-1#1": {"offer_id": "DON-1"},
+                "DON-2#1": {"offer_id": "DON-2"},
+                "DON-2#2": {"offer_id": "DON-2"},
+                "DON-3#1": {"offer_id": "DON-3"},
+            },
+            "transport_requests": {
+                "TR-1": {"transport_id": "TR-1", "source_id": "DON-1"},
+                "TR-2": {"transport_id": "TR-2", "source_id": "DON-2"},
+            },
+        }
+    }
+    summary = render_link_coverage_summary(state)
+    assert "HarvestBendFoodBank.transport_requests references 2/3 distinct HarvestBendFoodBank.donation_offers" in summary
+    assert "1 donation_offers have no linked transport_requests" in summary
+    # Zero record IDs leaked
+    assert "DON-1" not in summary and "DON-3" not in summary and "TR-1" not in summary

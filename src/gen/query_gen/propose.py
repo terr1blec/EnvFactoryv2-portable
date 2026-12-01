@@ -82,7 +82,8 @@ async def propose(
         ),
         max_plan_calls=gen.config.max_plan_calls,
     )
-    prompt += "\n# Required Evidence Check IDs (fill every slot from public evidence)\n" + json.dumps(build_evidence_scaffold(task.spec))
+    if getattr(task, "spec", None) is not None and getattr(task.spec, "checks", None):
+        prompt += "\n# Required Evidence Check IDs (fill every slot from public evidence)\n" + json.dumps(build_evidence_scaffold(task.spec))
     if blocked_routes:
         prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
     reset_note = (

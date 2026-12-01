@@ -191,8 +191,17 @@ def parse_task_spec(
     raw = json_payload(value)
     allowed_spec = _SPEC_FIELDS if authoring else _SPEC_FIELDS | _LEGACY_SPEC_FIELDS
     if not isinstance(raw, dict) or not _SPEC_FIELDS <= set(raw) <= allowed_spec:
+        detail = []
+        if isinstance(raw, dict):
+            extra = sorted(set(raw) - allowed_spec)
+            missing = sorted(_SPEC_FIELDS - set(raw))
+            if extra:
+                detail.append(f"unexpected keys: {extra} — remove them")
+            if missing:
+                detail.append(f"missing keys: {missing}")
+        suffix = f" ({'; '.join(detail)})" if detail else ""
         raise ModelOutputValidationError(
-            f"Design spec must contain exactly {sorted(_SPEC_FIELDS)}."
+            f"Design spec must contain exactly {sorted(_SPEC_FIELDS)}{suffix}."
         )
     goal = _text(raw["goal"], "goal")
     levers_raw = raw["levers"]

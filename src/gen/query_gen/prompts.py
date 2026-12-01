@@ -506,6 +506,10 @@ handled the same way is breadth, not difficulty.
   distinguish a staged or draft action from the externally visible one.
 - Each state check needs a non-vacuous affected set in a plausible realization. A conditional handoff
   about records that might not exist after the other goals succeed belongs inside a broader check.
+- Do not assume a downstream or linked record (such as an existing transport request, claim, or
+  confirmation) already exists for the target item when the Opening-State Inventory or partial link
+  coverage shows unlinked upstream rows; design around what is confirmed to exist or needs to be
+  created/updated without fabricating an existing downstream target.
 - mistake names one plausible substantive failure of that check that a capable solver could make:
   the wrong business outcome, such as a missed member of the set, the wrong branch for an
   exception, a stale value or a wrong recorded value. For a preservation check it is the
@@ -532,6 +536,7 @@ Return one complete TaskSpec, optionally enclosed in <spec>...</spec>:
     "mistake": "a plausible wrong outcome"}
  ]}
 Use """ + str(MIN_LEVERS) + """ to """ + str(MAX_LEVERS) + """ distinct levers that the task actually exercises.
+Emit ONLY the four top-level keys ["checks", "goal", "levers", "rationale"] — never add commentary keys such as checks_note or notes.
 """
 
 

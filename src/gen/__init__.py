@@ -666,11 +666,11 @@ class Gen(ABC):
         if thinking:
             extra_body["reasoning_effort"] = effort
         from src.utils.mapping import PROVIDER_PROFILES, ProviderProfile, deep_merge_extra_body
-        profile = PROVIDER_PROFILES.get(provider or self.config.model, ProviderProfile())
+        profile = PROVIDER_PROFILES.get(provider or getattr(self.config, "model", None), ProviderProfile())
         extra_body = deep_merge_extra_body(extra_body, profile.extra_body)
         if not thinking:
             extra_body = deep_merge_extra_body(extra_body, profile.non_thinking_extra_body)
-        extra_body = deep_merge_extra_body(extra_body, self.config.extra_body)
+        extra_body = deep_merge_extra_body(extra_body, getattr(self.config, "extra_body", None) or {})
         if not thinking and (extra_body.get('enable_thinking') is True
                              or extra_body.get('chat_template_kwargs', {}).get('thinking') is True
                              or extra_body.get('thinking') is True
