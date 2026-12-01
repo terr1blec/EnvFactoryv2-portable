@@ -419,3 +419,55 @@ def test_predicates_exempt_from_literal_value_grounding_and_at_v_version_base():
     assert targets == [{"check_id": "alloc_ok", "assertion_id": "alloc", "row": 0, "field": "site_id"}]
     catalog = value_source_catalog(ev)
     assert len(catalog) == 1 and catalog[0]["assertion_id"] == "alloc"
+
+
+def test_contrast_parse_edits_normalizes_unambiguous_short_variation_id_and_blind_witness_bridge():
+    from dataclasses import asdict
+    from src.gen.grade_gen.state import parse_edits
+    from src.gen.query_gen.blind_collision import BlindAttempt, CollisionReport, CollisionVerdict
+    from src.gen.query_gen.run import QueryGen
+
+    plan = [{"id": "step_1", "tool": "env_a", "arguments": {"x": 1}}]
+    supported = {
+        "check_a/route_alt": {"id": "route_alt", "kind": "recovery", "description": "alt", "sources": [{"kind": "tool", "tool": "env_b"}]},
+    }
+    raw = {
+        "near_misses": {},
+        "variations": [{
+            "claim": "uses env_b",
+            "covers": ["route_alt"],
+            "tool_calls": [{"id": "alt_1", "tool": "env_b", "arguments": {"x": 1}}],
+            "reply": "Done via env_b",
+        }],
+    }
+    parsed = parse_edits(raw, plan=plan, check_ids=["check_a"], tools={"env_a", "env_b"}, supported_variations=supported)
+    assert parsed["rejected"] == {}
+    assert parsed["variations"][0]["covers"] == ["check_a/route_alt"]
+
+    fake_task = SimpleNamespace(construction={
+        "evidence": {
+            "check_a": {"binding": {"supported_variations": [
+                {"id": "route_alt", "kind": "recovery", "description": "alt", "sources": [{"kind": "tool", "tool": "env_b"}]},
+            ]}}
+        }
+    })
+    alt_attempt = BlindAttempt(
+        sample_index=0,
+        executed_trajectory=[{"role": "assistant", "tools": [{"name": "env_b", "arguments": {"x": 1}}]}],
+        final_state={"E": {}},
+        final_reply="Done.",
+        termination_reason="completed",
+        tool_error_count=0,
+    )
+    report = CollisionReport(
+        num_samples=1, consensus_count=0, stall_count=0,
+        hard_negatives=[],
+        valid_alternatives=[{**asdict(alt_attempt), "source": "blind_collision", "reason": "Valid via env_b", "target_check_ids": ["check_a"]}],
+        ambiguities=[],
+        verdicts=[CollisionVerdict(sample_index=0, classification="valid_alternative", divergences=[], reason="Valid via env_b", target_check_ids=["check_a"])],
+        observability_warning=False,
+    )
+    witnesses = QueryGen._blind_alternatives_to_witnesses(fake_task, report)
+    assert len(witnesses) == 1
+    assert witnesses[0]["covers"] == ["check_a/route_alt"]
+    assert witnesses[0]["tool_calls"][0]["tool"] == "env_b"

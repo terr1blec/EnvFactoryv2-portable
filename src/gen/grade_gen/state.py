@@ -229,6 +229,16 @@ def parse_edits(
             if not isinstance(route, dict) or not isinstance(route.get("claim"), str) or not route["claim"].strip():
                 raise ValueError("needs the allowed_variation claim it realizes")
             covers = route.get("covers", [])
+            if isinstance(covers, list) and supported_variations:
+                short_counts: dict[str, list[str]] = {}
+                for target in supported_variations:
+                    if "/" in target:
+                        short_counts.setdefault(target.split("/", 1)[1], []).append(target)
+                by_short = {k: v[0] for k, v in short_counts.items() if len(v) == 1}
+                covers = [
+                    by_short[item] if isinstance(item, str) and item not in supported_variations and item in by_short else item
+                    for item in covers
+                ]
             _validate_covers(covers, supported_variations or {})
             resolved.append({**_resolve_edit({key: route.get(key) for key in ("tool_calls", "reply")},
                                              by_id, plan, tools), "claim": route["claim"].strip(),

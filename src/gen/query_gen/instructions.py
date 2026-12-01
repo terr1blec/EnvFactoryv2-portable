@@ -16,7 +16,10 @@ def get_propose_agent_instructions(context: RunContextWrapper, agent: Agent) -> 
         "\"predicates\": {\"field\": {\"op\": \"non_empty\" | \"one_of\" (with \"values\":[...]) | "
         "\"numeric_range\" (with \"min\",\"max\") | \"contains_tokens\" (with \"tokens\":[...])}} for fields "
         "that are legally bounded rather than uniquely fixed to one literal, OR state the user's explicit "
-        "selection criterion in task.request so every exact literal cell is uniquely grounded."
+        "selection criterion in task.request so every exact literal cell is uniquely grounded; "
+        "(3) only declare binding.supported_variations when a distinct whole-task alternative route truly "
+        "satisfies EVERY check in the task (never declare a single-check shortcut that violates another check); "
+        "use [] when no separate whole-task variation is needed."
         if auto_diff else ""
     )
     style = getattr(ctx, "_propose_writing_style", None)

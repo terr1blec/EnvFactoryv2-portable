@@ -755,16 +755,17 @@ class QueryGen(Gen):
 
             async def adjudicator_fn(request: str, diffs, attempt: BlindAttempt, ref_traj):
                 prompt = build_adjudication_prompt(request, diffs, attempt)
-                result = await self._run_agent(
-                    adj_agent, prompt, context=context,
-                    sub_id=f"BlindAdjudicator:{len(context.turns)}:{task.candidate_index}:{attempt.sample_index}",
-                )
+                result = await self._run_agent(adj_agent, input=prompt, context=context)
                 text = (getattr(result, "final_output", None) or "").strip()
                 if text.startswith("```"):
                     text = text.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                start = text.find("{")
+                end = text.rfind("}")
+                if start != -1 and end != -1 and end >= start:
+                    text = text[start:end + 1]
                 return json.loads(text)
 
-        return await run_blind_collision(
+        report = await run_blind_collision(
             task.query,
             context.current_turn.init_state,
             task.reference.final_state,
@@ -774,6 +775,57 @@ class QueryGen(Gen):
             num_samples=self.config.blind_collision_samples,
             envs=list(self._active_envs(context)),
         )
+        witnesses = self._blind_alternatives_to_witnesses(task, report)
+        if witnesses:
+            task.construction["_blind_external_witnesses"] = witnesses
+        return report
+
+    @staticmethod
+    def _blind_alternatives_to_witnesses(task: Task, report) -> list[dict]:
+        """Convert adjudicated blind valid_alternatives into Contrast external witness edits."""
+        from src.gen.grade_gen.bindings import supported_variations as declared_supported_variations
+        reqs = declared_supported_variations(task.construction.get("evidence") or {})
+        verdict_by_idx = {v.sample_index: v for v in (getattr(report, "verdicts", None) or [])}
+        witnesses = []
+        for alt in (getattr(report, "valid_alternatives", None) or []):
+            get = alt.get if isinstance(alt, dict) else lambda k, d=None: getattr(alt, k, d)
+            sample_idx = get("sample_index", len(witnesses))
+            calls = []
+            for step in (get("executed_trajectory") or []):
+                if isinstance(step, dict) and step.get("role") == "assistant":
+                    for call in (step.get("tools") or []):
+                        name = call.get("name")
+                        if name:
+                            calls.append({
+                                "id": f"blind_{sample_idx}_{len(calls)}",
+                                "tool": name,
+                                "arguments": deepcopy(call.get("arguments") or {}),
+                            })
+            if not calls:
+                continue
+            verdict = verdict_by_idx.get(sample_idx)
+            claim = (
+                get("reason")
+                or (verdict.reason if verdict and verdict.reason else "")
+                or "Valid alternative discovered by blind rollout."
+            )
+            used_tools = {c["tool"] for c in calls}
+            target_ids = list(get("target_check_ids") or (verdict.target_check_ids if verdict else []) or [])
+            matched_covers = []
+            for target, spec in reqs.items():
+                check_id = target.split("/", 1)[0]
+                req_tools = {s["tool"] for s in spec.get("sources", []) if s.get("kind") == "tool"}
+                if check_id in target_ids or (req_tools and req_tools <= used_tools):
+                    matched_covers.append(target)
+            entry = {
+                "claim": claim,
+                "tool_calls": calls,
+                "reply": (get("final_reply") or "Completed.").strip() or "Completed.",
+            }
+            if matched_covers:
+                entry["covers"] = sorted(set(matched_covers))
+            witnesses.append(entry)
+        return witnesses
 
     async def gen_contrastive_family(
         self,
@@ -990,7 +1042,8 @@ class QueryGen(Gen):
         task.grade_trustworthy = False
         stage = "contrast"
         try:
-            await contrast.build_contrast_cases(self, context, task)
+            blind_witnesses = task.construction.get("_blind_external_witnesses") or None
+            await contrast.build_contrast_cases(self, context, task, external_witnesses=blind_witnesses)
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:
