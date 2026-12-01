@@ -285,7 +285,7 @@ async def execute_contrast_case(
 
 
 async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, external_witnesses=None,
-                               dedicated_receipt_slot=False, mirror_pairs=None) -> None:
+                               external_negatives=None, dedicated_receipt_slot=False, mirror_pairs=None) -> None:
     """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
     Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
@@ -431,11 +431,50 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
             await asyncio.gather(*jobs, return_exceptions=True)
             raise
 
+    async def blind_negative(index: int, edit: dict) -> Optional[dict]:
+        case_id, case = f"blind_hard_negative_{index}", None
+        targets = [cid for cid in (edit.get("target_check_ids") or []) if cid in check_ids] or sorted(check_ids)
+        try:
+            case = await execute_contrast_case(
+                gen, context, task, case_id=case_id, provenance="near_miss", instruction="",
+                target_check_ids=targets, expected=False, edit=edit,
+            )
+            failed_checks = sorted(
+                cid for cid, passed in (case.get("check_results") or {}).items() if passed is False
+            )
+            if failed_checks:
+                case["target_check_ids"] = sorted(set(case.get("target_check_ids") or []) | set(failed_checks))
+            admitted = admit(case, expected=False, contrast_against=[reference_case])
+            admitted["executor"] = "blind_rollout"
+            return admitted
+        except Exception as exc:
+            if provider_failure_kind(exc):
+                raise
+            task.construction.setdefault("contrast_repairs", []).append(
+                {**record_failure(case_id, exc, case), "executor": "blind_rollout"}
+            )
+            return None
+
     failures: dict = {}
     cases: list = []
     try:
         sub_id = f"{gen.contrast_agent.name}:{len(context.turns)}:{task.candidate_index}:edits"
         cases = await edit_round(sub_id, None)
+        if external_negatives:
+            neg_jobs = [asyncio.ensure_future(blind_negative(i, ext)) for i, ext in enumerate(external_negatives, 1)]
+            existing_negs = [c for c in cases if c.get("provenance") == "near_miss"]
+            for neg_case in await asyncio.gather(*neg_jobs):
+                if not neg_case:
+                    continue
+                try:
+                    validate_contrast_unique(neg_case, existing_negs)
+                except ValueError:
+                    continue
+                cases.append(neg_case)
+                existing_negs.append(neg_case)
+                for cid, passed in (neg_case.get("check_results") or {}).items():
+                    if passed is False:
+                        failures.pop(cid, None)
         if failures:
             redo, failures = dict(failures), {}
             cases += await edit_round(sub_id + ":retry", redo)

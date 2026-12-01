@@ -61,39 +61,80 @@ def _base_record_key(key: str) -> str:
     return text
 
 
-def render_link_coverage_summary(state: dict, *, max_lines: int = 8) -> str:
-    """Record-independent aggregate link coverage between collections (no record IDs)."""
-    lines = []
+def _extract_collection_rows(value) -> tuple[set[str], list[dict]]:
+    """Extract base record IDs and latest dict rows from flat dict, versioned-list dict, or list collections."""
+    ids: set[str] = set()
+    rows: list[dict] = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if isinstance(v, dict):
+                ids.add(_base_record_key(k))
+                rows.append(v)
+            elif isinstance(v, list):
+                dicts = [item for item in v if isinstance(item, dict)]
+                if dicts:
+                    ids.add(_base_record_key(k))
+                    rows.append(dicts[-1])
+    elif isinstance(value, list) and all(isinstance(r, dict) for r in value):
+        rows.extend(value)
+        for r in value:
+            for id_key in ("id", "record_id"):
+                if isinstance(r.get(id_key), str):
+                    ids.add(_base_record_key(r[id_key]))
+    return ids, rows
+
+
+def render_link_coverage_summary(state: dict, *, max_lines: int = 10) -> str:
+    """Record-independent aggregate link coverage across/within collections and empty-collection notices (no record IDs)."""
+    col_ids: dict[tuple[str, str], set[str]] = {}
+    col_refs: dict[tuple[str, str], set[str]] = {}
+    empty_cols: list[str] = []
     for env, world in state.items():
         if not isinstance(world, dict):
             continue
-        col_ids = {}
-        col_refs = {}
         for name, value in world.items():
-            if not (isinstance(value, dict) and value and all(isinstance(r, dict) for r in value.values())):
+            if isinstance(value, (dict, list)) and len(value) == 0:
+                empty_cols.append(f"{env}.{name}")
                 continue
-            ids = {_base_record_key(k) for k in value}
+            ids, rows = _extract_collection_rows(value)
+            if not rows:
+                continue
             if ids:
-                col_ids[name] = ids
-            refs = set()
-            for row in value.values():
+                col_ids[(env, name)] = ids
+            refs: set[str] = set()
+            for row in rows:
                 for k, v in row.items():
                     if isinstance(v, str) and (k.endswith("_id") or k in {"id", "ref", "target"}):
                         refs.add(_base_record_key(v))
+                for sub in row.values():
+                    if isinstance(sub, list):
+                        for item in sub:
+                            if isinstance(item, dict):
+                                for k, v in item.items():
+                                    if isinstance(v, str) and k.endswith("_id"):
+                                        refs.add(_base_record_key(v))
             if refs:
-                col_refs[name] = refs
-        for child, refs in sorted(col_refs.items()):
-            for parent, pids in sorted(col_ids.items()):
-                if child == parent:
-                    continue
-                linked = len(refs & pids)
-                if 0 < linked < len(pids):
-                    lines.append(
-                        f"- {env}.{child} references {linked}/{len(pids)} distinct {env}.{parent} "
-                        f"({len(pids) - linked} {parent} have no linked {child})"
-                    )
-                    if len(lines) >= max_lines:
-                        return "\n".join(lines)
+                col_refs[(env, name)] = refs
+
+    lines: list[str] = []
+    for (c_env, child), refs in sorted(col_refs.items()):
+        for (p_env, parent), pids in sorted(col_ids.items()):
+            if (c_env, child) == (p_env, parent):
+                continue
+            linked = len(refs & pids)
+            if 0 < linked < len(pids):
+                lines.append(
+                    f"- {c_env}.{child} references {linked}/{len(pids)} distinct {p_env}.{parent} "
+                    f"({len(pids) - linked} {parent} have no linked {child})"
+                )
+                if len(lines) >= max_lines - (1 if empty_cols else 0):
+                    break
+        if len(lines) >= max_lines - (1 if empty_cols else 0):
+            break
+    if empty_cols:
+        lines.append(
+            f"- Empty collections (0 existing rows; nothing to revise, only create): {', '.join(sorted(empty_cols)[:8])}"
+        )
     return "\n".join(lines)
 
 

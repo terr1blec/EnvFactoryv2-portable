@@ -633,12 +633,26 @@ class ScenGen(Gen):
         # A later situation may rest on existing environments, which Advance edits after Seed
         receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
         drafts.pop(sub_id, None)
-        from src.gen.world_validation import validate_world
-        receipt["world_validation"] = validate_world(
-            self.tool_manager, {**(existing_state or {}), **state},
-            mode=getattr(self.config, "world_validation_mode", "shadow"),
-            **getattr(self.config, "world_validation_options", {}),
-        ).to_dict()
+        from src.gen.world_validation import WorldValidationError, validate_world
+        wv_opts = dict(getattr(self.config, "world_validation_options", {}) or {})
+        wv_opts.setdefault("check_consistency", True)
+        try:
+            wv_receipt = validate_world(
+                self.tool_manager, {**(existing_state or {}), **state},
+                mode=getattr(self.config, "world_validation_mode", "shadow"),
+                **wv_opts,
+            )
+        except WorldValidationError as exc:
+            raise ModelOutputValidationError(
+                f"Seeded world failed consistency/world validation: {exc}" + _FIX_HINT
+            ) from exc
+        receipt["world_validation"] = wv_receipt.to_dict()
+        if wv_receipt.consistency_findings:
+            self.logger.logger.warning(
+                "⚠️ Seed world consistency findings (%d): %s",
+                len(wv_receipt.consistency_findings),
+                "; ".join(f["detail"] for f in wv_receipt.consistency_findings[:3]),
+            )
         return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:

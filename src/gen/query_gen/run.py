@@ -778,7 +778,48 @@ class QueryGen(Gen):
         witnesses = self._blind_alternatives_to_witnesses(task, report)
         if witnesses:
             task.construction["_blind_external_witnesses"] = witnesses
+        negatives = self._blind_hard_negatives_to_edits(task, report)
+        if negatives:
+            task.construction["_blind_external_negatives"] = negatives
         return report
+
+    @staticmethod
+    def _blind_hard_negatives_to_edits(task: Task, report) -> list[dict]:
+        """Convert adjudicated blind authentic_hard_negatives into Contrast external negative edits."""
+        valid_checks = {c.id for c in (getattr(task, "spec", None).checks or [])} if getattr(task, "spec", None) else set()
+        verdict_by_idx = {v.sample_index: v for v in (getattr(report, "verdicts", None) or [])}
+        negatives = []
+        for neg in (getattr(report, "hard_negatives", None) or []):
+            get = neg.get if isinstance(neg, dict) else lambda k, d=None: getattr(neg, k, d)
+            sample_idx = get("sample_index", len(negatives))
+            calls = []
+            for step in (get("executed_trajectory") or []):
+                if isinstance(step, dict) and step.get("role") == "assistant":
+                    for call in (step.get("tools") or []):
+                        name = call.get("name")
+                        if name:
+                            calls.append({
+                                "id": f"blind_neg_{sample_idx}_{len(calls)}",
+                                "tool": name,
+                                "arguments": deepcopy(call.get("arguments") or {}),
+                            })
+            if not calls:
+                continue
+            verdict = verdict_by_idx.get(sample_idx)
+            raw_targets = list(get("target_check_ids") or (verdict.target_check_ids if verdict else []) or [])
+            targets = [cid for cid in raw_targets if not valid_checks or cid in valid_checks]
+            claim = (
+                get("reason")
+                or (verdict.reason if verdict and verdict.reason else "")
+                or "Authentic hard negative discovered by blind rollout."
+            )
+            negatives.append({
+                "claim": claim,
+                "target_check_ids": targets,
+                "tool_calls": calls,
+                "reply": (get("final_reply") or "Completed.").strip() or "Completed.",
+            })
+        return negatives
 
     @staticmethod
     def _blind_alternatives_to_witnesses(task: Task, report) -> list[dict]:
@@ -1043,7 +1084,12 @@ class QueryGen(Gen):
         stage = "contrast"
         try:
             blind_witnesses = task.construction.get("_blind_external_witnesses") or None
-            await contrast.build_contrast_cases(self, context, task, external_witnesses=blind_witnesses)
+            blind_negatives = task.construction.get("_blind_external_negatives") or None
+            await contrast.build_contrast_cases(
+                self, context, task,
+                external_witnesses=blind_witnesses,
+                external_negatives=blind_negatives,
+            )
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:

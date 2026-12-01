@@ -471,3 +471,77 @@ def test_contrast_parse_edits_normalizes_unambiguous_short_variation_id_and_blin
     assert len(witnesses) == 1
     assert witnesses[0]["covers"] == ["check_a/route_alt"]
     assert witnesses[0]["tool_calls"][0]["tool"] == "env_b"
+
+
+def test_blind_hard_negatives_bridge_and_world_consistency_and_cross_env_coverage(tmp_path):
+    from dataclasses import asdict
+    from src.gen.query_gen.blind_collision import BlindAttempt, CollisionReport, CollisionVerdict
+    from src.gen.query_gen.design import render_link_coverage_summary
+    from src.gen.query_gen.run import QueryGen
+    from src.gen.world_validation import check_state_consistency, summarize_env_defects
+
+    # 1. Opt 1: blind authentic_hard_negative -> Contrast external negative edit
+    spec = TaskSpec(
+        goal="Update both",
+        rationale="test",
+        levers=[],
+        checks=[TaskCheck(id="sync_ok", kind="subgoal", intent="synced", evidence_kind="state", mistake="missed")],
+    )
+    fake_task = SimpleNamespace(spec=spec, construction={})
+    neg_attempt = BlindAttempt(
+        sample_index=1,
+        executed_trajectory=[{"role": "assistant", "tools": [{"name": "env_write", "arguments": {"v": 0}}]}],
+        final_state={"E": {}},
+        final_reply="Done.",
+        termination_reason="completed",
+        tool_error_count=0,
+    )
+    report = CollisionReport(
+        num_samples=1,
+        hard_negatives=[{**asdict(neg_attempt), "source": "blind_collision", "reason": "Missed sync", "target_check_ids": ["sync_ok"]}],
+        verdicts=[CollisionVerdict(sample_index=1, classification="authentic_hard_negative", divergences=[], reason="Missed sync", target_check_ids=["sync_ok"])],
+    )
+    negs = QueryGen._blind_hard_negatives_to_edits(fake_task, report)
+    assert len(negs) == 1
+    assert negs[0]["target_check_ids"] == ["sync_ok"]
+    assert negs[0]["tool_calls"][0]["tool"] == "env_write"
+
+    # 2. Opt 2: cross-table PO capacity exhaustion + temporal inversion + defect aggregator
+    bad_state = {
+        "AccountsPayable": {
+            "purchase_orders": {
+                "PO-1": {
+                    "po_id": "PO-1", "po_date": "2026-08-25", "status": "OPEN",
+                    "lines": [{"po_line_id": "PO-1-01", "quantity": 1.0}],
+                }
+            },
+            "vendor_invoices": {
+                "INV-1": [{
+                    "invoice_id": "INV-1", "invoice_date": "2026-08-12", "payment_status": "PAID",
+                    "lines": [{"po_line_id": "PO-1-01", "quantity": 1.0}],
+                }]
+            },
+        }
+    }
+    findings = check_state_consistency(bad_state)
+    kinds = {f["kind"] for f in findings}
+    assert kinds == {"capacity_exhausted", "temporal_inversion"}
+
+    batch = tmp_path / "run_x"
+    (batch / "phase_0").mkdir(parents=True)
+    (batch / "lifecycle.json").write_text('{"envs": ["AcmeMarketplaceDesk"]}')
+    (batch / "phase_0" / "construction.json").write_text(
+        '{"candidates": [{"construction": {"rejection": {"reason": "inaccessible_evidence", "evidence": "no account_links"}}}]}'
+    )
+    agg = summarize_env_defects([tmp_path])
+    assert agg["by_environment"]["AcmeMarketplaceDesk"]["counts"] == {"inaccessible_evidence": 1}
+
+    # 3. Opt 3: cross-env link coverage + empty collections + zero ID leakage
+    multi_state = {
+        "Sender": {"offers": {"OFF-1:1": {"offer_id": "OFF-1"}, "OFF-2:1": {"offer_id": "OFF-2"}}},
+        "Receiver": {"transports": {"TR-1": {"source_id": "OFF-1"}}, "claims": {}},
+    }
+    summary = render_link_coverage_summary(multi_state)
+    assert "Receiver.transports references 1/2 distinct Sender.offers" in summary
+    assert "Receiver.claims" in summary
+    assert "OFF-1" not in summary and "TR-1" not in summary
