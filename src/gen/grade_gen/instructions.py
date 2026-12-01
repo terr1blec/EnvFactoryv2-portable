@@ -106,6 +106,9 @@ Do not invent decision Booleans, expected payloads or an empty list because endp
 look valid: the host cannot fix a wrong selector or predicate. Never override frozen assertions.
 Claims: keep a stored record's "@record" (table() supplies it) when constructing observed rows.
 A multi-record row lists every contributing "@record", including intended recipients for receipt.
+When joining two peer records (e.g. sender and receiver copies) into a single observed row, verify
+that EVERY contributing peer record is present and agrees on every compared field — never return
+fields copied solely from the first/primary record while silently ignoring a missing or disagreeing peer.
 Claim only records selected and substantively checked by that assertion; never attach a whole
 collection or uninspected siblings to silence collateral failures. For verified inactive
 self-correction drafts (e.g. voided/superseded/cancelled), attach inactive_claims(rows,

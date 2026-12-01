@@ -345,7 +345,10 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
                 rows = assertion.get("expected") or []
                 if len(rows) != 1 or not isinstance(rows[0], dict):
                     continue
-                if _scope_mentions_collection(scope_text, env, col):
+                if _scope_mentions_collection(scope_text, env, col) or any(
+                    isinstance(s, dict) and s.get("env") == env and (s.get("path") or [None])[0] == col
+                    for s in (assertion.get("sources") or [])
+                ):
                     target = (check_id, assertion)
                     break
             if target is not None:

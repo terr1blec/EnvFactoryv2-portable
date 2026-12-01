@@ -1036,7 +1036,10 @@ Future entry events (out of scope): {future_events}
 
 CHECK_RESULTS_PROMPT = """
 Also return <check_results>JSON object mapping EVERY TaskSpec check id to true/false</check_results>.
-The decision must equal the conjunction of these results. Label each check only by its own frozen scope.
+The decision must equal the conjunction of these results. Label each check strictly independently
+against its own frozen scope and bound records: on a partial or near-miss attempt where one check
+fails (for example, a downstream transport or secondary record is wrong), NEVER mark an unrelated
+upstream check false if its own bound records and fields satisfy its assertions.
 
 Then judge the WHOLE request independently of the frozen checks, including every compound
 condition and dependent context: same-subject values, reason/evidence, source restrictions and
