@@ -249,6 +249,108 @@ def _pinned_generated_id_problems(evidence: dict, draft) -> list[str]:
     return problems
 
 
+def _auto_unpin_generated_ids(evidence: dict, draft) -> list[str]:
+    """Deterministically unpin freshly tool-generated IDs when business fields remain."""
+    generated = {
+        (m.field.rsplit(".", 1)[-1], json.dumps(m.after, sort_keys=True, default=str)): m
+        for m in draft.mutations
+        if m.value_origin == "tool_generated" and m.op == "add"
+        and m.field.rsplit(".", 1)[-1].endswith("_id")
+    }
+    if not generated:
+        return []
+    unpinned = []
+    for check_id, entry in evidence.items():
+        binding = entry.get("binding") or {}
+        delivery_fields = {
+            (item.get("assertion"), fname)
+            for item in (binding.get("answer_facts") or [])
+            if isinstance(item, dict)
+            for fname in (item.get("fields") or {})
+        }
+        for assertion in binding.get("assertions", []):
+            if assertion.get("op") not in {"rows_equal", "rows_include"}:
+                continue
+            fields = list(assertion.get("fields") or [])
+            rows = assertion.get("expected") or []
+            if len(fields) < 2 or not rows:
+                continue
+            drop_fields = []
+            for field in fields:
+                if (assertion.get("id"), field) in delivery_fields:
+                    continue
+                leaf = field.rsplit(".", 1)[-1]
+                matched = [
+                    generated[(leaf, json.dumps(row[field], sort_keys=True, default=str))]
+                    for row in rows
+                    if isinstance(row, dict) and field in row
+                    and (leaf, json.dumps(row[field], sort_keys=True, default=str)) in generated
+                ]
+                if matched and len(matched) == len(rows):
+                    drop_fields.append((field, matched[0]))
+            if not drop_fields or len(drop_fields) >= len(fields):
+                continue
+            drop_names = {f for f, _ in drop_fields}
+            assertion["fields"] = [f for f in fields if f not in drop_names]
+            for row in rows:
+                if isinstance(row, dict):
+                    for f in drop_names:
+                        row.pop(f, None)
+            unbound = binding.setdefault("unbound_fields", {})
+            for field, m in drop_fields:
+                unbound.setdefault(
+                    m.source_handle["path"],
+                    "Tool-allocated record identifier; record is selected by business keys.",
+                )
+                unpinned.append(f"{check_id}/{assertion['id']}:{m.source_handle['path']}")
+    return unpinned
+
+
+def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_state: dict, draft) -> list[str]:
+    """Deterministically add omitted call-arg fields into an existing single-row assertion for the same collection."""
+    from src.gen.grade_gen.bindings import _scope_mentions_collection
+    from src.gen.grade_gen.helpers import _gg_records
+
+    gen_paths = set(draft.generated_id_fields)
+    synced = []
+    for item in choices:
+        qualified = item["field"]
+        if qualified in gen_paths:
+            continue
+        parts = qualified.split(".", 2)
+        if len(parts) != 3:
+            continue
+        env, col, attr = parts
+        top_field = attr.split(".", 1)[0]
+        rec = (_gg_records(final_state.get(env)).get(col) or {}).get(item["record"])
+        if not isinstance(rec, dict) or top_field not in rec:
+            continue
+        # Find an unambiguous single-row assertion already targeting `(env, col)`.
+        target = None
+        for check_id, entry in evidence.items():
+            binding = entry.get("binding") or {}
+            for assertion in binding.get("assertions", []):
+                if assertion.get("op") not in {"rows_equal", "rows_include"}:
+                    continue
+                scope_text = assertion.get("scope") or ""
+                rows = assertion.get("expected") or []
+                if len(rows) != 1 or not isinstance(rows[0], dict):
+                    continue
+                if _scope_mentions_collection(scope_text, env, col):
+                    target = (check_id, assertion)
+                    break
+            if target is not None:
+                break
+        if target is None:
+            continue
+        check_id, assertion = target
+        if top_field not in assertion["fields"]:
+            assertion["fields"].append(top_field)
+        assertion["expected"][0][top_field] = deepcopy(rec[top_field])
+        synced.append(f"{check_id}/{assertion['id']}:{env}.{col}.{top_field}")
+    return synced
+
+
 def _require_disposed_choices(
     gen, context: QueryGenContext, proposal: dict, sub_id: str, *, reference: Attempt | None = None, task: Task | None = None,
 ) -> Attempt | None:
@@ -270,15 +372,26 @@ def _require_disposed_choices(
         draft = draft_binding_from_execution(
             task.spec, context.current_turn.init_state, attempt.final_state, attempt.trajectory,
         )
-        task.construction["binding_draft"] = draft.to_dict()
+        draft_record = draft.to_dict()
+        unpinned = _auto_unpin_generated_ids(proposal["evidence"], draft)
+        if unpinned:
+            draft_record["auto_unpinned_ids"] = unpinned
         pinned = _pinned_generated_id_problems(proposal["evidence"], draft)
         if pinned:
+            task.construction["binding_draft"] = draft_record
             raise ModelOutputValidationError(
                 "Binding pins tool-generated IDs as literal expected values:\n- "
                 + "\n- ".join(pinned)
                 + "\nRemove the generated ID from fields/expected (select the record by business keys and declare the generated ID unbound or join-only).\n"
                 + render_binding_draft_for_prompt(draft, only_paths=set(draft.generated_id_fields))
             )
+        initial_choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
+                                             attempt.final_state, attempt.trajectory)
+        if initial_choices:
+            synced = _auto_sync_uncovered_choices(proposal["evidence"], initial_choices, attempt.final_state, draft)
+            if synced:
+                draft_record["auto_synced_fields"] = synced
+        task.construction["binding_draft"] = draft_record
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
     if choices:

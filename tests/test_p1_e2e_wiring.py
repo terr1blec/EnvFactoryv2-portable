@@ -124,3 +124,70 @@ def test_undisposed_choices_handles_versioned_records_and_lookup_sources():
         }
     }
     assert undisposed_choices(ev, initial, final, calls) == []
+
+
+def test_auto_unpin_and_auto_sync_eliminate_manual_binding_retries():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    from src.gen.query_gen.propose import _auto_sync_uncovered_choices, _auto_unpin_generated_ids
+
+    spec = TaskSpec(
+        goal="Update offer and create transport",
+        rationale="test",
+        levers=[],
+        checks=[
+            TaskCheck(id="offer_ok", kind="subgoal", intent="Offer updated", evidence_kind="state", mistake="wrong"),
+            TaskCheck(id="transport_ok", kind="subgoal", intent="Transport created", evidence_kind="state", mistake="wrong"),
+        ],
+    )
+    initial = {
+        "NG": {"offer_versions": {"DON-1:1": {"offer_id": "DON-1", "version": 1, "contact_name": "Old"}}},
+        "HB": {"transport_requests": {}},
+    }
+    final = {
+        "NG": {
+            "offer_versions": {
+                "DON-1:1": {"offer_id": "DON-1", "version": 1, "contact_name": "Old"},
+                "DON-1:2": {"offer_id": "DON-1", "version": 2, "contact_name": "Luis"},
+            }
+        },
+        "HB": {"transport_requests": {"TRN-9#1": {"transport_id": "TRN-9", "source_id": "DON-1", "weight": 545}}},
+    }
+    traj = [
+        {"call_id": "c1", "name": "ng_update", "arguments": {"offer_id": "DON-1", "version": 2, "contact_name": "Luis"}, "result": {"offer_id": "DON-1", "version": 2}, "ok": True},
+        {"call_id": "c2", "name": "hb_create", "arguments": {"source_id": "DON-1", "weight": 545}, "result": {"transport_id": "TRN-9", "source_id": "DON-1", "weight": 545}, "ok": True},
+    ]
+    draft = build_binding_draft(spec, initial, final, traj)
+    evidence = {
+        "offer_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a_offer", "op": "rows_equal",
+                    "scope": "NG.offer_versions for DON-1 v2",
+                    "fields": ["offer_id", "contact_name"],
+                    "expected": [{"offer_id": "DON-1", "contact_name": "Luis"}],
+                    "sources": [{"kind": "tool", "tool": "ng_update"}],
+                }],
+            }
+        },
+        "transport_ok": {
+            "binding": {
+                "assertions": [{
+                    "id": "a_tr", "op": "rows_equal",
+                    "scope": "HB.transport_requests for DON-1",
+                    "fields": ["transport_id", "source_id", "weight"],
+                    "expected": [{"transport_id": "TRN-9", "source_id": "DON-1", "weight": 545}],
+                    "sources": [{"kind": "tool", "tool": "hb_create"}],
+                }],
+            }
+        },
+    }
+    unpinned = _auto_unpin_generated_ids(evidence, draft)
+    assert unpinned == ["transport_ok/a_tr:HB.transport_requests.transport_id"]
+    assert "transport_id" not in evidence["transport_ok"]["binding"]["assertions"][0]["fields"]
+    assert "HB.transport_requests.transport_id" in evidence["transport_ok"]["binding"]["unbound_fields"]
+
+    choices = undisposed_choices(evidence, initial, final, traj)
+    assert [c["field"] for c in choices] == ["NG.offer_versions.version"]
+    synced = _auto_sync_uncovered_choices(evidence, choices, final, draft)
+    assert synced == ["offer_ok/a_offer:NG.offer_versions.version"]
+    assert undisposed_choices(evidence, initial, final, traj) == []
