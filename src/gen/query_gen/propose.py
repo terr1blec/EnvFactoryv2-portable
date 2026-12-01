@@ -319,8 +319,6 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
     synced = []
     for item in choices:
         qualified = item["field"]
-        if qualified in gen_paths:
-            continue
         parts = qualified.split(".", 2)
         if len(parts) != 3:
             continue
@@ -345,6 +343,21 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
                     break
             if target is not None:
                 break
+        if qualified in gen_paths:
+            owner_check = target[0] if target is not None else next(
+                (cid for cid, entry in evidence.items() if isinstance(entry.get("binding"), dict)),
+                None,
+            )
+            if owner_check is None:
+                continue
+            binding = evidence[owner_check].setdefault("binding", {})
+            binding.setdefault("unbound_fields", {}).setdefault(
+                f"{env}.{col}.{top_field}",
+                "Tool-allocated record identifier or monotonic revision counter; record is selected by business keys.",
+            )
+            aid = target[1]["id"] if target is not None else "binding"
+            synced.append(f"{owner_check}/{aid}:{env}.{col}.{top_field}(unbound)")
+            continue
         if target is None:
             continue
         check_id, assertion = target
