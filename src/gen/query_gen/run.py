@@ -405,7 +405,7 @@ class QueryGen(Gen):
                 None,
             )
         if resumed_task is not None:
-            self._prepare_tools(context)
+            self._prepare_context(context)
             task = resumed_task
             parent = task
             self.logger.logger.info(
