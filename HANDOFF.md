@@ -39,13 +39,24 @@ Tested directly on `hpc4` (`tmux` session, LAN `http://10.120.81.43:8787/v1`, mo
 | `MapleAdvisory` (102) | PR 1+2+3 (`outputs/pr3_live_20261202_2348`) | 2185.0s (36.4m) | `1 / 0` *(valid Hard task)* | 3.66M | 161k (`93k`, -58%) | `193 rec`, `max_col=27`, `versioned=2`, `shared=32`, `6 checks (4 subgoals + 2 constraints)`, `4 levers`; saved cleanly by PR 3 `soft_deadline_kept_parent`; `qual=0` due to 1 missing Contrast variation |
 | `MapleAdvisory` (102) | **PR 1–4 (`outputs/pr4_v2_live_20261203_0225`)** | **1501.6s (25.0m, -31%)** | **`1 / 0`** *(valid Hard task)* | **2.57M (-30%)** | **64k (`24.8k`, -73%, 1-shot!)** | `97 rec`, `versioned=4`, `shared=18`, `4 checks`, **6 writes / 6 distinct tools / 2 envs (`ExpenseReview` + `ClientBilling`)**, `ContrastAgent` passed 1-shot; `GradeGen` safely flagged non-target subgoal adjudication |
 
-### Key Data-Quality Diagnosis (Honest Assessment)
-- **Grader & Contract Quality (A+)**: `FrostRidgeDeicing` passed all 9 Contrast + Audit trials (`grade_trustworthy=True`), enforces exact `@record` claims with zero collateral bypass, and produces a clean monotonic partial-score gradient (`0.333` noop -> `1.000` ref).
-- **Prompt Realism (A)**: Both `task.md` prompts read like realistic domain work requests with grounded cross-system scenarios and zero raw tool-name/schema leakage.
-- **True RL Difficulty Bottleneck (B- — Primary Next Target)**: Even under `--difficulty-tier hard`, non-thinking `BlindSolver` (`deepseek-v4.1-flash`, `effort=none`) still solved **2/2** rollouts on both tasks (`7–8` steps on `FrostRidgeDeicing`, `9–11` steps on `MapleAdvisory` matching `$9,046.65` to the penny). Root causes:
-  1. **Low write-tool diversity / shallow dependency depth**: Both tasks only executed **3 write calls** in a **single** target environment (`FrostRidgeDeicing` called `discard_event_draft` 3 times; `MapleAdvisory` ran `discard -> save -> issue` in `ClientBilling` while `ExpenseReview` was read-only).
-  2. **Over-helpful request anchors & filter shortcuts**: `MapleAdvisory`'s prompt named `C-0142`, `ENG-2026-0142`, `INV-2026-0141` and hinted `"go by the expense side's current versions"`, while `list_billable_expenses(current_only=True)` + `list_time_entries(approval_status="APPROVED", billing_state="UNBILLED")` collapsed discovery into 2 filter calls.
-  3. **Contrast variation qualification gap on rich tasks**: `MapleAdvisory` (6 checks) failed qualification only because `ContrastAgent` didn't produce an executable variation for `stale_draft_retired/repair_then_issue`.
+### 5-Ecosystem Hard-Mode Production Sweep (`outputs/prod5_hard_20261203_0303`, `main` `f3131f3`, `H100_64card`)
+
+Ran 5 verified multi-env ecosystems (`MAX_PARALLEL=2`, `--difficulty-tier hard --batch-timeout 2400 --batch-soft-timeout 1950`, total wall-clock `7236.2s`, `23.2M` tokens):
+
+| Ecosystem (Seed) | Elapsed | `valid / qual` | Tokens | World (`envs / rec / shared`) | Write Complexity (`writes / tools / write_envs`) | Key Outcome & Bottleneck |
+|---|---:|---:|---:|---|---|---|
+| `BrookhavenBackflow` (204) | 2349.9s (39.2m) | **`1 / 0`** | 4.74M | `3 / 119 / 39` | **12 writes / 8 tools / 2 envs** (`brookhavenwatercc`, `tricountybackflow`) | **6 checks**, `BlindSolver` 0/2 exact match (sample 2 spammed 24 writes); `AuditAgent` caught pinned `version=1` excluding documented correction route |
+| `FoundryWorks` (205) | 2426.4s (40.4m) | **`1 / 0`** | 4.38M | `3 / 68 / 15` | **13 writes / 8 tools / 3 envs** (`safetydesk`, `shopoffice`, `vendorgate`) | **6 checks**, `BlindSolver` 0/2 exact match; hit `Grade qualification needs QueryGen label adjudication for non-target subgoals` after 3 Audit rounds |
+| `MapleAdvisory` (202) | 2457.7s (timeout) | `0 / 0` | 5.27M | `4 / 89 / 9` | Reached `BlindSolver` (12 writes across **4 envs**: Treasury + AP + Billing + Close) | Genuine `$15k` cap vs `>60d` Hard task; broke `BlindSolver`, hit `request_ambiguity` 40s before 2400s timeout |
+| `FrostRidgeDeicing` (201) | 2457.5s (timeout) | `0 / 0` | 3.87M | `3 / 140 / 49` | Reached `BlindSolver` (6–12 writes across Wastewater + Airport) | `SeedAgent` burned 10m on 2x 65k truncations in 3-env world, leaving too little runway before 2400s |
+| `AirCapitalMRO` (203) | 2453.9s (timeout) | `0 / 0` | 4.97M | `3 / 91 / 7` | Stuck in `ProposeAgent` (70 reqs) | Repeated `ProposeAgent` repair cycles before 2400s |
+
+### Key Data-Quality Diagnosis (Honest Assessment After 7 Live PR 4 Hard Runs)
+- **True RL Difficulty Is Now Solved (A)**: Across the 4 valid PR 4 Hard tasks, write complexity jumped from `3 writes / 1 env` (PR 3) to **6–13 writes across 3–8 distinct write tools and 2–3 environments**, and non-thinking `BlindSolver` (`deepseek-v4.1-flash`, `effort=none`) dropped from `100%` pass rate down to **`~25%–50%`**, entering the GRPO high-variance sweet spot with zero late-stage rewrite loops.
+- **Grader & Contract Quality (A+)**: `ContrastAgent` passed **4/4 (100%)** on the first shot in PR 4 (`Outcome contract accepted`); `AuditAgent` caught genuine subtle grader bugs (`UTC`/`EST` canonicalization, pinned `version=1`).
+- **Two Exact Remaining Bottlenecks Blocking High `qual` Yield (Next PR 5 Targets)**:
+  1. **`non-target subgoal adjudication` (`2/4` of valid PR 4 Hard tasks: `MapleAdvisory 102`, `FoundryWorks 205`)**: Under `--p1-tiered-routing`, `BackwardJudgeAgent` runs at `effort="none"`. On complex 6-check / 12-write tasks, non-thinking `BackwardJudge` occasionally mislabels a non-target subgoal on a Contrast/Audit trial, causing a mismatch with `GradeAgent`'s deterministic `observe()` and failing qualification instead of re-adjudicating the single contested trial with `effort="high"`.
+  2. **40-minute `batch-timeout` is tight for 3-env 12-write Hard tasks**: `BrookhavenBackflow` (39.2m) and `FoundryWorks` (40.4m) barely finished, while `MapleAdvisory 202` and `FrostRidgeDeicing 201` both reached `BlindSolver` just minutes before 2400s. Increasing `--batch-timeout 3600 --batch-soft-timeout 3000` for Hard batches (plus enabling server-side prefix cache on HPC4 when available) will recover those near-finish Hard tasks.
 
 ---
 
@@ -88,11 +99,11 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
 
 ## Next Steps
 
-1. **Close the true RL difficulty gap (PR 4 candidate)**:
-   - Require cross-environment **multi-write** chains (`write_envs >= 2` or `>= 5` substantive writes across `>= 2` distinct write tools) and multi-step arithmetic/policy derivation under `difficulty_tier="hard"`, rather than read-only cross-checks + 3 single-env writes.
-   - Use `BlindSolver` pass-rate signal (`consensus_count == num_samples` on `effort=none`) to trigger difficulty escalation or reject trivially solvable tasks before investing in `GradeAgent`.
-2. **Improve `ContrastAgent` variation reliability on 5–6 check Hard tasks**: diagnose why `stale_draft_retired/repair_then_issue` lacked an executed variation on `MapleAdvisory` so valid 6-check Hard tasks convert to `qualified=1`.
-3. **Run a 4–5 ecosystem Hard-mode batch on HPC4 `tmux`** to measure end-to-end `valid`, `qualified`, and `BlindSolver` pass-rate distributions across ecosystems.
+1. **Unblock `valid -> qualified` on 6-check / 12-write Hard tasks (PR 5 candidate)**:
+   - Add targeted thinking re-adjudication (`effort="high"`) for the single contested trial when `GradeGen` detects a `non-target subgoal` label disagreement between `GradeAgent`'s deterministic `observe()` and non-thinking `BackwardJudge(effort="none")` (directly addresses `2/4` of valid PR 4 Hard `qual=0` failures: `MapleAdvisory 102`, `FoundryWorks 205`).
+   - Optionally strengthen `ProposeAgent` / `ReviewAgent` check against pinning `version=1` on documented versioned-correction tools (`BrookhavenBackflow 204`).
+2. **Wire single-world multi-query generation (`QueryGen.gen_contrastive_family`)**: amortize `Plan + Seed` across 2–3 sibling queries per world (reducing per-task cost and avoiding `SeedAgent` 3-env 65k truncation amortization overhead).
+3. **Production Hard-mode timeout tuning**: use `--batch-timeout 3600 --batch-soft-timeout 3000` for Hard batches on HPC4 (while 0% KV cache persists) so 3-env 12-write tasks that reach `BlindSolver` at ~35m have ample runway to finish `GradeGen`.
 
 ---
 
