@@ -107,6 +107,11 @@ full Review scrutiny on every newly added or widened check.
   allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
 # Frozen value selection grounds
+NEVER use negative row indexes such as "row": -1 to mean all rows; use "rows": "all" (or a list of
+0-based non-negative integers like "rows": [0, 1]) whenever multiple rows share identical grounds.
+Keep each value_grounding reason concise (one short sentence naming the governing rule/source) and prefer
+"rows": "all" when all rows of a column share identical grounds so the complete <review> JSON fits comfortably
+within the output token limit.
 Return value_grounding for EVERY host-listed frozen cell, exactly once. Within one
 (check_id, assertion_id, field), use "rows": "all" or "rows": [0, 2] only when the
 classification, sources, alternatives and reason apply identically to every selected row.
@@ -220,7 +225,7 @@ host checks only binding.answer_facts in the final reply.
 
 # Output
 Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
-{"value_grounding": [{"check_id": str, "assertion_id": str, "row": int, "field": str,
+{"value_grounding": [{"check_id": str, "assertion_id": str, "rows": "all" | [int], "field": str,
     "classification": "unique_derivation" | "multiple_supported" | "missing_fact" | "missing_rule" | "reasoning_disagreement",
     "sources": [int], "alternatives": [str], "reason": str}],
  "query_writing": {

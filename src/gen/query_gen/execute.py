@@ -1165,18 +1165,13 @@ async def judge_candidate(
         task.construction["review"] = result
         return result
     prefix = f"{len(context.turns)}:{task.candidate_index}"
-    review_job = review(
-        gen,
-        context,
-        task,
-        sub_id=f"{gen.review_agent.name}:{prefix}",
-    )
-    forward_job = judge_forward(
-        gen,
-        context,
-        task,
-        sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
-    )
+
+    def review_job():
+        return review(gen, context, task, sub_id=f"{gen.review_agent.name}:{prefix}")
+
+    def forward_job():
+        return judge_forward(gen, context, task, sub_id=f"{gen.forward_judge_agent.name}:{prefix}")
+
     async def verdict(job):
         try:
             return await job
@@ -1184,14 +1179,21 @@ async def judge_candidate(
             _raise_unless_unverified(exc)
             return exc
 
-    jobs = [asyncio.create_task(verdict(job)) for job in (review_job, forward_job)]
-    try:
-        review_result, forward = await asyncio.gather(*jobs)
-    except BaseException:
-        for job in jobs:
-            job.cancel()
-        await asyncio.gather(*jobs, return_exceptions=True)
-        raise
+    if getattr(getattr(gen, "config", None), "enable_tiered_routing", False):
+        forward = await verdict(forward_job())
+        if isinstance(forward, dict) and not forward["decision"]:
+            review_result = {"status": "skipped", "accepted": False, "feedback": []}
+        else:
+            review_result = await verdict(review_job())
+    else:
+        jobs = [asyncio.create_task(verdict(job)) for job in (review_job(), forward_job())]
+        try:
+            review_result, forward = await asyncio.gather(*jobs)
+        except BaseException:
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+            raise
     backward_error = None
     backward_ran = (
         isinstance(review_result, dict)

@@ -152,8 +152,12 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
         try:
             value = json.loads(raw)
         except json.JSONDecodeError as exc:
+            truncated = (exc.pos >= max(len(raw) - 20, 0) or raw.count("{") > raw.count("}")
+                         or raw.count("[") > raw.count("]"))
+            hint = (' Your previous output appears truncated before closing the JSON; group identical rows with '
+                    '"rows": "all" and keep each reason to one concise sentence so the full <review> JSON completes.')
             raise ModelOutputValidationError(
-                f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}."
+                f"Review must contain valid JSON: {exc.msg} at {json_error_context(raw, exc)}." + (hint if truncated else "")
             ) from exc
     required = {"checks", "levers", "clauses"}
     assert isinstance(value, dict) and required <= set(value) <= required | {"query_writing", "value_grounding"}, (

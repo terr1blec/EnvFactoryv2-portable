@@ -84,7 +84,7 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         if rows == "all":
             rows = columns[key]
         require(isinstance(rows, list) and rows and all(type(r) is int and r >= 0 for r in rows),
-                "rows must identify non-negative integer rows.")
+                'rows must be "all" or a non-empty list of 0-based non-negative integers (never negative indexes like -1).')
         for r in rows:
             coordinate = (key[0], key[1], r, key[2])
             require(coordinate in remaining, f"unknown or duplicate frozen cell {coordinate!r}.")

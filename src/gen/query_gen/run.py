@@ -461,6 +461,8 @@ class QueryGen(Gen):
 
         # Propose repairs stay within their Design draft, so mechanical failures cannot starve redesign
         while design_spec is not None or designs < self.config.max_designs:
+            if fixed and past_soft_deadline():
+                return None
             if design_spec is None:
                 designs += 1
                 try:

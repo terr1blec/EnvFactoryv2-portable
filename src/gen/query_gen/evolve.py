@@ -1,13 +1,15 @@
 """Evolve an easy or medium judged task into harder children before GradeGen; each parent's own solution is the witness."""
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from copy import deepcopy
 from dataclasses import asdict, dataclass
 from src.utils.hashing import sha256_json
 from typing import TYPE_CHECKING
 
-from src.gen import past_soft_deadline
+from src.gen import BATCH_SOFT_DEADLINE, past_soft_deadline
 from src.gen.task_contract import MAX_CHECKS
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import canonical_arguments, difficulty_level, reference_profile, state_check_count
@@ -134,6 +136,11 @@ def repaired_witness(context: QueryGenContext, task: Task) -> bool:
             and any(labels.get(check_id) is False for check_id in named))
 
 
+def _remaining_before_soft_deadline() -> float | None:
+    deadline = BATCH_SOFT_DEADLINE.get()
+    return deadline - time.monotonic() if deadline is not None else None
+
+
 async def evolve(gen, context: QueryGenContext, task: Task) -> Task:
     """Up to `max_task_evolve` rounds (capped at 1 when starting at medium); a kept parent ends them."""
     initial_level = difficulty_level(reference_profile(task.reference.trajectory), task.spec.checks)
@@ -141,6 +148,10 @@ async def evolve(gen, context: QueryGenContext, task: Task) -> Task:
     if initial_level == "medium":
         rounds = min(rounds, 1)
     for _ in range(rounds):
+        if past_soft_deadline():
+            task.construction.setdefault("evolution", {"role": "parent"}).setdefault("outcome", "skipped_soft_deadline")
+            gen.logger.logger.info("Skipping evolution at soft deadline; keeping candidate %d", task.candidate_index)
+            break
         child = await evolve_round(gen, context, task)
         if child is task:
             break
@@ -161,8 +172,13 @@ def _latest_child_rejection(turn, start_count: int) -> str:
 async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     """One evolution round for a gated parent; the parent stays selected unless a child passes every witness."""
     turn = context.current_turn
-    profile = reference_profile(parent.reference.trajectory)
     record = parent.construction.setdefault("evolution", {"role": "parent"})
+    remaining = _remaining_before_soft_deadline()
+    if remaining is not None and remaining <= 0:
+        record["outcome"] = "skipped_soft_deadline"
+        turn.best_task = parent
+        return parent
+    profile = reference_profile(parent.reference.trajectory)
     record.update(profile=profile, level=difficulty_level(profile, parent.spec.checks))
     if record["level"] not in gen.config.task_evolve_levels:
         return parent
@@ -171,8 +187,8 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
     if headroom["calls"] < 1:
         record["outcome"] = "no_headroom"
         return parent
-    chosen = parent
-    try:
+
+    async def _run_round() -> Task:
         rejected_attempt = ""
         for design_attempt in range(2):
             blockers = _collect_route_blockers(turn, record)
@@ -239,8 +255,21 @@ async def evolve_round(gen, context: QueryGenContext, parent: Task) -> Task:
         })
         failed = await _witness(gen, context, parent, child, operator, witness)
         record["outcome"] = f"witness_failed:{failed}" if failed else "evolved"
-        if not failed:
-            chosen = child
+        return parent if failed else child
+
+    chosen = parent
+    try:
+        if remaining is None:
+            chosen = await _run_round()
+        else:
+            try:
+                chosen = await asyncio.wait_for(_run_round(), timeout=remaining)
+            except TimeoutError:
+                if not past_soft_deadline():
+                    raise  # A stage timed out independently of the batch deadline.
+                record["outcome"] = "soft_deadline_kept_parent"
+                gen.logger.logger.info("⏭️ Soft deadline reached during evolution; keeping judged parent %d",
+                                       parent.candidate_index)
     except Exception as exc:
         # Evolution never costs the phase its judged parent
         record["outcome"] = f"error:{type(exc).__name__}"

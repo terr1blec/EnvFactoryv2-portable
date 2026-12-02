@@ -3,10 +3,15 @@ from collections import defaultdict
 import re
 
 
+def _base_id(identity):
+    return re.sub(r"[#@]v?\d+$", "", str(identity))
+
+
 def assess_world_difficulty(state: dict) -> dict:
     sizes = []
     statuses = set()
-    environments = defaultdict(set)
+    primary_envs = defaultdict(set)
+    referenced_envs = defaultdict(set)
     versioned = 0
     for env, world in sorted(state.items()):
         if not isinstance(world, dict):
@@ -26,21 +31,30 @@ def assess_world_difficulty(state: dict) -> dict:
                 records = [row for row in rows if isinstance(row, dict)]
                 size += len(records)
                 for row in records:
-                    statuses.update(row[k] for k in ("status", "state", "stage") if isinstance(row.get(k), str))
+                    versions = row.get("versions")
+                    versions = [v for v in versions if isinstance(v, dict)] if isinstance(versions, list) else []
+                    for snapshot in (row, *versions):
+                        statuses.update(snapshot[k] for k in ("status", "state", "stage")
+                                        if isinstance(snapshot.get(k), str))
+                        for field, val in snapshot.items():
+                            if isinstance(field, str) and field.endswith("_id") and isinstance(val, str) and val.strip():
+                                referenced_envs[_base_id(val)].add(env)
+                    for primary in (key, row.get("id"), row.get("record_id")):
+                        if isinstance(primary, (str, int)) and str(primary).strip():
+                            primary_envs[_base_id(primary)].add(env)
                     identity = key if key is not None else row.get("id", row.get("record_id"))
                     if not isinstance(identity, (str, int)):
                         continue
                     identity = str(identity)
-                    base = re.sub(r"[#@]v\d+$", "", identity)
-                    environments[base].add(env)
+                    base = _base_id(identity)
                     variants[base].add(identity)
-                    if len(records) >= 2:
+                    if len(records) >= 2 or len(versions) >= 2:
                         histories.add(base)
             versioned += len(histories | {base for base, ids in variants.items() if len(ids) >= 2})
             sizes.append(size)
     total = sum(sizes)
     largest = max(sizes, default=0)
-    shared = sum(len(envs) >= 2 for envs in environments.values())
+    shared = sum(len(envs | referenced_envs.get(base, set())) >= 2 for base, envs in primary_envs.items())
     warnings = []
     if total < 16:
         warnings.append("Fewer than 16 records.")
