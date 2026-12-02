@@ -254,7 +254,11 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
     _require(isinstance(assertions, dict), "Review clause assertions must map checks to assertions.")
     problems = []
     all_frozen = {
-        cid: {item["id"]: item for item in entry.get("binding", {}).get("assertions", [])}
+        cid: {
+            item["id"]: item
+            for branch in [entry.get("binding", {}).get("assertions", []), *entry.get("binding", {}).get("any_of", [])]
+            for item in branch
+        }
         for cid, entry in evidence.items()
     }
     for check_id, linked in assertions.items():
@@ -289,7 +293,8 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
         for field in entry.get("binding", {}).get("unbound_fields", {})
     ]
     environments = {source["env"] for entry in evidence.values()
-                    for assertion in entry.get("binding", {}).get("assertions", [])
+                    for branch in [entry.get("binding", {}).get("assertions", []), *entry.get("binding", {}).get("any_of", [])]
+                    for assertion in branch
                     for source in [assertion, *assertion.get("sources", [])] if "env" in source}
     for path, disposition in mandatory_fields.items():
         _require(isinstance(path, str), "Review.mandatory_fields keys must be paths.")

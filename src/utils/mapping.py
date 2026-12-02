@@ -7,10 +7,14 @@ from dataclasses import dataclass, field
 class ProviderProfile:
     extra_body: dict = field(default_factory=dict)
     non_thinking_extra_body: dict = field(default_factory=dict)
+    supported_efforts: tuple[str, ...] | None = None
 
 
 PROVIDER_PROFILES = {
-    'deepseek-hpc4': ProviderProfile(non_thinking_extra_body={'chat_template_kwargs': {'thinking': False}}),
+    'deepseek-hpc4': ProviderProfile(
+        non_thinking_extra_body={'chat_template_kwargs': {'thinking': False}},
+        supported_efforts=('none', 'high'),
+    ),
 }
 
 

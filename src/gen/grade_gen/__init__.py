@@ -70,11 +70,14 @@ class GradeGenConfig(GenConfig):
 
     # Pipeline configuration
     max_repairs: int = 3
+    audit_mode: str = "always"  # "always" (legacy default), "risk_based", or "off"
 
     def __post_init__(self) -> None:
         super().__post_init__()
         if self.max_repairs < 0:
             raise ValueError("max_repairs must be non-negative.")
+        if self.audit_mode not in ("always", "risk_based", "off"):
+            raise ValueError("audit_mode must be one of 'always', 'risk_based', or 'off'.")
 
 
 @dataclass
@@ -104,6 +107,7 @@ class GradeGenContext:
     reference_plan: List[dict] = field(default_factory=list) # public call IDs and result dependencies
     public_tool_names: List[str] = field(default_factory=list)
     env_refused_checks: List[str] = field(default_factory=list)
+    blind_collision: Dict[str, object] = field(default_factory=dict)
 
     grade_spec: GradeSpec | None = None
     grade_fcn: str = ""
@@ -111,6 +115,7 @@ class GradeGenContext:
     review: Dict[str, object] = field(default_factory=dict)
     grade_feedback: Dict[str, object] = field(default_factory=dict)
     validation_findings: List[dict] = field(default_factory=list)
+    audit_skipped_reason: str = ""
 
     trustworthy: bool = False
 
@@ -399,9 +404,14 @@ class GradeGen(Gen):
             "✅ Outcome contract accepted | %d constraints | %d subgoals",
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
         )
-        context.grade_fcn = await self._implement_grade(
-            context, sub_id=self._agent_sub_id(context, self.grade_agent),
-        )
+        if context.grade_fcn and context.grade_fcn.strip():
+            # Stage checkpoint resume: verify pre-existing compiled grader and skip re-running GradeAgent.
+            compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
+            self.logger.logger.info("♻️ Resumed pre-validated grade_fcn; skipping GradeAgent")
+        else:
+            context.grade_fcn = await self._implement_grade(
+                context, sub_id=self._agent_sub_id(context, self.grade_agent),
+            )
 
         implementation_repairs = 0
         audit_cases_attached = len(context.audit_trials)
@@ -412,6 +422,23 @@ class GradeGen(Gen):
 
         def contract_gaps() -> list[dict]:
             return [finding for finding in context.validation_findings if finding["kind"] == "contract_gap"]
+
+        def _audit_required() -> bool:
+            mode = getattr(self.config, "audit_mode", "always")
+            if mode == "off":
+                return False
+            if mode == "always":
+                return True
+            if uncovered_checks(context) or implementation_repairs > 0:
+                return True
+            for entry in (context.evidence or {}).values():
+                binding = entry.get("binding") or {}
+                if binding.get("any_of") or binding.get("answer_facts"):
+                    return True
+            bc = context.blind_collision or {}
+            if bc.get("observability_warning") or bc.get("ambiguities"):
+                return True
+            return False
 
         while True:
             if (sha256_json(asdict(context.grade_spec)) != frozen_spec
@@ -424,9 +451,11 @@ class GradeGen(Gen):
             except Exception as exc:
                 raise RuntimeError(f"GradeGen trial evaluation infrastructure failure: {exc}") from exc
 
-            # Earlier cases stay regressions; the accepted source needs its own admitted Audit.
-            # A known contract gap already ends qualification; do not spend Audit cases first
-            while (not pending_findings() and not contract_gaps() and audit_cases_used(context) < context.audit_budget
+            # Earlier cases stay regressions; the accepted source needs its own admitted Audit
+            # unless risk-based audit determines Contrast coverage + 1-shot pass is low-risk.
+            need_audit = _audit_required()
+            while (need_audit and not pending_findings() and not contract_gaps()
+                   and audit_cases_used(context) < context.audit_budget
                    and (not audited(context) or uncovered_checks(context))):
                 audit_sub_id = self._agent_sub_id(context, self.audit_agent)
                 self.context_manager.reset_session(context.id, audit_sub_id)
@@ -447,8 +476,17 @@ class GradeGen(Gen):
                 uncovered = uncovered_checks(context)
                 if uncovered:
                     raise ValueError(f"Grade function lacks an executed negative for checks: {uncovered}")
-                if not audited(context):
+                if need_audit and not audited(context):
                     raise ValueError("Grade function lacks an admitted Audit case for its final implementation")
+                if not need_audit and not audited(context):
+                    context.audit_skipped_reason = (
+                        "audit_mode_off" if getattr(self.config, "audit_mode", "always") == "off"
+                        else "low_risk_full_contrast_coverage"
+                    )
+                    self.logger.logger.info(
+                        "⏭️ AuditAgent skipped (%s); all %d trials passed 1-shot",
+                        context.audit_skipped_reason, len(context.grade_reports) - 1,
+                    )
                 context.grade_feedback = {"accepted": True, "feedback": []}
                 context.trustworthy = True
                 self.logger.logger.info(

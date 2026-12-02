@@ -412,6 +412,15 @@ instant needs an explicit zone, a money amount its ISO currency code (use "numbe
 facts the user did not ask to be told, for free prose or for dynamic expected=[] rows. reference_reply
 must state every answer_facts value and associate each value with its requested subject. Wording,
 row order and supported table, list or prose presentation are not grading requirements.
+Read-only audit (W1) and safe-abstention/hold (W4) tasks: when the task requires zero writes
+(e.g. reconciling totals/counts across tools or pausing on missing authorization/conflict), put
+`unchanged` assertions on the preservation constraint(s) and bind the verified audit/blocker facts
+in subgoal `rows_equal` + `answer_facts` (using `id`, `status`, `number:<unit>`, `reason`, `amount:USD`,
+`instant`). An empty reply fails `answer_facts`, so the subgoal is non-trivial even with zero writes.
+Multi-solution branches (`any_of`): when public rules genuinely support 2-3 distinct equivalent
+record/table outcomes for one check (e.g., direct approval vs. opening an escalation ticket), you may
+add optional `"any_of": [[alt_assertion, ...]]` (1-2 alternative assertion lists with unique assertion
+IDs) alongside the primary `"assertions"` list.
 """ + EVIDENCE_RULES
 
 def _render_levers() -> str:

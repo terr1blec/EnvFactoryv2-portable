@@ -863,11 +863,61 @@ def _render_backward_records(
     return "\n\n".join(sections)
 
 
+def _deterministic_unchanged_verdicts(
+    evidence: dict, initial_state: dict, final_state: dict,
+) -> Dict[str, bool]:
+    """Deterministically evaluate checks whose binding consists solely of `unchanged` assertions."""
+    from src.gen.grade_gen.helpers import _gg_preserved
+
+    if not initial_state or not final_state:
+        return {}
+    verdicts: Dict[str, bool] = {}
+    for check_id, entry in (evidence or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        binding = entry.get("binding") or {}
+        assertions = binding.get("assertions") or []
+        if (
+            not assertions
+            or binding.get("any_of")
+            or binding.get("answer_facts")
+            or any(a.get("op") != "unchanged" for a in assertions)
+        ):
+            continue
+        try:
+            verdicts[check_id] = all(
+                bool(_gg_preserved(a, initial_state, final_state)[0]) for a in assertions
+            )
+        except Exception:
+            continue
+    return verdicts
+
+
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
 ) -> None:
     """Judge one explicit attempt against the frozen task contract."""
+    opening_state = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
+    det_verdicts = _deterministic_unchanged_verdicts(
+        task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
+    )
+    all_check_ids = [check.id for check in task.spec.checks]
+    if all_check_ids and set(all_check_ids) <= set(det_verdicts):
+        check_results = {cid: det_verdicts[cid] for cid in all_check_ids}
+        decision = all(check_results.values())
+        attempt.judge.trajectory = []
+        attempt.judge.decision = decision
+        attempt.judge.evidence = (
+            "Host-verified deterministically via exact unchanged state assertions: "
+            + json.dumps(check_results, sort_keys=True)
+        )
+        attempt.judge.termination_reason = "assistant_final"
+        attempt.judge.check_results = check_results
+        attempt.judge.request_satisfied = decision
+        attempt.judge.request_gap = {}
+        return
+
     # Prepare
     agent = gen.backward_judge_agent
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
@@ -901,14 +951,19 @@ async def judge_backward(
             trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
             final_reply=final_reply or "(missing)",
             verification_contract=CHECK_RESULTS_PROMPT
-            + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
+            + f"The check_results keys are exactly: {json.dumps(all_check_ids)}\n",
         )
         prompt += (
             "\n# Executed state changes\n" + attempt.state_diff
             + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
               "Judge each check against its entire frozen scope and relationships, even when another check also fails.\n"
         )
-        opening_state = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
+        if det_verdicts:
+            prompt += (
+                "\n# Host-Verified Preservation Checks (exact initial vs final state)\n"
+                + json.dumps(det_verdicts, ensure_ascii=False, sort_keys=True)
+                + "\nNo read-only tool calls are needed to re-verify these exact unchanged checks.\n"
+            )
         if records_block := _render_backward_records(
             task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
         ):
@@ -1011,6 +1066,16 @@ async def judge_forward(
 ) -> dict:
     """Judge whether the executed plan is derivable from public task evidence."""
     assert task.reference is not None
+    from_verified = [
+        step["id"] for step in (task.construction.get("tool_calls") or [])
+        if isinstance(step, dict) and '"$from"' in json.dumps(step.get("arguments") or {})
+    ]
+    from_note = (
+        f"\n\n# Host-Verified $from References\n"
+        f"Static plan derivability already verified all `$from` references on calls {from_verified}; "
+        f"focus on non-`$from` literal arguments and business-rule derivations."
+        if from_verified else ""
+    )
     output_json = await gen._run_stage(
         gen.forward_judge_agent,
         id=context.id,
@@ -1028,7 +1093,7 @@ async def judge_forward(
                 indent=2,
             ),
             tool_calls=json.dumps(task.construction["tool_calls"], ensure_ascii=False, indent=2),
-        ),
+        ) + from_note,
     )
     decision, evidence = _parse_judge_verdict(output_json)
     return {"decision": decision, "evidence": evidence}
@@ -1266,7 +1331,20 @@ async def judge_candidate(
                     "label alone does not establish which input is wrong."
                 ),
             })
-        idle = sorted(check.id for check in task.spec.checks if check.kind == "subgoal" and noop[check.id])
+        from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+        evidence_map = task.construction.get("evidence") or {}
+
+        def _delivery_requires_reply(check_id: str) -> bool:
+            binding = (evidence_map.get(check_id) or {}).get("binding") or {}
+            if not binding.get("answer_facts"):
+                return False
+            contract = contract_from_bindings({check_id: binding})
+            return bool(contract) and not evaluate_delivery(contract, "")["passed"]
+
+        idle = sorted(
+            check.id for check in task.spec.checks
+            if check.kind == "subgoal" and noop[check.id] and not _delivery_requires_reply(check.id)
+        )
         if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
             # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign
             task.spec = replace(task.spec, checks=[

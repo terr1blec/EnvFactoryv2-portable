@@ -118,6 +118,9 @@ changing it.
 The host fails unclaimed added/changed/deleted records. Compare each required value on its
 actual subject, including nulls, supplied identities and complete nested children; declare only
 genuinely arbitrary fields unbound. Correct dynamic mismatch predicates may return no rows.
+When a check binding includes optional `any_of` alternative branches, implement `observe()` for
+every `assertion_id` in both primary `assertions` and every `any_of` branch; the host evaluates
+each branch independently and applies `@record` claims only from the winning branch.
 Claims never replace substantive compared fields or independent source/relationship predicates.
 Return the complete module inside <grade>; the same interface applies during repair.
 """

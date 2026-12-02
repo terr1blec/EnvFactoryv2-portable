@@ -658,6 +658,15 @@ class Gen(ABC):
             raise ValueError(f"Unsupported reasoning effort: {effort}")
         if self.config.effort_cap and EFFORTS.index(effort) > EFFORTS.index(self.config.effort_cap):
             effort = self.config.effort_cap
+        from src.utils.mapping import PROVIDER_PROFILES, ProviderProfile, deep_merge_extra_body
+        profile = PROVIDER_PROFILES.get(provider or getattr(self.config, "model", None), ProviderProfile())
+        if profile.supported_efforts and effort not in profile.supported_efforts:
+            if effort == "none" and "none" in profile.supported_efforts:
+                pass
+            elif "high" in profile.supported_efforts:
+                effort = "high"
+            else:
+                effort = profile.supported_efforts[-1]
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)
@@ -665,8 +674,6 @@ class Gen(ABC):
         extra_body = {"enable_thinking": thinking, "thinking": {"type": "enabled" if thinking else "disabled"}}
         if thinking:
             extra_body["reasoning_effort"] = effort
-        from src.utils.mapping import PROVIDER_PROFILES, ProviderProfile, deep_merge_extra_body
-        profile = PROVIDER_PROFILES.get(provider or getattr(self.config, "model", None), ProviderProfile())
         extra_body = deep_merge_extra_body(extra_body, profile.extra_body)
         if not thinking:
             extra_body = deep_merge_extra_body(extra_body, profile.non_thinking_extra_body)

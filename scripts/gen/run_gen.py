@@ -126,6 +126,10 @@ def parser():
                         help="Run N isolated blind rollouts before GradeGen to detect stalls/ambiguities and harvest witnesses.")
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
                         help="Enable contrastive 2-3 sibling TaskFamily generation metadata and controls.")
+    result.add_argument("--p1-tiered-routing", action="store_true", default=False,
+                        help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
+    result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default="always",
+                        help="AuditAgent policy: always (default), risk_based (skip low-risk full-contrast 1-shot graders), or off.")
     return result
 
 
@@ -236,10 +240,12 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                 enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
                 enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
+                enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
-                log_folder=folder / "logs" / "GradeGen")
+                log_folder=folder / "logs" / "GradeGen",
+                audit_mode=str(getattr(args, "p1_audit_mode", "always") or "always"))
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
             record["seed"] = scen_config.seed
             timed_out = False

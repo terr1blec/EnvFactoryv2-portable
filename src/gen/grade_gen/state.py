@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from dataclasses import asdict
 from typing import TYPE_CHECKING, List, Optional, Set
@@ -185,10 +186,12 @@ def parse_json_object(value: object, label: str) -> dict:
             # Raw newlines inside strings and trailing text after the object are harmless
             value, _ = decoder.raw_decode(text)
         except json.JSONDecodeError as exc:
-            for tail in ("}", "]}", "}]}"):
+            cleaned = re.sub(r",(\s*[}\]])", r"\1", text)
+            candidates = [cleaned, *(cleaned.rstrip() + tail for tail in ("}", "]}", "}]}")),
+                          *(text.rstrip() + tail for tail in ("}", "]}", "}]"))]
+            for candidate in candidates:
                 try:
-                    # A packet that only lost its closing brackets is still the packet
-                    value, _ = decoder.raw_decode(text.rstrip() + tail)
+                    value, _ = decoder.raw_decode(candidate)
                     break
                 except json.JSONDecodeError:
                     continue
@@ -259,12 +262,40 @@ def _resolve_edit(edit: object, by_id: dict, plan: List[dict], tools: Set[str]) 
         if isinstance(step, str) and step not in by_id:
             raise ValueError(f"Unknown reference call ID {step!r}; use one of {list(by_id)}. "
                              "call_id and trajectory_refs numbers are display indexes, not plan IDs.")
-        call = deepcopy(by_id[step]) if isinstance(step, str) and step in by_id else step
+        if isinstance(step, str):
+            call = deepcopy(by_id[step])
+        elif isinstance(step, dict) and "patch" in step:
+            ref_id = step.get("patch")
+            if not isinstance(ref_id, str) or ref_id not in by_id:
+                raise ValueError(f"Unknown patch reference call ID {ref_id!r}; use one of {list(by_id)}.")
+            extra_keys = set(step) - {"patch", "set", "delete", "id"}
+            if extra_keys:
+                raise ValueError(f"Unsupported patch step keys {sorted(extra_keys)}; use patch, set, delete, id.")
+            call = deepcopy(by_id[ref_id])
+            if "id" in step:
+                if not isinstance(step["id"], str) or not step["id"].strip():
+                    raise ValueError("patch.id must be a nonempty string")
+                call["id"] = step["id"]
+            args = deepcopy(call.get("arguments") or {})
+            if not isinstance(args, dict):
+                raise ValueError(f"Cannot patch non-object arguments on {ref_id!r}")
+            if "delete" in step:
+                if not isinstance(step["delete"], list) or not all(isinstance(k, str) for k in step["delete"]):
+                    raise ValueError("patch.delete must be a list of argument names")
+                for k in step["delete"]:
+                    args.pop(k, None)
+            if "set" in step:
+                if not isinstance(step["set"], dict):
+                    raise ValueError("patch.set must be an object mapping argument names to values")
+                args.update(deepcopy(step["set"]))
+            call["arguments"] = args
+        else:
+            call = step
         if not (
             isinstance(call, dict) and set(call) == {"id", "tool", "arguments"}
             and isinstance(call["id"], str) and isinstance(call["tool"], str) and call["tool"] in tools
         ):
-            raise ValueError(f"step is neither a reference call id nor a call on a public tool: {step!r}")
+            raise ValueError(f"step is neither a reference call id, a patch step, nor a call on a public tool: {step!r}")
         calls.append(call)
     if len({call["id"] for call in calls}) != len(calls):
         raise ValueError("repeats a call id")
@@ -1162,7 +1193,18 @@ def validate_context(context: "GradeGenContext") -> None:
     if not context.spec:
         raise ValueError("Contrast qualification requires a task spec.")
     parse_task_spec(asdict(context.spec))
-    if any(context.noop_check_results.get(check.id) for check in context.spec.checks if check.kind == "subgoal"):
+    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+    def _has_required_delivery(check_id: str) -> bool:
+        binding = (context.evidence.get(check_id) or {}).get("binding") or {}
+        if not binding.get("answer_facts"):
+            return False
+        sub_contract = contract_from_bindings({check_id: binding})
+        return bool(sub_contract) and not evaluate_delivery(sub_contract, "")["passed"]
+
+    if any(
+        context.noop_check_results.get(check.id) and not _has_required_delivery(check.id)
+        for check in context.spec.checks if check.kind == "subgoal"
+    ):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")
     if any(context.noop_check_results.get(check.id) is False for check in context.spec.checks if check.kind == "constraint"):
         raise ValueError("The no-op fails a preservation constraint; reconcile its binding and label in QueryGen.")

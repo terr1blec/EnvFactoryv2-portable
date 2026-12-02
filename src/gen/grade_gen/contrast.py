@@ -109,9 +109,18 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
                      failures: Optional[dict] = None) -> dict:
     """One response: near-misses and allowed variations as edits of the reference plan; `failures` redoes only those checks."""
     plan = task.construction["tool_calls"]
-    # An edit packet is one long response, not one tool step
+    # An edit packet is one long response, not one tool step; syntax retries drop thinking under tiered routing
+    is_syntax_retry = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id) is not None
+    if is_syntax_retry and getattr(gen.config, "enable_tiered_routing", False):
+        edit_settings = gen._load_model_setting(
+            effort="none",
+            max_tokens=gen.config.agent_settings.get("contrast_edit", {}).get("max_tokens", gen.config.max_tokens),
+            provider=gen.config.model_alias("contrast_edit"),
+        )
+    else:
+        edit_settings = gen.agent_model_settings("contrast_edit")
     agent = gen.contrast_agent.clone(
-        instructions=CONTRAST_EDIT_PROMPT, model_settings=gen.agent_model_settings("contrast_edit"),
+        instructions=CONTRAST_EDIT_PROMPT, model_settings=edit_settings,
     )
     setting = gen.config.agent_settings.get("contrast_edit", {})
     if "model" in setting:

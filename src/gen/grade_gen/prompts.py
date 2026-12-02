@@ -326,7 +326,10 @@ Skip read-only reorderings, irrelevant wording and unreachable routes; write non
 route differs. No new cases or passes beyond this allowance.
 
 # Editing and Output
-Keep a reference call by ID; omit it to drop it. Write changed/new calls in full with a new ID.
+Keep a reference call by ID; omit it to drop it. To modify only 1-2 arguments of a reference call
+without rewriting its `$from` bindings, prefer a compact patch step:
+`{"patch": "ref_call_id", "set": {"arg": new_value}}` (optional `"delete": ["arg"]`, optional `"id": "new_id"`).
+Write brand-new calls in full with a new ID.
 Generated IDs must use earlier results through {"$from": {"call": "call_id", "path": ["key"]}}.
 Every call must succeed through public tools. Keep prerequisites and every referenced call before
 its users; follow exact schema names/types/enums and reference formats. Omit unused optional
