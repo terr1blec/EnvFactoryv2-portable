@@ -234,7 +234,7 @@ def test_evolved_proposal_restores_unnamed_contract_before_every_consumer(monkey
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
     observed = []
 
-    def choices(gen, context, proposal, sub_id):
+    def choices(gen, context, proposal, sub_id, task):
         observed.append("choices")
         assert proposal["evidence"]["refund"] == frozen["refund"]
         assert proposal["evidence"]["notify"] == named

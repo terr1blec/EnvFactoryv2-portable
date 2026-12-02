@@ -339,6 +339,7 @@ def test_propose_corrects_all_opening_paths_in_session_before_reference_executio
         sessions.append(gen.context_manager.get_session(context.id, sub_id))
         feedback.append(gen.context_manager.get_prompt(context.id, sub_id))
         first = len(sessions) == 1
+        assert _kwargs.get("allow_tools", True) is first
         trajectory = [{"role": "assistant", "content": "", "tools": [{"name": "Env_lookup"}]}] if first else []
         trajectory.append({"role": "assistant", "content": json.dumps(invalid if first else packet)})
         return trajectory, {}, "assistant_final", {}
@@ -2362,7 +2363,10 @@ def test_leaks_only_acceptance_is_valid_and_leaves_the_review_verdict_untouched(
     assert task.construction["judges"]["review"]["accepted"] is False
 
 
-def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
+@pytest.mark.parametrize("judge_name,check_id,verified", [
+    ("forward", "tool_calls", False), ("review", "finish", True), ("noop", "finish", True),
+])
+def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch, judge_name, check_id, verified):
     context = QueryGenContext(
         config=None, id="test",
         scenarios=[Scenario(
@@ -2378,7 +2382,7 @@ def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
     )
     verdicts = iter([
         {"accepted": False, "route": "propose", "reason": "defect",
-         "feedback": [{"judge": "forward", "owner": "propose", "check_id": "tool_calls", "evidence": "x"}]},
+         "feedback": [{"judge": judge_name, "owner": "propose", "check_id": check_id, "evidence": "x"}]},
         {"accepted": True, "route": "", "reason": "", "feedback": []},
     ])
 
@@ -2389,13 +2393,17 @@ def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
     propose_mock = AsyncMock(return_value=_proposal())
     monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *a, **k: _design()))
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
-    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: SimpleNamespace(termination_reason="assistant_final"))
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: Attempt(termination_reason="assistant_final", state_diff="Alice completed"))
     monkeypatch.setattr(execute_stage, "crashed_call", lambda task: "")
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda context, task: [])
     monkeypatch.setattr(execute_stage, "judge_candidate", judge)
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
     task = asyncio.run(QueryGen.construct_task(gen, context))
     assert task is not None and task.validity_status == "valid" and propose_mock.await_count == 2
+    feedback = propose_mock.await_args.kwargs["feedback"]
+    assert ("# Prior Verified Reference Execution" in feedback) is verified
+    if verified:
+        assert "Env.items" in feedback and "Alice completed" in feedback
 
 
 def test_advance_agent_is_skipped_only_for_clock_only_policies():

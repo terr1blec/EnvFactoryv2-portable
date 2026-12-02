@@ -506,6 +506,7 @@ class QueryGen(Gen):
                 design_spec = None
                 continue
             fixable = False # A mechanical plan failure or a propose-owned judge finding
+            reuse_reference = False
             try:
                 proposal = await propose.propose(
                     self,
@@ -635,6 +636,7 @@ class QueryGen(Gen):
                                 repairs = 0
                                 continue
                             if collision.ambiguities:
+                                reuse_reference = True
                                 failure = json.dumps({
                                     "judge": "blind_collision", "owner": "propose",
                                     "category": "request_ambiguity",
@@ -686,10 +688,25 @@ class QueryGen(Gen):
                             return None
                         fixable = True
 
+                        findings = review_result["feedback"]
+                        reuse_reference = bool(findings) and all(
+                            item.get("judge") in {"review", "noop"} and item.get("owner") == "propose"
+                            and item.get("check_id") != "tool_calls" for item in findings
+                        )
+
             # A failed call, a copied id or a judge finding on the plan is fixable in the kept session
             extra = fixable and not extra_repaired and repairs >= self.config.max_repairs
             if repairs < self.config.max_repairs or extra:
                 feedback = propose.proposal_feedback(task, failure)
+                if reuse_reference:
+                    keys = sorted(f"{env}.{key}" for env, state in turn.init_state.items()
+                                  if isinstance(state, dict) for key in state)
+                    feedback += (
+                        "\n# Prior Verified Reference Execution (reuse tool_calls unless a tool call itself must change)"
+                        "\nExact tool_calls: see the failed proposal above."
+                        f"\nState diff: {truncate(task.reference.state_diff, 2000)}"
+                        f"\nOpening stored keys: {json.dumps(keys, ensure_ascii=False)}"
+                    )
                 repairs += 1
                 extra_repaired |= extra
                 continue

@@ -106,7 +106,10 @@ full Review scrutiny on every newly added or widened check.
   allowed_variation must agree with the assertion, not merely promise an alternative it rejects.
 
 # Frozen value selection grounds
-Return value_grounding for EVERY host-listed frozen cell, exactly once. Index sources within
+Return value_grounding for EVERY host-listed frozen cell, exactly once. Within one
+(check_id, assertion_id, field), use "rows": "all" or "rows": [0, 2] only when the
+classification, sources, alternatives and reason apply identically to every selected row.
+Otherwise split into separate "row" or "rows" entries wherever the grounds differ. Index sources within
 that assertion's existing sources list, zero-based. The host's Assertion-Local Source Catalog
 lists each exact source definition with its allowed index; restart numbering for EACH
 (check_id, assertion_id). Never count across checks, assertions, other tool docs or opening facts.

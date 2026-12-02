@@ -686,6 +686,7 @@ async def run_public_tool_loop(
     use_mailbox: bool = False, raise_on_error: bool = False, budget_hint: bool = False,
     reset_note: str = WORLD_RESET_NOTE,
     compact_session: bool = False,
+    allow_tools: bool = True,
     readonly_dossier=None,
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
@@ -759,14 +760,25 @@ async def run_public_tool_loop(
         while interaction_step < gen.config.max_interaction_steps:
             await fit_context(prompt)
             output = await gen._run_agent(
-                agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
-                tool_schemas=getattr(context, "assistant_tools", []), call_tool=call_tool,
+                agent, input=prompt, session=session, context=context,
+                max_turns=gen.config.max_sdk_turns if allow_tools else 1,
+                tool_schemas=getattr(context, "assistant_tools", []) if allow_tools else [],
+                call_tool=call_tool if allow_tools else None,
                 shown_result=lambda result: shown_tool_result(result, shown_len),
             )
             output_json = await gen.log(
                 id=context.id, sub_id=sub_id, agent=agent, output=output, aggregate=True,
             )
             reasoning_content = output_json["reasoning_content"]
+            if not allow_tools:
+                # Do not dispatch even a textual tool call from a non-native model.
+                reply = output.final_output or ""
+                trajectory.append({"role": "assistant", "content": reply,
+                                   "reasoning_content": reasoning_content})
+                parser = gen.template.tool_parser
+                termination_reason = ("assistant_final" if reply.strip() and not parser.extract_tool_calls(reply)
+                                      and not parser.is_tool_call_attempt(reply) else "max_step")
+                break
             prompt, reason = gen._handle_agent_output(
                 trajectory, output if getattr(getattr(gen, "template", None), "native_tool_calls", False) else output.final_output,
                 reasoning_content, call_tool, shown_result=lambda result: shown_tool_result(result, shown_len),

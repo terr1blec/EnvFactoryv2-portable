@@ -42,6 +42,15 @@ def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
     ]
 
 
+def grouped_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
+    groups = {}
+    for cell in frozen_value_targets(evidence, preserved_check_ids):
+        key = (cell["check_id"], cell["assertion_id"], cell["field"])
+        groups.setdefault(key, []).append(cell["row"])
+    return [{"check_id": check, "assertion_id": assertion, "rows": rows, "field": field}
+            for (check, assertion, field), rows in groups.items()]
+
+
 def value_source_catalog(evidence: dict, preserved_check_ids=()) -> list[dict]:
     return [
         {"check_id": check_id, "assertion_id": assertion["id"],
@@ -61,19 +70,26 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
             raise _protocol_error(f"Review.value_grounding {message}")
 
     require(isinstance(items, list), "must be a list.")
-    targets = frozen_value_targets(evidence, preserved_check_ids)
-    coordinates = ("check_id", "assertion_id", "row", "field")
-    remaining = {tuple(target[key] for key in coordinates) for target in targets}
+    columns = {(t["check_id"], t["assertion_id"], t["field"]): t["rows"]
+               for t in grouped_value_targets(evidence, preserved_check_ids)}
+    remaining = {(c, a, r, f) for (c, a, f), rows in columns.items() for r in rows}
     feedback, cell_errors, invalid_assertions = [], [], set()
     for position, item in enumerate(items):
-        require(isinstance(item, dict) and set(item) == {
-            *coordinates, "classification", "sources", "alternatives", "reason",
-        }, "items need cell coordinates, classification, sources, alternatives and reason.")
-        require(all(isinstance(item[key], str) for key in ("check_id", "assertion_id", "field"))
-                and type(item["row"]) is int, "cell coordinates need string IDs/field and an integer row.")
-        coordinate = tuple(item[key] for key in coordinates)
-        require(coordinate in remaining, f"unknown or duplicate frozen cell {coordinate!r}.")
-        remaining.remove(coordinate)
+        base = {"check_id", "assertion_id", "field", "classification", "sources", "alternatives", "reason"}
+        require(isinstance(item, dict) and set(item) in (base | {"row"}, base | {"rows"}),
+                "items need exactly one of row/rows, IDs, field, classification, sources, alternatives and reason.")
+        key = item["check_id"], item["assertion_id"], item["field"]
+        require(all(isinstance(x, str) for x in key) and key in columns, "unknown frozen column.")
+        rows = [item["row"]] if "row" in item else item["rows"]
+        if rows == "all":
+            rows = columns[key]
+        require(isinstance(rows, list) and rows and all(type(r) is int and r >= 0 for r in rows),
+                "rows must identify non-negative integer rows.")
+        for r in rows:
+            coordinate = (key[0], key[1], r, key[2])
+            require(coordinate in remaining, f"unknown or duplicate frozen cell {coordinate!r}.")
+            remaining.remove(coordinate)
+        coordinate = (key[0], key[1], rows if "rows" in item else rows[0], key[2])
         classification = item["classification"]
         require(isinstance(classification, str) and classification in CLASSIFICATIONS,
                 f"classification must be one of {sorted(CLASSIFICATIONS)}.")
@@ -119,7 +135,8 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         feedback.append({
             "error_kind": "semantic_finding",
             "check_id": item["check_id"], "owner": "propose", "category": classification,
-            "assertion_id": item["assertion_id"], "row": item["row"], "field": item["field"],
+            "assertion_id": item["assertion_id"], "field": item["field"],
+            **({"rows": rows} if "rows" in item else {"row": rows[0]}),
             "problem": f"Frozen value {coordinate!r}: {classification}: {item['reason']}",
             "suggestion": (
                 "Supply the missing public fact or selection rule. If the choice belongs to the user, "

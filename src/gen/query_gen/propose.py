@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from src.gen.task_contract import parse_proposal, quotes_request, render_design_brief, unique_json_keys
 from src.utils.decorator import ModelOutputValidationError, retry
-from src.utils.parser import json_error_context, loads_lenient, parse_structured_output
+from src.utils.parser import json_error_context, loads_lenient, parse_structured_output, truncate
 from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
@@ -28,7 +28,7 @@ def build_evidence_scaffold(spec) -> dict:
 
 
 def draft_binding_from_execution(spec, initial_state, final_state, trajectory):
-    """Opt-in host diff inventory; leaves the default Propose protocol unchanged."""
+    """Build a read-only inventory from the executed reference."""
     from .binding_draft import build_binding_draft
     return build_binding_draft(spec, initial_state, final_state, trajectory)
 
@@ -92,7 +92,6 @@ async def propose(
         "facts dependent on those writes or evidence you still lack. A format correction alone "
         "needs no further exploration; preserve valid calls and evidence bindings."
     )
-    auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
     compact_enabled = bool(getattr(gen.config, "enable_propose_compaction", False))
     dossier = None
     if compact_enabled and getattr(context, "current_turn", None) is not None:
@@ -104,6 +103,8 @@ async def propose(
     max_binding_repairs = 2
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
+        if repair_attempt:
+            loop_kwargs["allow_tools"] = False
         if compact_enabled:
             loop_kwargs["compact_session"] = True
             loop_kwargs["readonly_dossier"] = dossier
@@ -159,11 +160,9 @@ async def propose(
                 if (task.construction.get("contract_repair")
                         and proposal["task"] == {"request": task.query, "reference_reply": task.construction["reference_reply"]}
                         and proposal["tool_calls"] == task.construction["tool_calls"]):
-                    reference = (_require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference, task=task)
-                                 if auto_diff else _require_disposed_choices(gen, context, proposal, sub_id, reference=task.reference))
+                    reference = _require_disposed_choices(gen, context, proposal, sub_id, task, reference=task.reference)
                 else:
-                    reference = (_require_disposed_choices(gen, context, proposal, sub_id, task=task)
-                                 if auto_diff else _require_disposed_choices(gen, context, proposal, sub_id))
+                    reference = _require_disposed_choices(gen, context, proposal, sub_id, task)
                 phases = context.current_scenario.pending_phases[:1]
                 if reference is not None and any(phase.goal_dependencies for phase in phases):
                     from .goal_dependencies import require_goal_dependencies
@@ -535,7 +534,7 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
 
 
 def _require_disposed_choices(
-    gen, context: QueryGenContext, proposal: dict, sub_id: str, *, reference: Attempt | None = None, task: Task | None = None,
+    gen, context: QueryGenContext, proposal: dict, sub_id: str, task: Task | None = None, *, reference: Attempt | None = None,
 ) -> Attempt | None:
     """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
     from src.gen.grade_gen.bindings import format_undisposed_choices, undisposed_choices
@@ -579,10 +578,16 @@ def _require_disposed_choices(
                                  attempt.final_state, attempt.trajectory)
     if choices:
         draft_hint = ""
+        if draft is None and getattr(task, "spec", None) is not None:
+            draft = draft_binding_from_execution(
+                task.spec, context.current_turn.init_state, attempt.final_state, attempt.trajectory,
+            )
         if draft is not None:
             from .binding_draft import render_binding_draft_for_prompt
             missing_paths = {item["field"] for item in choices}
-            draft_hint = "\n\nHost-computed diff for uncovered fields (do not pin tool-generated IDs):\n" + render_binding_draft_for_prompt(draft, only_paths=missing_paths)
+            draft_hint = "\n\nHost-computed diff for uncovered fields (do not pin tool-generated IDs):\n" + truncate(
+                render_binding_draft_for_prompt(draft, only_paths=missing_paths), 4000,
+            )
         mirror_hint = ""
         uncovered_cols = {(p[0], p[1]) for item in choices if len(p := item["field"].split(".", 2)) == 3}
         if any(
