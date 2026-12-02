@@ -122,17 +122,26 @@ def compact_tool_payload(raw_text: str, *, max_chars: int = 1200, max_rows: int 
             + raw_text[-half:]
         )
 
+    hint = "Compacted view; call the read/getter tool for full untruncated fields if needed."
     for rows_limit in (max_rows, 10, 5):
         body = _compact_value(parsed, max_rows=rows_limit)
         envelope = {
             "_compacted": True,
             "_original_chars": len(raw_text),
+            "_hint": hint,
             "summary": body,
         }
         rendered = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
         if len(rendered) <= max_chars or rows_limit == 5:
             if len(rendered) > max_chars:
-                rendered = rendered[: max_chars - 40] + "...\"}\n[compacted; call getter for full row]"
+                preview_budget = max(80, max_chars - len(hint) - 120)
+                fallback = {
+                    "_compacted": True,
+                    "_original_chars": len(raw_text),
+                    "_hint": hint,
+                    "truncated_preview": rendered[:preview_budget],
+                }
+                rendered = json.dumps(fallback, ensure_ascii=False, separators=(",", ":"))
             return rendered
     return raw_text[:max_chars]
 

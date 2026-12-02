@@ -395,7 +395,7 @@ def _family_records(record):
     if not isinstance(record, dict):
         return
     yield record
-    for key in ("metadata", "task", "construction", "best_task"):
+    for key in ("metadata", "task", "construction", "best_task", "family", "seed_receipt"):
         yield from _family_records(record.get(key))
     for key in ("scenarios", "turns", "tasks"):
         for child in record.get(key) or []:

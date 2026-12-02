@@ -279,15 +279,20 @@ class GradeFCN:
             if constraints_ok and subgoals:
                 shaped_units = 0.0
                 for item in subgoals:
+                    if item["passed"]:
+                        shaped_units += 1.0
+                        continue
                     ev = item.get("evidence")
                     assertion_outcomes = [
                         v["passed"] for k, v in (ev.items() if isinstance(ev, dict) else ())
                         if not str(k).startswith("_") and isinstance(v, dict) and isinstance(v.get("passed"), bool)
                     ]
-                    if assertion_outcomes:
+                    # Only award sub-assertion credit when evidence agrees with a failed conjunctive check
+                    # (at least one sub-assertion is False); never override authoritative item["passed"].
+                    if assertion_outcomes and not all(assertion_outcomes):
                         shaped_units += sum(assertion_outcomes) / len(assertion_outcomes)
                     else:
-                        shaped_units += 1.0 if item["passed"] else 0.0
+                        shaped_units += 0.0
                 if delivery:
                     dev = delivery.get("evidence") or {}
                     total_rows = dev.get("total_rows", 0)

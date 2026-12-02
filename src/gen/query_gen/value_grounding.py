@@ -22,11 +22,19 @@ def _protocol_error(message):
     return error
 
 
+def _binding_assertions(entry: dict) -> list[dict]:
+    binding = entry.get("binding", {}) if isinstance(entry, dict) else {}
+    return [
+        *binding.get("assertions", []),
+        *(item for branch in binding.get("any_of", []) for item in branch),
+    ]
+
+
 def frozen_value_targets(evidence: dict, preserved_check_ids=()) -> list[dict]:
     return [
         {"check_id": check_id, "assertion_id": assertion["id"], "row": row, "field": field}
         for check_id, entry in evidence.items() if check_id not in preserved_check_ids
-        for assertion in entry.get("binding", {}).get("assertions", [])
+        for assertion in _binding_assertions(entry)
         if assertion["op"] in {"rows_equal", "rows_include"}
         for row, _ in enumerate(assertion["expected"])
         for field in assertion["fields"]
@@ -40,7 +48,7 @@ def value_source_catalog(evidence: dict, preserved_check_ids=()) -> list[dict]:
          "sources": [{"index": index, "source": source,
                       "handle": source_handle(check_id, assertion["id"], index)} for index, source in enumerate(assertion["sources"])]}
         for check_id, entry in evidence.items() if check_id not in preserved_check_ids
-        for assertion in entry.get("binding", {}).get("assertions", [])
+        for assertion in _binding_assertions(entry)
         if assertion["op"] in {"rows_equal", "rows_include"} and assertion["expected"]
         and any(field not in (assertion.get("predicates") or {}) for field in assertion.get("fields", []))
     ]
@@ -70,7 +78,7 @@ def value_grounding_feedback(items: object, evidence: dict, preserved_check_ids=
         require(isinstance(classification, str) and classification in CLASSIFICATIONS,
                 f"classification must be one of {sorted(CLASSIFICATIONS)}.")
         require(isinstance(item["reason"], str) and bool(item["reason"].strip()), "reason must be nonempty.")
-        assertion = next(assertion for assertion in evidence[item["check_id"]]["binding"]["assertions"]
+        assertion = next(assertion for assertion in _binding_assertions(evidence[item["check_id"]])
                          if assertion["id"] == item["assertion_id"])
         sources = item["sources"]
         source_count = len(assertion["sources"])

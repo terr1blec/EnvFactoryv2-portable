@@ -301,7 +301,7 @@ def test_auto_sync_uncovered_choices_handles_versioned_and_multirow_assertions()
     assert "GearworksSupply.shipments.supersedes_version" in evidence["shipments_check"]["binding"]["unbound_fields"]
 
 
-def test_auto_sync_cross_env_mirror_prevents_ping_pong():
+def test_auto_sync_does_not_widen_cross_env_mirror_scope_or_overwrite_wrong_record():
     from src.gen.grade_gen.bindings import undisposed_choices
     from src.gen.query_gen.propose import _auto_sync_uncovered_choices
 
@@ -330,11 +330,10 @@ def test_auto_sync_cross_env_mirror_prevents_ping_pong():
         {"call_id": 2, "name": "apexliftservice_import_shipment", "arguments": ship_1, "result": json.dumps(ship_1)},
         {"call_id": 3, "name": "apexliftservice_import_shipment", "arguments": ship_2, "result": json.dumps(ship_2)},
     ]
-    # Propose only named GearworksSupply in scope (omitting mirrored ApexLiftService.shipments)
     evidence = {
         "shipments_check": {
             "binding": {
-                "allowed_variation": "Exact mirrored shipments.",
+                "allowed_variation": "Exact shipments.",
                 "assertions": [
                     {
                         "id": "gw_shipments",
@@ -358,12 +357,12 @@ def test_auto_sync_cross_env_mirror_prevents_ping_pong():
     before = undisposed_choices(evidence, initial, final, trajectory)
     assert any(c["field"].startswith("ApexLiftService.shipments.") for c in before)
 
-    draft = SimpleNamespace(generated_id_fields=[], added_records=[])
+    draft = SimpleNamespace(generated_id_fields=[], added_records=[], mutations=[])
     synced = _auto_sync_uncovered_choices(evidence, before, final, draft)
-    assert any("ApexLiftService.shipments(mirror_scope)" in s for s in synced)
-    assert "ApexLiftService" in evidence["shipments_check"]["binding"]["assertions"][0]["scope"]
-
+    # Must NOT silently widen scope prose to silence cross-env undisposed choices.
+    assert not any("mirror_scope" in s for s in synced)
+    assert "ApexLiftService" not in evidence["shipments_check"]["binding"]["assertions"][0]["scope"]
     after = undisposed_choices(evidence, initial, final, trajectory)
-    assert after == []
+    assert any(c["field"].startswith("ApexLiftService.shipments.") for c in after)
 
 

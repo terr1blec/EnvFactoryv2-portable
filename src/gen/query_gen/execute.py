@@ -903,20 +903,6 @@ async def judge_backward(
         task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
     )
     all_check_ids = [check.id for check in task.spec.checks]
-    if all_check_ids and set(all_check_ids) <= set(det_verdicts):
-        check_results = {cid: det_verdicts[cid] for cid in all_check_ids}
-        decision = all(check_results.values())
-        attempt.judge.trajectory = []
-        attempt.judge.decision = decision
-        attempt.judge.evidence = (
-            "Host-verified deterministically via exact unchanged state assertions: "
-            + json.dumps(check_results, sort_keys=True)
-        )
-        attempt.judge.termination_reason = "assistant_final"
-        attempt.judge.check_results = check_results
-        attempt.judge.request_satisfied = decision
-        attempt.judge.request_gap = {}
-        return
 
     # Prepare
     agent = gen.backward_judge_agent
@@ -1333,17 +1319,34 @@ async def judge_candidate(
             })
         from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
         evidence_map = task.construction.get("evidence") or {}
+        current_turn = getattr(context, "current_turn", None)
+        readonly_reference = (
+            task.reference is not None
+            and current_turn is not None
+            and task.reference.final_state == current_turn.init_state
+        )
 
-        def _delivery_requires_reply(check_id: str) -> bool:
+        def _is_readonly_delivery_subgoal(check_id: str) -> bool:
+            if not readonly_reference:
+                return False
             binding = (evidence_map.get(check_id) or {}).get("binding") or {}
-            if not binding.get("answer_facts"):
+            facts = binding.get("answer_facts") or []
+            if not facts:
+                return False
+            delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
+            all_assertions = [
+                *(binding.get("assertions") or ()),
+                *(a for branch in (binding.get("any_of") or ()) for a in branch),
+            ]
+            non_unchanged = [a for a in all_assertions if isinstance(a, dict) and a.get("op") != "unchanged"]
+            if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
                 return False
             contract = contract_from_bindings({check_id: binding})
             return bool(contract) and not evaluate_delivery(contract, "")["passed"]
 
         idle = sorted(
             check.id for check in task.spec.checks
-            if check.kind == "subgoal" and noop[check.id] and not _delivery_requires_reply(check.id)
+            if check.kind == "subgoal" and noop[check.id] and not _is_readonly_delivery_subgoal(check.id)
         )
         if idle and len(idle) < sum(check.kind == "subgoal" for check in task.spec.checks):
             # A subgoal the untouched world already meets only has to stay true: relabel it, no redesign

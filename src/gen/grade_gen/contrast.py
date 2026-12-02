@@ -481,9 +481,6 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                     continue
                 cases.append(neg_case)
                 existing_negs.append(neg_case)
-                for cid, passed in (neg_case.get("check_results") or {}).items():
-                    if passed is False:
-                        failures.pop(cid, None)
         if failures:
             redo, failures = dict(failures), {}
             cases += await edit_round(sub_id + ":retry", redo)
@@ -497,6 +494,10 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                 validate_contrast_unique(case, alternatives[:index])
             except ValueError:
                 cases.remove(case)
+        task.construction["contrast_complete"] = True
+    except BaseException:
+        task.construction["contrast_complete"] = False
+        raise
     finally:
         # Admitted cases stay visible for diagnosis even when the packet is incomplete
         task.construction["cases"] = cases

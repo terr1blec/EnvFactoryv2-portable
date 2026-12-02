@@ -166,6 +166,29 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
                     "At least one bound assertion sets trajectory=true; observe() must inspect "
                     "trajectory / calls(trajectory, ...) to verify call order or tool execution."
                 )
+        any_of_aids = {
+            assertion["id"]
+            for binding in bindings.values()
+            for branch in binding.get("any_of", [])
+            for assertion in branch
+            if assertion.get("op") != "unchanged"
+        }
+        if any_of_aids:
+            aid_arg = observer.args.args[1].arg
+            dispatches_on_aid = any(
+                isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id == aid_arg
+                for node in ast.walk(observer)
+            )
+            if dispatches_on_aid:
+                str_constants = {
+                    node.value for node in ast.walk(tree)
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                }
+                missing_aids = sorted(aid for aid in any_of_aids if aid not in str_constants)
+                if missing_aids:
+                    raise ValueError(
+                        f"observe() dispatches on {aid_arg} but does not handle any_of assertion id(s): {missing_aids}"
+                    )
     tree.body = [node for node in tree.body if not defined_names(node) & replaced]
     future = [
         node for node in tree.body

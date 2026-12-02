@@ -395,30 +395,10 @@ class QueryGen(Gen):
 
     async def construct(self, context: QueryGenContext) -> Optional[Task]:
         """Run Design -> Propose -> reference -> Review and two Judges with repair, evolve, then grade and commit."""
-        resumed_task = None
-        if context.current_turn is not None:
-            resumed_task = next(
-                (
-                    item for item in reversed(context.current_turn.tasks)
-                    if item.validity_status == "valid" and item.spec is not None and item.reference is not None
-                ),
-                None,
-            )
-        if resumed_task is not None:
-            self._prepare_context(context)
-            task = resumed_task
-            parent = task
-            self.logger.logger.info(
-                "♻️ Resuming phase from valid candidate %d (stage_checkpoint=%s); skipping Design/Propose/Review/Blind",
-                task.candidate_index, task.construction.get("stage_checkpoint") or "valid",
-            )
-        else:
-            task = await self.construct_task(context)
+        task = await self.construct_task(context)
         if task is not None:
             parent = task
-            if resumed_task is not None:
-                pass
-            elif self.config.max_task_evolve and past_soft_deadline():
+            if self.config.max_task_evolve and past_soft_deadline():
                 # Past the batch's soft deadline the judged parent is graded as it is
                 task.construction.setdefault("evolution", {"role": "parent"})["outcome"] = "skipped_soft_deadline"
                 self.logger.logger.info("⏭️ Soft deadline: grading candidate %d without evolution", task.candidate_index)
@@ -970,7 +950,10 @@ class QueryGen(Gen):
                     **(deepcopy(scenario.seed_receipt) if isinstance(scenario.seed_receipt, dict) else {}),
                     "state_sha256": variant.variant_world.state_sha256,
                     "family_id": family.family_id,
+                    "split_group": family.split_group,
                     "variant_id": variant.variant_id,
+                    "archetype": variant.archetype,
+                    "base_world_sha256": variant.base_world_sha256,
                     "delta_sha256": variant.delta_sha256,
                 },
             )
@@ -981,13 +964,6 @@ class QueryGen(Gen):
                 envs=list(context.envs),
                 scenarios=[variant_scenario],
             )
-            if base_folder is not None:
-                self.batch_folder = Path(base_folder) / f"variant_{variant.variant_id}"
-                self.batch_folder.mkdir(parents=True, exist_ok=True)
-            try:
-                await self.gen(context=variant_ctx)
-            finally:
-                self.batch_folder = base_folder
             family_meta = {
                 "family_id": family.family_id,
                 "split_group": family.split_group,
@@ -998,9 +974,18 @@ class QueryGen(Gen):
                 "base_world_sha256": variant.base_world_sha256,
                 "delta_sha256": variant.delta_sha256,
             }
-            for turn in variant_ctx.turns:
-                for t in turn.tasks:
-                    t.construction["family"] = deepcopy(family_meta)
+            if base_folder is not None:
+                self.batch_folder = Path(base_folder) / f"variant_{variant.variant_id}"
+                self.batch_folder.mkdir(parents=True, exist_ok=True)
+            try:
+                await self.gen(context=variant_ctx)
+                for turn in variant_ctx.turns:
+                    for t in turn.tasks:
+                        t.construction["family"] = deepcopy(family_meta)
+                if variant_ctx.turns and hasattr(self, "_save_sample"):
+                    self._save_sample(variant_ctx)
+            finally:
+                self.batch_folder = base_folder
             outputs.append({"variant": variant, "context": variant_ctx, "family": family_meta})
         return {"family": family, "variants": outputs}
 
@@ -1132,25 +1117,12 @@ class QueryGen(Gen):
         task.grade_trustworthy = False
         stage = "contrast"
         try:
-            current_identity = evidence.input_identity(self, context, task)
-            can_resume_contrast = (
-                bool(task.construction.get("cases"))
-                and task.construction.get("input_identity") == current_identity
-            )
-            if can_resume_contrast:
-                self.logger.logger.info(
-                    "♻️ Resuming candidate %d from contrast_accepted checkpoint (%d cases); skipping ContrastAgent",
-                    task.candidate_index, len(task.construction["cases"]),
-                )
-            else:
-                blind_witnesses = task.construction.get("_blind_external_witnesses") or None
-                blind_negatives = task.construction.get("_blind_external_negatives") or None
-                await contrast.build_contrast_cases(
-                    self, context, task,
-                    external_witnesses=blind_witnesses,
-                    external_negatives=blind_negatives,
-                )
-                task.construction["stage_checkpoint"] = "contrast_accepted"
+            contrast_kwargs = {}
+            if blind_witnesses := task.construction.get("_blind_external_witnesses"):
+                contrast_kwargs["external_witnesses"] = blind_witnesses
+            if blind_negatives := task.construction.get("_blind_external_negatives"):
+                contrast_kwargs["external_negatives"] = blind_negatives
+            await contrast.build_contrast_cases(self, context, task, **contrast_kwargs)
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:
@@ -1168,7 +1140,6 @@ class QueryGen(Gen):
         else:
             if task.grade_trustworthy is True:
                 task.grade_status = "successful"
-                task.construction["stage_checkpoint"] = "qualified"
                 task.construction["qualification"] = {
                     "status": "qualified",
                     "policy_version": (BOUND_POLICY_VERSION if bound_evidence(
@@ -1664,19 +1635,6 @@ class QueryGen(Gen):
                 ]
                 for scenario in context.scenarios[:-1]:
                     self._validate_checkpoint_replay(scenario)
-                if isinstance(ckpt.get("current_turn"), dict) and context.scenarios:
-                    resumed_turn = load_turn(ckpt["current_turn"])
-                    if any(
-                        item.validity_status == "valid" and item.spec is not None and item.reference is not None
-                        for item in resumed_turn.tasks
-                    ):
-                        if sha256_json(resumed_turn.init_state) != sha256_json(context.init_state):
-                            raise ValueError("In-progress current_turn init_state does not match scenario opening state.")
-                        context.current_turn = resumed_turn
-                        self.logger.logger.info(
-                            "♻️ Restored in-progress current_turn checkpoint with %d candidate(s)",
-                            len(resumed_turn.tasks),
-                        )
                 self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))
             # Open the folder before any stage logs; ScenGen already opened it at Plan time
             if context.envs:

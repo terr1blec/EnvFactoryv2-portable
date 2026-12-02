@@ -74,14 +74,15 @@ def compute_state_divergences(initial_state, reference_final, blind_final):
 
 
 def detect_observability_stall(attempts, initial_state):
-    """Detect unanimous lack of progress with errors, repeated calls, or truncation."""
+    """Detect unanimous lack of progress with tool errors, repeated calls, or truncation (excluding infra solver errors)."""
+    valid_attempts = [a for a in attempts if a.termination_reason != 'solver_error']
     def stalled(attempt):
         calls = [json.dumps({'name': call.get('name'), 'arguments': call.get('arguments')}, sort_keys=True)
                  for step in attempt.executed_trajectory for call in step.get('tools', [])]
         return (not compute_state_divergences(initial_state, initial_state, attempt.final_state)
                 and (attempt.tool_error_count > 0 or len(calls) != len(set(calls))
-                     or attempt.termination_reason in {'max_turns', 'max_steps', 'truncated', 'timeout'}))
-    return bool(attempts) and all(stalled(attempt) for attempt in attempts)
+                     or attempt.termination_reason in {'max_turns', 'max_steps', 'max_step', 'repeated_failure', 'truncated', 'timeout'}))
+    return bool(valid_attempts) and all(stalled(attempt) for attempt in valid_attempts)
 
 
 def build_adjudication_prompt(request, divergences, blind_attempt):
