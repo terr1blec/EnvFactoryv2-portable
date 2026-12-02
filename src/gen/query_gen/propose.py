@@ -407,8 +407,9 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
         rec = _resolve_state_record(col_records, item["record"])
         if not isinstance(rec, dict) or top_field not in rec:
             continue
-        # Find an assertion already targeting `(env, col)` (prefer exact collection mention / source path).
+        # Find an assertion already targeting `(env, col)` (prefer explicit env+collection match, then exact mirror).
         target = None
+        mirror_candidate = None
         for check_id, entry in evidence.items():
             binding = entry.get("binding") or {}
             for assertion in binding.get("assertions", []):
@@ -418,14 +419,30 @@ def _auto_sync_uncovered_choices(evidence: dict, choices: list[dict], final_stat
                 rows = assertion.get("expected") or []
                 if not rows or not all(isinstance(r, dict) for r in rows):
                     continue
-                if _scope_mentions_collection(scope_text, env, col) or any(
+                has_source = any(
                     isinstance(s, dict) and s.get("env") == env and (s.get("path") or [None])[0] == col
                     for s in (assertion.get("sources") or [])
-                ):
+                )
+                has_col = _scope_mentions_collection(scope_text, env, col)
+                if has_source or (has_col and env in scope_text):
                     target = (check_id, assertion)
                     break
+                if has_col and mirror_candidate is None:
+                    mirror_candidate = (check_id, assertion)
             if target is not None:
                 break
+        if target is None and mirror_candidate is not None:
+            m_check_id, m_assertion = mirror_candidate
+            matched_mirror = _match_rows_to_records(
+                m_assertion["expected"], m_assertion.get("predicates") or {}, _all_state_record_dicts(col_records)
+            )
+            if matched_mirror is not None:
+                if env not in (m_assertion.get("scope") or ""):
+                    m_assertion["scope"] = (
+                        f"{(m_assertion.get('scope') or '').rstrip()} (and mirrored {env}.{col} peer records)"
+                    ).strip()
+                    synced.append(f"{m_check_id}/{m_assertion['id']}:{env}.{col}(mirror_scope)")
+                target = mirror_candidate
         if qualified in gen_paths:
             owner_check = target[0] if target is not None else next(
                 (cid for cid, entry in evidence.items() if isinstance(entry.get("binding"), dict)),
@@ -529,6 +546,17 @@ def _require_disposed_choices(
             from .binding_draft import render_binding_draft_for_prompt
             missing_paths = {item["field"] for item in choices}
             draft_hint = "\n\nHost-computed diff for uncovered fields (do not pin tool-generated IDs):\n" + render_binding_draft_for_prompt(draft, only_paths=missing_paths)
+        mirror_hint = ""
+        uncovered_cols = {(p[0], p[1]) for item in choices if len(p := item["field"].split(".", 2)) == 3}
+        if any(
+            any(other_env != env and isinstance(attempt.final_state.get(other_env), dict) and col in attempt.final_state[other_env]
+                for other_env in attempt.final_state)
+            for env, col in uncovered_cols
+        ):
+            mirror_hint = (
+                " Cross-environment mirror note: keep BOTH environments covered (mention both Envs in the "
+                "assertion scope or add a separate assertion for the mirrored Env); do NOT replace one Env with the other."
+            )
         raise ModelOutputValidationError(
             "Your reference calls set these stored values (grouped by Env.collection[record_id]), "
             f"but no assertion compares them and no binding declares them unbound: "
@@ -537,6 +565,7 @@ def _require_disposed_choices(
             "public rules leave its value open, add it to that check's binding as "
             '"unbound_fields": {"Env.collection.field": "why any value is acceptable"}. A value the request '
             "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
+            + mirror_hint
             + draft_hint
         )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)

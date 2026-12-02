@@ -301,3 +301,69 @@ def test_auto_sync_uncovered_choices_handles_versioned_and_multirow_assertions()
     assert "GearworksSupply.shipments.supersedes_version" in evidence["shipments_check"]["binding"]["unbound_fields"]
 
 
+def test_auto_sync_cross_env_mirror_prevents_ping_pong():
+    from src.gen.grade_gen.bindings import undisposed_choices
+    from src.gen.query_gen.propose import _auto_sync_uncovered_choices
+
+    initial = {"GearworksSupply": {"shipments": {}}, "ApexLiftService": {"shipments": {}}}
+    ship_1 = {
+        "shipment_id": "SH-2026-0311",
+        "order_id": "PO-2026-0044",
+        "version": 1,
+        "carrier": "Kestrel Freight",
+        "quantity_shipped": 4,
+    }
+    ship_2 = {
+        "shipment_id": "SH-2026-0312",
+        "order_id": "PO-2026-0051",
+        "version": 1,
+        "carrier": "Kestrel Freight",
+        "quantity_shipped": 2,
+    }
+    final = {
+        "GearworksSupply": {"shipments": {"SH-2026-0311": [dict(ship_1)], "SH-2026-0312": [dict(ship_2)]}},
+        "ApexLiftService": {"shipments": {"SH-2026-0311": [dict(ship_1)], "SH-2026-0312": [dict(ship_2)]}},
+    }
+    trajectory = [
+        {"call_id": 0, "name": "gearworkssupply_export_shipment", "arguments": ship_1, "result": json.dumps(ship_1)},
+        {"call_id": 1, "name": "gearworkssupply_export_shipment", "arguments": ship_2, "result": json.dumps(ship_2)},
+        {"call_id": 2, "name": "apexliftservice_import_shipment", "arguments": ship_1, "result": json.dumps(ship_1)},
+        {"call_id": 3, "name": "apexliftservice_import_shipment", "arguments": ship_2, "result": json.dumps(ship_2)},
+    ]
+    # Propose only named GearworksSupply in scope (omitting mirrored ApexLiftService.shipments)
+    evidence = {
+        "shipments_check": {
+            "binding": {
+                "allowed_variation": "Exact mirrored shipments.",
+                "assertions": [
+                    {
+                        "id": "gw_shipments",
+                        "op": "rows_equal",
+                        "scope": "GearworksSupply shipments for PO-2026-0044 and PO-2026-0051",
+                        "sources": [],
+                        "fields": ["order_id", "carrier", "quantity_shipped", "shipment_id"],
+                        "expected": [
+                            {"order_id": "PO-2026-0044", "carrier": "Kestrel Freight", "quantity_shipped": 4, "shipment_id": "SH-2026-0311"},
+                            {"order_id": "PO-2026-0051", "carrier": "Kestrel Freight", "quantity_shipped": 2, "shipment_id": "SH-2026-0312"},
+                        ],
+                    }
+                ],
+                "unbound_fields": {
+                    "GearworksSupply.shipments.version": "Initial version.",
+                    "ApexLiftService.shipments.version": "Initial version.",
+                },
+            }
+        }
+    }
+    before = undisposed_choices(evidence, initial, final, trajectory)
+    assert any(c["field"].startswith("ApexLiftService.shipments.") for c in before)
+
+    draft = SimpleNamespace(generated_id_fields=[], added_records=[])
+    synced = _auto_sync_uncovered_choices(evidence, before, final, draft)
+    assert any("ApexLiftService.shipments(mirror_scope)" in s for s in synced)
+    assert "ApexLiftService" in evidence["shipments_check"]["binding"]["assertions"][0]["scope"]
+
+    after = undisposed_choices(evidence, initial, final, trajectory)
+    assert after == []
+
+
