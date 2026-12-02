@@ -71,15 +71,19 @@ def _validate_covers(covers, requirements: dict) -> None:
 
 
 def uncovered_variations(context: "GradeGenContext") -> list[str]:
+    trials = development_trials(context)
+    references = [trial for trial in trials if trial.get("provenance") == "reference"]
+    return uncovered_variation_targets(context.spec, context.evidence, references, trials)
+
+
+def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
     """Only distinct executed, independently accepted whole solutions cover declared routes."""
     from collections import Counter
     from src.gen.grade_gen.helpers import _gg_touched, _gg_added
-    requirements = supported_variations(context.evidence)
+    requirements = supported_variations(evidence)
     if not requirements:
         return []
-    check_ids = {check.id for check in context.spec.checks}
-    trials = development_trials(context)
-    references = [trial for trial in trials if trial.get("provenance") == "reference"]
+    check_ids = {check.id for check in spec.checks}
     accepted, covered = [], set()
 
     def actions(trial):
@@ -87,7 +91,7 @@ def uncovered_variations(context: "GradeGenContext") -> list[str]:
                                   sort_keys=True) for event in normalize_trajectory(trial.get("trajectory", []))
                        if event.get("name") != FINAL_REPLY)
 
-    for trial in trials:
+    for trial in cases:
         if (trial.get("provenance") != "alternative" or trial.get("error")
                 or trial.get("judge_decision") is not True or trial.get("request_satisfied") is not True):
             continue
@@ -283,7 +287,7 @@ def parse_edits(
                                              by_id, plan, tools), "claim": route["claim"].strip(),
                              **({"covers": list(covers)} if "covers" in route else {})})
         except ValueError as exc:
-            rejected[f"variation_{index + 1}"] = str(exc) # Variations are not redone
+            rejected[f"variation_{index + 1}"] = str(exc)
     return {"near_misses": near_misses, "variations": resolved, "rejected": rejected}
 
 

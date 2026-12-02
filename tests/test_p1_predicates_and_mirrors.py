@@ -55,29 +55,30 @@ def test_mirror_claims(mutation):
 def test_independent_receipt_slots(monkeypatch, mode):
     wire = {"id": "x"}
     event = {"name": "a_export_offer", "arguments": {}, "result": wire, "ok": True}
-    reference = {"id": "reference", "trajectory": [event], "judge_decision": True,
-                 "request_satisfied": True, "check_results": {"offer": True}}
+    reference = {"id": "reference", "provenance": "reference", "trajectory": [event], "judge_decision": True,
+                 "request_satisfied": True, "check_results": {"offer": True}, "target_check_ids": ["offer"]}
     plan = [{"id": "export", "tool": event["name"], "arguments": {}}]
     tools = [{"function": {"name": "b_import_offer", "parameters": {"properties": {"id": {}}}}}]
     task = SimpleNamespace(spec=SimpleNamespace(checks=[SimpleNamespace(id="offer")]), candidate_index=0,
                            construction={"tool_calls": plan, "reference_reply": "Done"})
     if mode == "declared":
         task.construction["evidence"] = {"offer": {"binding": {"supported_variations": [
-            {"id": str(i)} for i in range(3)]}}}
+            {"id": f"route_{i}", "kind": "representation", "description": f"Store representation {i}",
+             "sources": [{"kind": "tool", "tool": "b_import_offer"}]} for i in range(3)]}}}
     context = SimpleNamespace(turns=[], assistant_tools=tools)
     gen = SimpleNamespace(contrast_agent=SimpleNamespace(name="Contrast"), logger=SimpleNamespace(logger=Mock()))
     planned = []
     async def edits(*args, **kwargs):
         return {"near_misses": {"offer": {"tool_calls": [], "reply": ""}}, "rejected": {},
-                "variations": [{"claim": str(i), "tool_calls": [], "reply": "", "covers": [f"offer/{i}"]} for i in range(3)]}
+                "variations": [{"claim": str(i), "tool_calls": [], "reply": "", "covers": [f"offer/route_{i}"]} for i in range(3)]}
     async def execute(*args, case_id, edit, provenance, expected, **kwargs):
         planned.append(edit)
         return {"id": case_id, "provenance": provenance, "judge_decision": expected, "request_satisfied": expected,
-                "check_results": {"offer": expected}, "trajectory": [{"name": case_id}], "final_state": {case_id: True}}
+                "check_results": {"offer": expected}, "target_check_ids": ["offer"],
+                "trajectory": [{"call_id": 0, "name": "b_import_offer", "arguments": {"id": case_id}, "result": {"ok": True}}],
+                "final_state": {"b": {"offers": {case_id: {"id": case_id}}}}}
     monkeypatch.setattr(contrast.evidence, "input_identity", lambda *args: {})
     monkeypatch.setattr(contrast.evidence, "reference_trial", lambda *args: reference)
-    monkeypatch.setattr(contrast, "validate_contrast_labels", lambda *args: None)
-    monkeypatch.setattr(contrast, "validate_contrast_unique", lambda *args: None)
     monkeypatch.setattr(contrast, "plan_edits", edits)
     monkeypatch.setattr(contrast, "execute_contrast_case", execute)
     kwargs = {"dedicated_receipt_slot": True} if mode == "explicit" else {"external_witnesses": []} if mode == "external" else {}

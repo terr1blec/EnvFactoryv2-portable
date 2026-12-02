@@ -369,7 +369,16 @@ CONTRAST_EDIT_RETRY = """
 # Edits to redo
 The host could not admit these near-miss edits from an earlier attempt:
 {failures}
-Write a new near-miss edit only for these checks, and no variations. A tool rejection means that
+Write a new near-miss edit only for these checks{restriction}. A tool rejection means that
 call cannot realize the mistake; reach the same kind of mistake another way the tools accept. Omit
 a check only when no reachable edit can realize its mistake.
+"""
+
+CONTRAST_VARIATION_RETRY = """
+# Missing declared supported variations
+{variation_failures}
+Write executable variations for these missing targets only. Put the exact target keys in
+covers and use the cited public sources to realize a genuinely distinct executed route
+with a stable business-record difference while satisfying the whole request and all checks.
+Return an empty near_misses object unless specific near-miss edits were requested for redo.
 """

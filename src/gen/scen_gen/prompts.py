@@ -14,6 +14,12 @@ with explicit numeric or date boundaries; and a cross-system exclusion. Some can
 that look eligible in one system must be rerouted or left untouched because another system
 documents a hold, expiry, settlement or dependency. Touching an excluded record breaks a
 prohibition. Choose branches that make sense together in this workflow, not unrelated puzzles.
+When two or more active environments expose writable public tools, couple the workflow so it
+requires state mutations in at least two environments, joined by business keys. If only one
+environment is writable, build a sequential chain of at least five substantive writes across
+at least two distinct write tools, not repetitive deletes. Plant a cross-record decision no
+single list-tool filter can isolate: for example, reconcile effective rates across dates or
+split or hold work when a cumulative total crosses a policy cap.
 """
 
 SEED_HARD_MODE_ADDENDUM = """
@@ -25,6 +31,9 @@ limit, date cutoff or status gate, and at least two plausible distractors sharin
 name prefix or subject (including superseded or draft records where supported). Include at
 least two cross-system discrepancies resolvable by joining business keys and checking versions
 or timestamps. Keep every row strictly valid under its environment's Pydantic schema.
+Seed filter-resistant look-alikes: give records in different handling branches the same
+top-level status (APPROVED, OPEN or ACTIVE). Filtering by that flag must still leave mixed
+branches separable only via effective dates, version chains, cumulative totals or linked holds.
 """
 
 PLAN_AGENT_PROMPT = """# Role

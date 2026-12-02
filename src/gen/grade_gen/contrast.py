@@ -16,12 +16,13 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_EDIT_RETRY,
     CONTRAST_EDIT_USER_PROMPT,
     CONTRAST_USER_PROMPT,
+    CONTRAST_VARIATION_RETRY,
     EDIT_TAG,
 )
 from src.gen.grade_gen.bindings import supported_variations
 from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
-    parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
+    parse_edits, priority_hazards, uncovered_variation_targets, validate_contrast_labels, validate_contrast_unique,
 )
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns
@@ -106,8 +107,8 @@ def _same_tool_calls(calls: List[dict], plan: List[dict]) -> bool:
 
 @retry("contrast_agent", max_retries=2)
 async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: str,
-                     failures: Optional[dict] = None) -> dict:
-    """One response: near-misses and allowed variations as edits of the reference plan; `failures` redoes only those checks."""
+                     failures: Optional[dict] = None, variation_failures: Optional[dict] = None) -> dict:
+    """Request all initial edits, or only missing near-misses and declared routes on retry."""
     plan = task.construction["tool_calls"]
     # An edit packet is one long response, not one tool step; syntax retries drop thinking under tiered routing
     is_syntax_retry = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id) is not None
@@ -127,6 +128,16 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         agent = agent.clone(model=gen._load_model(setting["model"]))
 
     def build_prompt() -> str:
+        retry_prompt = ""
+        if failures:
+            retry_prompt += CONTRAST_EDIT_RETRY.format(
+                failures=json.dumps(failures, ensure_ascii=False, indent=2),
+                restriction="" if variation_failures else ", and no variations",
+            )
+        if variation_failures:
+            retry_prompt += CONTRAST_VARIATION_RETRY.format(
+                variation_failures=json.dumps(variation_failures, ensure_ascii=False, indent=2),
+            )
         executed = [
             {**step, "result": _result_brief(event)}
             for step, event in zip(plan, _executed_calls(reference_case))
@@ -140,8 +151,7 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
                                      reference_case.get("trajectory")),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
             reply=task.construction["reference_reply"],
-            retry=CONTRAST_EDIT_RETRY.format(failures=json.dumps(failures, ensure_ascii=False, indent=2))
-            if failures else "",
+            retry=retry_prompt,
         )
 
     output_json = await gen._run_stage(
@@ -153,8 +163,9 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         payload = payload[EDIT_TAG]
     edits = parse_edits(
         payload, plan=plan,
-        check_ids=list(failures) if failures else [check.id for check in task.spec.checks],
-        tools={tool["function"]["name"] for tool in context.assistant_tools}, variations=not failures,
+        check_ids=list(failures or {}) if failures or variation_failures else [check.id for check in task.spec.checks],
+        tools={tool["function"]["name"] for tool in context.assistant_tools},
+        variations=bool(variation_failures) or not failures,
         supported_variations=supported_variations(task.construction.get("evidence", {})),
     )
     if edits["rejected"]:
@@ -298,9 +309,8 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
     """Build the contrast packet from one edit response: a near-miss per check and allowed variations.
 
     Every case is an edit of the verified reference plan, labelled only by the Judge. A failed or
-    missing near-miss is redone once with its failure; a check still without a negative is left to
-    Audit, which must cover it before the grader qualifies. An incomplete or unverified variation
-    is recorded, never repaired; a complete route rejected by frozen checks remains contract evidence.
+    missing near-miss and any uncovered declared variations share one retry round. Audit must
+    cover remaining negative gaps. A complete route rejected by frozen checks remains contract evidence.
     """
     identity = evidence.input_identity(gen, context, task)
     stored = task.construction.get("input_identity")
@@ -370,8 +380,8 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
             task.construction.setdefault("contrast_repairs", []).append(failed)
             return None
 
-    async def variation(index: int, edit: dict) -> Optional[dict]:
-        case_id, case = f"variation_{index}", None
+    async def variation(case_id: str, edit: dict) -> Optional[dict]:
+        case = None
         try:
             case = await execute_contrast_case(
                 gen, context, task, case_id=case_id, provenance="alternative", instruction="",
@@ -392,24 +402,27 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
             if provider_failure_kind(exc):
                 raise
             task.construction.setdefault("variation_rejections", []).append(
-                {**record_failure(case_id, exc, case), "executor": "edit", "variation_claim": edit["claim"]})
+                {**record_failure(case_id, exc, case), "executor": "edit", "variation_claim": edit["claim"],
+                 "covers": list(edit.get("covers", []))})
             return None
 
-    async def edit_round(sub_id: str, redo: Optional[dict]) -> list:
+    async def edit_round(sub_id: str, redo: Optional[dict], redo_variations=None) -> list:
+        initial = not redo and not redo_variations
         try:
-            edits = await plan_edits(gen, context, task, reference_case, sub_id=sub_id, failures=redo)
+            edits = await plan_edits(gen, context, task, reference_case, sub_id=sub_id, failures=redo,
+                                     **({"variation_failures": redo_variations} if redo_variations else {}))
         except ModelOutputError as exc:
             gen.logger.logger.warning("⚠️ Contrast plan edits unusable: %s", exc)
             task.construction.setdefault("edit_rejections", {})["packet"] = str(exc)
             edits = NO_EDITS
-        targets = list(redo) if redo else list(checks)
+        targets = list(checks) if initial else list(redo or {})
         for check_id in targets:
             if check_id not in edits["near_misses"]:
                 failures[check_id] = edits["rejected"].get(check_id, "no edit was written for this check")
         jobs = [asyncio.ensure_future(near_miss(check_id, edits["near_misses"][check_id]))
                 for check_id in targets if check_id in edits["near_misses"]]
         variations = list(edits["variations"])
-        if not redo and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
+        if initial and task.construction.get("tool_calls") and getattr(context, "assistant_tools", None):
             receipt = receipt_variation(
                 task.construction["tool_calls"], _executed_calls(reference_case),
                 context.assistant_tools, task.construction["reference_reply"],
@@ -427,9 +440,10 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                             "id": "receipt_budget", "error": "Third authored variation displaced by faithful receipt challenge",
                             "variation_claim": edits["variations"][2]["claim"],
                         })
-        if not redo:
+        if initial:
             variations.extend(external_witnesses or [])
-        jobs += [asyncio.ensure_future(variation(index, edit))
+        prefix = "variation_retry" if redo_variations else "variation"
+        jobs += [asyncio.ensure_future(variation(f"{prefix}_{index}", edit))
                  for index, edit in enumerate(variations, 1)]
         try:
             return [case for case in await asyncio.gather(*jobs) if case]
@@ -481,9 +495,20 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                     continue
                 cases.append(neg_case)
                 existing_negs.append(neg_case)
-        if failures:
+        bindings = task.construction.get("evidence", {})
+        declared = supported_variations(bindings)
+        redo_variations = {}
+        if declared:
+            for target in uncovered_variation_targets(task.spec, bindings, [reference_case], cases):
+                errors = [item["error"] for item in task.construction.get("variation_rejections", [])
+                          if target in item.get("covers", [])]
+                redo_variations[target] = {
+                    "claim": declared[target]["description"], "sources": declared[target]["sources"],
+                    "error": "; ".join(errors) or "No admitted alternative covered this declared supported variation.",
+                }
+        if failures or redo_variations:
             redo, failures = dict(failures), {}
-            cases += await edit_round(sub_id + ":retry", redo)
+            cases += await edit_round(sub_id + ":retry", redo, redo_variations=redo_variations)
         if failures:
             # Audit must cover these before the grader qualifies
             gen.logger.logger.info("⚠️ Near-misses left to Audit: %s", sorted(failures))

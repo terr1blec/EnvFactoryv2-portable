@@ -449,6 +449,11 @@ earns meaningful partial credit: for example qualified actions, exception handli
 handoff, and a prohibition protecting excluded look-alikes. Choose real outcomes, not redundant
 checks. Every rule, threshold and exclusion must be discoverable in public tool outputs or records;
 private planning notes are not solver evidence.
+When two active environments expose writable public tools supporting the workflow, prefer
+a coupled cross-system write handoff linked by business keys. Otherwise prefer a sequential
+chain across at least two distinct write tools over single-tool bulk deletes or updates.
+Require at least one state check whose target values cannot be isolated by a list filter:
+derive them from cross-record totals, date-effective rules, supersession or threshold branches.
 """
 
 _DESIGN_TEMPLATE = """# Role
@@ -836,6 +841,16 @@ PROPOSE_USER_PROMPT = """{context}
 {start_plan}{feedback}
 Inspect the public tools, then realize or reject this design.
 The reference solution may contain at most {max_plan_calls} public tool calls; there is no minimum.
+"""
+
+PROPOSE_HARD_MODE_ADDENDUM = """
+
+# Hard request wording
+Identify entities by realistic business attributes (client, project, facility, date window)
+instead of handing over raw internal keys or lists of exact record IDs when public tools
+can discover them. State the business goal without telegraphing which system or version
+to trust when public timestamps, version chains, policy records or tool docs establish
+authority. Keep any rule or identifier the solver cannot otherwise discover in the request.
 """
 
 PROPOSE_RETRY_CONTEXT = """

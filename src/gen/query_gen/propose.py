@@ -12,7 +12,7 @@ from src.utils.parser import json_error_context, loads_lenient, parse_structured
 from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
-    PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_RETRY_CONTEXT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
+    PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_HARD_MODE_ADDENDUM, PROPOSE_RETRY_CONTEXT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
 )
 
 from .execute import run_public_tool_loop
@@ -86,6 +86,8 @@ async def propose(
         prompt += "\n# Required Evidence Check IDs (fill every slot from public evidence)\n" + json.dumps(build_evidence_scaffold(task.spec))
     if blocked_routes:
         prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
+    if getattr(gen.config, "difficulty_tier", "standard") == "hard":
+        prompt += PROPOSE_HARD_MODE_ADDENDUM
     reset_note = (
         "The disposable world was reset to the opening state for this retry: earlier writes "
         "no longer exist. Previously observed opening-state facts remain usable. Recheck only "

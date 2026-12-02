@@ -54,6 +54,19 @@ def _positive_count(value):
     return count
 
 
+def _nonnegative_int(value):
+    count = int(value)
+    if count < 0:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return count
+
+
+def _query_evolve_override(args, difficulty_tier: str) -> dict:
+    if getattr(args, "max_task_evolve", None) is not None:
+        return {"max_task_evolve": args.max_task_evolve}
+    return {"max_task_evolve": 0} if difficulty_tier == "hard" else {}
+
+
 def _probability(value):
     probability = float(value)
     if not 0 <= probability <= 1:
@@ -101,6 +114,8 @@ def parser():
     result.add_argument("--environment-config", dest="environment_config_path", type=Path)
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
     result.add_argument("--difficulty-tier", choices=("standard", "hard"), default="standard")
+    result.add_argument("--max-task-evolve", type=_nonnegative_int, default=None,
+                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else query_gen.yaml default).")
     result.add_argument("--seed", type=int)
     result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
@@ -240,6 +255,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                 environment_config_path=evo_config.environment_config_path,
                 difficulty_tier=scen_config.difficulty_tier,
+                **_query_evolve_override(args, scen_config.difficulty_tier),
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                 enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
                 enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
@@ -578,9 +594,10 @@ async def run_querygen(args) -> None:
                           batch_id=folder.name) as record:
                 try:
                     checkpoint = load_query_sample(path)
+                    difficulty_tier = getattr(args, "difficulty_tier", "standard")
                     query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                         environment_config_path=checkpoint["environment_config_path"],
-                        difficulty_tier=getattr(args, "difficulty_tier", "standard"),
+                        difficulty_tier=difficulty_tier, **_query_evolve_override(args, difficulty_tier),
                         save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                         enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
                         enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),

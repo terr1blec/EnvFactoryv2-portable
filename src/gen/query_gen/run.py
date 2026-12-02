@@ -112,7 +112,7 @@ class QueryGenConfig(GenConfig):
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
 
     # Task evolution before GradeGen: each round evolves the last accepted child
-    max_task_evolve: int = 2 # Evolution rounds per phase (easy up to 2, medium capped at 1); 0 disables
+    max_task_evolve: Optional[int] = None # Resolved by difficulty tier; 0 disables evolution
     task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
 
     # P1 pipeline controls (opt-in; default off preserves legacy baseline behavior)
@@ -145,6 +145,8 @@ class QueryGenConfig(GenConfig):
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
             raise ValueError("Step budgets must satisfy 1 <= max_plan_calls <= max_interaction_steps.")
+        if self.max_task_evolve is None:
+            self.max_task_evolve = 0 if self.difficulty_tier == "hard" else 2
         if type(self.max_task_evolve) is not int or self.max_task_evolve < 0:
             raise ValueError("max_task_evolve must be a non-negative integer.")
         if type(self.enable_auto_diff_binding) is not bool:
