@@ -176,6 +176,42 @@ def select_evidence_envs(
     return scoped or list(available_envs)
 
 
+def _strip_trailing_commas_outside_strings(text: str) -> str:
+    """Remove trailing commas before `}` or `]` without altering string literals."""
+    out = []
+    in_string = False
+    escaped = False
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def parse_json_object(value: object, label: str) -> dict:
     value = last_payload(value)
     if isinstance(value, str):
@@ -186,7 +222,7 @@ def parse_json_object(value: object, label: str) -> dict:
             # Raw newlines inside strings and trailing text after the object are harmless
             value, _ = decoder.raw_decode(text)
         except json.JSONDecodeError as exc:
-            cleaned = re.sub(r",(\s*[}\]])", r"\1", text)
+            cleaned = _strip_trailing_commas_outside_strings(text)
             candidates = [cleaned, *(cleaned.rstrip() + tail for tail in ("}", "]}", "}]}")),
                           *(text.rstrip() + tail for tail in ("}", "]}", "}]"))]
             for candidate in candidates:
@@ -850,7 +886,11 @@ def diagnostic_probes(context: "GradeGenContext", grade_fcn: GradeFCN) -> str:
         any(
             isinstance(a, dict) and a.get("trajectory") is True
             for entry in evidence.values() if isinstance(entry, dict)
-            for a in (entry.get("binding") or {}).get("assertions") or ()
+            for branch in [
+                (entry.get("binding") or {}).get("assertions") or (),
+                *((entry.get("binding") or {}).get("any_of") or ()),
+            ]
+            for a in branch
         )
         or any(
             isinstance(item, dict) and item.get("lever") in {"ordering", "prerequisite"}
@@ -883,7 +923,11 @@ def priority_hazards(
         binding = entry.get("binding") if isinstance(entry, dict) else None
         if not isinstance(binding, dict):
             continue
-        if any(isinstance(a, dict) and a.get("trajectory") is True for a in binding.get("assertions") or []):
+        if any(
+            isinstance(a, dict) and a.get("trajectory") is True
+            for branch in [binding.get("assertions") or (), *(binding.get("any_of") or ())]
+            for a in branch
+        ):
             traj_checks.append(check_id)
         variation = str(binding.get("allowed_variation") or "").lower()
         if any(tok in variation for tok in ("void", "supersed", "cancel", "correct", "reissue", "recover")):
@@ -1194,15 +1238,36 @@ def validate_context(context: "GradeGenContext") -> None:
         raise ValueError("Contrast qualification requires a task spec.")
     parse_task_spec(asdict(context.spec))
     from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
-    def _has_required_delivery(check_id: str) -> bool:
+    ref_trials = [
+        trial for trial in context.trials
+        if trial.get("provenance") == "reference" and trial.get("judge_decision")
+    ]
+    readonly_reference = bool(ref_trials) and all(
+        trial.get("final_state") == context.initial_state for trial in ref_trials
+    )
+
+    def _is_readonly_delivery_subgoal(check_id: str) -> bool:
+        """Only exempt a no-op-satisfied subgoal when the task itself is readonly/refusal (no state mutation)
+        and every non-unchanged assertion on the check is explicitly covered by non-trivial answer_facts."""
+        if not readonly_reference:
+            return False
         binding = (context.evidence.get(check_id) or {}).get("binding") or {}
-        if not binding.get("answer_facts"):
+        facts = binding.get("answer_facts") or []
+        if not facts:
+            return False
+        delivered_aids = {item.get("assertion") for item in facts if isinstance(item, dict)}
+        all_assertions = [
+            *(binding.get("assertions") or ()),
+            *(a for branch in (binding.get("any_of") or ()) for a in branch),
+        ]
+        non_unchanged = [a for a in all_assertions if isinstance(a, dict) and a.get("op") != "unchanged"]
+        if not non_unchanged or not all(a.get("id") in delivered_aids for a in non_unchanged):
             return False
         sub_contract = contract_from_bindings({check_id: binding})
         return bool(sub_contract) and not evaluate_delivery(sub_contract, "")["passed"]
 
     if any(
-        context.noop_check_results.get(check.id) and not _has_required_delivery(check.id)
+        context.noop_check_results.get(check.id) and not _is_readonly_delivery_subgoal(check.id)
         for check in context.spec.checks if check.kind == "subgoal"
     ):
         raise ValueError("The no-op satisfies a subgoal; the task contract needs revision.")

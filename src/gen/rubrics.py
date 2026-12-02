@@ -158,10 +158,15 @@ async def judge(generator, level, packet, *, single_rubrics=False):
             if attempt.startswith("gateway-"):
                 gateway_groups.append(list(requested))
             if attempt == "1" and hasattr(generator, "_load_model_setting"):
-                effort = generator.config.agent_settings.get(alias, {}).get("effort", generator.config.reasoning_effort)
-                agent.model_settings = generator._load_model_setting(
-                    effort="low" if effort in {"medium", "high", "xhigh"} else effort,
-                    max_tokens=min(agent.model_settings.max_tokens or 32768, 32768))
+                alias_cfg = generator.config.agent_settings.get(alias, {})
+                effort = alias_cfg.get("effort", generator.config.reasoning_effort)
+                setting_kwargs = {
+                    "effort": "low" if effort in {"medium", "high", "xhigh"} else effort,
+                    "max_tokens": min(agent.model_settings.max_tokens or 32768, 32768),
+                }
+                if alias_cfg.get("model"):
+                    setting_kwargs["provider"] = generator.config.model_alias(alias)
+                agent.model_settings = generator._load_model_setting(**setting_kwargs)
             # 逐项发问时把同一份源码放在开头，网关可以复用上一项的输入缓存。
             prompt = json.dumps({**packet, "rubrics": requested,
                 **({"output_errors": errors} if attempt == "1" and errors else {})}, ensure_ascii=False)

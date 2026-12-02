@@ -2,70 +2,70 @@
 
 ## Status
 
-The EnvFactoryv2 task/grader generation pipeline is hardened through **P0 + P1 + V2 (Taxonomy & Compaction) + V3 (Pipeline Optimizations)** on `main` (`fork/main`, HEAD `a0cdde4`). All 12 core test suites pass locally (**504 passed, 0 failed** in ~9.8s via `/opt/anaconda3/envs/tool-agent/bin/python -m pytest`).
+Branch `fix/audit-p0-remediation` remediates the P0 and P1 findings from the independent 6-way audit of `2ff9f5f..0d85a86` and is ready for PR review before merging to `main`.
 
-End-to-end live generation on HPC4 (`deepseek_v41_flash_1017_H100_64card`) is verified with a full **`Qualified 1`** (`grade_trustworthy=True`, `policy_version=14`, 11/11 grading trials) on `task-0233`, and V3 stage-checkpoint resume (`--p1-tiered-routing` + `--p1-audit-mode risk_based`) is live-verified to resume an interrupted candidate into `Qualified 1` in 1.15s with 0 extra LLM calls.
+**Full-repository pytest status (on `fix/audit-p0-remediation`, excluding no non-baseline suites):**
+- Command: `/opt/anaconda3/envs/tool-agent/bin/python -m pytest tests/ --continue-on-collection-errors -q --tb=no`
+- Result: **4663 passed, 2 failed, 46 errors, 26 skipped** — **0 regressions relative to baseline `2ff9f5f`**.
+- **Explicit baseline missing-dependency failures (all pre-existing on `2ff9f5f`, 0 introduced by this diff)**:
+  - `tests/test_slime_evaluation_adapter.py`: 2 failed (uninitialized `slime/` git submodule)
+  - `tests/test_slime_launch_config.py`: 45 errors (uninitialized `slime/` git submodule)
+  - `tests/test_environment_visualization.py`: 1 collection error (`sklearn` not installed locally)
 
-**Current boundary / gap to know before scaling:**
-- `scripts/gen/run_gen.py` exposes `--p1-contrastive-family` and sets `QueryGenConfig.contrastive_family_enabled=True`, while `ScenGen` (`src/gen/scen_gen/__init__.py`) currently still invokes `query_gen.gen(context=chain)` for single-task batches. Multi-variant contrastive families (`W1..W8 x M1..M7`) are invoked directly via `QueryGen.gen_contrastive_family(...)` (`src/gen/query_gen/run.py:908`). Wiring `ScenGen` to branch into `gen_contrastive_family` automatically is still pending if batch-level CLI orchestration is desired.
-- `slime/` git submodule is uninitialized locally and `sklearn` is not installed in the local conda env.
-
----
-
-## Last completed
-
-### 1. ProposeAgent Structured Compaction & Cross-Candidate Dossier (`4f82990`, `af63902`, `06d5122`, `b2c851c`)
-- **Files**: `src/gen/query_gen/compaction.py`, `src/gen/query_gen/execute.py`, `src/gen/query_gen/propose.py`, `tests/test_propose_compaction.py`.
-- **What changed**:
-  - `compact_tool_payload()` and `compact_session_tool_outputs()` compress stale tool outputs in sliding batches every 4 interaction steps (preserving KV-cache prefix stability) while recursing 2 levels into nested record dicts (e.g. `envelope`).
-  - `ReadOnlyWorldDossier` caches read-only tool observations across candidates in the same turn with `dirty_envs` write-isolation (post-mutation reads are never cached) and prompt guardrails against 0-exploration submission or un-derived literal IDs.
-  - `_auto_sync_uncovered_choices()` in `src/gen/query_gen/propose.py` handles versioned keys (`#vN` / `@vN`), 1-to-1 multi-row assertion matching, `supersedes_version: null` auto-unbinding, and 1-to-1 isomorphic cross-env mirrored collections (auto-expanding `assertion["scope"]` across peer environments to stop mirror ping-pong).
-- **Verified**: Paired A/B on `task-0233` cut per-candidate Propose tokens by **-31.0%** (`438k -> 302k`) and exploration steps ~30% (`11-14 -> 8-10`) while maintaining 94%-96% KV-cache hit rate (on SiliconFlow Flash).
-
-### 2. Taxonomy (`W1..W8 x M1..M7`), World Scanner & Grader G1/G2/G3 (`caad883`, `06d5122`)
-- **Files**: `src/gen/task_family.py`, `src/rewards/answer_delivery.py`, `src/rewards/grade_runtime.py`, `src/gen/grade_gen/bindings.py`, `src/gen/grade_gen/helpers.py`, `src/gen/grade_gen/grade.py`, `tests/test_taxonomy_and_grader_upgrades.py`.
-- **What changed**:
-  - `src/gen/task_family.py`: 8 Work Primitives (`W1..W8`) x 7 Causal Perturbation Operators (`M1..M7`), deterministic `discover_perturbation_candidates()` world scanner, and `plan_contrastive_family()` planner wired into `QueryGen.gen_contrastive_family()`. Verified schema-valid across 5/5 real saved multi-env worlds (`task-0236`, `task-0021`, `task-0004`, `task-0027`, `task-0031`) with 0 `ToolManager` errors.
-  - **Grader G1 (`src/rewards/answer_delivery.py`)**: `number`, `number:<unit>` (including `%`, `pct`, `percent`, markdown table header units), `reason` (single code or synonym list + negation rejection), and `matched_rows / total_rows` evidence.
-  - **Grader G2 (`bindings.py`, `helpers.py`, `grade.py`)**: Controlled `any_of` alternative assertion branches (up to 3 total branches per check) with collateral claim isolation to the winning branch only.
-  - **Grader G3 (`src/rewards/grade_runtime.py`)**: `GradeReport.shaped_reward` — hard safety fuse `0.0` on any constraint or collateral violation, smooth `[0, 1]` assertion/delivery-row RL reward when safe; binary `success` unchanged.
-
-### 3. Pipeline V3 Optimizations (`f1ac75e`, `a0cdde4`)
-- **Files**: `src/utils/mapping.py`, `src/gen/__init__.py`, `src/gen/query_gen/run.py`, `src/gen/query_gen/execute.py`, `src/gen/query_gen/prompts.py`, `src/gen/grade_gen/__init__.py`, `src/gen/grade_gen/evidence.py`, `src/gen/grade_gen/state.py`, `src/gen/grade_gen/prompts.py`, `src/gen/grade_gen/contrast.py`, `src/gen/grade_gen/instructions.py`, `src/gen/grade_gen/bindings.py`, `scripts/gen/run_gen.py`, `tests/test_v3_pipeline_optimizations.py`.
-- **What changed**:
-  - **Tiered routing & HPC4 profile**: `ProviderProfile.supported_efforts=('none', 'high')` normalizes unsupported efforts (preventing HPC4 HTTP 400 on `medium`); `QueryGenConfig.enable_tiered_routing` (`--p1-tiered-routing`) routes `backward_judge` and `forward_judge` to `effort="none"`.
-  - **Stage checkpoint / resume**: `QueryGen.gen(ckpt_path=...)` restores valid in-progress candidates via `_prepare_context()`, skips completed `Design/Propose/Review/Blind`, skips `ContrastAgent` when `cases + input_identity` match, and skips `GradeAgent` when `grade_fcn` is pre-validated.
-  - **Agent optimizations**:
-    - `BackwardJudge`: deterministic ~1ms fast-path when all checks are `unchanged`-only.
-    - `ForwardJudge`: `HOST_VERIFIED` `$from` reference hint.
-    - `ContrastAgent`: compact `{"patch": "<id>", "set": {...}, "delete": [...]}` mutation step + trailing-comma JSON recovery + non-thinking syntax retries.
-    - `AuditAgent`: `GradeGenConfig.audit_mode` (`"always" | "risk_based" | "off"`, CLI `--p1-audit-mode`).
-  - **W1/W4 & `any_of` upstream wiring**: Exempted `answer_facts` subgoals (where empty reply fails `evaluate_delivery`) from `noop` `idle` rejection in `execute.py` and `grade_gen/state.py`; added `any_of` branch support to `clause_binding_problems` and prompts.
-
-### 4. Verification Summary
-- **Unit tests (504 passed, 0 failed)**:
-  ```bash
-  /opt/anaconda3/envs/tool-agent/bin/python -m pytest \
-    tests/test_v3_pipeline_optimizations.py \
-    tests/test_taxonomy_and_grader_upgrades.py \
-    tests/test_propose_compaction.py \
-    tests/test_p1_e2e_wiring.py \
-    tests/test_p1_task_family.py \
-    tests/test_answer_delivery.py \
-    tests/test_answer_delivery_authority.py \
-    tests/test_reply_obligations.py \
-    tests/test_gradegen_qualification_gates.py \
-    tests/test_query_gen_construction.py \
-    tests/test_query_writing_schedule.py \
-    tests/test_world_validation.py
-  ```
-- **Live HPC4 Flash full run (`task-0233`, pre-V3 `b2c851c`, QueryGen+GradeGen only)**: `Qualified 1`, `grade_trustworthy=True`, 11/11 trials, 2.18M total tokens, 71 requests (Propose 914k / 24 reqs), ~30 min.
-- **Live V3 resume test (`a0cdde4`, `risk_based` + `tiered_routing`)**: Resumed interrupted `task-1324` into `Qualified 1` (`audit_skipped_reason="low_risk_full_contrast_coverage"`) in 1.15s with 0 LLM calls.
-- **Live V3 full cold-start production run (`scripts/gen/run_gen.py` on `FrostRidgeDeicing`, seed 42, `0d85a86`)**: `valid tasks 1 | qualified graders 1 | grade_trustworthy=True`, **17.0 min total (1022.5s)** including `PlanAgent` + `SeedAgent` (~14.3 min for `QueryGen+GradeGen`), **1.31M total tokens across 46 requests** (-40% tokens vs pre-V3). Verified all V3 optimizations live: Propose compaction (558k / 13 reqs), tiered non-thinking routing (`ForwardJudge` 1 req / 0 reasoning / 8s; `BackwardJudge` 9 reqs / 0 reasoning / 6 contrast checks in 17s), `ContrastAgent` 1-shot using compact `"patch"` steps (54k / 1 req), `GradeAgent` 7/7 trials passed 1-shot after 19.6s retry, `AuditAgent` skipped (`low_risk_full_contrast_coverage`), and independent `phase_0/reward.py` check (`ref=1.0/1.0`, `noop=0.0/0.0`).
+**Important current boundaries / disclosures:**
+- **Stage-checkpoint resume (`f1ac75e`) is rolled back / disabled.** Earlier claims of "resuming in 1.15s with 0 LLM calls" were causally an artifact of a confirmed bug: loading a checkpoint interrupted inside `AuditAgent` and skipping both `validate_grade_implementation` and `AuditAgent`. Any future resume design requires a separate RFC/PR with real `QueryGen` (non-`SimpleNamespace`) end-to-end tests that kill resume-removal mutants.
+- **`QueryGen.gen_contrastive_family` (`src/gen/query_gen/run.py`)** is a public method with **0 callers** in `src/`, `scripts/`, and `tests/` (world scanning was only verified via out-of-repo scratch scripts). The CLI flag `--p1-contrastive-family` only records config metadata; `ScenGen` still runs single tasks via `query_gen.gen(...)`.
+- **`GradeReport.shaped_reward`** is fixed to be monotonic and never override authoritative `item["passed"]`, and is currently **diagnostic/evaluation-only** (not wired into GRPO training). `src/rollout/slime/reward.py` logs `penalized_task_reward` (reward minus length/truncation penalty) to avoid naming ambiguity.
+- **Compaction / KV-cache measurements**: Earlier `-31%` token / `94-96%` KV-cache figures were n=1 measurements on SiliconFlow Flash (non-thinking) stored in out-of-repo scratch logs; HPC4 currently has **0% server-side KV cache hit rate**, so those figures must not be cited as HPC4 production gains.
 
 ---
 
-## Production Launch Recipes (HPC4 DeepSeek-V4.1-Flash)
+## Last completed (`fix/audit-p0-remediation`)
+
+### 1. Resume Rollback & Full-Suite Zero Regression (#1, #22, #23, #24, #27)
+- Removed `resumed_task` in `src/gen/query_gen/run.py:construct()`, removed in-progress `current_turn` restore in `run.py:gen()`, removed `can_resume_contrast` (`run.py`) and `can_resume_grade` (`src/gen/grade_gen/evidence.py`), removed all write-only `stage_checkpoint` markers, and removed the `GradeGen` shortcut in `src/gen/grade_gen/__init__.py` that skipped `bind_implementation` and `validate_grade_implementation`.
+- Restored `tests/test_task_evolution.py` to **68 passed, 0 failed** (including conditional `external_witnesses`/`external_negatives` forwarding in `_qualify_grade`).
+- Added `contrast_complete` marker in `src/gen/grade_gen/contrast.py` and stopped broad blind hard-negatives from cancelling per-check authored near-miss retries.
+- Fixed `scripts/gen/run_gen.py:run_querygen` (`--resume`) to propagate `enable_propose_compaction`, `enable_tiered_routing`, and `audit_mode` consistently with `run_scengen`.
+
+### 2. Closed 4 Grader Full-Score Bypasses + Fixed `shaped_reward` (#2, #3, #4, #5, #6)
+- **`any_of` validation (#2)**:
+  - `src/gen/grade_gen/bindings.py`: `validate_binding_paths` and `resolved_binding_sources` now validate/resolve all `any_of` branches; `clause_binding_problems` requires mandatory fields on an `any_of` check to be enforced across **every** branch (no single-branch discharge).
+  - `src/gen/query_gen/value_grounding.py`: `frozen_value_targets`, `value_source_catalog`, and `value_grounding_feedback` cover all `any_of` branches.
+  - `src/gen/grade_gen/grade.py`: `bind_grade_spec` statically rejects `observe()` functions that dispatch on `assertion_id` while omitting an `any_of` branch ID.
+  - `src/gen/grade_gen/state.py`: `has_order_signal` and `priority_hazards` inspect `any_of` branches.
+- **`predicates` identity guard (#3)**:
+  - `src/gen/grade_gen/bindings.py`: rejects `predicates` on bare primary identity keys (`id`, `record_id`, `key`) and rejects predicates on `*_id` fields unless another non-predicated identity field remains frozen in `fields`.
+  - `src/gen/grade_gen/__init__.py`: `_audit_required()` includes `predicates`, `unbound_fields`, `rows_include`, `supported_variations`, and `trajectory=True`.
+- **`shaped_reward` monotonicity (#4)**:
+  - `src/rewards/grade_runtime.py`: passed subgoals always score `1.0`; failed subgoals only receive sub-assertion partial credit when evidence agrees with a failed conjunctive check (`not all(assertion_outcomes)`), never overriding `item["passed"]` or inverting XOR graders.
+  - `src/rollout/slime/reward.py`: renamed `shaped_task_reward` -> `penalized_task_reward`.
+- **No-op + `answer_facts` fuse (#5)**:
+  - `src/gen/grade_gen/state.py` & `src/gen/query_gen/execute.py`: exempts no-op-satisfied subgoals **only** when the reference itself makes zero state mutations (`final_state == initial_state`) and every non-`unchanged` assertion on the check is covered by non-trivial `answer_facts`. Mutating write tasks with broken bindings are always rejected.
+- **`modality` fail-closed (#6)**:
+  - `src/gen/grade_gen/bindings.py`: rejects `"forbidden"`, `"optional"`, and `"unresolved"` until implemented; only `"required"` is accepted.
+
+### 3. P1 Data-Quality, Authorization, `effort_cap`, and Family Anti-Leakage Fixes (#7, #9, #10, #11, #12, #13, #14, #15, #25, #26, #28, #31)
+- **Auto-diff / auto-sync (`src/gen/query_gen/propose.py`, #7, #31, #32)**:
+  - `_pinned_generated_id_problems` and `_auto_unpin_generated_ids` now catch bare `id`/`record_id`/`key`, `op=="update"`, and nested generated IDs; `_pinned_generated_id_problems` runs **after** `_auto_sync_uncovered_choices`.
+  - `_match_rows_to_records` removed the unconditional 1-to-1 shortcut; single-row auto-sync verifies exact record match before updating; nested leaf paths (`"." in attr`) are skipped instead of pinning parent dicts/lists; broken cross-env mirror scope prose widening removed; record-level `tool_generated` vs `call_arg` tracking prevents cross-unbinding mixed collections; integer check `type(val) is int and val == 1` avoids `True == 1`.
+- **Predicates, claims, mirrors (`src/gen/grade_gen/helpers.py`, #11, #12, #13)**:
+  - `_gg_match_predicate("non_empty")` accepts finite `int`/`float` (rejects `bool`, `None`, `NaN`/`Inf`).
+  - Field-scoped `@record` defaults `ops` to `["update", "add"]` (never implicit `"delete"`) and rejects empty `{}` adds under field-scoped claims.
+  - `faithful_mirror_claims` grants `ops=["add"]` only and fails closed if a single receive fans out across multiple collections/tables.
+- **Other P1s**:
+  - `src/gen/query_gen/execute.py` (#14): removed non-equivalent `BackwardJudge` early-return fast-path that forged `request_satisfied`/`request_gap`.
+  - `src/gen/__init__.py` & `src/gen/rubrics.py` (#25): `supported_efforts` normalization now respects `effort_cap` ceiling (never escalates above cap); `rubrics.py` forwards `provider` when an agent overrides `model`.
+  - `src/gen/query_gen/blind_collision.py` (#26): excludes `solver_error` from `observability_stall` and recognizes `'max_step'` (singular).
+  - `src/rewards/answer_delivery.py` (#10): broadened `reason` clause-level denial detection, added accounting parentheses handling and scientific-notation lookahead for `number`, and flagged partially overlapping multi-row `reason` synonym sets in `contract_problems`.
+  - `src/gen/query_gen/compaction.py` (#9): hard truncation always emits valid JSON with `_hint`.
+  - `src/gen/grade_gen/state.py` (#15): trailing-comma cleaner ignores commas inside JSON string literals.
+  - `src/data/process_data.py` & `src/gen/query_gen/run.py` (#28): `_family_records` descends into `"family"` and `"seed_receipt"`, and `gen_contrastive_family` persists `family_id`/`split_group` into `seed_receipt` and re-saves after attaching `construction["family"]`.
+- **Regression tests**: added `tests/test_audit_p0_p1_regressions.py` (18 tests covering every P0/P1 item above, including real `validate_binding -> bind_grade_spec -> compile_grade_fcn -> evaluate` and non-degenerate 20-family union-find split verification).
+
+---
+
+## Safe Production Launch Recipe (HPC4 DeepSeek-V4.1-Flash)
 
 1. Open SSH tunnel to HPC4 gateway (`10.120.81.43:8787`):
    ```bash
@@ -88,52 +88,45 @@ End-to-end live generation on HPC4 (`deepseek_v41_flash_1017_H100_64card`) is ve
    export LITELLM_LOG="ERROR"
    export OPENAI_AGENTS_DISABLE_TRACING="1"
    ```
-3. Run single-task / multi-batch V3 production generation via `scripts/gen/run_gen.py`:
+3. Run production generation with **default `audit_mode=always`** (keep `AuditAgent` active; do not enable `--p1-auto-diff-binding` or `--p1-audit-mode risk_based` in default production runs until audited on multi-batch yields):
    ```bash
    /opt/anaconda3/envs/tool-agent/bin/python scripts/gen/run_gen.py \
-     --ecosystem SaginawValleyCash \
+     --ecosystem FrostRidgeDeicing \
      --num-batches 1 \
      --concurrency 1 \
      --max-phases 1 \
      --seed 42 \
      --no-enable-envs-extension \
      --no-evolve \
-     --p1-auto-diff-binding \
      --p1-propose-compaction \
      --p1-tiered-routing \
-     --p1-audit-mode risk_based \
      --p1-blind-collision-samples 2 \
      --batch-timeout 2400 \
      --batch-soft-timeout 2100 \
-     --save-folder outputs/v3_prod_run
+     --save-folder outputs/prod_run
    ```
 
 ---
 
 ## Next steps
 
-1. **Wire `ScenGen` -> `QueryGen.gen_contrastive_family` (optional)** if batch-level `--p1-contrastive-family` CLI execution through `scripts/gen/run_gen.py` is needed instead of calling `QueryGen.gen_contrastive_family()` directly.
-2. **Scale up synthetic task generation & export for RL (GRPO)**: V3 production yield/cost is verified (`1.31M tokens`, `~17 min/batch` on HPC4 Flash); next generate multi-ecosystem batches (`--num-batches N --concurrency C`) and review rollout/reward distributions (`GradeReport.shaped_reward` vs binary `success`) before launching `slime` RL training.
+1. **PR review & merge of `fix/audit-p0-remediation`**: re-run audit/mutation checks on this branch and merge via PR rather than direct pushes to `main`.
+2. **Add orchestration-layer coverage & mutation gate in CI**: expand tests exercising `QueryGen.construct()` / `run.py` feature-flag wiring so deleting any flag's wiring fails CI.
+3. **Clean up remaining P2 items** (separate PRs): `world_validation` unused `parent_dates` / shadow-only gates (#30), `consumption_ledger` idempotency keys (#16), and deciding whether to wire `ScenGen` -> `gen_contrastive_family` or remove `--p1-contrastive-family`.
 
 ---
 
 ## Won't persist
 
-- **Experiment & scratch runs** live outside git in:
-  - `/Users/terr1ble/.gemini/antigravity-cli/brain/d25729f7-a083-457d-b4be-0c87bf3d3faa/scratch/` (experiment drivers `exp_hpc4_flash_vs_pro.py`, `hpc4_run_gen_p1.py`, `exp_v2_out/`, `hpc4_p1_prod_out/`, and raw 8-benchmark survey notes `bench_survey_{1..4}_*.md`).
-  - `outputs/`, `tasks/`, `log_v5/`, `tmp/` in the repo root (all gitignored).
-- **Historical saved worlds (`task-0233`, `task-0236`, etc.)** live in machine-local audit storage: `/Users/terr1ble/.dsh/state/superagent/work/rollout-failure-attribution-c51ccf6fe247/audit/raw/deepseek41`.
+- **Experiment & scratch runs** live outside git in `/Users/terr1ble/.gemini/antigravity-cli/brain/d25729f7-a083-457d-b4be-0c87bf3d3faa/scratch/` and gitignored repo dirs (`outputs/`, `tasks/`, `log_v5/`, `tmp/`).
+- **Historical saved worlds** live in `/Users/terr1ble/.dsh/state/superagent/work/rollout-failure-attribution-c51ccf6fe247/audit/raw/deepseek41`.
 - **HPC4 relay credentials** live only on remote host `hpc4` under `/data/user/wangzilin/.config/envfactory-rebuttal/`.
 
 ---
 
 ## Gotchas
 
-- **HPC4 effort restriction**: The HPC4 gateway rejects `reasoning_effort="medium"` with `HTTP 400`. Always use `GEN_MODEL="deepseek-hpc4"` so `ProviderProfile('deepseek-hpc4').supported_efforts=('none', 'high')` normalizes efforts automatically.
-- **HPC4 `GEN_MAX_TOKENS_CAP`**: Do not cap `GEN_MAX_TOKENS_CAP` at `16384` when thinking is enabled (`GEN_EFFORT_CAP="high"`), or `ReviewAgent`/`DesignAgent` reasoning traces will truncate; keep `GEN_MAX_TOKENS_CAP="65536"`.
-- **HPC4 model availability & speed (as of 2026-12-02)**:
-  - `deepseek_v41_flash_1017_H100_64card` (~180 tok/s, HTTP 200) is the primary workhorse (`deepseek_v41_flash_1017_B200_32card` is HTTP 200 backup). Note server-side KV cache hit rate on HPC4 is currently 0%.
-  - `deepseek_v4_pro_high_b200_32` is heavily loaded (~23 tok/s, ~7x slower than Flash).
-  - `deepseek_v4_pro_max_*`, `Kimi-K2.6`, `gpt-5.5-*` returned HTTP 502 Bad Gateway.
-- **Test layout convention**: Keep all maintained Python test files directly under `tests/` (no nested subdirectories under `tests/`).
-- **Task attribute name**: Serialized/compiled grader code on a `Task` object is `task.grade_fcn` (not `task.grade_code`).
+- **HPC4 effort restriction**: HPC4 rejects `reasoning_effort="medium"` with `HTTP 400`. Use `GEN_MODEL="deepseek-hpc4"` (`ProviderProfile.supported_efforts=('none', 'high')`); with `effort_cap="low"` it caps down to non-thinking (`none`) rather than escalating to `high`.
+- **HPC4 `GEN_MAX_TOKENS_CAP`**: Keep `GEN_MAX_TOKENS_CAP="65536"` when `GEN_EFFORT_CAP="high"`, otherwise thinking traces truncate.
+- **Test layout convention**: Keep all maintained Python test files directly under `tests/` (no nested subdirectories).
+- **Task attribute name**: Compiled grader code on `Task` is `task.grade_fcn` (not `task.grade_code`).

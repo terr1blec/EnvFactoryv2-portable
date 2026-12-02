@@ -404,14 +404,9 @@ class GradeGen(Gen):
             "✅ Outcome contract accepted | %d constraints | %d subgoals",
             len(context.grade_spec.constraints), len(context.grade_spec.subgoals),
         )
-        if context.grade_fcn and context.grade_fcn.strip():
-            # Stage checkpoint resume: verify pre-existing compiled grader and skip re-running GradeAgent.
-            compile_grade_fcn(context.grade_fcn, execution_timeout=10.0)
-            self.logger.logger.info("♻️ Resumed pre-validated grade_fcn; skipping GradeAgent")
-        else:
-            context.grade_fcn = await self._implement_grade(
-                context, sub_id=self._agent_sub_id(context, self.grade_agent),
-            )
+        context.grade_fcn = await self._implement_grade(
+            context, sub_id=self._agent_sub_id(context, self.grade_agent),
+        )
 
         implementation_repairs = 0
         audit_cases_attached = len(context.audit_trials)
@@ -433,8 +428,16 @@ class GradeGen(Gen):
                 return True
             for entry in (context.evidence or {}).values():
                 binding = entry.get("binding") or {}
-                if binding.get("any_of") or binding.get("answer_facts"):
+                if (binding.get("any_of") or binding.get("answer_facts")
+                        or binding.get("unbound_fields") or binding.get("supported_variations")):
                     return True
+                for branch in [binding.get("assertions", []), *binding.get("any_of", [])]:
+                    for assertion in branch:
+                        if not isinstance(assertion, dict):
+                            continue
+                        if (assertion.get("predicates") or assertion.get("op") == "rows_include"
+                                or assertion.get("trajectory") is True):
+                            return True
             bc = context.blind_collision or {}
             if bc.get("observability_warning") or bc.get("ambiguities"):
                 return True

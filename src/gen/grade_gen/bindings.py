@@ -115,12 +115,29 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                 required |= {"extras"}
             optional = {"modality", "predicates"} | ({"trajectory"} if op != "unchanged" else set())
             modality = item.get("modality", "required")
-            _require(isinstance(modality, str) and modality in ("required", "optional", "forbidden", "unresolved"), "Invalid modality")
-            _require(modality != "unresolved", "unresolved modality cannot be frozen")
+            _require(
+                isinstance(modality, str) and modality == "required",
+                f"Unsupported assertion modality {modality!r}; only 'required' is supported.",
+            )
             predicates = item.get("predicates", {})
             _require(isinstance(predicates, dict), "predicates must be a dictionary")
+            item_fields = item.get("fields", []) if isinstance(item.get("fields"), list) else []
+            identity_fields = [
+                f for f in item_fields
+                if isinstance(f, str) and (f in {"id", "record_id", "key"} or f.endswith("_id"))
+            ]
             for field, spec in predicates.items():
-                _require(isinstance(field, str) and field in item.get("fields", []), "predicate field must be a frozen field")
+                _require(isinstance(field, str) and field in item_fields, "predicate field must be a frozen field")
+                _require(
+                    field not in {"id", "record_id", "key"},
+                    f"predicates cannot be attached to primary identity field {field!r}; use unbound_fields for tool-generated IDs.",
+                )
+                if field in identity_fields:
+                    non_predicated_ids = [f for f in identity_fields if f not in predicates]
+                    _require(
+                        bool(non_predicated_ids),
+                        f"predicates on identity field {field!r} require another non-predicated identity field in fields.",
+                    )
                 _require(isinstance(spec, dict), "predicate must be an object")
                 pop = spec.get("op")
                 keys = {"non_empty": {"op"}, "one_of": {"op", "values"}, "numeric_range": {"op", "min", "max"}, "contains_tokens": {"op", "tokens", "case_sensitive"}}
@@ -244,6 +261,16 @@ def _validate_answer_facts(facts, assertions: dict, request: str) -> None:
     _require(not problems, "\n".join(problems))
 
 
+def _all_binding_assertions(binding: dict) -> list[dict]:
+    """Return primary assertions plus all alternative any_of branch assertions."""
+    if not isinstance(binding, dict):
+        return []
+    return [
+        *binding.get("assertions", []),
+        *(item for branch in binding.get("any_of", []) for item in branch),
+    ]
+
+
 def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: dict) -> list[str]:
     """Validate Review's compact field ledger, not natural-language entailment.
 
@@ -253,13 +280,13 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
     """
     _require(isinstance(assertions, dict), "Review clause assertions must map checks to assertions.")
     problems = []
-    all_frozen = {
-        cid: {
-            item["id"]: item
-            for branch in [entry.get("binding", {}).get("assertions", []), *entry.get("binding", {}).get("any_of", [])]
-            for item in branch
-        }
+    branches_by_check = {
+        cid: [entry.get("binding", {}).get("assertions", []), *entry.get("binding", {}).get("any_of", [])]
         for cid, entry in evidence.items()
+    }
+    all_frozen = {
+        cid: {item["id"]: item for branch in branches for item in branch}
+        for cid, branches in branches_by_check.items()
     }
     for check_id, linked in assertions.items():
         _require(isinstance(linked, dict), "Review clause assertions must map assertion ids to fields.")
@@ -344,6 +371,29 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
                     linked_fields.append(field)
                 disp_valid = True
                 disp_is_join = assertion.get("expected") == [] or _compared_via_join(parts[-1], {field})
+            if disp_valid and len(branches_by_check.get(disp_check_id, ())) > 1:
+                # A mandatory field on an any_of check must be enforced by EVERY branch, not just one.
+                def _branch_covers(branch_items) -> bool:
+                    for item in branch_items:
+                        if item.get("op") == "unchanged":
+                            if (parts[:2] == [item.get("env"), str((item.get("path") or [""])[0])]
+                                    and parts[2] not in item.get("ignore_fields", [])
+                                    and field not in item.get("ignore_fields", [])):
+                                return True
+                        elif field in (item.get("fields") or []):
+                            return True
+                    return False
+
+                missing_branches = [
+                    idx for idx, branch_items in enumerate(branches_by_check[disp_check_id])
+                    if not _branch_covers(branch_items)
+                ]
+                if missing_branches:
+                    disp_valid = False
+                    problems.append(
+                        f"Mandatory field {path} is not enforced across all branches of {disp_check_id} "
+                        f"(missing in branch index(es) {missing_branches})."
+                    )
         else:
             problems.append(f"Mandatory field {path} has no compared-field disposition.")
         for waived, waived_check_id in unbound:
@@ -397,7 +447,7 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
         {check_id: entry["binding"] for check_id, entry in evidence.items() if "binding" in entry}))
     for check_id, entry in evidence.items():
         binding = entry.get("binding", {})
-        for assertion in [*binding.get("assertions", []), *binding.get("supported_variations", [])]:
+        for assertion in [*_all_binding_assertions(binding), *binding.get("supported_variations", [])]:
             references = [source for source in assertion["sources"] if source["kind"] == "initial"]
             if assertion.get("op") == "unchanged":
                 references.append(assertion)
@@ -468,7 +518,7 @@ def resolved_binding_sources(evidence: dict, initial: dict) -> dict:
     for check_id, entry in evidence.items():
         sources = facts[check_id] = []
         binding = entry.get("binding", {})
-        for assertion in [*binding.get("assertions", []), *binding.get("supported_variations", [])]:
+        for assertion in [*_all_binding_assertions(binding), *binding.get("supported_variations", [])]:
             sources.extend(
                 {**source, "value": deepcopy(_gg_path(initial, source["env"], source["path"]))}
                 for source in assertion["sources"] if source["kind"] == "initial"

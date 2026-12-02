@@ -383,10 +383,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         builtin_envs=gen.tool_manager.builtin_servers,
     )
     initial_state = narrow_evidence(trials, context.current_turn.init_state, task_envs)
-    can_resume_grade = (
-        bool(task.grade_fcn and task.grade_fcn.strip())
-        and task.construction.get("input_identity") == input_identity(gen, context, task)
-    )
     grade_context = GradeGenContext(
         id=context.id,
         run_id=f"{len(context.turns)}:{task.candidate_index}",
@@ -410,9 +406,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         public_tool_names=[tool["function"]["name"] for tool in context.assistant_tools],
         env_refused_checks=list(task.construction.get("env_refused_checks") or ()),
         blind_collision=deepcopy(task.construction.get("blind_collision") or {}),
-        grade_fcn=task.grade_fcn if can_resume_grade else "",
-        audit_trials=deepcopy(task.construction.get("audit_cases") or []) if can_resume_grade else [],
-        audit_rejections=deepcopy(task.construction.get("audit_rejections") or []) if can_resume_grade else [],
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
     grade_context.collateral_seed = open_drift(
@@ -433,8 +426,6 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         task.construction["grade_validation_findings"] = deepcopy(grade_context.validation_findings)
         if grade_context.audit_skipped_reason:
             task.construction["audit_skipped_reason"] = grade_context.audit_skipped_reason
-        if task.grade_fcn and not task.construction["grade_validation_findings"] and not task.grade_trustworthy:
-            task.construction["stage_checkpoint"] = "grade_validated"
         task.construction["grade_reports"] = {
             case_id: report.to_dict()
             for case_id, report in grade_context.grade_reports.items()

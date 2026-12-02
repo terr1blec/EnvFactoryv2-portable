@@ -101,7 +101,7 @@ def test_contrast_compact_patch_step_and_trailing_comma_json():
     assert "note" not in calls[1]["arguments"]
 
 
-def test_backward_judge_deterministic_unchanged_fast_path():
+def test_backward_judge_deterministic_unchanged_verdicts_helper():
     evidence = {
         "keep_locked": {
             "binding": {
@@ -134,31 +134,6 @@ def test_backward_judge_deterministic_unchanged_fast_path():
 
     assert _deterministic_unchanged_verdicts(evidence, initial, final_ok) == {"keep_locked": True}
     assert _deterministic_unchanged_verdicts(evidence, initial, final_bad) == {"keep_locked": False}
-
-    # When ALL checks are unchanged-only, judge_backward short-circuits without calling any LLM!
-    spec = TaskSpec(
-        goal="Preserve C",
-        rationale="Keep C untouched.",
-        checks=[TaskCheck(id="keep_locked", kind="constraint", intent="Do not touch C", evidence_kind="preservation", mistake="Modify C")],
-        levers=[],
-    )
-    task = Task(candidate_index=0, query="Do not touch C.", spec=spec, construction={"evidence": {"keep_locked": evidence["keep_locked"]}})
-    attempt = Attempt(trajectory=[], final_state=final_bad, state_diff="", termination_reason="assistant_final")
-    context = SimpleNamespace(id="ctx-1", current_turn=SimpleNamespace(init_state=initial))
-    fake_gen = SimpleNamespace(
-        config=SimpleNamespace(output_max_retries=1),
-        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
-        context_manager=SimpleNamespace(
-            reset_session=lambda *a, **kw: None,
-            set_prompt=lambda *a, **kw: None,
-            clear_prompt_contract=lambda *a, **kw: None,
-        ),
-        logger=SimpleNamespace(logger=SimpleNamespace(warning=lambda *a, **kw: None, info=lambda *a, **kw: None)),
-        _run_agent=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("LLM must not be called")),
-    )
-    asyncio.run(judge_backward(fake_gen, context, sub_id="bj-1", task=task, attempt=attempt))
-    assert attempt.judge.decision is False
-    assert attempt.judge.check_results == {"keep_locked": False}
 
 
 def test_w1_w4_noop_exemption_for_answer_facts_subgoal():
@@ -231,7 +206,7 @@ def test_g2_any_of_clause_binding_problems_accepts_alt_branch_citation():
     assert problems == []
 
 
-def test_grade_gen_resume_and_risk_based_audit_skip(tmp_path):
+def test_grade_gen_always_implements_grader_and_risk_based_audit_skip(tmp_path):
     request = "Mark A as DONE."
     binding = validate_binding(
         {
@@ -277,14 +252,21 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     cfg = GradeGenConfig(log_folder=tmp_path / "gg", audit_mode="risk_based")
     gg = GradeGen(cfg)
 
-    async def _must_not_call(*args, **kwargs):
-        raise AssertionError("Should skip GradeAgent and AuditAgent on pre-validated low-risk checkpoint!")
+    implement_calls = 0
 
-    gg._implement_grade = _must_not_call  # type: ignore[method-assign]
-    gg._audit_grade = _must_not_call  # type: ignore[method-assign]
+    async def _implement_grade(*args, **kwargs):
+        nonlocal implement_calls
+        implement_calls += 1
+        return precompiled
+
+    async def _must_not_audit(*args, **kwargs):
+        raise AssertionError("Should skip AuditAgent on low-risk full-contrast 1-shot grader!")
+
+    gg._implement_grade = _implement_grade  # type: ignore[method-assign]
+    gg._audit_grade = _must_not_audit  # type: ignore[method-assign]
 
     ctx = GradeGenContext(
-        id="resume-test",
+        id="risk-based-test",
         run_id="0:1",
         query=request,
         spec=spec,
@@ -315,10 +297,12 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
         noop_check_results={"mark_a": False},
         input_identity={"algorithm": "sha256", "digest": "a" * 64},
         review={"accepted": True},
-        grade_fcn=precompiled,
+        grade_fcn="TAMPERED_PREEXISTING_CODE",
     )
 
     out_code = asyncio.run(gg._generate(ctx))
+    # Must NEVER blindly trust pre-existing grade_fcn without going through _implement_grade.
+    assert implement_calls == 1
     assert out_code == precompiled
     assert ctx.trustworthy is True
     assert ctx.audit_skipped_reason == "low_risk_full_contrast_coverage"

@@ -661,12 +661,20 @@ class Gen(ABC):
         from src.utils.mapping import PROVIDER_PROFILES, ProviderProfile, deep_merge_extra_body
         profile = PROVIDER_PROFILES.get(provider or getattr(self.config, "model", None), ProviderProfile())
         if profile.supported_efforts and effort not in profile.supported_efforts:
-            if effort == "none" and "none" in profile.supported_efforts:
-                pass
-            elif "high" in profile.supported_efforts:
-                effort = "high"
+            cap_idx = EFFORTS.index(self.config.effort_cap) if self.config.effort_cap else len(EFFORTS) - 1
+            candidates = [e for e in profile.supported_efforts if e in EFFORTS and EFFORTS.index(e) <= cap_idx]
+            if not candidates:
+                candidates = [e for e in profile.supported_efforts if e in EFFORTS]
+            req_idx = EFFORTS.index(effort)
+            if effort == "none" and "none" in candidates:
+                effort = "none"
             else:
-                effort = profile.supported_efforts[-1]
+                higher = [e for e in candidates if EFFORTS.index(e) >= req_idx]
+                lower = [e for e in candidates if EFFORTS.index(e) <= req_idx]
+                if self.config.effort_cap and EFFORTS.index(self.config.effort_cap) < EFFORTS.index("high"):
+                    effort = lower[-1] if lower else candidates[0]
+                else:
+                    effort = higher[0] if higher else (lower[-1] if lower else candidates[-1])
         max_tokens = self.config.max_tokens if max_tokens is None else max_tokens
         if self.config.max_tokens_cap:
             max_tokens = min(max_tokens, self.config.max_tokens_cap)

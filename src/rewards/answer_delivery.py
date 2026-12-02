@@ -112,6 +112,27 @@ def contract_problems(contract: list[dict]) -> list[str]:
                     values.add(_canonical(kind[0], raw_val))
             slots.append((f"{entry['check']}/{entry['assertion']}.{name}", rows, kind, values, name == entry["key"]))
     problems = []
+    for entry in contract:
+        for name, text in entry["fields"].items():
+            kind = field_type(text)
+            if kind[0] != "reason" or len(entry["expected"]) < 2:
+                continue
+            row_sets = [
+                {_canonical("reason", item) for item in (row[name] if isinstance(row[name], list) else [row[name]])}
+                for row in entry["expected"]
+            ]
+            for i, set_a in enumerate(row_sets):
+                for set_b in row_sets[i + 1:]:
+                    if set_a != set_b and (set_a & set_b):
+                        problems.append(
+                            f"answer_facts {entry['check']}/{entry['assertion']}.{name} has partially overlapping "
+                            f"reason synonym sets {sorted(set_a)} vs {sorted(set_b)}; distinct rows must use disjoint "
+                            "reason vocabularies or identical canonical sets."
+                        )
+                        break
+                else:
+                    continue
+                break
     for index, (label, rows, kind, values, is_key) in enumerate(slots):
         for other, other_rows, other_kind, other_values, other_is_key in slots[index + 1:]:
             if rows is not None and other_rows is not None and not rows & other_rows:
@@ -321,6 +342,14 @@ _STRONG_BREAK = re.compile(r";|[.!?](?=\s|$)")
 _WEAK_BREAK = re.compile(r",(?!\d)")
 _NEGATED = re.compile(r"(?:\bnot|\bno longer|\bnever|n't|\bnon)[\s-]+"
                       r"(?:(?:yet|currently|still|been|be|marked|set to)\s+)?$", re.IGNORECASE)
+_REASON_NEGATED = re.compile(
+    r"(?:\bnot\b|\bno longer\b|\bnever\b|n't\b|\bnon[\s-]|"
+    r"\bruled\s+out\b|\bnothing\s+to\s+do\s+with\b|\bno\s+(?:evidence|sign|indication)\s+of\b|"
+    r"\b(?:could|can|did|was|were)\s+not\s+(?:confirm|find|verify|flag|attribute)\b|"
+    r"\bunable\s+to\s+confirm\b|\bwithout\b|\bexcluding\b|\bexcept\b)"
+    r"(?:[^.;!?\n]{0,40})$",
+    re.IGNORECASE,
+)
 
 
 def _indent(line: str) -> int:
@@ -403,7 +432,11 @@ def _clause(text: str, low: int, high: int, start: int, others: list[int], occur
     return start, min(following, default=high)
 
 
-_SIGNED_NUMBER = re.compile(r"(?<![\w.,$€£¥])(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\d|[.,]\d)")
+_SIGNED_NUMBER = re.compile(
+    r"(?<![\w.,$€£¥])(?:\((?P<pnum>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\)|"
+    r"(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))"
+    r"(?!\d|[.,]\d|[eE][+-]?\d)"
+)
 
 
 def _unit_pattern(unit: str) -> str:
@@ -417,17 +450,25 @@ def _numbers(text: str, unit: str | None) -> list[Decimal]:
     if unit is None:
         out = []
         for match in _SIGNED_NUMBER.finditer(text):
-            val = Decimal(match["number"].replace(",", ""))
-            out.append(-val if match["sign"] else val)
+            if match["pnum"] is not None:
+                out.append(-Decimal(match["pnum"].replace(",", "")))
+            else:
+                val = Decimal(match["number"].replace(",", ""))
+                out.append(-val if match["sign"] else val)
         return out
     pat = re.compile(
-        r"(?<![\w.,$€£¥])(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*" + _unit_pattern(unit),
+        r"(?<![\w.,$€£¥])(?:\((?P<pnum>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\)|"
+        r"(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?))"
+        r"(?![eE][+-]?\d)\s*" + _unit_pattern(unit),
         re.IGNORECASE,
     )
     out = []
     for match in pat.finditer(text):
-        val = Decimal(match["number"].replace(",", ""))
-        out.append(-val if match["sign"] else val)
+        if match["pnum"] is not None:
+            out.append(-Decimal(match["pnum"].replace(",", "")))
+        else:
+            val = Decimal(match["number"].replace(",", ""))
+            out.append(-val if match["sign"] else val)
     return out
 
 
@@ -485,7 +526,7 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
             stated, negated = set(), set()
             for canonical, value in vocabulary.items():
                 for start, _ in _spans("reason", value, text):
-                    (negated if _NEGATED.search(text, 0, start) else stated).add(canonical)
+                    (negated if _REASON_NEGATED.search(text, 0, start) else stated).add(canonical)
             if stated or negated:
                 foreign = stated - accepted
                 return bool(stated & accepted) and not foreign and not (negated & accepted)
