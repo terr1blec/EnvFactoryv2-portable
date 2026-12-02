@@ -59,8 +59,9 @@ End-to-end live generation on HPC4 (`deepseek_v41_flash_1017_H100_64card`) is ve
     tests/test_query_writing_schedule.py \
     tests/test_world_validation.py
   ```
-- **Live HPC4 Flash full run (`task-0233`, pre-V3 `b2c851c`)**: `Qualified 1`, `grade_trustworthy=True`, 11/11 trials, 2.18M total tokens, 71 requests (Propose 914k / 24 reqs).
+- **Live HPC4 Flash full run (`task-0233`, pre-V3 `b2c851c`, QueryGen+GradeGen only)**: `Qualified 1`, `grade_trustworthy=True`, 11/11 trials, 2.18M total tokens, 71 requests (Propose 914k / 24 reqs), ~30 min.
 - **Live V3 resume test (`a0cdde4`, `risk_based` + `tiered_routing`)**: Resumed interrupted `task-1324` into `Qualified 1` (`audit_skipped_reason="low_risk_full_contrast_coverage"`) in 1.15s with 0 LLM calls.
+- **Live V3 full cold-start production run (`scripts/gen/run_gen.py` on `FrostRidgeDeicing`, seed 42, `0d85a86`)**: `valid tasks 1 | qualified graders 1 | grade_trustworthy=True`, **17.0 min total (1022.5s)** including `PlanAgent` + `SeedAgent` (~14.3 min for `QueryGen+GradeGen`), **1.31M total tokens across 46 requests** (-40% tokens vs pre-V3). Verified all V3 optimizations live: Propose compaction (558k / 13 reqs), tiered non-thinking routing (`ForwardJudge` 1 req / 0 reasoning / 8s; `BackwardJudge` 9 reqs / 0 reasoning / 6 contrast checks in 17s), `ContrastAgent` 1-shot using compact `"patch"` steps (54k / 1 req), `GradeAgent` 7/7 trials passed 1-shot after 19.6s retry, `AuditAgent` skipped (`low_risk_full_contrast_coverage`), and independent `phase_0/reward.py` check (`ref=1.0/1.0`, `noop=0.0/0.0`).
 
 ---
 
@@ -111,9 +112,8 @@ End-to-end live generation on HPC4 (`deepseek_v41_flash_1017_H100_64card`) is ve
 
 ## Next steps
 
-1. **Run full V3 live production validation on HPC4 Flash** (`deepseek_v41_flash_1017_H100_64card`): execute a clean end-to-end V3 run (with `--p1-auto-diff-binding --p1-propose-compaction --p1-tiered-routing --p1-audit-mode risk_based --p1-blind-collision-samples 2`), verifying wall-clock latency, per-agent token consumption, tiered non-thinking routing on `BackwardJudge`/`ForwardJudge`, `ContrastAgent` patch steps, and `risk_based` `AuditAgent` gating.
-2. **Wire `ScenGen` -> `QueryGen.gen_contrastive_family` (optional)** if batch-level `--p1-contrastive-family` CLI execution through `scripts/gen/run_gen.py` is needed instead of calling `QueryGen.gen_contrastive_family()` directly.
-3. **Scale up synthetic task generation & export for RL (GRPO)**: once V3 production yield/cost is confirmed, generate multi-ecosystem batches and review rollout/reward distributions (`GradeReport.shaped_reward` vs binary `success`) before launching `slime` RL training.
+1. **Wire `ScenGen` -> `QueryGen.gen_contrastive_family` (optional)** if batch-level `--p1-contrastive-family` CLI execution through `scripts/gen/run_gen.py` is needed instead of calling `QueryGen.gen_contrastive_family()` directly.
+2. **Scale up synthetic task generation & export for RL (GRPO)**: V3 production yield/cost is verified (`1.31M tokens`, `~17 min/batch` on HPC4 Flash); next generate multi-ecosystem batches (`--num-batches N --concurrency C`) and review rollout/reward distributions (`GradeReport.shaped_reward` vs binary `success`) before launching `slime` RL training.
 
 ---
 
