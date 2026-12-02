@@ -10,10 +10,13 @@ from scripts.gen import run_gen
 from src.gen import Gen, GenContextManager
 from src.gen.grade_gen import contrast, state
 from src.gen.query_gen import QueryGenConfig
+from src.gen.query_gen.query import Event, Phase, Scenario, Task
+from src.gen.query_gen.run import QueryGenContext
 from src.gen.query_gen.prompts import DESIGN_HARD_MODE_ADDENDUM, PROPOSE_HARD_MODE_ADDENDUM
 from src.gen.scen_gen.prompts import PLAN_HARD_MODE_ADDENDUM, SEED_HARD_MODE_ADDENDUM
 from test_gradegen_contrast_refinement import _context, _gen, _task
 from test_gradegen_supported_variations import case, context as grade_context
+from test_query_gen_construction import _bound_proposal, _design
 from test_run_gen_artifacts import runner
 
 
@@ -61,9 +64,12 @@ def test_qualification_considers_all_references_and_audit_trials():
 def test_hard_prompt_contracts():
     for prompt, fragments in [
         (PLAN_HARD_MODE_ADDENDUM, ("two environments", "five substantive writes", "single list-tool filter")),
-        (SEED_HARD_MODE_ADDENDUM, ("filter-resistant look-alikes", "same", "mixed", "cumulative totals")),
+        (SEED_HARD_MODE_ADDENDUM, ("filter-resistant look-alikes", "mixed", "cumulative totals",
+                                   "8-14", "3-6", "compact JSON", "complete <seed>")),
         (DESIGN_HARD_MODE_ADDENDUM, ("cross-system write handoff", "two distinct write tools", "list filter")),
-        (PROPOSE_HARD_MODE_ADDENDUM, ("raw internal keys", "without telegraphing", "cannot otherwise discover")),
+        (PROPOSE_HARD_MODE_ADDENDUM, ("raw internal keys", "without telegraphing", "cannot otherwise discover",
+                                      "user-owned scope boundaries, tie-breakers, and selection criteria",
+                                      "every required write target is uniquely derivable")),
     ]:
         assert all(fragment in prompt for fragment in fragments)
 
@@ -86,6 +92,40 @@ async def test_actual_propose_prompt(monkeypatch, tier):
                                                   start_plan="", feedback="", max_plan_calls=3)
     original += '\n# Required Evidence Check IDs (fill every slot from public evidence)\n{"finish": {}}'
     assert loop.await_args.args[3] == original + (PROPOSE_HARD_MODE_ADDENDUM if tier == "hard" else "")
+
+
+@pytest.mark.asyncio
+async def test_fourth_binding_repair_reuses_exploration(monkeypatch):
+    module = import_module("src.gen.query_gen.propose")
+    context = QueryGenContext(config=None, id="repair", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    context.start_turn()
+    manager = GenContextManager()
+    gen = NS(propose_agent=NS(name="Propose"), config=NS(max_plan_calls=3), context_manager=manager)
+    task, attempts = Task(spec=_design()), []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, allow_tools=True, **kwargs):
+        manager.remember_prompt_contract(context.id, sub_id, prompt)
+        if attempts:
+            assert "key must be one of its fields typed id" in manager.get_prompt(context.id, sub_id)
+        attempts.append(allow_tools)
+        packet = _bound_proposal()
+        packet["evidence"]["finish"]["binding"]["answer_facts"] = [{
+            "assertion": "done", "quote": "Mark Alice done", "fields": {"name": "id"},
+            "key": "name" if len(attempts) == 5 else "unknown",
+        }]
+        trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark"}]}] if allow_tools else []
+        trajectory.append({"role": "assistant", "content": json.dumps(packet)})
+        return trajectory, {}, "assistant_final", {}
+
+    monkeypatch.setattr(module, "run_public_tool_loop", loop)
+    monkeypatch.setattr(module, "_require_disposed_choices", lambda *_: None)
+    proposal = await module.propose(gen, context, task, sub_id="proposal")
+    assert proposal["evidence"]["finish"]["binding"]["answer_facts"][0]["key"] == "name"
+    assert attempts == [True, False, False, False, False]
+    assert task.construction["exploration"]["tool_calls"] == 1
+    assert task.construction["_binding_retries_used"] == 4
 
 
 @pytest.mark.asyncio

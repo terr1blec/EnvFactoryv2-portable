@@ -25,8 +25,10 @@ split or hold work when a cumulative total crosses a policy cap.
 SEED_HARD_MODE_ADDENDUM = """
 
 # Hard opening inventory
-Instead of the default size, populate core affected, look-alike and closed-history collections
-with 12-24 schema-valid records each. Plant at least three boundary records around a numeric
+Instead of the default size, populate core affected collections with 8-14 schema-valid records
+each and keep auxiliary reference/lookup tables concise (3-6 records). Use compact JSON with
+minimal prose so the complete <seed> fits comfortably within the output token limit.
+Plant at least three boundary records around a numeric
 limit, date cutoff or status gate, and at least two plausible distractors sharing a counterparty,
 name prefix or subject (including superseded or draft records where supported). Include at
 least two cross-system discrepancies resolvable by joining business keys and checking versions

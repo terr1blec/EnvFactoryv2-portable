@@ -102,7 +102,7 @@ async def propose(
         dossier_block = dossier.render_for_prompt()
         if dossier_block:
             prompt += dossier_block
-    max_binding_repairs = 2
+    max_binding_repairs = 4
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
         if repair_attempt:
@@ -172,7 +172,7 @@ async def propose(
                         gen.tool_manager, phases, reference,
                     )
         except ModelOutputValidationError as exc:
-            # Up to two (or three with auto_diff) lightweight 1-step in-session repairs per candidate once tools were explored
+            # Share the four tool-free repairs across all Propose attempts for this candidate.
             used = int(task.construction.get("_binding_retries_used") or 0)
             cm = getattr(gen, "context_manager", None)
             if (repair_attempt < max_binding_repairs and used < max_binding_repairs and tool_names.intersection(exploration["tools"])

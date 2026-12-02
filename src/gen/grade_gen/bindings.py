@@ -253,7 +253,8 @@ def _validate_answer_facts(facts, assertions: dict, request: str) -> None:
                      "identifier field as key.")
         else:
             _require(isinstance(key, str) and fields.get(key) == "id",
-                     f"{label}.key must be one of its fields typed id.")
+                     f"{label}.key must be one of its fields typed id. Either add that id field to fields "
+                     "with type 'id', or set key to null for a singleton summary without id fields.")
             keys = [str(row[key]).casefold() for row in target["expected"]]
             _require(len(keys) == len(set(keys)), f"{label}.key must identify each expected row uniquely.")
     problems = contract_problems(contract_from_bindings(

@@ -848,9 +848,11 @@ PROPOSE_HARD_MODE_ADDENDUM = """
 # Hard request wording
 Identify entities by realistic business attributes (client, project, facility, date window)
 instead of handing over raw internal keys or lists of exact record IDs when public tools
-can discover them. State the business goal without telegraphing which system or version
-to trust when public timestamps, version chains, policy records or tool docs establish
-authority. Keep any rule or identifier the solver cannot otherwise discover in the request.
+can discover them. State the business goal without telegraphing the resolution of a conflict.
+Only omit arbitration hints that public timestamps, version chains, policy records, or tool docs
+uniquely determine. ALWAYS state user-owned scope boundaries, tie-breakers, and selection criteria
+clearly enough that every required write target is uniquely derivable from the request plus public
+evidence. Keep any rule or identifier the solver cannot otherwise discover in the request.
 """
 
 PROPOSE_RETRY_CONTEXT = """
