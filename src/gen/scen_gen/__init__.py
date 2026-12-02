@@ -40,8 +40,9 @@ from src.gen.scen_gen.goals import GOAL_KINDS, DEFAULT_GOAL_WEIGHTS, allocate_go
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
     PLAN_PHASE_SCHEMA_SCOPED, PLAN_PHASE_SCHEMA_SINGLE, PLAN_SCOPE_GUIDELINE_SCOPED,
-    SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
+    SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT, PLAN_HARD_MODE_ADDENDUM, SEED_HARD_MODE_ADDENDUM,
 )
+from src.gen.scen_gen.world_difficulty import assess_world_difficulty
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
     apply_edits,
@@ -202,8 +203,12 @@ class ScenGenConfig(GenConfig):
     ecosystem_config_path: str = "configs/ecosystem_config.json"
     ecosystem_name: Optional[str] = None # Reuse this name; EcoGen owns creation
 
+    difficulty_tier: str = "standard"
+
     def __post_init__(self):
         super().__post_init__()
+        if self.difficulty_tier not in ("standard", "hard"):
+            raise ValueError("difficulty_tier must be standard or hard")
         if self.world_validation_mode not in {"shadow", "strict"}:
             raise ValueError("Invalid world_validation_mode")
         validate_goal_weights(self.goal_weights)
@@ -265,6 +270,8 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
     if config.goal_diversity_enabled:
         from src.gen.scen_gen.prompts import GOAL_PLANNING_RULES
         prompt += GOAL_PLANNING_RULES
+    if getattr(config, "difficulty_tier", "standard") == "hard":
+        prompt += PLAN_HARD_MODE_ADDENDUM
     return prompt
 
 
@@ -580,6 +587,8 @@ class ScenGen(Gen):
         assert scenario is not None, "Seed requires a planned Scenario."
         assert envs, "Seed requires at least one new environment."
         chain.world_prompt = SEED_AGENT_PROMPT
+        if getattr(self.config, "difficulty_tier", "standard") == "hard":
+            chain.world_prompt += SEED_HARD_MODE_ADDENDUM
         drafts = self._seed_drafts
         ecosystem = {key: value for key, value in getattr(self, "ecosystem", {}).items()
                      if key in ("name", "description", "facts", "environments")}
@@ -647,6 +656,7 @@ class ScenGen(Gen):
                 f"Seeded world failed consistency/world validation: {exc}" + _FIX_HINT
             ) from exc
         receipt["world_validation"] = wv_receipt.to_dict()
+        receipt["world_difficulty"] = assess_world_difficulty(state)
         if wv_receipt.consistency_findings:
             self.logger.logger.warning(
                 "⚠️ Seed world consistency findings (%d): %s",

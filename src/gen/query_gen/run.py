@@ -46,6 +46,7 @@ from src.gen.query_gen.prompts import (
     PROPOSE_AGENT_PROMPT,
     PROPOSE_STORAGE_CONTRACT,
     DESIGN_AGENT_PROMPT,
+    DESIGN_HARD_AGENT_PROMPT,
     JUDGE_AGENT_PROMPT,
     FORWARD_JUDGE_AGENT_PROMPT,
 )
@@ -124,8 +125,12 @@ class QueryGenConfig(GenConfig):
     # File management
     save_folder: str = "tasks"
 
+    difficulty_tier: str = "standard"
+
     def __post_init__(self):
         super().__post_init__()
+        if self.difficulty_tier not in ("standard", "hard"):
+            raise ValueError("difficulty_tier must be standard or hard")
 
         positive = {
             "max_interaction_steps": self.max_interaction_steps,
@@ -319,7 +324,7 @@ class QueryGen(Gen):
             name="DesignAgent",
             model=self.design_model,
             model_settings=self.agent_model_settings("design"),
-            instructions=DESIGN_AGENT_PROMPT,
+            instructions=DESIGN_HARD_AGENT_PROMPT if self.config.difficulty_tier == "hard" else DESIGN_AGENT_PROMPT,
         )
         self.propose_agent = Agent(
             name="ProposeAgent",

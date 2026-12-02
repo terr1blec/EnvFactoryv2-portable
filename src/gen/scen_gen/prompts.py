@@ -4,6 +4,29 @@
 # Plan Agent
 # =============================================================================
 
+PLAN_HARD_MODE_ADDENDUM = """
+
+# Hard opening
+Ground at least three interacting complications in the actual public tool capabilities:
+plant an authority conflict (a stale version, draft or overridden rule competing with the
+authoritative one); at least eight candidates split among three distinct handling branches
+with explicit numeric or date boundaries; and a cross-system exclusion. Some candidates
+that look eligible in one system must be rerouted or left untouched because another system
+documents a hold, expiry, settlement or dependency. Touching an excluded record breaks a
+prohibition. Choose branches that make sense together in this workflow, not unrelated puzzles.
+"""
+
+SEED_HARD_MODE_ADDENDUM = """
+
+# Hard opening inventory
+Instead of the default size, populate core affected, look-alike and closed-history collections
+with 12-24 schema-valid records each. Plant at least three boundary records around a numeric
+limit, date cutoff or status gate, and at least two plausible distractors sharing a counterparty,
+name prefix or subject (including superseded or draft records where supported). Include at
+least two cross-system discrepancies resolvable by joining business keys and checking versions
+or timestamps. Keep every row strictly valid under its environment's Pydantic schema.
+"""
+
 PLAN_AGENT_PROMPT = """# Role
 Design one coherent lifecycle from the supplied environment capabilities. Define the user
 context and the external facts that enter the world over time. Do not predefine downstream

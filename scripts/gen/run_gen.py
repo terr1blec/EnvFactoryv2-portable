@@ -100,6 +100,7 @@ def parser():
                         help="Let Design optionally extend a reused ecosystem; defaults to EcoGen config (true).")
     result.add_argument("--environment-config", dest="environment_config_path", type=Path)
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
+    result.add_argument("--difficulty-tier", choices=("standard", "hard"), default="standard")
     result.add_argument("--seed", type=int)
     result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
@@ -179,6 +180,7 @@ def _new_batch_folder(index: int, save_folder: Path) -> Path:
 def _scen_overrides(evo_config: EnvGenConfig, args) -> dict:
     return {"environment_config_path": evo_config.environment_config_path,
             "sketch_folder": evo_config.sketch_folder,
+            "difficulty_tier": getattr(args, "difficulty_tier", "standard"),
             "ecosystem_config_path": evo_config.ecosystem_config_path,
             **{field: value for field, value in (
                 ("seed", args.seed), ("max_phases", args.max_phases),
@@ -237,6 +239,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
             query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                 environment_config_path=evo_config.environment_config_path,
+                difficulty_tier=scen_config.difficulty_tier,
                 save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                 enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
                 enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
@@ -577,6 +580,7 @@ async def run_querygen(args) -> None:
                     checkpoint = load_query_sample(path)
                     query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
                         environment_config_path=checkpoint["environment_config_path"],
+                        difficulty_tier=getattr(args, "difficulty_tier", "standard"),
                         save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
                         enable_auto_diff_binding=bool(getattr(args, "p1_auto_diff_binding", False)),
                         enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),

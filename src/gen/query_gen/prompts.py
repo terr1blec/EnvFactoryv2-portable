@@ -5,6 +5,7 @@ from src.gen.task_contract import (
     EVIDENCE_RULES,
     MAX_CHECKS,
     MAX_INITIAL_CHECKS,
+    MAX_HARD_INITIAL_CHECKS,
     MAX_LEVERS,
     MAX_PRESERVATION_CHECKS,
     MIN_LEVERS,
@@ -433,7 +434,19 @@ def _render_levers() -> str:
     )
 
 
-DESIGN_AGENT_PROMPT = """# Role
+DESIGN_HARD_MODE_ADDENDUM = """
+
+# Hard design contract
+Use 3-6 independently gradable checks, including at least two state outcomes, and 3-4 distinct
+difficulty levers including at least two world levers and one request lever. Do not reduce a
+multi-record opening to single-record CRUD. Decompose distinct branches so partial completion
+earns meaningful partial credit: for example qualified actions, exception handling, a cross-system
+handoff, and a prohibition protecting excluded look-alikes. Choose real outcomes, not redundant
+checks. Every rule, threshold and exclusion must be discoverable in public tool outputs or records;
+private planning notes are not solver evidence.
+"""
+
+_DESIGN_TEMPLATE = """# Role
 Design the TaskSpec of one hard but useful task for the CURRENT phase. You own its difficulty:
 decide what the solver must discover, derive and decide. Propose later binds the spec to real
 records, writes the user request and rejects what the world cannot support, so aim for
@@ -491,7 +504,7 @@ Earlier tasks show their levers: do not rebuild the same task. A larger set of r
 handled the same way is breadth, not difficulty.
 
 # Checks
-- One check per distinct user outcome, at most """ + str(MAX_INITIAL_CHECKS) + """ (evolution may add up to """ + str(MAX_CHECKS) + """). The maximum is a ceiling, not a target:
+- One check per distinct user outcome, at most {initial_cap} (evolution may add up to """ + str(MAX_CHECKS) + """). The maximum is a ceiling, not a target:
   do not merge distinct outcomes to stay small or split one outcome to look larger.
 - evidence_kind is state (a state change the solver makes) or preservation (a prohibition or
   ordering the solver must respect; it zeroes the reward when violated). Whenever the active tools
@@ -555,6 +568,9 @@ Use """ + str(MIN_LEVERS) + """ to """ + str(MAX_LEVERS) + """ distinct levers t
 Emit ONLY the four top-level keys ["checks", "goal", "levers", "rationale"] — never add commentary keys such as checks_note or notes.
 """
 
+
+DESIGN_AGENT_PROMPT = _DESIGN_TEMPLATE.replace("{initial_cap}", str(MAX_INITIAL_CHECKS))
+DESIGN_HARD_AGENT_PROMPT = _DESIGN_TEMPLATE.replace("{initial_cap}", str(MAX_HARD_INITIAL_CHECKS))
 
 DESIGN_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}

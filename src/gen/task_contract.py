@@ -77,6 +77,7 @@ AUTHORED_EVIDENCE_KINDS = ("state", "preservation") # Graders read tool use and 
 MAX_INITIAL_CHECKS = 5 # Initial Design cap; leaves headroom for depth evolution up to MAX_CHECKS
 MAX_CHECKS = 7 # Evolution ceiling (fits inside GradeGen MAX_SUBGOALS = 8)
 # A prohibition a do-nothing attempt satisfies rewards no work; Oct 17 easy specs had 3 of 4
+MAX_HARD_INITIAL_CHECKS = 6
 MAX_PRESERVATION_CHECKS = 2
 MIN_LEVERS = 2
 MAX_LEVERS = 4
@@ -99,6 +100,7 @@ DIFFICULTY_LEVERS = {
     "history": "The work depends on an artifact or commitment from an earlier turn (never in the first phase).",
 }
 REQUEST_LEVERS = ("implicit_reference", "action_compression", "implicit_constraint", "latent_goal")
+WORLD_LEVERS = tuple(k for k in DIFFICULTY_LEVERS if k not in REQUEST_LEVERS)
 REJECTION_REASONS = (
     "inaccessible_evidence", "unsupported_transition", "no_eligible_option",
     "inconsequential_mistake", "scope_contradiction", "non_derivable_plan",
@@ -186,6 +188,7 @@ def _snake_id(value, label: str) -> str:
 
 def parse_task_spec(
     value, *, authoring: bool = False, max_preservation: int = MAX_PRESERVATION_CHECKS, max_checks: int = MAX_CHECKS,
+    difficulty_tier: str = "standard",
 ) -> TaskSpec:
     """Validate the one Design artifact; Propose cannot amend it. Size bounds apply when authoring."""
     raw = json_payload(value)
@@ -222,6 +225,11 @@ def parse_task_spec(
             "lever": item["lever"],
             "realization": _text(item["realization"], f"{item['lever']}.realization"),
         })
+    hard = authoring and difficulty_tier == "hard"
+    if hard:
+        names = {item["lever"] for item in levers}
+        if len(names.intersection(WORLD_LEVERS)) < 2 or not names.intersection(REQUEST_LEVERS):
+            raise ModelOutputValidationError("Hard Design needs at least two world levers and one request lever.")
     checks_raw = raw["checks"]
     if not isinstance(checks_raw, list) or not checks_raw or (authoring and len(checks_raw) > max_checks):
         raise ModelOutputValidationError(f"Design needs 1-{max_checks} checks." if authoring else "Design needs checks.")
@@ -251,6 +259,8 @@ def parse_task_spec(
             mistake=_text(item["mistake"], f"{check_id}.mistake"),
         ))
         seen.add(check_id)
+    if hard and (len(checks) < 3 or sum(c.evidence_kind == "state" for c in checks) < 2):
+        raise ModelOutputValidationError("Hard Design needs at least three checks including two state subgoals.")
     if not any(check.kind == "subgoal" for check in checks):
         raise ModelOutputValidationError("Design needs at least one state check.")
     if authoring and sum(check.evidence_kind == "preservation" for check in checks) > max_preservation:

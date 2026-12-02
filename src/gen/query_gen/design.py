@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Optional, Sequence, Tuple
 from src.gen.task_contract import (
     MAX_CHECKS,
     MAX_INITIAL_CHECKS,
+    MAX_HARD_INITIAL_CHECKS,
     MAX_PRESERVATION_CHECKS,
     TaskSpec,
     json_payload,
@@ -22,7 +23,7 @@ from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
 
-from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_USER_PROMPT
+from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_HARD_MODE_ADDENDUM, DESIGN_USER_PROMPT
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
@@ -252,6 +253,7 @@ async def design(
     assert context.current_scenario.pending_phases, "Design requires a pending phase."
     # A new turn may unlock the next phase's environments
     gen._prepare_context(context)
+    tier = getattr(gen.config, "difficulty_tier", "standard")
 
     def build_prompt() -> str:
         return DESIGN_USER_PROMPT.format(
@@ -266,7 +268,7 @@ async def design(
                 }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
-        )
+        ) + (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "")
 
     output_json = await gen._run_stage(
         gen.design_agent,
@@ -278,7 +280,8 @@ async def design(
         build_prompt=build_prompt,
     )
     raw_spec = _strip_design_commentary(json_payload(last_payload(output_json["spec"])))
-    spec = parse_task_spec(raw_spec, authoring=True, max_checks=MAX_INITIAL_CHECKS)
+    spec = parse_task_spec(raw_spec, authoring=True, difficulty_tier=tier,
+                           max_checks=MAX_HARD_INITIAL_CHECKS if tier == "hard" else MAX_INITIAL_CHECKS)
     gen.logger.logger.info("✏️ Design | %s", spec.goal)
     return spec
 
