@@ -539,7 +539,9 @@ def _require_disposed_choices(
     gen, context: QueryGenContext, proposal: dict, sub_id: str, task: Task | None = None, *, reference: Attempt | None = None,
 ) -> Attempt | None:
     """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
-    from src.gen.grade_gen.bindings import format_undisposed_choices, prune_stale_unbound_fields, undisposed_choices
+    from src.gen.grade_gen.bindings import (
+        format_undisposed_choices, prune_stale_unbound_fields, unchanged_unbound_field_conflicts, undisposed_choices,
+    )
     from .execute import execute_calls, require_reference_delivery
     attempt = reference
     if attempt is None:
@@ -585,6 +587,14 @@ def _require_disposed_choices(
         logger = getattr(getattr(gen, "logger", None), "logger", None)
         if logger is not None:
             logger.info("🧹 Auto-pruned %d stale same-check unbound_fields key(s)", len(pruned))
+    unchanged_conflicts = unchanged_unbound_field_conflicts(proposal["evidence"])
+    if unchanged_conflicts:
+        raise ModelOutputValidationError(
+            "Self-contradictory binding: unchanged assertion freezes fields that binding.unbound_fields "
+            "declares free in the same check: " + json.dumps(unchanged_conflicts, ensure_ascii=False)
+            + ". Either add each truly incidental field to that unchanged assertion's ignore_fields, "
+              "or remove it from binding.unbound_fields if the record must stay strictly unchanged."
+        )
     choices = undisposed_choices(proposal["evidence"], context.current_turn.init_state,
                                  attempt.final_state, attempt.trajectory)
     if choices:

@@ -709,6 +709,30 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
     return conflicts
 
 
+def unchanged_unbound_field_conflicts(evidence: dict) -> list[dict]:
+    """Find same-check waivers for fields a preservation assertion still freezes."""
+    conflicts = set()
+    for check_id, entry in sorted(evidence.items()):
+        binding = entry.get("binding") or {}
+        unbound = binding.get("unbound_fields") or {}
+        if not unbound:
+            continue
+        for assertion in _all_binding_assertions(binding):
+            env, path = assertion.get("env"), assertion.get("path")
+            if assertion.get("op") != "unchanged" or not env or not isinstance(path, list) or not path:
+                continue
+            collection = str(path[0])
+            ignored = set(assertion.get("ignore_fields") or ())
+            for key in sorted(unbound):
+                parts = key.split(".")
+                if len(parts) >= 3 and parts[:2] == [env, collection] and parts[2] not in ignored:
+                    conflicts.add((check_id, assertion["id"], key, parts[2]))
+    return [
+        {"check": check, "assertion": assertion, "unbound_field": key, "field": field}
+        for check, assertion, key, field in sorted(conflicts)
+    ]
+
+
 def prune_stale_unbound_fields(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Remove only same-check waivers identified by the read-only conflict detector."""
     conflicts = stale_unbound_field_conflicts(evidence, initial, final, trajectory)

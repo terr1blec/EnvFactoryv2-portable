@@ -32,7 +32,10 @@ The host injects these standard-library helpers into the module; call them, neve
   (or of one env's payload); ids are strings, and an int lookup of the same id also matches.
   table() and delta() index list rows by ID, or by position when IDs are missing or repeat; use
   original lists when multiplicity matters. Each record is a copy carrying "@record":
-  [env, collection, record_id], the claim the host needs (see Interface). For payload-level
+  [env, collection, record_id], the claim the host needs (see Interface).
+  When a derived row claims multiple records, pass a fresh list of 3-element claims such as
+  [row_a["@record"], row_b["@record"]] — never mutate or append onto a single 3-element claim
+  (which produces invalid [env, collection, id, [env2, ...]]). For payload-level
   lookups the env=None claim is usable only when that collection/id has one environment owner;
   use table(whole_state, name, env=...) when the same record identity exists on several desks.
 - same_records(actual, expected, fields) -> bool: unordered multiset of row dictionaries
