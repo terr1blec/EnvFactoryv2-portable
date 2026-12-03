@@ -47,6 +47,17 @@ def test_full_path_preferred_over_leaf():
     assert conflict["compared_field"] == "lines.2.role_code"
 
 
+def test_compared_parent_field_catches_child_waiver():
+    evidence = {"c": entry([row("invoice_drafts", "charge_refs")], "invoice_drafts.charge_refs.version")}
+    conflict, = stale_unbound_field_conflicts(evidence, {}, {}, [])
+    assert conflict == {
+        "check": "c",
+        "unbound_field": "ClientBilling.invoice_drafts.charge_refs.version",
+        "assertion": "prices",
+        "compared_field": "charge_refs",
+    }
+
+
 @pytest.mark.parametrize("evidence", [
     {"A": entry([row("time_entries", "hours")]), "B": entry([row("time_entries", "cost")], "time_entries.hours")},
     {"c": entry([row("time_entries", "time_entry_id", expected=[])], "time_entries.time_entry_id")},

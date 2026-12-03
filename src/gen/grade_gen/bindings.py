@@ -700,9 +700,11 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
             for assertion_id, scopes, fields in assertions:
                 if scopes and (env, coll) not in scopes:
                     continue
-                if (field in fields or leaf in fields) and not _compared_via_join(leaf, fields):
+                parent = next((f for f in sorted(fields) if field.startswith(f + ".")), None)
+                matched = field if field in fields else (leaf if leaf in fields else parent)
+                if matched is not None and not _compared_via_join(leaf, fields):
                     conflicts.append({"check": check_id, "unbound_field": f"{env}.{coll}.{field}",
-                                      "assertion": assertion_id, "compared_field": field if field in fields else leaf})
+                                      "assertion": assertion_id, "compared_field": matched})
                     break
     return conflicts
 

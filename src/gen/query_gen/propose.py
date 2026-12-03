@@ -102,7 +102,7 @@ async def propose(
         dossier_block = dossier.render_for_prompt()
         if dossier_block:
             prompt += dossier_block
-    max_binding_repairs = 6 if getattr(gen.config, "difficulty_tier", "standard") == "hard" else 4
+    max_binding_repairs = 6
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
         if repair_attempt:

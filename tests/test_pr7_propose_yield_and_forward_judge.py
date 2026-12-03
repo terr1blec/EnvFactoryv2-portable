@@ -132,7 +132,7 @@ def test_tiered_routing(tier, configured, effort, tokens):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tier,needed,cap", [("hard", 5, 6), ("hard", 6, 6), ("hard", 7, 6), ("standard", 5, 4)])
+@pytest.mark.parametrize("tier,needed,cap", [("hard", 5, 6), ("hard", 6, 6), ("hard", 7, 6), ("standard", 6, 6), ("standard", 7, 6)])
 async def test_tool_free_binding_repairs(monkeypatch, tier, needed, cap):
     module = import_module("src.gen.query_gen.propose")
     context = QueryGenContext(config=None, id="repair", scenarios=[Scenario(
