@@ -539,7 +539,7 @@ def _require_disposed_choices(
     gen, context: QueryGenContext, proposal: dict, sub_id: str, task: Task | None = None, *, reference: Attempt | None = None,
 ) -> Attempt | None:
     """Validate choices on the replay-verified reference; binding-only repairs reuse that exact execution."""
-    from src.gen.grade_gen.bindings import format_undisposed_choices, undisposed_choices
+    from src.gen.grade_gen.bindings import format_undisposed_choices, stale_unbound_field_conflicts, undisposed_choices
     from .execute import execute_calls, require_reference_delivery
     attempt = reference
     if attempt is None:
@@ -611,6 +611,16 @@ def _require_disposed_choices(
             "or a public rule determines (a destination, time, amount, status, party or link) must be compared."
             + mirror_hint
             + draft_hint
+        )
+    stale_unbound = stale_unbound_field_conflicts(
+        proposal["evidence"], context.current_turn.init_state, attempt.final_state, attempt.trajectory,
+    )
+    if stale_unbound:
+        raise ModelOutputValidationError(
+            "Stale binding.unbound_fields entries conflict with assertions already comparing them in the same check: "
+            + json.dumps(stale_unbound, ensure_ascii=False)
+            + ". Remove these stale keys from binding.unbound_fields (keep unbound_fields only for genuinely free "
+              "or tool-generated fields that are NOT literally compared in the same check)."
         )
     require_reference_delivery(proposal["evidence"], attempt.trajectory)
     return attempt

@@ -655,6 +655,58 @@ def _scope_mentions_collection(scope_text: str, env: str, collection: str) -> bo
     return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(collection)}(?![A-Za-z0-9_])", scope_text))
 
 
+def _named_scope_targets(scope_text, collections):
+    return {
+        (env, col) for env, col in collections
+        if _scope_mentions_collection(scope_text, env, col)
+        and (env in scope_text or sum(1 for _, c in collections if c == col) == 1)
+    }
+
+
+def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
+    """Find literal row comparisons that contradict a field waiver in the same check."""
+    from src.gen.evidence import normalize_trajectory
+
+    mutated_collections = {
+        (env, name) for env, name, _, _, _ in _gg_choices(initial, final, normalize_trajectory(trajectory))
+    }
+    conflicts = []
+    for check_id, entry in sorted(evidence.items()):
+        binding = entry.get("binding") or {}
+        unbound = binding.get("unbound_fields") or {}
+        if not unbound:
+            continue
+        paths = [parts for key in sorted(unbound) if len(parts := key.split(".", 2)) == 3]
+        waived_scopes = {(env, coll) for env, coll, _ in paths}
+        assertions = []
+        for assertion in binding.get("assertions", []):
+            if assertion.get("op") not in ("rows_equal", "rows_include") or not assertion.get("expected"):
+                continue
+            sources = {
+                (s["env"], s["path"][0]) for s in assertion.get("sources", [])
+                if s.get("env") and s.get("path")
+            }
+            fields = set(assertion.get("fields") or [])
+            scopes = _named_scope_targets(assertion.get("scope"), mutated_collections)
+            if not scopes:
+                # A direct source can identify the waived collection even without a reference choice there.
+                scopes = sources & (mutated_collections | waived_scopes) if mutated_collections else sources
+            if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS for f in fields):
+                scopes = waived_scopes & mutated_collections
+            assertions.append((assertion["id"], scopes or sources, fields))
+
+        for env, coll, field in paths:
+            leaf = field.rsplit(".", 1)[-1]
+            for assertion_id, scopes, fields in assertions:
+                if scopes and (env, coll) not in scopes:
+                    continue
+                if (field in fields or leaf in fields) and not _compared_via_join(leaf, fields):
+                    conflicts.append({"check": check_id, "unbound_field": f"{env}.{coll}.{field}",
+                                      "assertion": assertion_id, "compared_field": field if field in fields else leaf})
+                    break
+    return conflicts
+
+
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Values the reference chose that no assertion compares and no binding declares unbound.
 
@@ -677,9 +729,7 @@ def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: l
             # Prefer explicit target collections named in assertion.scope over read-only lookup sources
             # (e.g. a contact read from `store_contacts` and written into `offer_versions`).
             scope_targets = [
-                (env, [col]) for env, col in sorted(mutated_collections)
-                if _scope_mentions_collection(scope_text, env, col)
-                and (env in scope_text or sum(1 for _, c in mutated_collections if c == col) == 1)
+                (env, [col]) for env, col in sorted(_named_scope_targets(scope_text, mutated_collections))
             ]
             if scope_targets:
                 scopes = scope_targets
