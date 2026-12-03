@@ -15,7 +15,9 @@
   - Live verified on HPC4 (`outputs/pr8_family_live_20261203_1638`): first qualified Contrastive Family run (`rc=0 | valid_tasks=1 | qualified_graders=1`, Variant 1 `variant_baseline_execute` passed 9 trials + full `AuditAgent` -> `trustworthy=True`, atomically persisted `family.json` + variant bundle).
 - **PR 9 (`381eda4`, `terr1blec/pr9-auto-prune-and-sources`)**: Auto-prunes deterministic same-check stale `unbound_fields` via `prune_stale_unbound_fields()` inside `_require_disposed_choices()` **before** `undisposed_choices()` (0 wasted LLM repair turns, strictly tighter contract, never leaks uncovered choices) + explicit assertion-local `sources` completeness guidance in `PROPOSE_AGENT_PROMPT` (targeting the 7/10 `missing_fact` Review rejections in `prod10_hard_20261203_1925`).
   - Targeted PR 1–9 + qualification/delivery/tiered-routing suite: **407 passed**.
-  - Note on `prod10_hard_20261203_1925` (`MAX_PARALLEL=4`, `GEN_MAX_TOKENS_CAP=65536`): `HarborCloud (306)` hit `valid=1, qual=1, trustworthy=True, adj=1, 2.58M tokens` (PR 5 adjudication resolved a `True -> False` noise flip); `BrookhavenBackflow (304)` and `CedarWorks (307)` reached `GradeGen`/`AuditAgent` after PR 5 adjudication before hitting 3600s under 4-batch concurrency; 5/10 ecosystems hit `ReviewAgent` 65k truncation -> **raise `GEN_MAX_TOKENS_CAP=98304` and use `MAX_PARALLEL=2` on HPC4**!
+  - Live verified on HPC4 (`outputs/prod4_pr9_20261204_0037`, `MAX_PARALLEL=2`, `GEN_MAX_TOKENS_CAP=98304`): jumped `GradeGen` reach rate from **30% (3/10)** in `prod10_hard` to **75% (3/4)** (`CedarWorks 307`, `MapleAdvisory 301`, `OcotilloDam 308`), cut `CedarWorks` wall time in half (`3648s -> 1891s`, `valid=1`, 6 checks, 8 writes), eliminated `missing_fact` on `MapleAdvisory` & `OcotilloDam`, and exposed the exact 4 remaining latency/contract bottlenecks fixed in PR 10 + PR 11.
+- **PR 10 (`e6ca518`, `terr1blec/pr10-review-headroom-unchanged-guard`)**: Raised `configs/gen/query_gen.yaml` `review.max_tokens: 65536 -> 98304` (eliminating 5-minute 65k Review truncations), added deterministic `unchanged_unbound_field_conflicts()` in `src/gen/grade_gen/bindings.py` + `src/gen/query_gen/propose.py` (catching same-check `unchanged(ignore_fields)` vs `unbound_fields` self-contradictions before Review/GradeGen), and added explicit `@record` multi-claim list guidance (`[row_a["@record"], row_b["@record"]]`, never `.append(...)`) in `src/gen/grade_gen/prompts.py`. Targeted suite: **414 passed**.
+- **PR 11 (`ce178e5`, `terr1blec/pr11-contract-repair-and-headroom`)**: Made `_repair_grade_contract` tool-free (`allow_tools=False` from attempt 0 in `src/gen/query_gen/propose.py` with read-only host state diff + in-loop drift guard, saving ~2 min / 300k tokens and eliminating `contract_repair_drift`), extended `_auto_unpin_generated_ids` and `PROPOSE_HARD_MODE_ADDENDUM` to cover `prior_version` alongside `version`/`previous_version`/`revision`, raised `configs/gen/grade_gen.yaml` `audit.max_tokens: 65536 -> 98304`, and added valid check IDs to `src/gen/grade_gen/state.py` `parse_edits` unknown-check error. Targeted suite: **453 passed**.
 
 **Full-repository pytest status (on `main` after PR 1–8):**
 - Targeted PR 1–8 + qualification/delivery/tiered-routing suite: **404 passed in 13.13s**.
@@ -98,7 +100,7 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
    export HPC4_DEEPSEEK_BASE_URL="http://10.120.81.43:8787/v1"
    export GEN_MAX_CONCURRENT_REQUESTS="4"
    export GEN_CONNECTION_MAX_RETRIES="5"
-   export GEN_MAX_TOKENS_CAP="65536"
+   export GEN_MAX_TOKENS_CAP="98304"
    export GEN_EFFORT_CAP="high"
    export GEN_IDLE_TIMEOUT="180"
    export GEN_REQUEST_TIMEOUT="300"
@@ -133,9 +135,9 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
 
 ## Next Steps
 
-1. **Multi-ecosystem Hard-mode & Contrastive-Family production batch on HPC4** using `main` (PR 1–7 + `8f3cd0a`, `--batch-timeout auto`), measuring sustained `valid/qual` yield across 5+ ecosystems and verifying 2–3 variant Contrastive Families end-to-end with the universal `ForwardJudge(effort=low)` fix.
+1. **Post-PR-10+11 Multi-ecosystem Hard-mode production batch on HPC4** (`MAX_PARALLEL=2`, `GEN_MAX_TOKENS_CAP=98304`, `--batch-timeout auto`) to verify sustained `valid=1, qual=1` yield jump after PR 10 + PR 11.
 2. **Small-model (`Qwen3.5-4B`) difficulty & shaped-reward calibration** once a GPU/NPU card is released on `hpc4` (local weights already at `/data/user/zyu346/model/Qwen3.5-4B` and `/data/share/mxubh/models/Qwen3.5/Qwen3.5-4B`).
-3. **Further `ProposeAgent` binding-repair convergence** (PR 8 candidate if multi-eco sweep shows remaining `Propose` retries): investigate why `ClientBilling.time_entries[TE-2026-0010]` occasionally needed 5+ binding repairs on `MapleAdvisory` (history truncation at 260k chars during repair loop).
+3. **Further multi-variant Contrastive Family batches** (`--p1-contrastive-family --p1-contrastive-family-variants 2 --p1-blind-collision-samples 2 --batch-timeout auto`) on newly qualified Hard worlds.
 
 ---
 
@@ -152,5 +154,5 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
   `docker exec hpc-easyconnect sh -c 'killall danted 2>/dev/null || true; sleep 1; /usr/sbin/danted -D -f /run/danted.conf'`.
 - **HPC4 Python version**: `src/gen/scen_gen/__init__.py` uses Python 3.12+ PEP-701 f-string syntax. Use `/data/anaconda3/bin/python3` (Python 3.13.9) on `hpc4`, NOT `EnvFactoryRebuttal/envs/eval` (Python 3.11 + `torch_npu`).
 - **HPC4 `LITELLM_LOCAL_MODEL_COST_MAP=True`**: Required on `hpc4` so `import litellm` doesn't hang trying to fetch model cost JSON from GitHub.
-- **HPC4 effort & max_tokens**: HPC4 rejects `reasoning_effort="medium"` with `HTTP 400`; keep `GEN_MODEL="deepseek-hpc4"` and `GEN_MAX_TOKENS_CAP="65536"` when `GEN_EFFORT_CAP="high"`.
+- **HPC4 effort & max_tokens**: HPC4 rejects `reasoning_effort="medium"` with `HTTP 400`; keep `GEN_MODEL="deepseek-hpc4"` and `GEN_MAX_TOKENS_CAP="98304"` when `GEN_EFFORT_CAP="high"` (matching `review.max_tokens=98304` and `audit.max_tokens=98304`).
 - **Test layout & remote hygiene**: Keep all maintained test files directly under `tests/` (no nested subdirs). Always target `fork` (`terr1blec/EnvFactoryv2`), never upstream.
