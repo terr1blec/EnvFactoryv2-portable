@@ -10,10 +10,11 @@
 - **PR 4 (`18d551c` + `bd8ce10`, `terr1blec/pr4-hard-frontload-contrast-retry`)**: Hard-mode default `max_task_evolve=0` (with `--max-task-evolve` CLI override on both `run_scengen` and `--resume`), front-loaded Hard difficulty addenda (cross-env multi-write chains, non-filterable derivation, compact `8-14` core / `3-6` aux `SeedAgent` sizing, and `PROPOSE_HARD_MODE_ADDENDUM` with anti-hand-holding + unique-derivability guardrail), `ProposeAgent` tool-free `max_binding_repairs=4` + actionable `answer_facts.key` hint, and 1-round bounded retry for missing `supported_variations` in `ContrastAgent` (sharing `uncovered_variation_targets` with `GradeGen`). Independently audited `APPROVE` by Claude `claude-sonnet-5-5`.
 - **PR 5 (`1af9cc4`, `terr1blec/pr5-grade-label-adjudication`)**: Fail-closed independent high-effort (`effort="high"`, full `config.max_tokens`, neutral non-leading `ADJUDICATION_NOTE`, zero grader leakage) `BackwardJudge` adjudication for contested non-target subgoal `label_dispute`s across both Contrast (`trials[1:]`) and Audit (`audit_trials`) negative trials, bounded to 1 adjudication per trial, with strict fail-closed validation (negative decision preserved, no target/constraint flips, serving effort-cap guard) and confirmed-dispute promotion to blocking `check_mismatch` for `GradeAgent` repair. Independently audited `APPROVE` by Claude `claude-sonnet-5-5`.
 - **PR 6 (`ad6e274`, `terr1blec/pr6-timeout-and-contrastive-family`)**: Scoped timeout tuning (`--batch-timeout auto` scaling for Standard/Hard single tasks & 2–5 variant contrastive families, automatic soft-deadline derivation with 20% headroom clamped to `[300s, 900s]` when `--batch-timeout >= 300s`, `BATCH_SOFT_DEADLINE` ContextVar reset hygiene, `--resume` timeout parity, `run.json` `timeouts` recording, soft-deadline guard on `_repair_grade_contract` and between family variants) + end-to-end `QueryGen.gen_contrastive_family` wiring in both `ScenGen` and `--resume` (fixing `_save_sample` signature, `opening_envs`, `root_folder`, `goal_kind` mismatch on non-mutate variants, per-variant fault isolation, atomic incremental `family.json`, and `--p1-contrastive-family-variants 2..5`). Independently audited `APPROVE` by Claude `claude-sonnet-5-5`.
+- **PR 7 (`c2b8623` + `8f3cd0a`, `terr1blec/pr7-propose-yield-forward-judge`)**: Read-only `diagnose_delivery_missing()` in `answer_delivery.py` (0 semantic changes to `evaluate_delivery`, verified via 6,000-case fuzz) + actionable `require_reference_delivery` error reporting exact `expected`, `type`, `key_field`, `reason`, and competing `observed` values; universal `ForwardJudge` protection under `--p1-tiered-routing` (`effort="low", max_tokens>=32768` across all tiers, eliminating `effort="none"` self-contradictory `decision=false` kills while keeping `BackwardJudge` fast at `effort="none"` + PR 5 adjudication); Hard-mode tool-free `max_binding_repairs=6`; and versioned-correction anti-pinning guidance in `PROPOSE_HARD_MODE_ADDENDUM`.
 
-**Full-repository pytest status (on `main` after PR 1–6):**
+**Full-repository pytest status (on `main` after PR 1–7):**
 - Command: `/opt/anaconda3/envs/tool-agent/bin/python -m pytest tests/ --continue-on-collection-errors -q --tb=no`
-- Result: **4779 passed, 2 failed, 46 errors, 26 skipped, 27 subtests passed** (+52 new tests across PR 5–6, +116 total across PR 1–6, **0 regressions relative to baseline `2ff9f5f`**; targeted PR 1–6 + core suite: **320 passed in 31.37s**).
+- Result: **4802 passed, 2 failed, 46 errors, 26 skipped, 27 subtests passed** (+23 new tests in PR 7, +139 total across PR 1–7, **0 regressions relative to baseline `2ff9f5f`**; targeted PR 1–7 + answer_delivery + tiered routing suite after `8f3cd0a`: **281 passed in 11.57s**).
 - **Explicit baseline missing-dependency failures (all pre-existing on `2ff9f5f`, 0 introduced)**:
   - `tests/test_slime_evaluation_adapter.py`: 2 failed (uninitialized `slime/` git submodule)
   - `tests/test_slime_launch_config.py`: 45 errors (uninitialized `slime/` git submodule)
@@ -68,9 +69,10 @@ Ran 5 verified multi-env ecosystems (`MAX_PARALLEL=2`, `--difficulty-tier hard -
 - **PR 6 End-to-End Contrastive Family & Auto Timeout (`outputs/pr6_family_live_20261203_1311`)**:
   - Ran real CLI `run_gen.py --resume <MapleAdvisory_102> --p1-contrastive-family --p1-contrastive-family-variants 2 --batch-timeout auto`.
   - Verified `--batch-timeout auto` resolved to `batch_timeout=4200.0s, batch_soft_timeout=3360.0s` (recorded in `run.json`), minted a fresh non-destructive output folder, planned `baseline_execute` + `partial_write_scope` (`M4_write_scope_restriction`), cleanly skipped variant 2 with `skipped_soft_deadline` after soft timeout, and atomically persisted `family.json` before hard timeout.
-- **New `ProposeAgent` / `ForwardJudge` Bottlenecks Exposed in `outputs/pr5_live_20261203_1055` & `pr6_family_live_20261203_1311` (Next PR 7 Targets)**:
-  1. `reference_reply does not state the requested answer facts` omits the host-computed expected value/format, causing `ProposeAgent` to blind-guess 5 times in a row (killed 3 candidates across `MapleAdvisory` and `pr6_family`).
-  2. Under `--p1-tiered-routing`, `ForwardJudgeAgent` at `effort="none"` on complex 40-step 3-env Hard plans returned `decision=false` on `FoundryWorks` candidate 2 while its own evidence concluded `"No failing provenance. All material literals appear warranted"`.
+- **PR 7 Live End-to-End Hard-Mode Verification (`FoundryWorks seed=205`, `outputs/pr7_hard_FoundryWorks_20261203_1516`)**:
+  - Full fresh run (`Plan -> Seed -> Design -> Propose -> ForwardJudge(effort=low) -> Review -> BackwardJudge -> BlindSolver -> Contrast -> GradeGen -> AuditAgent`) with `--difficulty-tier hard --batch-timeout auto` (`3600s / soft 2880s`): **`rc=0 | valid=1 | qual=1 | trustworthy=True | 2557.5s (42.6m)`**!
+  - `ForwardJudge(effort=low)` verified cleanly (`Reasoning: 9198`), `ContrastAgent` passed 1-shot, `GradeGen` passed 1-shot + 3 adversarial `AuditAgent` cases, `reward.py` (799 lines) replayed `ref=(reward=1.0, success=True, shaped=1.0)` vs `noop=(reward=0.0, success=False, shaped=0.5)`. World: 2 envs (`ShopOffice`, `SafetyDesk`), 61 records, 13 cross-env shared keys, 5 checks (3 subgoals + 2 constraints), 5 writes.
+  - Meanwhile `pr7_family_live_20261203_1516` confirmed **0 `reference_reply` blind-guess failures** and exposed `ForwardJudge(effort=none)` self-contradicting in `standard` mode too (`"Decision should be true... Final: true." -> decision=false`), immediately fixed in `8f3cd0a`.
 
 ---
 
@@ -100,8 +102,8 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
 
    # Single Hard task (--batch-timeout auto -> 3600s / soft 2880s):
    .venv/bin/python scripts/gen/run_gen.py \
-     --ecosystem FrostRidgeDeicing \
-     --num-batches 1 --concurrency 1 --max-phases 1 --seed 105 \
+     --ecosystem FoundryWorks \
+     --num-batches 1 --concurrency 1 --max-phases 1 --seed 205 \
      --no-enable-envs-extension --no-evolve \
      --difficulty-tier hard \
      --p1-propose-compaction --p1-tiered-routing \
@@ -109,8 +111,7 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
      --batch-timeout auto \
      --save-folder outputs/prod_hard_run
 
-   # Or mint a 2-variant contrastive sibling family from a fresh or --resume world
-   # (--batch-timeout auto -> 5400s / soft 4500s in hard, 4200s / soft 3360s in standard):
+   # Or mint a 2-variant contrastive sibling family from a fresh or --resume world:
    .venv/bin/python scripts/gen/run_gen.py \
      --ecosystem MapleAdvisory \
      --num-batches 1 --concurrency 1 --max-phases 1 --seed 102 \
@@ -127,11 +128,9 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
 
 ## Next Steps
 
-1. **PR 7 — `ProposeAgent` `reference_reply` Expected-Value Hint + `ForwardJudge` Tiered-Routing Guard**:
-   - Include the host-computed expected value (and currency/timestamp format cue) in the `reference_reply does not state the requested answer facts` validation error so `ProposeAgent` fixes it in 1 turn instead of blind-guessing 5x.
-   - Keep `ForwardJudgeAgent` at `effort="low"` (instead of `effort="none"`) under `--p1-tiered-routing` in Hard mode (or generally), eliminating false-negative `decision=false` flips on valid 40-step 3-env plans while keeping `BackwardJudgeAgent` fast at `effort="none"` (now protected by PR 5's high-effort adjudicator).
-2. **Optional `version=1` pin guard** (`BrookhavenBackflow 204`): warn `ProposeAgent` / `ReviewAgent` against pinning `version=1` on documented versioned-correction tools when a versioned correction path exists.
-3. **Full Hard-mode multi-ecosystem + contrastive-family production sweep** once PR 7 lands.
+1. **Multi-ecosystem Hard-mode & Contrastive-Family production batch on HPC4** using `main` (PR 1–7 + `8f3cd0a`, `--batch-timeout auto`), measuring sustained `valid/qual` yield across 5+ ecosystems and verifying 2–3 variant Contrastive Families end-to-end with the universal `ForwardJudge(effort=low)` fix.
+2. **Small-model (`Qwen3.5-4B`) difficulty & shaped-reward calibration** once a GPU/NPU card is released on `hpc4` (local weights already at `/data/user/zyu346/model/Qwen3.5-4B` and `/data/share/mxubh/models/Qwen3.5/Qwen3.5-4B`).
+3. **Further `ProposeAgent` binding-repair convergence** (PR 8 candidate if multi-eco sweep shows remaining `Propose` retries): investigate why `ClientBilling.time_entries[TE-2026-0010]` occasionally needed 5+ binding repairs on `MapleAdvisory` (history truncation at 260k chars during repair loop).
 
 ---
 
