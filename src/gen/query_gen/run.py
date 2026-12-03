@@ -121,6 +121,7 @@ class QueryGenConfig(GenConfig):
     enable_tiered_routing: bool = False
     blind_collision_samples: int = 0
     contrastive_family_enabled: bool = False
+    contrastive_family_max_variants: int = 3
 
     # File management
     save_folder: str = "tasks"
@@ -155,6 +156,8 @@ class QueryGenConfig(GenConfig):
             raise ValueError("enable_propose_compaction must be a boolean.")
         if type(self.enable_tiered_routing) is not bool:
             raise ValueError("enable_tiered_routing must be a boolean.")
+        if type(self.contrastive_family_max_variants) is not int or not 2 <= self.contrastive_family_max_variants <= 5:
+            raise ValueError("contrastive_family_max_variants must be an integer between 2 and 5.")
         if type(self.contrastive_family_enabled) is not bool:
             raise ValueError("contrastive_family_enabled must be a boolean.")
         if type(self.blind_collision_samples) is not int or self.blind_collision_samples < 0:
@@ -270,6 +273,30 @@ def _plan_of(sample: dict) -> dict:
     ]}
 
 
+def family_summary(result: dict) -> dict:
+    """Serializable snapshot shared by family.json and both batch entry points."""
+    rows = []
+    for item in result["variants"]:
+        context = item["context"]
+        row = {key: item[key] for key in ("status", "outcome", "folder", "error", "valid_tasks", "qualified_graders")}
+        rows.append({**item["family"], **row, "phases_done":
+            sum(p.status == "done" for p in context.phases) if context is not None else 0})
+    return {"family_id": result["family"].family_id, "split_group": result["family"].split_group,
+            "family_manifest": result["family_manifest"], "valid_tasks": result["valid_tasks"],
+            "qualified_graders": result["qualified_graders"], "variants": rows}
+
+
+
+def family_outcome(summary: dict) -> tuple[str, str, str]:
+    if not summary["valid_tasks"]:
+        return "failed", "failed", "no_valid_tasks"
+    if any(item["status"] == "skipped_soft_deadline" for item in summary["variants"]):
+        return "incomplete", "partial", "soft_deadline"
+    if any(not item["valid_tasks"] or item["error"] for item in summary["variants"]):
+        return "incomplete", "partial", "partial_family"
+    return "succeeded", "completed", ""
+
+
 class QueryGen(Gen):
     def __init__(
         self,
@@ -279,7 +306,10 @@ class QueryGen(Gen):
         *,
         batch_folder: Optional[str | Path] = None,
     ):
-        self.tool_manager = tool_manager or ToolManager(str(config.environment_config_path))
+        registry = config.environment_config_path
+        self.tool_manager = tool_manager or ToolManager(
+            str(registry), require_snapshot_hashes=Path(registry).name == "lifecycle.json",
+        )
         self.grade_gen_config = grade_gen_config
         super().__init__(config)
         # Lazy import avoids query_gen package initialization cycling through runtime.
@@ -911,16 +941,47 @@ class QueryGen(Gen):
             witnesses.append(entry)
         return witnesses
 
+    def _checkpoint_manager(self, ckpt: Optional[dict]) -> Optional[ToolManager]:
+        if ckpt is not None:
+            registry = Path(ckpt["environment_config_path"])
+            if registry.name == "lifecycle.json" or str(registry) != str(self.config.environment_config_path):
+                return ToolManager(str(registry), require_snapshot_hashes=True)
+        return None
+
+    def _restore_checkpoint(self, context: QueryGenContext, ckpt: dict, checkpoint_manager: Optional[ToolManager]) -> None:
+        if checkpoint_manager is not None:
+            from src.gen.lifecycle import LifecycleRuntime
+            self.tool_manager = checkpoint_manager
+            self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
+            self._replace_config(environment_config_path=ckpt["environment_config_path"])
+        context.envs = ckpt["envs"]
+        context.persona = ckpt.get("persona", "")
+        context.plan = ckpt.get("plan") or _plan_of(ckpt)
+        for index, item in enumerate(ckpt.get("scenarios", [])):
+            if not isinstance(item, dict) or not item.get("seed_receipt"):
+                raise ValueError(
+                    f"Scenario {index} is missing a declarative Seed receipt and "
+                    "cannot be resumed or qualified."
+                )
+        context.scenarios = [
+            load_scenario(item) for item in ckpt.get("scenarios", [])
+        ]
+        for scenario in context.scenarios[:-1]:
+            self._validate_checkpoint_replay(scenario)
+
     async def gen_contrastive_family(
         self,
-        context: QueryGenContext,
+        context: Optional[QueryGenContext] = None,
         variant_specs=None,
         *,
+        ckpt_path: Optional[str | Path] = None,
         base_situation: Optional[str] = None,
         conflict_perturbation=None,
         forbidden_env: Optional[str] = None,
+        max_variants: Optional[int] = None,
+        family_folder: Optional[str | Path] = None,
     ) -> dict:
-        """Build a 2-3 sibling contrastive TaskFamily from one frozen opening world and generate each variant."""
+        """Build a sibling contrastive TaskFamily from one frozen opening world and generate each variant."""
         from src.gen.task_family import (
             build_contrastive_family,
             default_contrastive_trio,
@@ -928,14 +989,23 @@ class QueryGen(Gen):
             plan_contrastive_family,
         )
 
+        if context is None:
+            if ckpt_path is None:
+                raise ValueError("Contrastive family generation requires context or ckpt_path.")
+            ckpt = load_query_sample(ckpt_path)
+            context = QueryGenContext(config=self.config, id=ckpt["id"])
+            self._restore_checkpoint(context, ckpt, self._checkpoint_manager(ckpt))
+            if context.current_scenario:
+                self._validate_checkpoint_replay(context.current_scenario)
         scenario = context.current_scenario
         if scenario is None:
             raise ValueError("Contrastive family generation requires a seeded scenario.")
         base_phase = scenario.phases[0] if scenario.phases else None
+        opening_envs = list(base_phase.envs if base_phase else context.envs)
         situation = base_situation or (base_phase.event.situation if base_phase else scenario.narrative)
         base_world = freeze_world(
             scenario.state,
-            list(context.envs),
+            opening_envs,
             clock=scenario.start_time,
             world_validation=(scenario.seed_receipt or {}).get("world_validation"),
         )
@@ -946,17 +1016,40 @@ class QueryGen(Gen):
                 situation, conflict_perturbation=conflict_perturbation, forbidden_env=forbidden_env,
             )
         else:
+            count = self.config.contrastive_family_max_variants if max_variants is None else max_variants
             specs = plan_contrastive_family(
-                base_world, situation, max_variants=3, tool_manager=self.tool_manager,
+                base_world, situation, max_variants=count, tool_manager=self.tool_manager,
             )
         family = build_contrastive_family(base_world, specs, tool_manager=self.tool_manager)
         outputs = []
         base_folder = self.batch_folder
-        for variant in family.variants:
+        root = Path(family_folder) if family_folder is not None else base_folder or self._task_folders.get(context.id)
+        manifest = root / "family.json" if root is not None else None
+        result = {"family": family, "variants": outputs, "family_manifest": str(manifest) if manifest else None,
+                  "valid_tasks": 0, "qualified_graders": 0}
+
+        def record(item: dict) -> None:
+            outputs.append(item)
+            result["valid_tasks"] += item["valid_tasks"]
+            result["qualified_graders"] += item["qualified_graders"]
+            if manifest:
+                atomic_write(manifest, family_summary(result))
+
+        for v_idx, variant in enumerate(family.variants):
+            family_meta = {"family_id": family.family_id, "split_group": family.split_group,
+                           **variant.model_dump(include={"variant_id", "archetype", "comparison_axis",
+                               "expected_action_mode", "work_primitives", "perturbation_operator",
+                               "base_world_sha256", "delta_sha256"}, mode="json")}
+            item = dict(variant=variant, family=family_meta, context=None, folder=None,
+                        error=None, valid_tasks=0, qualified_graders=0)
+            if v_idx and past_soft_deadline():
+                self.logger.logger.info("⏭️ Soft deadline: stopping contrastive family before variant %s", variant.variant_id)
+                record({**item, "status": "skipped_soft_deadline", "outcome": "skipped_soft_deadline"})
+                continue
             variant_scenario = Scenario(
                 narrative=(
                     f"{scenario.narrative}\n\n"
-                    f"Contrastive Variant ({variant.archetype} / {variant.comparison_axis}):\n"
+                    f"Contrastive Variant ({variant.archetype} / {variant.comparison_axis} / {variant.expected_action_mode}):\n"
                     + "\n".join(f"- {item}" for item in variant.constraint_overlay)
                 ),
                 start_time=scenario.start_time,
@@ -964,7 +1057,11 @@ class QueryGen(Gen):
                 phases=[
                     Phase(
                         id=f"phase_0_{variant.variant_id}",
-                        envs=list(base_phase.envs if base_phase else context.envs),
+                        envs=list(opening_envs),
+                        goal_kind=base_phase.goal_kind if base_phase and variant.expected_action_mode == "mutate" else None,
+                        goal_dependencies={k: v for k, v in base_phase.goal_dependencies.items() if k in opening_envs}
+                            if base_phase and variant.expected_action_mode != "noop_hold" else {},
+                        writing_style=deepcopy(base_phase.writing_style) if base_phase else None,
                         event=Event(
                             description=(base_phase.event.description if base_phase else "Complete the variant objective."),
                             scheduled_at=scenario.start_time,
@@ -987,33 +1084,48 @@ class QueryGen(Gen):
                 config=context.config,
                 id=f"{context.id}__{variant.variant_id}",
                 persona=context.persona,
-                envs=list(context.envs),
+                envs=list(opening_envs),
+                planning_envs=list(context.planning_envs or opening_envs),
+                plan=deepcopy(context.plan),
                 scenarios=[variant_scenario],
             )
-            family_meta = {
-                "family_id": family.family_id,
-                "split_group": family.split_group,
-                "variant_id": variant.variant_id,
-                "archetype": variant.archetype,
-                "comparison_axis": variant.comparison_axis,
-                "expected_action_mode": variant.expected_action_mode,
-                "base_world_sha256": variant.base_world_sha256,
-                "delta_sha256": variant.delta_sha256,
-            }
-            if base_folder is not None:
-                self.batch_folder = Path(base_folder) / f"variant_{variant.variant_id}"
-                self.batch_folder.mkdir(parents=True, exist_ok=True)
+            item["context"] = variant_ctx
             try:
+                if not variant.variant_id or Path(variant.variant_id).name != variant.variant_id:
+                    raise ValueError("variant_id must be a single path component")
+                # Standalone siblings share the first eight id characters used by task_folder().
+                parent = root if root is not None else self.task_folder(context)
+                folder = parent / f"variant_{variant.variant_id}"
+                folder.mkdir(parents=True, exist_ok=True)
+                self.batch_folder = folder
+                self.use_task_folder(variant_ctx.id, folder)
+                item["folder"] = str(folder)
                 await self.gen(context=variant_ctx)
-                for turn in variant_ctx.turns:
-                    for t in turn.tasks:
-                        t.construction["family"] = deepcopy(family_meta)
-                if variant_ctx.turns and hasattr(self, "_save_sample"):
-                    self._save_sample(variant_ctx)
+            except Exception as exc:
+                variant_ctx.error = f"{type(exc).__name__}: {exc}"
+                variant_ctx.status = "finalized"
+                variant_ctx.outcome = "failed"
+                self.logger.logger.warning("Variant %s failed: %s", variant.variant_id, variant_ctx.error)
             finally:
-                self.batch_folder = base_folder
-            outputs.append({"variant": variant, "context": variant_ctx, "family": family_meta})
-        return {"family": family, "variants": outputs}
+                try:
+                    for turn in variant_ctx.turns:
+                        for task in turn.tasks:
+                            task.construction["family"] = deepcopy(family_meta)
+                    if variant_ctx.turns and hasattr(self, "_save_sample"):
+                        self._save_sample(variant_ctx, status=variant_ctx.status or "finalized",
+                                          outcome=variant_ctx.outcome or "succeeded", error=variant_ctx.error)
+                except Exception as exc:
+                    variant_ctx.error = f"{type(exc).__name__}: {exc}"
+                    variant_ctx.outcome = "failed"
+                    self.logger.logger.warning("Saving variant %s failed: %s", variant.variant_id, exc)
+                finally:
+                    self.batch_folder = base_folder
+                valid = [t.best_task for t in variant_ctx.turns
+                         if t.best_task and t.best_task.validity_status == "valid"]
+                item.update(valid_tasks=len(valid), qualified_graders=sum(t.grade_trustworthy is True for t in valid))
+                record({**item, "status": variant_ctx.status or "finalized",
+                        "outcome": variant_ctx.outcome or "incomplete", "error": variant_ctx.error})
+        return result
 
     async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> Task:
         """Qualify, then repair contract defects without changing the request or reference."""
@@ -1035,6 +1147,10 @@ class QueryGen(Gen):
                 if item.get("kind") == "contract_defect" and item.get("owner") == "query_gen"
             ]
             if task.grade_trustworthy is True or task.grade_status == "infra_error" or not findings:
+                break
+            if past_soft_deadline():
+                self.logger.logger.info("⏭️ Soft deadline: skipping contract repair round %d for candidate %d",
+                                        repair + 1, task.candidate_index)
                 break
             turn = context.current_turn
             candidate = Task(
@@ -1614,11 +1730,7 @@ class QueryGen(Gen):
     ) -> QueryGenContext:
         # Authenticate frozen sources before adopting or finalizing over the original checkpoint.
         ckpt = load_query_sample(ckpt_path) if ckpt_path else None
-        checkpoint_manager = None
-        if ckpt is not None:
-            registry = Path(ckpt["environment_config_path"])
-            if registry.name == "lifecycle.json" or str(registry) != str(self.config.environment_config_path):
-                checkpoint_manager = ToolManager(str(registry), require_snapshot_hashes=True)
+        checkpoint_manager = self._checkpoint_manager(ckpt)
         context = context or QueryGenContext(config=self.config, id=uuid4().hex)
         batch_folder = self.batch_folder
         if batch_folder is not None:
@@ -1642,25 +1754,7 @@ class QueryGen(Gen):
                         self.use_task_folder(context.id, registry.parent)
                     elif batch_folder is not None:
                         self.use_task_folder(context.id, batch_folder)
-                if checkpoint_manager is not None:
-                    from src.gen.lifecycle import LifecycleRuntime
-                    self.tool_manager = checkpoint_manager
-                    self.lifecycle_runtime = LifecycleRuntime(self.tool_manager)
-                    self._replace_config(environment_config_path=ckpt["environment_config_path"])
-                context.envs = ckpt["envs"]
-                context.persona = ckpt.get("persona", "")
-                context.plan = ckpt.get("plan") or _plan_of(ckpt)
-                for index, item in enumerate(ckpt.get("scenarios", [])):
-                    if not isinstance(item, dict) or not item.get("seed_receipt"):
-                        raise ValueError(
-                            f"Scenario {index} is missing a declarative Seed receipt and "
-                            "cannot be resumed or qualified."
-                        )
-                context.scenarios = [
-                    load_scenario(item) for item in ckpt.get("scenarios", [])
-                ]
-                for scenario in context.scenarios[:-1]:
-                    self._validate_checkpoint_replay(scenario)
+                self._restore_checkpoint(context, ckpt, checkpoint_manager)
                 self.logger.logger.info("📌 Resumed from checkpoint %s | envs: %s", ckpt_path, ", ".join(context.envs))
             # Open the folder before any stage logs; ScenGen already opened it at Plan time
             if context.envs:
