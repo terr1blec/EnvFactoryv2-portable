@@ -336,6 +336,12 @@ Source shapes:
   {"kind": "initial", "env": "exact environment", "path": ["collection", "record_id", "field"],
    "tool": "public read tool exposing this fact"},
   {"kind": "tool", "tool": "public tool whose documentation settles the rule"}.
+Assertion-local sources completeness: Review audits every frozen literal in rows_equal and
+rows_include expected rows strictly against that assertion's own sources list. It never borrows
+sources from other assertions or global tool_calls. Cite the initial sources (env, path, and
+public read tool) and any request quotes or tool rules needed to establish every frozen ID,
+address, type, status, amount, date, and selection rule. Include each read-only listing or get
+tool you relied on for those facts, even if it already appears in tool_calls.
 Use publicly discoverable initial facts for identities/values. A historical example establishes
 its own facts, not mandatory choices for another transaction without an applicable public rule.
 A private snapshot or solver-written readback cannot establish independent authority.

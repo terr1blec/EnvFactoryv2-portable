@@ -1,11 +1,13 @@
 import json
+from copy import deepcopy
 from types import SimpleNamespace as NS
 
 import pytest
 
 from src.gen import GenContextManager
-from src.gen.grade_gen.bindings import stale_unbound_field_conflicts
+from src.gen.grade_gen.bindings import prune_stale_unbound_fields, stale_unbound_field_conflicts, undisposed_choices
 from src.gen.query_gen import execute, propose
+from src.gen.query_gen.prompts import PROPOSE_AGENT_PROMPT
 from src.gen.query_gen.query import Event, Phase, Scenario, Task
 from src.gen.query_gen.run import QueryGenContext
 from src.utils.decorator import ModelOutputValidationError
@@ -67,7 +69,10 @@ def test_compared_parent_field_catches_child_waiver():
     {"c": entry([{"id": "keep", "op": "unchanged", "ignore_fields": ["hours"]}], "time_entries.hours")},
 ])
 def test_legitimate_waivers(evidence):
+    original = deepcopy(evidence)
     assert stale_unbound_field_conflicts(evidence, {}, {}, []) == []
+    assert prune_stale_unbound_fields(evidence, {}, {}, []) == []
+    assert evidence == original
 
 
 def test_named_mutation_scope_overrides_lookup_source():
@@ -81,16 +86,53 @@ def test_named_mutation_scope_overrides_lookup_source():
     assert conflict["unbound_field"] == "ClientBilling.invoices.status"
 
 
-def test_require_disposed_choices_names_stale_fields():
+def test_prune_exact_leaf_and_parent_matches():
+    assertion = row("invoices", "amount", "role_code", "charge_refs")
+    evidence = {"a": entry([assertion], "invoices.amount", "invoices.lines.2.role_code",
+                           "invoices.charge_refs.version", "invoices.generated_id"),
+                "b": entry([assertion], "invoices.amount")}
+    conflicts = stale_unbound_field_conflicts(evidence, {}, {}, [])
+    assert [(c["check"], c["compared_field"]) for c in conflicts] == [
+        ("a", "amount"), ("a", "charge_refs"), ("a", "role_code"), ("b", "amount")]
+    assert prune_stale_unbound_fields(evidence, {}, {}, []) == conflicts
+    assert evidence["a"] == entry([assertion], "invoices.generated_id")
+    assert evidence["b"] == {"binding": {"assertions": [assertion]}}
+    assert stale_unbound_field_conflicts(evidence, {}, {}, []) == []
+
+
+def test_require_disposed_choices_records_pruned_fields():
     evidence = {"c": entry([row("time_entries", "hours", "role_code")], "time_entries.hours", "time_entries.role_code")}
-    with pytest.raises(ModelOutputValidationError, match="Remove these stale keys") as exc:
-        propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state={})), {"evidence": evidence},
-                                         "repair", reference=NS(final_state={}, trajectory=[]))
-    assert all(key in str(exc.value) for key in evidence["c"]["binding"]["unbound_fields"])
+    conflicts = stale_unbound_field_conflicts(evidence, {}, {}, [])
+    task = Task(spec=_design())
+    reference = NS(final_state={}, trajectory=[])
+    assert propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state={})),
+                                             {"evidence": evidence}, "repair", task, reference=reference) is reference
+    assert task.construction["auto_pruned_unbound_fields"] == conflicts
+    assert "unbound_fields" not in evidence["c"]["binding"]
+
+
+def test_require_disposed_choices_rejects_record_exposed_by_pruning():
+    initial = {"ClientBilling": {"invoices": {"A": {"status": "open"}, "B": {"status": "open"}}}}
+    final = {"ClientBilling": {"invoices": {"A": {"status": "closed"}, "B": {"status": "closed"}}}}
+    trace = [{"role": "assistant", "tools": [{"name": "close", "arguments": {"status": "closed"}}]},
+             {"role": "tool", "tools": [{"name": "close", "result": "ok"}]}]
+    assertion = row("invoices", "id", "status", expected=[{"id": "A", "status": "closed"}])
+    evidence = {"c": entry([assertion], "invoices.status")}
+    assert undisposed_choices(evidence, initial, final, trace) == []
+    with pytest.raises(ModelOutputValidationError, match=r"ClientBilling\.invoices\[B\]"):
+        propose._require_disposed_choices(NS(config=NS()), NS(current_turn=NS(init_state=initial)),
+                                         {"evidence": evidence}, "repair", reference=NS(final_state=final, trajectory=trace))
+    assert "unbound_fields" not in evidence["c"]["binding"]
+
+
+def test_prompt_requires_assertion_local_sources():
+    prompt = " ".join(PROPOSE_AGENT_PROMPT.split())
+    assert "every frozen literal" in prompt and "that assertion's own sources list" in prompt
+    assert "never borrows sources from other assertions or global tool_calls" in prompt
 
 
 @pytest.mark.asyncio
-async def test_propose_repairs_stale_key_without_tools(monkeypatch):
+async def test_propose_prunes_stale_key_in_one_turn(monkeypatch):
     context = QueryGenContext(config=None, id="repair", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))],
     )], assistant_tools=[{"function": {"name": "Env_mark"}}])
@@ -108,14 +150,11 @@ async def test_propose_repairs_stale_key_without_tools(monkeypatch):
         if allow_tools:
             packet["evidence"]["finish"]["binding"]["unbound_fields"] = {"Env.records.done": "May vary"}
             steps.append({"role": "assistant", "tools": [{"name": "Env_mark"}]})
-        else:
-            feedback = gen.context_manager.get_prompt(context.id, sub_id)
-            assert "Remove these stale keys" in feedback and "Env.records.done" in feedback
         modes.append(allow_tools)
         return [*steps, {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
 
     monkeypatch.setattr(propose, "run_public_tool_loop", loop)
     result = await propose.propose.__wrapped__(gen, context, task, sub_id="repair")
-    assert modes == [True, False]
+    assert modes == [True]
     assert not result["evidence"]["finish"]["binding"].get("unbound_fields")
     assert task.reference is reference

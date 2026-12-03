@@ -709,6 +709,17 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
     return conflicts
 
 
+def prune_stale_unbound_fields(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
+    """Remove only same-check waivers identified by the read-only conflict detector."""
+    conflicts = stale_unbound_field_conflicts(evidence, initial, final, trajectory)
+    for conflict in conflicts:
+        binding = evidence[conflict["check"]]["binding"]
+        binding["unbound_fields"].pop(conflict["unbound_field"])
+        if not binding["unbound_fields"]:
+            del binding["unbound_fields"]
+    return conflicts
+
+
 def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
     """Values the reference chose that no assertion compares and no binding declares unbound.
 
