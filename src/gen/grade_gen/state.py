@@ -254,7 +254,7 @@ def parse_edits(
     edits = payload.get("near_misses")
     assert isinstance(edits, dict), "Your <edits>.near_misses must be an object keyed by check id."
     unknown = sorted(set(edits) - set(check_ids))
-    assert not unknown, f"Your <edits>.near_misses names unknown checks: {unknown}."
+    assert not unknown, f"Your <edits>.near_misses names unknown checks: {unknown}. Valid check IDs are: {sorted(check_ids)}."
     near_misses, rejected = {}, {}
     for check_id, edit in edits.items():
         try:

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from src.gen.task_contract import parse_proposal, quotes_request, render_design_brief, unique_json_keys
 from src.utils.decorator import ModelOutputValidationError, retry
+from src.utils.hashing import sha256_json
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output, truncate
 from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
@@ -102,10 +103,29 @@ async def propose(
         dossier_block = dossier.render_for_prompt()
         if dossier_block:
             prompt += dossier_block
+    contract_repair = bool(task.construction.get("contract_repair")) and getattr(task, "reference", None) is not None
+    if contract_repair:
+        prompt += (
+            "\n# Binding-Only Contract Repair (Tools Disabled)\n"
+            "Tools are disabled because task.request, task.reference_reply, and tool_calls are frozen "
+            "from the verified parent proposal. Reply directly with <proposal>, preserving those "
+            "fields byte-for-byte and repairing only evidence bindings."
+        )
+        if getattr(task, "spec", None) is not None and getattr(context, "current_turn", None) is not None:
+            from .binding_draft import render_binding_draft_for_prompt
+            try:
+                draft = draft_binding_from_execution(
+                    task.spec, context.current_turn.init_state, task.reference.final_state, task.reference.trajectory,
+                )
+                summary = render_binding_draft_for_prompt(draft)[:4000]
+            except Exception:
+                pass  # Optional prompt context; binding validation below is still mandatory.
+            else:
+                prompt += "\nRead-only host-computed state diff:\n" + summary
     max_binding_repairs = 6
     for repair_attempt in range(max_binding_repairs + 1):
         loop_kwargs = {}
-        if repair_attempt:
+        if repair_attempt or contract_repair:
             loop_kwargs["allow_tools"] = False
         if compact_enabled:
             loop_kwargs["compact_session"] = True
@@ -116,7 +136,7 @@ async def propose(
             reset_note=(
                 "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
                 "<proposal> (preserve valid task and tool_calls)."
-                if repair_attempt else reset_note
+                if repair_attempt or contract_repair else reset_note
             ),
             **loop_kwargs,
         )
@@ -151,7 +171,7 @@ async def propose(
                 max_steps=gen.config.max_plan_calls,
                 require_bindings=True,
             )
-            if "rejection" not in proposal and not tool_names.intersection(exploration["tools"]):
+            if "rejection" not in proposal and not contract_repair and not tool_names.intersection(exploration["tools"]):
                 raise ModelOutputValidationError(
                     "A proposal needs at least one exploratory public tool call."
                 )
@@ -159,9 +179,13 @@ async def propose(
             if "rejection" not in proposal:
                 from src.gen.grade_gen.bindings import validate_binding_paths
                 validate_binding_paths(proposal["evidence"], context.current_turn.init_state)
-                if (task.construction.get("contract_repair")
-                        and proposal["task"] == {"request": task.query, "reference_reply": task.construction["reference_reply"]}
-                        and proposal["tool_calls"] == task.construction["tool_calls"]):
+                if contract_repair:
+                    if (proposal["task"] != {"request": task.query, "reference_reply": task.construction["reference_reply"]}
+                            or sha256_json(proposal["tool_calls"]) != sha256_json(task.construction["tool_calls"])):
+                        raise ModelOutputValidationError(
+                            "Binding-only contract repair must preserve task.request, task.reference_reply, and "
+                            "tool_calls exactly unchanged from the parent proposal; edit only evidence bindings."
+                        )
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task, reference=task.reference)
                 else:
                     reference = _require_disposed_choices(gen, context, proposal, sub_id, task)
@@ -175,7 +199,8 @@ async def propose(
             # Share the tool-free repair budget across all Propose attempts for this candidate.
             used = int(task.construction.get("_binding_retries_used") or 0)
             cm = getattr(gen, "context_manager", None)
-            if (repair_attempt < max_binding_repairs and used < max_binding_repairs and tool_names.intersection(exploration["tools"])
+            if (repair_attempt < max_binding_repairs and used < max_binding_repairs
+                    and (contract_repair or tool_names.intersection(exploration["tools"]))
                     and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
                 task.construction["_binding_retries_used"] = used + 1
                 cm.set_prompt(context.id, sub_id, str(exc))
@@ -292,7 +317,7 @@ def _auto_unpin_generated_ids(evidence: dict, draft) -> list[str]:
         if m.value_origin == "tool_generated" and m.op in {"add", "update"}
         and (
             _is_id_field_name(m.field.rsplit(".", 1)[-1])
-            or m.field.rsplit(".", 1)[-1] in {"version", "previous_version", "revision"}
+            or m.field.rsplit(".", 1)[-1] in {"version", "prior_version", "previous_version", "revision"}
         )
     }
     if not generated:

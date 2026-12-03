@@ -859,9 +859,10 @@ Only omit arbitration hints that public timestamps, version chains, policy recor
 uniquely determine. ALWAYS state user-owned scope boundaries, tie-breakers, and selection criteria
 clearly enough that every required write target is uniquely derivable from the request plus public
 evidence. Keep any rule or identifier the solver cannot otherwise discover in the request.
-Do not pin version=1 (or an exact initial version number) in bindings when public tools support
-versioned corrections or void-and-replacement recovery for that entity — bind the current/latest
-active version's business fields so legitimate self-correction routes remain valid.
+Do not pin version=1, prior_version=1, or previous_version=1 (or any exact initial version or lineage
+number) in bindings when public tools support re-exports, versioned corrections or void-and-replacement
+recovery for that entity — bind the current/latest active version's business fields so legitimate
+self-correction routes remain valid.
 """
 
 PROPOSE_RETRY_CONTEXT = """

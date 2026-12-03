@@ -3173,5 +3173,5 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
     task = Task(spec=_design())
     with pytest.raises(ModelOutputValidationError, match="Policy"):
         await propose_stage.propose.__wrapped__(gen, context, task, sub_id="bounded")
-    assert len(prompts) == 5
-    assert task.construction["_binding_retries_used"] == 4
+    assert len(prompts) == 7
+    assert task.construction["_binding_retries_used"] == 6
