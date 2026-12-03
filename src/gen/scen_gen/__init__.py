@@ -21,6 +21,7 @@ from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
+from src.gen.query_gen.run import family_outcome, family_summary
 from src.gen.query_gen.instructions import get_world_agent_instructions
 from src.gen.query_gen.writing import (
     DEFAULT_WRITING_WEIGHTS, annotate_writing_plan, opening_writing_schedules,
@@ -309,6 +310,7 @@ class ScenGen(Gen):
         self.logger.task_logs = self.query_gen.logger.task_logs
         self._rng = random.Random(self.config.seed)
         self.ecosystem = {}
+        self._family_result: Optional[dict] = None
         self.last_batch_summary = {}
         self._stage = "planning"
         self._seed_drafts = {} # sub_id -> last parsed <seed>/<manifest> that a <fix> edits
@@ -700,12 +702,22 @@ class ScenGen(Gen):
         if folder:
             self.query_gen._save_sample(chain, status="generating", outcome="incomplete", error=None)
 
+    async def _run_contrastive_family(self, chain: QueryGenContext) -> None:
+        result = await self.query_gen.gen_contrastive_family(chain, family_folder=self.batch_folder)
+        self._family_result = result
+        chain.outcome, outcome, reason = family_outcome(family_summary(result))
+        chain.status = "finalized"
+        if chain.outcome == "failed":
+            chain.error = "No contrastive family variant produced a valid task."
+        save_status(self.batch_folder, stage="done", outcome=outcome, reason_code=reason, error=chain.error)
+
     async def _run_batch(self, context: ScenGenContext, chain: QueryGenContext) -> None:
         """Plan and execute one isolated lifecycle; never build systems during production."""
         for stage, step in (
             ("planning", lambda: self._plan_scenario(chain, context=context)),
             ("seeding", lambda: self._seed_chain(chain)),
-            ("QueryGen", lambda: self.query_gen.gen(context=chain)),
+            ("QueryGen", lambda: self._run_contrastive_family(chain) if getattr(
+                self.query_gen.config, "contrastive_family_enabled", False) else self.query_gen.gen(context=chain)),
         ):
             self._stage = stage
             try:
@@ -755,6 +767,10 @@ class ScenGen(Gen):
                              batch_error: str | None = None) -> None:
         """Durable accounting includes failures before Seed or QueryGen can log anything."""
         rows = []
+        family = family_summary(self._family_result) if getattr(self, "_family_result", None) else None
+        if batch_error and not family and (self.batch_folder / "family.json").is_file():
+            # Cancellation before the family coroutine returned: recover its committed prefix.
+            family = json.loads((self.batch_folder / "family.json").read_text())
         if chain is not None:
             tasks = [turn.best_task for turn in chain.turns if turn.best_task is not None]
             valid = [task for task in tasks if task.validity_status == "valid"]
@@ -778,7 +794,13 @@ class ScenGen(Gen):
                 "qualified_graders": sum(task.grade_trustworthy is True for task in valid),
                 "artifacts": artifacts,
             })
+            if family:
+                row = rows[-1]
+                row.update(valid_tasks=family["valid_tasks"], qualified_graders=family["qualified_graders"],
+                           phases_done=sum(item["phases_done"] for item in family["variants"]))
+                artifacts.extend(p for p in [family["family_manifest"], *(v["folder"] for v in family["variants"])] if p)
         self.last_batch_summary = {
+            **({"contrastive_family": family} if family else {}),
             "id": context.id, "error": batch_error,
             "goal_schedule": self.config.goal_schedule,
             "writing_schedule": (chain.plan.get("writing_schedule", self.config.writing_schedule)
@@ -803,6 +825,7 @@ class ScenGen(Gen):
                            writing_schedule=self.config.writing_schedule)
         chain: Optional[QueryGenContext] = None
         batch_error = None
+        self._family_result = None
         self._stage = "planning"
         self._seed_drafts = {}
         self._target_env = None
@@ -859,6 +882,10 @@ class ScenGen(Gen):
                     self.context_manager.close_session(context.id)
                     if chain is not None:
                         self.context_manager.close_session(chain.id)
+                    if self._family_result:
+                        for item in self._family_result["variants"]:
+                            if item["context"] is not None:
+                                self.context_manager.close_session(item["context"].id)
                 if summary_error is not None and batch_error is None:
                     raise summary_error
         return [chain] if chain is not None else []

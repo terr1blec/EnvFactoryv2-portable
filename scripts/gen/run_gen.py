@@ -20,12 +20,13 @@ from uuid import uuid4
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from src.data.task_bundle import save_status
-from src.utils.run_metadata import merge_run_metadata, read_run_metadata
+from src.utils.run_metadata import atomic_write, merge_run_metadata, read_run_metadata
 from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.env_gen.evidence import tool_refusals
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
+from src.gen.query_gen.run import family_outcome, family_summary
 from src.gen.scen_gen import ScenGen, ScenGenConfig
 from src.gen.scen_gen.goals import allocate_goals, validate_goal_weights
 from src.gen.query_gen.writing import opening_writing_schedules, validate_writing_weights
@@ -81,6 +82,45 @@ def _seconds(value):
     return seconds
 
 
+def _seconds_or_auto(value):
+    return "auto" if value.lower() == "auto" else _seconds(value)
+
+
+def recommended_batch_timeout(difficulty_tier: str, *, contrastive_family: bool = False,
+                              family_variants: int = 3) -> float:
+    if contrastive_family:
+        return 600.0 + max(2, int(family_variants)) * (2400.0 if difficulty_tier == "hard" else 1800.0)
+    return 3600.0 if difficulty_tier == "hard" else 2400.0
+
+
+def _resolve_batch_timeouts(args) -> tuple[float | None, float | None]:
+    raw = getattr(args, "batch_timeout", None)
+    if raw == "auto":
+        timeout = recommended_batch_timeout(getattr(args, "difficulty_tier", "standard"),
+            contrastive_family=bool(getattr(args, "p1_contrastive_family", False)),
+            family_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3))
+    else:
+        timeout = float(raw) if raw else None
+    raw_soft = getattr(args, "batch_soft_timeout", None)
+    soft = float(raw_soft) if raw_soft else None
+    if raw_soft is None and timeout is not None and timeout >= 300:
+        soft = timeout - min(900.0, max(300.0, timeout * 0.2))
+    if timeout is not None and soft is not None and soft >= timeout:
+        raise ValueError(f"--batch-soft-timeout ({soft:.0f}s) must be less than --batch-timeout ({timeout:.0f}s).")
+    return timeout, soft
+
+
+@contextlib.asynccontextmanager
+async def _batch_deadlines(hard, soft):
+    token = BATCH_SOFT_DEADLINE.set(time.monotonic() + soft) if soft else None
+    try:
+        async with asyncio.timeout(hard) as limit:
+            yield limit
+    finally:
+        if token is not None:
+            BATCH_SOFT_DEADLINE.reset(token)
+
+
 def _goal_weights(value):
     try:
         weights = json.loads(value)
@@ -130,7 +170,7 @@ def parser():
     result.add_argument("--save-folder", type=Path, default=Path("tasks"))
     result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
                         help="Override the evolution setting in EnvGen YAML.")
-    result.add_argument("--batch-timeout", type=_seconds, help="Seconds per batch, including ecosystem creation; 0 disables.")
+    result.add_argument("--batch-timeout", type=_seconds_or_auto, help="Seconds per batch, including ecosystem creation; auto selects a difficulty/family profile; 0 disables.")
     result.add_argument("--batch-soft-timeout", type=_seconds, help="Seconds before stopping new phases; 0 disables.")
     result.add_argument("--health-url", help="Wait for this provider health endpoint before starting batches.")
     result.add_argument("--resume", nargs="+", type=Path, default=[], help="Resume saved tasks or branch from saved phases.")
@@ -141,7 +181,8 @@ def parser():
     result.add_argument("--p1-blind-collision-samples", type=int, default=0,
                         help="Run N isolated blind rollouts before GradeGen to detect stalls/ambiguities and harvest witnesses.")
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
-                        help="Record contrastive family config flag (note: ScenGen runs single tasks; call QueryGen.gen_contrastive_family() directly for multi-variant families).")
+                        help="Run QueryGen.gen_contrastive_family() in fresh ScenGen and --resume runs.")
+    result.add_argument("--p1-contrastive-family-variants", type=int, choices=range(2, 6), default=3)
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
                         help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
     result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default="always",
@@ -261,6 +302,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
                 enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
+                contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                 log_folder=folder / "logs" / "GradeGen",
@@ -268,10 +310,10 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
             record["seed"] = scen_config.seed
             timed_out = False
-            if soft := args.batch_soft_timeout:
-                BATCH_SOFT_DEADLINE.set(time.monotonic() + soft)
+            batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(args)
+            record["timeouts"] = {"batch_timeout": batch_timeout, "batch_soft_timeout": batch_soft_timeout}
             try:
-                async with asyncio.timeout(args.batch_timeout or None) as limit:
+                async with _batch_deadlines(batch_timeout, batch_soft_timeout) as limit:
                     if create_ecosystem is not None:
                         logger.info("Creating a new ecosystem for batch %d", index)
                         try:
@@ -311,6 +353,8 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             summary = getattr(gen, "last_batch_summary", None) or {}
             for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
                 record[key] = summary.get(key, 0)
+            if "contrastive_family" in summary:
+                record["contrastive_family"] = summary["contrastive_family"]
             chains = summary.get("chains") or []
             chain_error = summary.get("error") or next(
                 (chain.get("error") or f"chain {chain.get('id', '?')} returned failed"
@@ -327,7 +371,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             elif timed_out:
                 record["generation_outcome"] = "timeout"
                 save_status(folder, stage="done", outcome="partial" if record["valid_tasks"] else "failed",
-                            reason_code="batch_timeout", error=f"TimeoutError: over {args.batch_timeout:.0f}s")
+                            reason_code="batch_timeout", error=f"TimeoutError: over {batch_timeout:.0f}s")
             elif unfinished := next((chain.get("outcome") for chain in chains
                                      if chain.get("outcome") in {"blocked", "incomplete"}), None):
                 record["generation_outcome"] = unfinished
@@ -351,7 +395,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
         finally:
             _shutdown(gen)
         record["outcome"] = ("failed" if generation_error else "partial"
-                             if record["generation_outcome"] in {"blocked", "incomplete"} else "completed")
+                             if record["generation_outcome"] in {"blocked", "incomplete", "timeout"} else "completed")
     return folder, generation_error
 
 
@@ -575,6 +619,59 @@ async def run_scengen(args) -> None:
         raise RuntimeError(f"{len(bad)}/{batches} batch(es) failed generation or evolution.") from bad[-1][1]
 
 
+def _save_resume_status(folder: Path, record: dict, reason: str, *, error: str | None = None) -> None:
+    save_status(folder, stage="done", outcome=record["outcome"], reason_code=reason, error=error)
+    if "contrastive_family" in record:
+        path = folder / "status.json"
+        status = json.loads(path.read_text())
+        atomic_write(path, {**status, **{key: record[key] for key in
+            ("contrastive_family", "valid_tasks", "qualified_graders", "generation_outcome")}})
+
+
+async def _resume_generation(gen: QueryGen, path: Path, folder: Path, record: dict, *, family_enabled: bool) -> None:
+    if family_enabled:
+        result = await gen.gen_contrastive_family(ckpt_path=path, family_folder=folder)
+        summary = family_summary(result)
+        outcome, status, reason = family_outcome(summary)
+        record.update(contrastive_family=summary, valid_tasks=summary["valid_tasks"],
+                      qualified_graders=summary["qualified_graders"], generation_outcome=outcome)
+        record["outcome"] = status
+        _save_resume_status(folder, record, reason)
+        if not summary["valid_tasks"]:
+            raise NoYield("No contrastive family variant produced a valid task.")
+        return
+
+    context = await gen.gen(ckpt_path=path)
+    valid = [t.best_task for t in getattr(context, "turns", ())
+             if t.best_task and t.best_task.validity_status == "valid"]
+    record.update(valid_tasks=len(valid), generation_outcome=context.outcome,
+                  qualified_graders=sum(getattr(t, "grade_trustworthy", None) is True for t in valid))
+    if (context.error or context.outcome == "failed"
+        or (context.outcome in {"blocked", "incomplete"} and not valid)):
+        raise RuntimeError(f"QueryGen returned outcome={context.outcome}: "
+                           f"{context.error or 'no valid committed task'}")
+    record["outcome"] = "completed" if context.outcome == "succeeded" else "partial"
+
+
+def _record_resume_timeout(folder: Path, record: dict, batch_timeout: float, *, family_enabled: bool) -> None:
+    """The cancelled coroutine could not return its context; count only persisted work."""
+    valid_tasks = qualified = 0
+    if family_enabled and (folder / "family.json").is_file():
+        summary = json.loads((folder / "family.json").read_text())
+        record["contrastive_family"] = summary
+        valid_tasks, qualified = summary["valid_tasks"], summary["qualified_graders"]
+    elif not family_enabled and (folder / "lifecycle.json").is_file():
+        saved = load_query_sample(folder)
+        valid = [t["best_task"] for sc in saved["scenarios"] for t in sc["turns"]
+                 if t["best_task"]["validity_status"] == "valid"]
+        valid_tasks, qualified = len(valid), sum(t.get("grade_trustworthy") is True for t in valid)
+    record.update(generation_outcome="timeout", valid_tasks=valid_tasks, qualified_graders=qualified,
+                  outcome="partial" if valid_tasks else "failed")
+    _save_resume_status(folder, record, "batch_timeout", error=f"TimeoutError: over {batch_timeout:.0f}s")
+    if not valid_tasks:
+        raise NoYield("batch timed out without a valid task")
+
+
 async def run_querygen(args) -> None:
     """Resume against saved environment bindings; each branch owns a direct task folder."""
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_QUERYGEN_RUNS)
@@ -586,7 +683,8 @@ async def run_querygen(args) -> None:
             # Whole tasks retain their folder; phase selection and raw samples branch.
             path = Path(ckpt_path).resolve()
             whole_folder = path if path.is_dir() else path.parent
-            resume_in_place = ((whole_folder / "lifecycle.json").is_file()
+            family_enabled = bool(getattr(args, "p1_contrastive_family", False))
+            resume_in_place = (not family_enabled and (whole_folder / "lifecycle.json").is_file()
                                and (path.is_dir() or path.name == "lifecycle.json"))
             folder = whole_folder if resume_in_place else _new_batch_folder(index, args.save_folder)
             gen = None
@@ -603,28 +701,29 @@ async def run_querygen(args) -> None:
                         enable_propose_compaction=bool(getattr(args, "p1_propose_compaction", False) or getattr(args, "p1_auto_diff_binding", False)),
                         enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                         blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
+                        contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
                         contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
                     grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                         log_folder=folder / "logs" / "GradeGen",
                         audit_mode=str(getattr(args, "p1_audit_mode", "always") or "always"))
                     _describe_configs(record, query_config, grade_config)
                     gen = QueryGen(query_config, grade_config, batch_folder=folder)
-                    context = await gen.gen(ckpt_path=path)
-                    valid_tasks = sum(turn.best_task is not None and turn.best_task.validity_status == "valid"
-                                      for turn in getattr(context, "turns", ()))
-                    record.update(valid_tasks=valid_tasks, generation_outcome=context.outcome)
-                    if (context.error or context.outcome == "failed"
-                        or (context.outcome in {"blocked", "incomplete"} and not valid_tasks)):
-                        raise RuntimeError(f"QueryGen returned outcome={context.outcome}: "
-                                           f"{context.error or 'no valid committed task'}")
-                    record["outcome"] = "completed" if context.outcome == "succeeded" else "partial"
-                    logger.info("Finished resume %d | outcome %s | valid tasks %d", index, context.outcome, valid_tasks)
+                    batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(args)
+                    record["timeouts"] = {"batch_timeout": batch_timeout, "batch_soft_timeout": batch_soft_timeout}
+                    try:
+                        async with _batch_deadlines(batch_timeout, batch_soft_timeout) as limit:
+                            await _resume_generation(gen, path, folder, record, family_enabled=family_enabled)
+                    except TimeoutError:
+                        if not limit.expired():
+                            raise
+                        _record_resume_timeout(folder, record, batch_timeout, family_enabled=family_enabled)
                 except _INTERRUPTS as exc:
                     record["generation_outcome"] = "interrupted"
                     _save_failure_status(folder, "resume_interrupted", exc, stage="query")
                     raise
                 except Exception as exc:
                     failures.append((index, exc))
+                    record.setdefault("generation_outcome", "failed")
                     record.update(outcome="failed", error_type=type(exc).__name__, error_message=str(exc)[:500])
                     _save_failure_status(folder, "resume_failed", exc, stage="query")
                     logger.exception("Resume %d failed", index)
