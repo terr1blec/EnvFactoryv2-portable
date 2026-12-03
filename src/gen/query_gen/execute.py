@@ -1138,21 +1138,24 @@ def _raise_unless_unverified(result) -> None:
 
 def require_reference_delivery(evidence: dict, trajectory: list) -> None:
     """Raise when an executed reference reply omits answer facts its bindings froze."""
-    from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
+    from src.rewards.answer_delivery import contract_from_bindings, diagnose_delivery_missing, evaluate_delivery
 
     contract = contract_from_bindings({
         check_id: entry["binding"] for check_id, entry in evidence.items() if "binding" in entry
     })
     if not contract:
         return
-    delivery = evaluate_delivery(contract, final_reply_text(normalize_trajectory(trajectory), None))
+    reply = final_reply_text(normalize_trajectory(trajectory), None)
+    delivery = evaluate_delivery(contract, reply)
     if not delivery["passed"]:
+        diagnostics = diagnose_delivery_missing(contract, reply)
         raise ModelOutputValidationError(
             "reference_reply does not state the requested answer facts the host grades: "
-            + json.dumps(delivery["evidence"]["missing"], ensure_ascii=False)
-            + ". State every frozen answer_facts value for its requested subject in reference_reply "
-              "(amounts with their currency; instants with date, time and zone), or correct answer_facts "
-              "when it does not reflect what the request asks to be told."
+            + json.dumps(diagnostics or delivery["evidence"]["missing"], ensure_ascii=False)
+            + " State each expected value with its required type/format in that row's own line/scope "
+              "(amounts with currency symbol/code; instants with date, time and zone), and do NOT include "
+              "other same-type values in that same scope (or anywhere in reference_reply when key_field is null) "
+              "— or correct answer_facts if the request does not ask for that fact."
         )
 
 

@@ -164,13 +164,14 @@ class QueryGenConfig(GenConfig):
             raise ValueError("blind_collision_samples must be a non-negative integer.")
         if self.enable_tiered_routing:
             self.agent_settings = deepcopy(self.agent_settings)
-            for agent_key, tier_cfg in (
-                ("backward_judge", {"effort": "none", "max_tokens": 16384}),
-                ("forward_judge", {"effort": "none", "max_tokens": 16384}),
-            ):
+            for agent_key in ("backward_judge", "forward_judge"):
                 merged = dict(self.agent_settings.get(agent_key) or {})
-                merged["effort"] = tier_cfg["effort"]
-                merged.setdefault("max_tokens", tier_cfg["max_tokens"])
+                if agent_key == "forward_judge" and self.difficulty_tier == "hard":
+                    merged["effort"] = "low"
+                    merged["max_tokens"] = max(32768, merged.get("max_tokens") or 0)
+                else:
+                    merged["effort"] = "none"
+                    merged.setdefault("max_tokens", 16384)
                 self.agent_settings[agent_key] = merged
         self.task_evolve_levels = tuple(self.task_evolve_levels)
         if not set(self.task_evolve_levels) <= set(DIFFICULTY_LEVELS):

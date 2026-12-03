@@ -371,17 +371,30 @@ def _row_keys(text: str, entry: dict) -> list[tuple[int, int, str]]:
 
 
 def _row_missing(text: str, entry: dict, row: dict) -> list[str]:
+    return list(_missing_decisions(text, entry, row))
+
+
+def _missing_decisions(text: str, entry: dict, row: dict, observed: dict | None = None) -> dict:
     fields = entry["fields"]
+    decisions = {name: set() for name in fields}
+    for scopes in _row_scopes(text, entry, row):
+        for name, kind in fields.items():
+            values = None if observed is None else observed.setdefault(name, [])
+            decisions[name].add(_match_nearest_scope(scopes, kind, row[name], entry, name, values))
+    return {name: seen for name, seen in decisions.items() if True not in seen or False in seen}
+
+
+def _row_scopes(text: str, entry: dict, row: dict):
+    """Yield ordered fallback scopes for each mention of this row."""
     if entry["key"] is None:
-        return [name for name, kind in fields.items()
-                if _match_nearest_scope([(text, None, None)], kind, row[name], entry, name) is not True]
+        yield [(text, None, None)]
+        return
     key = entry["key"]
     occurrences = _row_keys(text, entry)
     lines = text.split("\n")
     starts = [0]
     for line in lines[:-1]:
         starts.append(starts[-1] + len(line) + 1)
-    decisions = {name: set() for name in fields}
     for start, end, value in occurrences:
         if value != _canonical("id", row[key]):
             continue
@@ -412,9 +425,35 @@ def _row_missing(text: str, entry: dict, row: dict) -> list[str]:
                     continuation.append(candidate)
                 if continuation:
                     scopes.append(("\n".join(continuation), None, None))
-        for name, kind in fields.items():
-            decisions[name].add(_match_nearest_scope(scopes, kind, row[name], entry, name))
-    return [name for name, seen in decisions.items() if True not in seen or False in seen]
+        yield scopes
+
+
+def diagnose_delivery_missing(contract: list[dict], reply: str | None, *, limit: int = 10) -> list[dict]:
+    """Explain missing fields without changing the host's delivery verdict or evidence."""
+    if limit <= 0:
+        return []
+    text = _normalize(reply or "")
+    diagnostics = []
+    for entry in contract:
+        key = entry["key"]
+        for index, row in enumerate(entry["expected"]):
+            observed = {}
+            for name, decisions in _missing_decisions(text, entry, row, observed).items():
+                if not decisions:
+                    reason = "row_key_not_found"
+                elif False in decisions:
+                    reason = "competing_or_wrong_values_in_scope"
+                else:
+                    reason = "missing_or_untyped_value_in_scope"
+                diagnostics.append({
+                    "check": entry["check"], "assertion": entry["assertion"], "row": row[key] if key else index,
+                    "key_field": key, "field": name, "type": entry["fields"][name],
+                    "expected": row[name], "reason": reason,
+                    **({"observed": observed[name]} if False in decisions else {}),
+                })
+                if len(diagnostics) >= limit:
+                    return diagnostics
+    return diagnostics
 
 
 def _clause(text: str, low: int, high: int, start: int, others: list[int], occurrences: list) -> tuple[int, int]:
@@ -503,7 +542,22 @@ def _decimals_equal(observed: list[Decimal], expected: Decimal) -> bool:
     return all(abs(val - expected) <= tol for val in observed)
 
 
-def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, name: str) -> bool | None:
+def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, name: str,
+                         observed: list[str] | None = None) -> bool | None:
+    def record(values):
+        for value in values:
+            if len(observed) >= 6:
+                break
+            if value not in observed:
+                observed.append(value)
+
+    def decimal_text(value):
+        if value is None:
+            return "ambiguous"
+        integer, dot, fraction = format(value, "f").partition(".")
+        fraction = fraction.rstrip("0")
+        return integer + dot + fraction if fraction else integer
+
     kind, qualifier = field_type(kind)
     for text, lines, number in scopes:
         if kind in ("id", "status"):
@@ -513,7 +567,10 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
                 for start, _ in _spans(kind, value, text):
                     (negated if kind == "status" and _NEGATED.search(text, 0, start) else stated).add(canonical)
             if stated or negated:
-                return stated == {_canonical(kind, expected)} and _canonical(kind, expected) not in negated
+                passed = stated == {_canonical(kind, expected)} and _canonical(kind, expected) not in negated
+                if not passed and observed is not None:
+                    record(sorted(stated) + [f"not {v}" for v in sorted(negated)])
+                return passed
             continue
         if kind == "reason":
             expected_list = expected if isinstance(expected, list) else [expected]
@@ -529,13 +586,19 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
                     (negated if _REASON_NEGATED.search(text, 0, start) else stated).add(canonical)
             if stated or negated:
                 foreign = stated - accepted
-                return bool(stated & accepted) and not foreign and not (negated & accepted)
+                passed = bool(stated & accepted) and not foreign and not (negated & accepted)
+                if not passed and observed is not None:
+                    record(sorted(stated) + [f"not {v}" for v in sorted(negated)])
+                return passed
             continue
         instants = _instants(text)
         if kind == "instant":
             stated = {value for _, _, value in instants if value is not None}
             if stated:
-                return stated == {expected_instant(expected)}
+                passed = stated == {expected_instant(expected)}
+                if not passed and observed is not None:
+                    record(v.isoformat() for v in sorted(stated))
+                return passed
             continue
         hidden = list(text)
         spans = [(start, end) for start, end, _ in instants]
@@ -548,14 +611,23 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
         masked = "".join(hidden)
         if kind == "number":
             found = _numbers(masked, qualifier)
+            if not found and qualifier is not None and lines is not None:
+                found = _table_numbers(lines, number, qualifier)
             if found:
-                return _decimals_equal(found, Decimal(str(expected)))
-            if qualifier is not None and lines is not None and (bare := _table_numbers(lines, number, qualifier)):
-                return _decimals_equal(bare, Decimal(str(expected)))
+                passed = _decimals_equal(found, Decimal(str(expected)))
+                if not passed and observed is not None:
+                    record(decimal_text(v) for v in found)
+                return passed
             continue
         marked = _amounts(masked)
         if marked:
-            return {value for code, value in marked if code == qualifier} == {Decimal(str(expected))}
+            passed = {value for code, value in marked if code == qualifier} == {Decimal(str(expected))}
+            if not passed and observed is not None:
+                record(f"{decimal_text(v)} {code}" for code, v in marked)
+            return passed
         if lines is not None and (bare := _table_amounts(lines, number, qualifier)):
-            return set(bare) == {Decimal(str(expected))}
+            passed = set(bare) == {Decimal(str(expected))}
+            if not passed and observed is not None:
+                record(f"{decimal_text(v)} {qualifier}" for v in bare)
+            return passed
     return None
