@@ -11,13 +11,14 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.gen.grade_gen import GradeGenContext
 from src.gen.evidence import normalize_trajectory, render_state_diff
-from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs
+from src.gen.grade_gen.state import _resolve_edit, select_evidence_envs, trial_key
 from src.tools.tool_manager import ToolManager
 from src.tools.schema_version import task_schema_exporter_version
 from src.tools.tool_schema import (LEGACY_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION,
                                    validate_schema_exporter_version)
 from src.tools.tool_template import render_tools
 from src.utils.hashing import sha256_json
+from src.utils.decorator import ModelOutputError, provider_failure_kind
 from src.gen.query_gen.query import Task, Attempt, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
@@ -350,6 +351,93 @@ async def run_audit_case(gen, context, task, grade_context, challenge: dict, cas
     return case
 
 
+ADJUDICATION_NOTE = (
+    "Label Adjudication Mode: Evaluate EACH check independently and strictly against its OWN frozen "
+    "binding assertions, compared fields, and scope. Do NOT propagate another check's failure onto "
+    "an unrelated check whose own frozen assertions all hold, and do NOT excuse a check whose own "
+    "frozen assertions fail."
+)
+
+
+async def adjudicate_trial_labels(gen, context, task, grade_context, findings: list[dict]) -> dict:
+    """Independently rejudge a disputed negative, without exposing its labels or grader output."""
+    from src.gen.query_gen import execute
+
+    disputes = {}
+    for finding in findings:
+        if finding.get("kind") == "label_dispute":
+            disputes.setdefault(finding["trial_id"], set()).add(finding["check_id"])
+    trials = {trial_key(t, i): t for i, t in enumerate(grade_context.trials[1:], 1)}
+    trials.update((t["id"], t) for t in grade_context.audit_trials)
+    all_check_ids = {c.id for c in task.spec.checks}
+    constraints = {c.id for c in task.spec.checks if c.kind == "constraint"}
+    opening = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
+    updated, confirmed = [], []
+    for key, disputed in sorted(disputes.items()):
+        if key in grade_context.adjudicated_trial_ids:
+            continue
+        grade_context.adjudicated_trial_ids.add(key)
+        trial = trials.get(key)
+        if trial is None or trial.get("judge_decision") is not False or trial.get("provenance") == "reference":
+            continue
+        targets = set(trial.get("target_check_ids") or [])
+        if not disputed <= (all_check_ids - targets - constraints):
+            continue
+        attempt = Attempt(
+            trajectory=deepcopy(trial.get("trajectory") or []),
+            final_state={**opening, **(trial.get("final_state") or {})},
+            state_diff=trial.get("state_diff", ""), termination_reason="assistant_final",
+        )
+        sub_id = f"{gen.backward_judge_agent.name}:{len(context.turns)}:{task.candidate_index}:adjudicate:{key}"
+        gen.context_manager.close_session(context.id, sub_id)
+        try:
+            await execute.judge_backward(
+                gen, context, sub_id=sub_id, task=task, attempt=attempt,
+                effort_override="high", adjudication_note=ADJUDICATION_NOTE,
+            )
+        except (ModelOutputError, ValueError) as exc:
+            if provider_failure_kind(exc):
+                raise
+            trial["label_adjudication"] = {
+                "status": "error", "error": str(exc)[:300], "disputed_checks": sorted(disputed),
+            }
+            continue
+        finally:
+            gen.context_manager.close_session(context.id, sub_id)
+
+        labels = dict(attempt.judge.check_results or {})
+        previous = dict(trial.get("check_results") or {})
+        record = trial["label_adjudication"] = {
+            "previous_check_results": previous, "adjudicated_check_results": labels,
+            "disputed_checks": sorted(disputed), "adjudicated_effort": "high",
+        }
+        if (attempt.judge.decision is not False or set(labels) != all_check_ids
+                or not all(type(v) is bool for v in labels.values())
+                or any(labels[c] is not False for c in targets if previous.get(c) is False)
+                or any(labels[c] is not previous.get(c) for c in constraints)):
+            record["status"] = "rejected_invalid"
+            continue
+
+        changed, unchanged = [], []
+        for cid in sorted(disputed):
+            if labels[cid] != previous.get(cid):
+                trial["check_results"][cid] = labels[cid]
+                updated.append((key, cid))
+                changed.append(cid)
+            else:
+                grade_context.confirmed_label_disputes.add((key, cid))
+                confirmed.append((key, cid))
+                unchanged.append(cid)
+        record.update(
+            status="mixed" if changed and unchanged else ("resolved" if changed else "confirmed_mismatch"),
+            updated_checks=changed, confirmed_checks=unchanged,
+        )
+        if attempt.judge.evidence:
+            prior = trial.get("judge_evidence") or ""
+            trial["judge_evidence"] = (prior + "\nAdjudication: " + attempt.judge.evidence[:500]).strip()
+    return {"updated": updated, "confirmed": confirmed}
+
+
 async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = None) -> None:
     """Adapt a task (default: the current one) to GradeGen and persist accepted artifacts."""
     task = task or context.current_turn.current_task
@@ -408,6 +496,7 @@ async def generate_grader(gen, context: QueryGenContext, task: Optional[Task] = 
         blind_collision=deepcopy(task.construction.get("blind_collision") or {}),
     )
     grade_context.audit_case_runner = partial(run_audit_case, gen, context, task, grade_context)
+    grade_context.label_adjudicator = partial(adjudicate_trial_labels, gen, context, task, grade_context)
     grade_context.collateral_seed = open_drift(
         gen.tool_manager, initial_state, task_envs, f"{context.id}-{grade_context.run_id}",
     )

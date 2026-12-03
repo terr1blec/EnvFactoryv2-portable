@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agents import Agent
 
@@ -118,6 +118,9 @@ class GradeGenContext:
     audit_skipped_reason: str = ""
 
     trustworthy: bool = False
+    label_adjudicator: Any = None
+    adjudicated_trial_ids: set[str] = field(default_factory=set)
+    confirmed_label_disputes: set[tuple[str, str]] = field(default_factory=set)
 
 
 def _bound(context: GradeGenContext) -> bool:
@@ -499,6 +502,17 @@ class GradeGen(Gen):
 
             definite = [finding for finding in findings if finding["kind"] in BLOCKING_KINDS]
             if not definite:
+                if (context.label_adjudicator is not None
+                        and all(f["kind"] == "label_dispute" for f in findings)
+                        and any(f["trial_id"] not in context.adjudicated_trial_ids for f in findings)):
+                    self.logger.logger.info(
+                        "⚖️ Adjudicating %d non-target subgoal label dispute(s) with high-effort BackwardJudge",
+                        len(findings),
+                    )
+                    outcome = await context.label_adjudicator(findings)
+                    context.adjudicated_trial_ids.update(f["trial_id"] for f in findings)
+                    if isinstance(outcome, dict) and (outcome.get("updated") or outcome.get("confirmed")):
+                        continue
                 context.grade_feedback = {
                     "accepted": False,
                     "feedback": [{**finding, "owner": "query_gen"} for finding in findings],

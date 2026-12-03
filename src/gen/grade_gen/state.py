@@ -1074,6 +1074,7 @@ def evaluate_trials(context: "GradeGenContext", grade_fcn: GradeFCN) -> None:
             )
         findings.extend(_check_mismatches(
             trial, report, trial_key(trial, index),
+            confirmed=getattr(context, "confirmed_label_disputes", ()),
         ))
         # An accepted solution's own changes must be claimed by the rows that observe them
         if judge and trial.get("request_satisfied") is not False and report.collateral.get("passed") is False:
@@ -1121,7 +1122,8 @@ def request_correct_route_gaps(context: "GradeGenContext", trials: list[dict]) -
     return findings
 
 
-def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
+def _check_mismatches(trial: dict, report: GradeReport, key: str, *,
+                      confirmed: set[tuple[str, str]] | tuple = ()) -> list[dict]:
     """Compare the full reward vector; a negative's non-target subgoal label is a dispute, not an order."""
     if report.error:
         return []
@@ -1132,6 +1134,7 @@ def _check_mismatches(trial: dict, report: GradeReport, key: str) -> list[dict]:
     return [
         {
             "kind": ("label_dispute" if trial.get("judge_decision") is False
+                     and (key, check_id) not in confirmed
                      and check_id not in targets and check_id not in constraints else "check_mismatch"),
             "trial_id": key, "check_id": check_id,
             "expected": expected, "actual": actual.get(check_id),

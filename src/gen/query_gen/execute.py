@@ -908,6 +908,7 @@ def _deterministic_unchanged_verdicts(
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
+    effort_override: Optional[str] = None, adjudication_note: str = "",
 ) -> None:
     """Judge one explicit attempt against the frozen task contract."""
     opening_state = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
@@ -918,6 +919,20 @@ async def judge_backward(
 
     # Prepare
     agent = gen.backward_judge_agent
+    if effort_override is not None:
+        settings = gen._load_model_setting(
+            effort=effort_override, max_tokens=gen.config.max_tokens,
+            provider=gen.config.model_alias("backward_judge"),
+        )
+        # Serving caps can silently lower the requested effort. Such a verdict
+        # must not be counted as independent high-effort adjudication.
+        if adjudication_note and effort_override == "high":
+            body = getattr(settings, "extra_body", None) or {}
+            effective = getattr(getattr(settings, "reasoning", None), "effort", None)
+            if (effective in ("none", "low", "medium") or body.get("reasoning_effort") in ("none", "low", "medium")
+                    or body.get("enable_thinking") is False):
+                raise ValueError("BackwardJudge settings cannot provide high-effort adjudication.")
+        agent = agent.clone(model_settings=settings)
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
     init_state = deepcopy(attempt.final_state)
     prompt = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id)
@@ -966,6 +981,8 @@ async def judge_backward(
             task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
         ):
             prompt += "\n" + records_block + "\n"
+        if adjudication_note:
+            prompt += "\n" + adjudication_note.strip() + "\n"
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
     trajectory = [{"role": "user", "content": prompt}]
