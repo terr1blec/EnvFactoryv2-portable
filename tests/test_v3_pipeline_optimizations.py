@@ -39,7 +39,8 @@ class _DummyGen(Gen):
 def test_hpc4_effort_normalization_and_tiered_routing():
     cfg = QueryGenConfig(model="deepseek-hpc4", reasoning_effort="high", enable_tiered_routing=True)
     assert cfg.agent_settings["backward_judge"]["effort"] == "none"
-    assert cfg.agent_settings["forward_judge"]["effort"] == "none"
+    assert cfg.agent_settings["forward_judge"]["effort"] == "low"
+    assert cfg.agent_settings["forward_judge"]["max_tokens"] >= 32768
 
     gen = _DummyGen(cfg)
     # Unsupported intermediate effort ('medium') maps cleanly to 'high' for deepseek-hpc4 (never 400)

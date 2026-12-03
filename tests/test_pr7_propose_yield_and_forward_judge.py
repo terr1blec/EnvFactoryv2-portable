@@ -120,8 +120,9 @@ def test_table_header_types_are_used_in_diagnostics(kind, header, observed):
 
 
 @pytest.mark.parametrize("tier,configured,effort,tokens", [
-    ("standard", None, "none", 16384), ("hard", None, "low", 32768),
-    ("hard", 16384, "low", 32768), ("hard", 65536, "low", 65536),
+    ("standard", None, "low", 32768), ("hard", None, "low", 32768),
+    ("standard", 16384, "low", 32768), ("hard", 16384, "low", 32768),
+    ("hard", 65536, "low", 65536),
 ])
 def test_tiered_routing(tier, configured, effort, tokens):
     settings = {"forward_judge": {"max_tokens": configured}} if configured else {}

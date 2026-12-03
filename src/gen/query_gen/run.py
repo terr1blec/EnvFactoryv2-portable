@@ -166,7 +166,7 @@ class QueryGenConfig(GenConfig):
             self.agent_settings = deepcopy(self.agent_settings)
             for agent_key in ("backward_judge", "forward_judge"):
                 merged = dict(self.agent_settings.get(agent_key) or {})
-                if agent_key == "forward_judge" and self.difficulty_tier == "hard":
+                if agent_key == "forward_judge":
                     merged["effort"] = "low"
                     merged["max_tokens"] = max(32768, merged.get("max_tokens") or 0)
                 else:
