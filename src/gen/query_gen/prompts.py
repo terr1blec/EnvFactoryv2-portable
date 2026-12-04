@@ -880,6 +880,14 @@ exported/active record rather than pinning values on the historical consumed ini
   without implying call order.
 """
 
+PROPOSE_PATCH_HINT = """
+The host holds base_sha256={digest}. Instead of repeating the full <proposal>, you may send only
+the fields/checks to fix, e.g. <proposal_patch>{{"base_sha256":"{digest}","set_evidence":{{"check_id":{{...}}}}}}</proposal_patch>.
+Each set_evidence entry replaces the entire named check. delete_evidence_checks removes named checks.
+Unless the plan is frozen, set_task can replace request/reference_reply, and set_tool_calls replaces the
+list or patch_tool_calls replaces individual calls by ID or zero-based index. All validation still applies.
+"""
+
 PROPOSE_RETRY_CONTEXT = """
 # Rejected prior Design routes
 The JSON hard_blocks below records explicit prior Design rejections, not new world facts or

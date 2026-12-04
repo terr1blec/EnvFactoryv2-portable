@@ -39,6 +39,7 @@ from src.gen.task_contract import (
     MAX_CHECKS, TaskCheck, TaskSpec, load_task_spec, parse_proposal, parse_task_spec, validate_check_results,
 )
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError
+from src.utils.hashing import sha256_json
 from src.utils.parser import parse_structured_output
 from src.gen.env_gen.checks import is_read_tool
 from src.gen.query_gen.complexity import count_tool_calls, reference_profile
@@ -3088,7 +3089,8 @@ def test_construct_task_contains_gateway_content_rejection_to_candidate(monkeypa
 
 
 
-def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(monkeypatch):
+@pytest.mark.parametrize("use_patch", [False, True])
+def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(monkeypatch, use_patch):
     import src.gen.grade_gen.bindings as bindings
 
     packet = _bound_proposal()
@@ -3111,8 +3113,13 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
         "contract_repair": {"parent": 0},
     })
     frozen = asdict(reference)
+    if use_patch:
+        task.construction["parent_evidence"] = {"finish": {}}
+        packet_text = f"<proposal_patch>{json.dumps({'set_evidence': packet['evidence']})}</proposal_patch>"
+    else:
+        packet_text = json.dumps(packet)
     trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark", "arguments": {"name": "Alice"}}]},
-                  {"role": "assistant", "content": json.dumps(packet)}]
+                  {"role": "assistant", "content": packet_text}]
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
     execute = Mock(side_effect=AssertionError("A binding repair must reuse the judged execution"))
     monkeypatch.setattr(execute_stage, "execute_calls", execute)
@@ -3145,8 +3152,14 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
     async def loop(gen, context, agent, prompt, *, sub_id, **kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
         prompts.append(gen.context_manager.get_prompt(context.id, sub_id))
+        reply = json.dumps(packet)
+        if len(prompts) > 1:
+            assert kwargs["allow_tools"] is False
+            digest = sha256_json(packet)
+            assert digest in prompts[-1] and "<proposal_patch>" in prompts[-1]
+            reply = f"<proposal_patch>{json.dumps({'base_sha256': digest, 'set_evidence': packet['evidence']})}</proposal_patch>"
         return [{"role": "assistant", "tools": [{"name": "Env_mark"}, {"name": "policy_read"}]},
-                {"role": "assistant", "content": json.dumps(packet)}], {}, "assistant_final", {}
+                {"role": "assistant", "content": reply}], {}, "assistant_final", {}
 
     def reference(*names):
         trajectory = []
@@ -3175,3 +3188,36 @@ async def test_declared_goal_dependency_uses_executed_reference_in_existing_repa
         await propose_stage.propose.__wrapped__(gen, context, task, sub_id="bounded")
     assert len(prompts) == 7
     assert task.construction["_binding_retries_used"] == 6
+
+
+@pytest.mark.asyncio
+async def test_invalid_binding_can_be_repaired_without_retransmitting_task_or_plan(monkeypatch):
+    packet = _bound_proposal()
+    bad = {**packet, "evidence": {}}
+    context = QueryGenContext(config=None, id="patch", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {}},
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    context.start_turn()
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"), config=SimpleNamespace(max_plan_calls=3),
+                          context_manager=GenContextManager())
+    rounds = []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **kwargs):
+        cm = gen.context_manager
+        cm.remember_prompt_contract(context.id, sub_id, prompt)
+        rounds.append(cm.get_prompt(context.id, sub_id))
+        if len(rounds) == 1:
+            trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark"}]},
+                          {"role": "assistant", "content": f"<proposal>{json.dumps(bad)}</proposal>"}]
+        else:
+            assert kwargs["allow_tools"] is False
+            assert sha256_json(bad) in rounds[-1] and "evidence" in rounds[-1]
+            patch = {"base_sha256": sha256_json(bad), "set_evidence": packet["evidence"]}
+            trajectory = [{"role": "assistant", "content": f"<proposal_patch>{json.dumps(patch)}</proposal_patch>"}]
+        return trajectory, {}, "assistant_final", {}
+
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_require_disposed_choices", Mock(return_value=None))
+    result = await propose_stage.propose.__wrapped__(gen, context, Task(spec=_design()), sub_id="repair")
+    assert result == packet and len(rounds) == 2

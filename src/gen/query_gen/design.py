@@ -19,6 +19,7 @@ from src.tools.tool_template import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import leaves
+from src.gen.query_gen.obstructions import WorldObstruction
 from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
@@ -297,6 +298,7 @@ async def design(
     rejected: Sequence[Tuple[TaskSpec, str]] = (),
     *,
     sub_id: str,
+    world_obstructions: Sequence[WorldObstruction] | None = None,
 ) -> TaskSpec:
     """Create the record-independent TaskSpec for the current phase."""
     context.start_turn()
@@ -318,7 +320,13 @@ async def design(
                 }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
-        ) + (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "")
+        ) + (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "") + (
+            "\nWorld obstructions observed on this opening world:\n"
+            + json.dumps([w.prompt_entry() for w in world_obstructions], ensure_ascii=False)
+            + "\nPivot to a genuinely different reachable goal or entity subset in the same difficulty tier. "
+            "Rephrasing the blocked obligations is not a pivot."
+            if world_obstructions else ""
+        )
 
     output_json = await gen._run_stage(
         gen.design_agent,
