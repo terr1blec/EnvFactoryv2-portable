@@ -80,6 +80,7 @@ def query(tmp_path):
     gen.context_manager = Mock()
     gen.dump_log = AsyncMock()
     gen.grade_gen = SimpleNamespace(config=SimpleNamespace(log_folder=tmp_path / "grade"))
+    gen._variant_generator = lambda *_: gen
 
     async def construct(context):
         phase = context.phases[0]
@@ -93,6 +94,7 @@ def query(tmp_path):
 
 @pytest.mark.parametrize("mode", ["normal", "soft", "error", "cancel"])
 async def test_family_durability(tmp_path, monkeypatch, query, mode):
+    query.config.contrastive_family_concurrency = 1
     chain = seed_context(query.config)
     query.use_task_folder(chain.id, tmp_path)
     original = query.gen
@@ -148,6 +150,71 @@ async def test_qualify_but_skip_expired_repairs(query, monkeypatch):
     assert await query._grade_for_commit(ctx, task) is task
     query._qualify_grade.assert_awaited_once_with(ctx, task)
     assert ctx.current_turn.tasks == [task]
+
+
+async def test_parallel_family_admission_and_isolation(query, tmp_path, monkeypatch):
+    from src.gen.query_gen import run
+    from src.gen.grade_gen import GradeGen
+
+    chain = seed_context(query.config)
+    parent = tmp_path / "family"
+    query.batch_folder = tmp_path / "batch"
+    query.use_task_folder(chain.id, parent)
+    arrived, release = asyncio.Event(), asyncio.Event()
+    entered, active, writes = [], set(), []
+    for cls in (QueryGen, GradeGen):
+        monkeypatch.setattr(cls, "load_models", lambda self: None)
+        monkeypatch.setattr(cls, "load_agents", lambda self: None)
+    query.grade_gen_config = GradeGenConfig(log_folder=tmp_path / "grade")
+    query._request_gate = asyncio.Semaphore(4)
+    workers = []
+
+    def worker(ctx, folder):
+        instance = QueryGen._variant_generator(query, ctx, folder)
+        workers.append(instance)
+        instance.construct = lambda c: run_variant(instance, c)
+        return instance
+    write = run.atomic_write
+
+    def record(path, value, **kwargs):
+        if path == parent / "family.json":
+            writes.append([row["variant_id"] for row in value["variants"]])
+        write(path, value, **kwargs)
+
+    async def run_variant(instance, context):
+        index = len(entered)
+        entered.append(context)
+        active.add(context.id)
+        assert len(active) <= 2 and query.batch_folder == tmp_path / "batch"
+        folder = query.task_folder(context)
+        assert folder.parent == parent and query.logger.task_logs[context.id] == folder / "logs"
+        if index == 0:
+            await release.wait()
+        elif index == 1:
+            arrived.set()
+        else:
+            release.set()
+        await query.construct(context)
+        active.remove(context.id)
+
+    monkeypatch.setattr(run, "atomic_write", record)
+    query._variant_generator = worker
+    job = asyncio.create_task(query.gen_contrastive_family(chain, forbidden_env="HR"))
+    await asyncio.wait_for(arrived.wait(), 5)
+    result = await asyncio.wait_for(job, 5)
+    ids = [v.variant_id for v in result["family"].variants]
+    assert writes == [[ids[1]], ids[1:], ids]
+    assert [item["variant"].variant_id for item in result["variants"]] == ids
+    assert all(Path(row["folder"]).joinpath("lifecycle.json").is_file() for row in result["variants"])
+    assert len({id(ctx.init_state["HR"]) for ctx in entered}) == 3
+    assert len({id(w.context_manager) for w in workers}) == len({id(w.logger) for w in workers}) == 3
+    assert all(w._request_gate is query._request_gate is w.grade_gen._request_gate for w in workers)
+    assert all(w.grade_gen.logger.task_logs is w.logger.task_logs for w in workers)
+    assert not (query.batch_folder / "lifecycle.json").exists()
+
+
+def test_nonpositive_concurrency_clamps_to_serial(tmp_path):
+    assert QueryGenConfig(save_folder=tmp_path, contrastive_family_concurrency=0).contrastive_family_concurrency == 1
 
 
 @pytest.mark.parametrize("family", [False, True])
