@@ -71,6 +71,7 @@ def _setup(parent_calls=PARENT_CALLS, levels=("easy",), max_plan_calls=20, spec=
     turn.best_task = parent
     gen = SimpleNamespace(
         config=SimpleNamespace(task_evolve_levels=levels, max_plan_calls=max_plan_calls, max_task_evolve=rounds),
+        _save_qualification=lambda *args: None,
         logger=SimpleNamespace(logger=logging.getLogger("evolve-test")),
         design_agent=SimpleNamespace(name="DesignAgent"),
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
@@ -654,6 +655,7 @@ def test_an_unqualified_child_falls_back_to_its_judged_parent(monkeypatch):
         return task
     gen = SimpleNamespace(config=SimpleNamespace(max_task_evolve=1), construct_task=AsyncMock(return_value=parent),
                           _grade_for_commit=AsyncMock(side_effect=grade), _commit_turn=AsyncMock(),
+                          _save_qualification=lambda *args: None,
                           logger=SimpleNamespace(logger=logging.getLogger("evolve-test")))
     monkeypatch.setattr(evolve_stage, "evolve", AsyncMock(return_value=child))
     assert asyncio.run(QueryGen.construct(gen, context)) is parent
@@ -1019,9 +1021,9 @@ async def test_binding_provider_failure_stops_repairs_without_losing_classificat
 
 @pytest.mark.asyncio
 async def test_binding_repair_requalifies_and_rejects_wrong_event_order(monkeypatch):
-    from src.gen.grade_gen import contrast, evidence
+    from src.gen.grade_gen import contrast
     from src.gen.grade_gen.grade import bind_grade_spec, compile_grade_fcn, grade_spec_from_contract
-    from src.utils.hashing import sha256_json
+    from src.utils.hashing import sha256_json, sha256_text
 
     gen, context, original, packet, _ = _binding_repair_setup()
     before = {"Desk": {"delivered": False, "ordered": False}}
@@ -1042,7 +1044,7 @@ async def test_binding_repair_requalifies_and_rejects_wrong_event_order(monkeypa
     observer = 'def observe(check_id, assertion_id, trajectory, initial_state, final_state):\n    return [final_state["Desk"]]\n'
 
     async def fresh_cases(_gen, _context, task):
-        task.construction["input_identity"] = {"digest": sha256_json(task.construction["evidence"])}
+        task.construction["input_identity"] = {"algorithm": "sha256", "digest": sha256_json(task.construction["evidence"])}
         task.construction["cases"] = [{"id": "fresh_order", "final_state": wrong_order}]
 
     async def generate(_gen, _context, task):
@@ -1051,6 +1053,7 @@ async def test_binding_repair_requalifies_and_rejects_wrong_event_order(monkeypa
         task.grade_fcn = bind_grade_spec(spec, observer)
         task.grade_spec = asdict(spec)
         grader = compile_grade_fcn(task.grade_fcn)
+        task.construction["audit_cases"] = [{"audit_grade_fcn_sha256": sha256_text(task.grade_fcn)}]
         task.grade_trustworthy = (grader.evaluate([], before, delivered).success
                                  and not grader.evaluate([], before, before).success
                                  and all(not grader.evaluate([], before, case["final_state"]).success
@@ -1061,7 +1064,9 @@ async def test_binding_repair_requalifies_and_rejects_wrong_event_order(monkeypa
 
     gen._qualify_grade = QueryGen._qualify_grade.__get__(gen)
     monkeypatch.setattr(contrast, "build_contrast_cases", fresh_cases)
-    monkeypatch.setattr(evidence, "generate_grader", generate)
+    gen._save_qualification = lambda *args: None
+    monkeypatch.setattr("src.gen.query_gen.evidence.generate_grader",
+                        lambda g, c, t, *args: generate(g, c, t))
     monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=packet))
     monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(return_value={"accepted": True}))
     repaired = await gen._grade_for_commit(context, original)

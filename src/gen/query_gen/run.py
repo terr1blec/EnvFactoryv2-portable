@@ -54,13 +54,12 @@ from src.gen.query_gen.prompts import (
 from src.gen.grade_gen import contrast, evidence
 
 from . import design, evolve, execute, propose
+from . import evidence as pending
 from .complexity import DIFFICULTY_LEVELS
 from .execute import replay_public_calls
 from .obstructions import WorldObstruction, extract_obstruction
-from src.gen.grade_gen.evidence import qualification_evidence_digest
-from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION
-from src.gen.grade_gen.bindings import bound_evidence
-from src.utils.hashing import sha256_json, sha256_text
+from src.utils.hashing import sha256_json
+from src.utils.telemetry import error_category
 from src.utils.run_metadata import atomic_write
 
 
@@ -123,6 +122,7 @@ class QueryGenConfig(GenConfig):
     blind_collision_samples: int = 0
     contrastive_family_enabled: bool = False
     contrastive_family_max_variants: int = 3
+    contrastive_family_concurrency: int = 2
 
     # File management
     save_folder: str = "tasks"
@@ -161,6 +161,9 @@ class QueryGenConfig(GenConfig):
             raise ValueError("contrastive_family_max_variants must be an integer between 2 and 5.")
         if type(self.contrastive_family_enabled) is not bool:
             raise ValueError("contrastive_family_enabled must be a boolean.")
+        if type(self.contrastive_family_concurrency) is not int:
+            raise ValueError("contrastive_family_concurrency must be an integer.")
+        self.contrastive_family_concurrency = max(1, self.contrastive_family_concurrency)
         if type(self.blind_collision_samples) is not int or self.blind_collision_samples < 0:
             raise ValueError("blind_collision_samples must be a non-negative integer.")
         if self.enable_tiered_routing:
@@ -206,6 +209,8 @@ class QueryGenContext:
 
     # In-progress turn; committed turns belong to their Scenario.
     current_turn: Optional[Turn] = None
+    qualification_checkpoint: Optional[dict] = None
+    family: Optional[dict] = None
 
     @property
     def current_scenario(self) -> Optional[Scenario]:
@@ -442,6 +447,7 @@ class QueryGen(Gen):
                 task.construction.setdefault("evolution", {"role": "parent"})["outcome"] = "skipped_soft_deadline"
                 self.logger.logger.info("⏭️ Soft deadline: grading candidate %d without evolution", task.candidate_index)
             elif self.config.max_task_evolve:
+                self._save_qualification(context, parent, "contract_accepted")
                 task = await evolve.evolve(self, context, task)
             evolved_child = task is not parent
             context.current_turn.best_task = task
@@ -994,6 +1000,17 @@ class QueryGen(Gen):
         for scenario in context.scenarios[:-1]:
             self._validate_checkpoint_replay(scenario)
 
+    def _variant_generator(self, context: QueryGenContext, folder: Path):
+        # Tool clients are context-keyed; model billing counters and discarded
+        # usage reconciliation are not. Give each sibling its own models,
+        # loggers and sessions while retaining the batch-wide request limit.
+        variant = QueryGen(self.config, self.grade_gen_config, tool_manager=self.tool_manager)
+        variant._request_gate = variant.grade_gen._request_gate = self._request_gate
+        variant.use_task_folder(context.id, folder)
+        if hasattr(self, "_blind_collision_hooks"):
+            variant._blind_collision_hooks = self._blind_collision_hooks
+        return variant
+
     async def gen_contrastive_family(
         self,
         context: Optional[QueryGenContext] = None,
@@ -1047,20 +1064,25 @@ class QueryGen(Gen):
             )
         family = build_contrastive_family(base_world, specs, tool_manager=self.tool_manager)
         outputs = []
-        base_folder = self.batch_folder
-        root = Path(family_folder) if family_folder is not None else base_folder or self._task_folders.get(context.id)
-        manifest = root / "family.json" if root is not None else None
+        root = (Path(family_folder) if family_folder is not None else
+                self._task_folders.get(context.id) or self.batch_folder or self.task_folder(context))
+        manifest = root / "family.json"
         result = {"family": family, "variants": outputs, "family_manifest": str(manifest) if manifest else None,
                   "valid_tasks": 0, "qualified_graders": 0}
 
-        def record(item: dict) -> None:
-            outputs.append(item)
-            result["valid_tasks"] += item["valid_tasks"]
-            result["qualified_graders"] += item["qualified_graders"]
-            if manifest:
+        lock = asyncio.Lock()
+        semaphore = asyncio.Semaphore(self.config.contrastive_family_concurrency)
+        completed = {}
+
+        async def record(index: int, item: dict) -> None:
+            async with lock:
+                completed[index] = item
+                outputs[:] = [completed[i] for i in sorted(completed)]
+                result["valid_tasks"] += item["valid_tasks"]
+                result["qualified_graders"] += item["qualified_graders"]
                 atomic_write(manifest, family_summary(result))
 
-        for v_idx, variant in enumerate(family.variants):
+        async def run_variant(v_idx, variant):
             family_meta = {"family_id": family.family_id, "split_group": family.split_group,
                            **variant.model_dump(include={"variant_id", "archetype", "comparison_axis",
                                "expected_action_mode", "work_primitives", "perturbation_operator",
@@ -1069,8 +1091,8 @@ class QueryGen(Gen):
                         error=None, valid_tasks=0, qualified_graders=0)
             if v_idx and past_soft_deadline():
                 self.logger.logger.info("⏭️ Soft deadline: stopping contrastive family before variant %s", variant.variant_id)
-                record({**item, "status": "skipped_soft_deadline", "outcome": "skipped_soft_deadline"})
-                continue
+                await record(v_idx, {**item, "status": "skipped_soft_deadline", "outcome": "skipped_soft_deadline"})
+                return
             variant_scenario = Scenario(
                 narrative=(
                     f"{scenario.narrative}\n\n"
@@ -1108,6 +1130,7 @@ class QueryGen(Gen):
             variant_ctx = QueryGenContext(
                 config=context.config,
                 id=f"{context.id}__{variant.variant_id}",
+                family=deepcopy(family_meta),
                 persona=context.persona,
                 envs=list(opening_envs),
                 planning_envs=list(context.planning_envs or opening_envs),
@@ -1119,13 +1142,12 @@ class QueryGen(Gen):
                 if not variant.variant_id or Path(variant.variant_id).name != variant.variant_id:
                     raise ValueError("variant_id must be a single path component")
                 # Standalone siblings share the first eight id characters used by task_folder().
-                parent = root if root is not None else self.task_folder(context)
-                folder = parent / f"variant_{variant.variant_id}"
+                folder = root / f"variant_{variant.variant_id}"
                 folder.mkdir(parents=True, exist_ok=True)
-                self.batch_folder = folder
                 self.use_task_folder(variant_ctx.id, folder)
                 item["folder"] = str(folder)
-                await self.gen(context=variant_ctx)
+                generator = self._variant_generator(variant_ctx, folder)
+                await generator.gen(context=variant_ctx)
             except Exception as exc:
                 variant_ctx.error = f"{type(exc).__name__}: {exc}"
                 variant_ctx.status = "finalized"
@@ -1143,13 +1165,27 @@ class QueryGen(Gen):
                     variant_ctx.error = f"{type(exc).__name__}: {exc}"
                     variant_ctx.outcome = "failed"
                     self.logger.logger.warning("Saving variant %s failed: %s", variant.variant_id, exc)
-                finally:
-                    self.batch_folder = base_folder
                 valid = [t.best_task for t in variant_ctx.turns
                          if t.best_task and t.best_task.validity_status == "valid"]
                 item.update(valid_tasks=len(valid), qualified_graders=sum(t.grade_trustworthy is True for t in valid))
-                record({**item, "status": variant_ctx.status or "finalized",
+                await record(v_idx, {**item, "status": variant_ctx.status or "finalized",
                         "outcome": variant_ctx.outcome or "incomplete", "error": variant_ctx.error})
+
+        async def admitted(index, variant):
+            async with semaphore:
+                await run_variant(index, variant)
+
+        if self.config.contrastive_family_concurrency == 1:
+            for index, variant in enumerate(family.variants):
+                await admitted(index, variant)
+        else:
+            jobs = [asyncio.create_task(admitted(i, v)) for i, v in enumerate(family.variants)]
+            try:
+                await asyncio.gather(*jobs)
+            finally:
+                for job in jobs:
+                    job.cancel()
+                await asyncio.gather(*jobs, return_exceptions=True)
         return result
 
     async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> Task:
@@ -1157,7 +1193,7 @@ class QueryGen(Gen):
         await self._qualify_grade(context, task)
         return await self._repair_grade_contract(context, task)
 
-    async def _repair_grade_contract(self, context: QueryGenContext, task: Task) -> Task:
+    async def _repair_grade_contract(self, context: QueryGenContext, task: Task, *, start_round: int = 0) -> Task:
         """Repair diagnosed bindings while preserving the judged request and reference."""
         previous_rejection = next((
             deepcopy(attempt.construction["rejection"])
@@ -1165,7 +1201,7 @@ class QueryGen(Gen):
             if attempt.construction.get("contract_repair", {}).get("parent") == task.candidate_index
             and attempt.construction.get("rejection", {}).get("reason") == "defect"
         ), None)
-        for repair in range(self.config.max_repairs):
+        for repair in range(start_round, self.config.max_repairs):
             feedback = task.construction.get("grade_feedback") or {}
             findings = [
                 item for item in feedback.get("feedback", [])
@@ -1258,6 +1294,8 @@ class QueryGen(Gen):
                     continue
                 task = turn.best_task = candidate
                 previous_rejection = None
+            except TimeoutError:
+                raise
             except Exception as exc:
                 candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
                 if failure_kind := provider_failure_kind(exc):
@@ -1271,8 +1309,35 @@ class QueryGen(Gen):
                 break
         return task
 
-    async def _qualify_grade(self, context: QueryGenContext, task: Task) -> None:
-        """Build fresh Contrast evidence and qualify the judged reference."""
+    async def _resume_qualification(self, context: QueryGenContext) -> None:
+        self._prepare_context(context)
+        turn = context.current_turn
+        data = context.qualification_checkpoint["metadata"]
+        by_index = {t.candidate_index: t for t in turn.tasks}
+        task = by_index[data["candidate"]]
+        context.family = task.construction.get("family")
+        await self._qualify_grade(context, task, checkpoint=data)
+        repair = task.construction.get("contract_repair") or {}
+        if repair and task.grade_trustworthy is True and not evolve.repaired_witness(context, task):
+            self._reject(task, "evolution_witness_drift", "The repaired bindings no longer preserve the parent's W2 witness.")
+            task = by_index[repair["parent"]]
+        turn.best_task = task
+        task = await self._repair_grade_contract(context, task, start_round=repair.get("round", 0))
+        evolution = task.construction.get("evolution") or {}
+        if evolution.get("role") == "child" and task.grade_trustworthy is not True and task.grade_status != "infra_error":
+            parent = turn.best_task = by_index[evolution["parent"]]
+            parent.construction.setdefault("evolution", {})["outcome"] = "child_not_qualified"
+            await self._grade_for_commit(context, parent)
+        await self._commit_turn(context, len(context.turns))
+
+    def _save_qualification(self, context, task, stage, draft=None):
+        if context.family:
+            task.construction["family"] = deepcopy(context.family)
+        context.qualification_checkpoint = pending.snapshot(self, context, task, stage, draft)
+        self._save_sample(context, status="generating", outcome="incomplete")
+
+    async def _qualify_grade(self, context: QueryGenContext, task: Task, *, checkpoint=None) -> None:
+        """Finish the pending gates; a snapshot alone is never a qualification."""
         if task.construction.get("qualification", {}).get("status") == "qualified":
             if evidence.input_identity(self, context, task) != task.construction.get("input_identity"):
                 raise ValueError("Existing qualified candidate input identity changed")
@@ -1282,6 +1347,8 @@ class QueryGen(Gen):
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False
+        if checkpoint is None:
+            self._save_qualification(context, task, "contract_accepted")
         stage = "contrast"
         try:
             contrast_kwargs = {}
@@ -1289,10 +1356,24 @@ class QueryGen(Gen):
                 contrast_kwargs["external_witnesses"] = blind_witnesses
             if blind_negatives := task.construction.get("_blind_external_negatives"):
                 contrast_kwargs["external_negatives"] = blind_negatives
-            await contrast.build_contrast_cases(self, context, task, **contrast_kwargs)
+            if checkpoint is None or checkpoint["stage"] == "contract_accepted":
+                await contrast.build_contrast_cases(self, context, task, **contrast_kwargs)
+                self._save_qualification(context, task, "contrast_ready")
             stage = "grade"
-            await evidence.generate_grader(self, context, task)
+            await pending.generate_grader(
+                self, context, task, (checkpoint or {}).get("draft"),
+                lambda draft: self._save_qualification(context, task, "grade_ready", draft),
+            )
+            if task.grade_trustworthy is not True:
+                raise ValueError("GradeGen completed without a trustworthy grader.")
+            task.grade_trustworthy = False
+            task.construction["qualification"] = pending.qualified_receipt(task)
+            task.grade_trustworthy = True
+            task.grade_status = "successful"
         except Exception as e:
+            task.grade_trustworthy = False
+            if error_category(e) == "timeout":
+                raise TimeoutError("Pending qualification interrupted") from e
             infrastructure = provider_failure_kind(e)
             if infrastructure:
                 task.grade_status = "infra_error"
@@ -1304,25 +1385,6 @@ class QueryGen(Gen):
                 "stage": stage,
             }
             self.logger.logger.warning("⚠️ Grade function generation failed: %s", e)
-        else:
-            if task.grade_trustworthy is True:
-                task.grade_status = "successful"
-                task.construction["qualification"] = {
-                    "status": "qualified",
-                    "policy_version": (BOUND_POLICY_VERSION if bound_evidence(
-                        task.construction.get("evidence", {})) else QUALIFICATION_POLICY_VERSION),
-                    "input_sha256": task.construction["input_identity"]["digest"],
-                    "contract_sha256": sha256_json(asdict(task.spec)),
-                    "evidence_sha256": qualification_evidence_digest(task),
-                    "grade_spec_sha256": sha256_json(task.grade_spec),
-                    "grade_fcn_sha256": sha256_text(task.grade_fcn),
-                }
-            else:
-                task.grade_error = "GradeGen completed without a trustworthy grader."
-                task.construction["qualification"] = {
-                    "status": "failed",
-                    "error": task.grade_error,
-                }
 
     def _clock_only(self, env: str) -> bool:
         """Whether every Advance-writable path of `env` is a clock that advance_clocks already sets."""
@@ -1437,6 +1499,7 @@ class QueryGen(Gen):
         turn.end_time = advance.effective_at if advance is not None else turn.start_time
 
         context.commit_turn()
+        context.qualification_checkpoint = None
         if block_reason: # Before the save, so a crash cannot leave a snapshot with an unblocked ladder
             blocked = context.current_scenario.block_pending(block_reason)
             self.logger.logger.info("⏭️ Committed current task; ladder blocked at next phase: %s", blocked.id if blocked else "none")
@@ -1665,6 +1728,7 @@ class QueryGen(Gen):
             reason, blocked.id if blocked else "none",
         )
         context.current_turn = None
+        context.qualification_checkpoint = None
         self.context_manager.close_session(context.id)
 
     def _save_sample(
@@ -1706,6 +1770,12 @@ class QueryGen(Gen):
         }
         if context.plan:
             sample["plan"] = deepcopy(context.plan)
+        if context.qualification_checkpoint:
+            # Audit and repairs may have mutated the live task before cancellation.
+            # Only persist the frozen pre-gate turn alongside its stage receipt.
+            checkpoint = context.qualification_checkpoint
+            sample["current_turn"] = checkpoint["turn"]
+            sample["qualification_checkpoint"] = {k: v for k, v in checkpoint.items() if k != "turn"}
         from src.data.task_bundle import save_task
         save_path = save_task(sample, self.task_folder(context), self.tool_manager)
         self.logger.logger.info("✅ Task saved to %s", save_path)
@@ -1757,7 +1827,7 @@ class QueryGen(Gen):
         ckpt = load_query_sample(ckpt_path) if ckpt_path else None
         checkpoint_manager = self._checkpoint_manager(ckpt)
         context = context or QueryGenContext(config=self.config, id=uuid4().hex)
-        batch_folder = self.batch_folder
+        batch_folder = self._task_folders.get(context.id, self.batch_folder)
         if batch_folder is not None:
             self.use_task_folder(context.id, batch_folder)
         context.status = "generating"
@@ -1794,7 +1864,16 @@ class QueryGen(Gen):
                         f"phase environments: {opening_envs}."
                     )
                 self._validate_checkpoint_replay(context.current_scenario)
+                if ckpt and "qualification_checkpoint" in ckpt and not ckpt.get("task_selection"):
+                    try:
+                        pending.restore(self, context, ckpt["qualification_checkpoint"], ckpt["current_turn"])
+                    except (KeyError, ValueError, IndexError, StopIteration, AttributeError, TypeError, AssertionError) as exc:
+                        self.logger.logger.warning("Ignoring stale qualification checkpoint: %s", exc)
+                        context.current_turn = context.qualification_checkpoint = None
                 while context.current_scenario.pending_phases:
+                    if ckpt and context.qualification_checkpoint:
+                        await self._resume_qualification(context)
+                        continue
                     if past_soft_deadline():
                         blocked = context.current_scenario.block_pending(
                             "ladder_blocked:batch_deadline: the batch's soft deadline passed")
