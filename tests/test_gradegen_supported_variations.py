@@ -85,6 +85,22 @@ def test_packet_budget_and_opening_sources():
         validate_binding_paths(packet, {"Env": {}})
 
 
+def test_empty_covers_rejection_is_local_and_positive_edits_survive_a_syntax_error():
+    import json
+    miss = {"tool_calls": [], "reply": "Not finished."}
+    positive = {"claim": "Supported correction", "tool_calls": ["finish", {
+        "id": "correct", "tool": "env_correct", "arguments": {}}], "reply": "Done."}
+    raw = json.dumps({"near_misses": {"finish": miss},
+                      "variations": [positive, {**positive, "covers": ["invented"]}]})
+    broken = raw[:-2] + ', {"tool_calls": [{"patch": "finish", "set": {"id": ]}'
+    parsed = state.parse_edits(broken, plan=PLAN, check_ids=["finish"], tools=TOOLS,
+                               supported_variations={})
+    assert parsed["near_misses"] == {"finish": miss}
+    assert [v["claim"] for v in parsed["variations"]] == [positive["claim"]]
+    assert "covers: []" in parsed["rejected"]["variation_2"]
+    assert "packet_tail" in parsed["rejected"]
+
+
 def test_parse_covers_and_legacy_edits():
     edit = {"claim": "correction", "covers": ["finish/recover"],
             "tool_calls": [{"id": "correct", "tool": "env_correct", "arguments": {}}], "reply": "Done"}

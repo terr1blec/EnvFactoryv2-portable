@@ -259,12 +259,17 @@ class GradeGen(Gen):
             retain_failed_module(implementation, problem)
             raise AssertionError(problem)
         # The judged reference defines the work: every record it changes must be claimed by an observed row
-        reference = next((trial for trial in context.trials if trial.get("provenance") == "reference"), None)
-        collateral = reports[reference["id"]].collateral if reference and _bound(context) else {}
-        if collateral.get("passed") is False:
+        for trial in attempts:
+            if trial.get("provenance") != "reference" or not _bound(context):
+                continue
+            collateral = reports[trial["id"]].collateral
+            if collateral.get("passed") is not False:
+                continue
+            changes = collateral["evidence"]["unrequested_changes"]
+            pointers = "; ".join("missing @record claim for " + render_json([c["env"], c["collection"], c["id"]])
+                                 for c in changes)
             problem = (
-                "The reference changes records that no observed row claims, so the host fails it: "
-                f"{render_json(collateral['evidence']['unrequested_changes'])}. Return each changed record the "
+                f"Reference preflight: {pointers}. Unclaimed effects: {render_json(changes)}. Return each changed record the "
                 "check's scope covers with its \"@record\" (table() rows carry it; a row derived from several "
                 "records lists all of them). If the frozen checks cover no such record, return unsupported_contract."
             )

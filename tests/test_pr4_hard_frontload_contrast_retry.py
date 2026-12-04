@@ -174,6 +174,11 @@ async def test_contrast_rounds(monkeypatch, missing_negative, route_status):
     await contrast.build_contrast_cases(gen, context, task)
     receipt.assert_called_once()
     cases = task.construction["cases"]
+    enum = prompts[0].split("# Frozen supported_variations IDs for covers\n")[1].split("\n\n")[0]
+    if route_status == "undeclared":
+        assert 'EMPTY' in enum and '"covers": []' in enum and "positive variations" in enum
+    else:
+        assert json.loads(enum) == ["finish/recover"]
     assert sum(c["provenance"] == "near_miss" for c in cases) == 1
     grade.trials.extend(cases)
     assert state.uncovered_variations(grade) == (["finish/recover"] if route_status == "still_missing" else [])
@@ -192,3 +197,47 @@ async def test_contrast_rounds(monkeypatch, missing_negative, route_status):
         assert ("invalid draft id" if route_status == "rejected" else "No admitted alternative") in target["error"]
         if route_status != "still_missing":
             assert any(c["id"] == "variation_retry_1" for c in cases)
+
+
+@pytest.mark.asyncio
+async def test_contrast_recovers_complete_edits_before_broken_bare_json_tail(monkeypatch):
+    gen, context, task = _gen(), _context(), _task()
+    grade = grade_context(routes=[])
+    task.construction["evidence"] = grade.evidence
+    context.assistant_tools = [{"function": {"name": "env_correct"}}]
+    gen.context_manager = GenContextManager()
+    gen.agent_model_settings = Mock()
+    monkeypatch.setattr(contrast.evidence, "input_identity", lambda *_: {"digest": "test"})
+    monkeypatch.setattr(contrast.evidence, "reference_trial", lambda *_: grade.trials[0])
+    monkeypatch.setattr(contrast, "receipt_variation", lambda *_args, **_kwargs: None)
+    positive = {"claim": "First route", "reply": "Done", "tool_calls": [
+        {"id": "correct", "tool": "env_correct", "arguments": {}}]}
+    negative = {"reply": "Not finished", "tool_calls": []}
+    prompts, executed = [], []
+
+    async def stage(agent, *, build_prompt, **kwargs):
+        prompts.append(build_prompt())
+        if len(prompts) == 1:
+            raw = json.dumps({"near_misses": {"finish": negative}, "variations": [positive]})[:-2] + ', {"bad": }'
+            try:
+                json.loads(raw)
+            except json.JSONDecodeError as exc:
+                raise AssertionError("Your edits packet must contain valid JSON") from exc
+        return {contrast.EDIT_TAG: {"near_misses": {"finish": negative},
+                                    "variations": [{**positive, "claim": "Second route"}]}}
+
+    async def execute(*args, case_id, provenance, edit, **kwargs):
+        executed.append(case_id)
+        if provenance == "near_miss":
+            return case(case_id, provenance=provenance, request_satisfied=False, judge_decision=False,
+                        check_results={"finish": False}, trajectory=[])
+        return case(case_id, final_state={"Env": {"drafts": {"alice": {"display": edit["claim"]}}}},
+                    trajectory=[{"name": "env_correct", "arguments": {"display": edit["claim"]}}])
+
+    gen._run_stage = stage
+    monkeypatch.setattr(contrast, "execute_contrast_case", execute)
+    await contrast.build_contrast_cases(gen, context, task)
+    assert len(prompts) == 2 and "# Edits to redo" not in prompts[1]
+    assert "First route" in prompts[1] and "# Failed positive edits" in prompts[1]
+    assert executed == ["near_miss_finish", "variation_1", "variation_retry_1"]
+    assert [c["id"] for c in task.construction["cases"]] == executed

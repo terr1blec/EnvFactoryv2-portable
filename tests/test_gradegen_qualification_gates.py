@@ -1906,6 +1906,43 @@ async def test_audit_rejections_preserve_judge_rationale_without_granting_covera
 
 
 
+@pytest.mark.parametrize(("prefix", "error"), [
+    ("import re\n", "disallowed import re; stdlib helpers only"),
+    ("from requests import get\n", "disallowed import requests; stdlib helpers only"),
+    ("", 'missing @record claim for ["Env","decisions","D1"]'),
+])
+async def test_bound_grader_reference_preflight_precedes_audit(prefix, error):
+    context = _bound_probe_context()
+    generator = _unsupported_generator(prefix + """
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return [{"credit_id": "CRD-1", "status": "approved", "amount": 250}]
+""")
+    generator._implement_grade = MethodType(GradeGen._implement_grade.__wrapped__, generator)
+    generator.logger = Mock()
+    generator._audit_grade = AsyncMock()
+    with pytest.raises(AssertionError) as exc:
+        await generator._generate(context)
+    assert error in str(exc.value)
+    generator._audit_grade.assert_not_awaited()
+    prompt = generator._run_stage.await_args.kwargs["build_prompt"]()
+    assert "# Changed Records Provenance Index" in prompt and '["Env","decisions","D1"]' in prompt
+
+
+def test_provenance_inventory_is_complete_and_only_hints_at_candidate_scopes():
+    from src.gen.grade_gen.state import render_changed_records
+    context = _bound_probe_context()
+    context.evidence["approve"]["binding"]["assertions"][0]["scope"] = "Env.decisions for CRD-1"
+    reference = next(t for t in context.trials if t["provenance"] == "reference")
+    reference["final_state"]["Env"]["decisions"].pop("D0")
+    reference["final_state"]["Env"]["decisions"].update({f"D{i}": {"status": "new"} for i in range(2, 77)})
+    context.initial_state["Env"]["notes"] = {"N1": {"text": "old"}}
+    reference["final_state"]["Env"]["notes"] = {"N1": {"text": "new"}}
+    index = json.loads(render_changed_records(context))["reference"]
+    assert index["records"] == sorted([["Env", "decisions", f"D{i}"] for i in range(77)]
+                                      + [["Env", "notes", "N1"]])
+    assert index["candidate_collections_by_check"] == {"approve": [["Env", "decisions"]]}
+
+
 def test_diagnostic_probes_and_changed_records_render_expected_signals():
     from src.gen.grade_gen.state import diagnostic_probes, render_changed_records
 
@@ -1922,7 +1959,7 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
 
     # Turn-1 changed-record inventory surfaces added D1 on reference
     changed = json.loads(render_changed_records(context))
-    assert changed == {"reference": [{"env": "Env", "collection": "decisions", "id": "D1", "added": True}]}
+    assert changed["reference"]["records"] == [["Env", "decisions", "D1"]]
 
     # Non-ordering task: flags unchecked currency, skips declared unbound_fields (note), omits order-swap noise
     context.query = "Before lunch, approve credit CRD-1."  # ordinary prose "Before" must NOT trigger order probe

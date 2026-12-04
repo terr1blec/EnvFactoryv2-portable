@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import sys
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import List
@@ -105,11 +106,6 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
     imported = {
         alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
     } | {node.module.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module}
-    if imported & TEXT_MATCHING_MODULES:
-        raise ValueError(
-            f"Do not import {', '.join(sorted(imported & TEXT_MATCHING_MODULES))}: grade structured state values "
-            "and tool calls with exact comparisons, never patterns in text"
-        )
 
     def defined_names(node: ast.stmt) -> set:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -128,6 +124,14 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
     )
     if redefined:
         raise ValueError(f"{', '.join(redefined)} is provided by the host; use it instead of defining it")
+    disallowed = (imported - sys.stdlib_module_names) | (imported & TEXT_MATCHING_MODULES)
+    disallowed.update("." * node.level + (node.module or "") for node in ast.walk(tree)
+                      if isinstance(node, ast.ImportFrom) and node.level)
+    if disallowed:
+        raise ValueError(
+            f"disallowed import {', '.join(sorted(disallowed))}; stdlib helpers only. "
+            "Grade structured state values and tool calls with exact comparisons, never patterns in text"
+        )
     if bindings:
         # This is a producer contract, not a hostile-code sandbox. Reject ordinary rebinding
         # anywhere, including aliases/imports and global assignments inside a helper.

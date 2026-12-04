@@ -551,6 +551,8 @@ business branch, inspect the actual result and edit. Self-tests are optional and
   formats, valid values, defaults and required nested keys. Returns states in one or
   two sentences (about 300 characters at most) the result object, the fields a caller
   uses next, and any list cursor; never just "dict" or "Page of results".
+  For cross-system exports, document that the tool emits an outbound wire/payload and does
+  not update the recipient environment; name the recipient import/receive tool to call.
   Keep source response casing and types even when internal state uses another form.
   Serialize only the public response contract; do not dump internal counters, clocks,
   authoring metadata or private fields merely because they exist in the state model.

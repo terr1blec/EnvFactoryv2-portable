@@ -89,6 +89,16 @@ def test_grader_cannot_pattern_match_text(source):
         bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
 
 
+def test_authored_message_is_collateral_but_passive_audit_additions_are_not():
+    from src.gen.grade_gen.helpers import _gg_unclaimed
+
+    final = {"Desk": {name: {"M1": {"id": "M1", "text": "Filed."}}
+                      for name in ("messages", "audit_trail", "logs", "events")}}
+    assert _gg_unclaimed(set(), {}, {}, final) == [
+        {"env": "Desk", "collection": "messages", "id": "M1", "added": True}]
+    assert not _gg_unclaimed({("Desk", "messages", "M1")}, {}, {}, final)
+
+
 def test_verdict_accepts_list_pairs():
     code = bind_grade_spec(_spec(), "def evaluate(t, i, f):\n    return verdict({'finish': [False, {}], 'keep': True})\n")
     report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})

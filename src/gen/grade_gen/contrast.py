@@ -19,7 +19,7 @@ from src.gen.grade_gen.prompts import (
     CONTRAST_VARIATION_RETRY,
     EDIT_TAG,
 )
-from src.gen.grade_gen.bindings import supported_variations
+from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
 from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
     parse_edits, priority_hazards, uncovered_variation_targets, validate_contrast_labels, validate_contrast_unique,
@@ -107,9 +107,11 @@ def _same_tool_calls(calls: List[dict], plan: List[dict]) -> bool:
 
 @retry("contrast_agent", max_retries=2)
 async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: str,
-                     failures: Optional[dict] = None, variation_failures: Optional[dict] = None) -> dict:
+                     failures: Optional[dict] = None, variation_failures: Optional[dict] = None,
+                     optional_repairs: Optional[dict] = None) -> dict:
     """Request all initial edits, or only missing near-misses and declared routes on retry."""
     plan = task.construction["tool_calls"]
+    declared = supported_variations(task.construction.get("evidence", {}))
     # An edit packet is one long response, not one tool step; syntax retries drop thinking under tiered routing
     is_syntax_retry = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id) is not None
     if is_syntax_retry and getattr(gen.config, "enable_tiered_routing", False):
@@ -132,12 +134,16 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
         if failures:
             retry_prompt += CONTRAST_EDIT_RETRY.format(
                 failures=json.dumps(failures, ensure_ascii=False, indent=2),
-                restriction="" if variation_failures else ", and no variations",
+                restriction="" if variation_failures or optional_repairs else ", and no variations",
             )
         if variation_failures:
             retry_prompt += CONTRAST_VARIATION_RETRY.format(
                 variation_failures=json.dumps(variation_failures, ensure_ascii=False, indent=2),
             )
+        if optional_repairs:
+            retry_prompt += ("\n# Failed positive edits\n" + json.dumps(optional_repairs)
+                             + "\nReplace only these failed edits where supported. Do not repeat admitted edits. "
+                             "Return empty near_misses unless explicitly requested above.")
         executed = [
             {**step, "result": _result_brief(event)}
             for step, event in zip(plan, _executed_calls(reference_case))
@@ -147,6 +153,9 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
             history=render_turns(context.turns), query=task.query,
             spec=render_checks(task.spec) + "\n# Frozen bindings\n"
                  + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
+            variation_enum=(json.dumps(sorted(declared)) if declared else
+                            'EMPTY: every variation MUST use "covers": [] or omit covers. '
+                            'Still generate valid positive variations where supported.'),
             hazards=priority_hazards(task.spec, task.construction.get("evidence", {}),
                                      reference_case.get("trajectory")),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
@@ -154,19 +163,27 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
             retry=retry_prompt,
         )
 
-    output_json = await gen._run_stage(
-        agent, id=context.id, sub_id=sub_id, context=context, tags=(EDIT_TAG,), build_prompt=build_prompt,
-        bare_json_tag=EDIT_TAG,
-    )
-    payload = last_payload(output_json[EDIT_TAG])
+    try:
+        output_json = await gen._run_stage(
+            agent, id=context.id, sub_id=sub_id, context=context, tags=(EDIT_TAG,), build_prompt=build_prompt,
+            bare_json_tag=EDIT_TAG,
+        )
+    except AssertionError as exc:
+        # Bare packets are decoded in _run_stage, before our per-edit validator sees them.
+        if not isinstance(exc.__cause__, json.JSONDecodeError) or not str(exc).startswith(f"Your {EDIT_TAG} packet"):
+            raise
+        payload = exc.__cause__.doc
+    else:
+        payload = last_payload(output_json[EDIT_TAG])
     if isinstance(payload, dict) and set(payload) == {EDIT_TAG}:
         payload = payload[EDIT_TAG]
     edits = parse_edits(
         payload, plan=plan,
-        check_ids=list(failures or {}) if failures or variation_failures else [check.id for check in task.spec.checks],
+        check_ids=(list(failures or {}) if failures or variation_failures or optional_repairs
+                   else [check.id for check in task.spec.checks]),
         tools={tool["function"]["name"] for tool in context.assistant_tools},
-        variations=bool(variation_failures) or not failures,
-        supported_variations=supported_variations(task.construction.get("evidence", {})),
+        variations=bool(variation_failures or optional_repairs) or not failures,
+        supported_variations=declared,
     )
     if edits["rejected"]:
         task.construction.setdefault("edit_rejections", {}).update(edits["rejected"])
@@ -406,11 +423,12 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                  "covers": list(edit.get("covers", []))})
             return None
 
-    async def edit_round(sub_id: str, redo: Optional[dict], redo_variations=None) -> list:
-        initial = not redo and not redo_variations
+    async def edit_round(sub_id: str, redo: Optional[dict], redo_variations=None, optional_repairs=None) -> list:
+        initial = redo is None
         try:
             edits = await plan_edits(gen, context, task, reference_case, sub_id=sub_id, failures=redo,
-                                     **({"variation_failures": redo_variations} if redo_variations else {}))
+                                     **({"variation_failures": redo_variations} if redo_variations else {}),
+                                     **({"optional_repairs": optional_repairs} if optional_repairs else {}))
         except ModelOutputError as exc:
             gen.logger.logger.warning("⚠️ Contrast plan edits unusable: %s", exc)
             task.construction.setdefault("edit_rejections", {})["packet"] = str(exc)
@@ -442,7 +460,11 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                         })
         if initial:
             variations.extend(external_witnesses or [])
-        prefix = "variation_retry" if redo_variations else "variation"
+        if optional_repairs:
+            variations = variations[:optional_repairs["slots"]]
+        if redo_variations:
+            variations = [edit for edit in variations if set(edit.get("covers", [])) & redo_variations.keys()]
+        prefix = "variation" if initial else "variation_retry"
         jobs += [asyncio.ensure_future(variation(f"{prefix}_{index}", edit))
                  for index, edit in enumerate(variations, 1)]
         try:
@@ -506,9 +528,19 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
                     "claim": declared[target]["description"], "sources": declared[target]["sources"],
                     "error": "; ".join(errors) or "No admitted alternative covered this declared supported variation.",
                 }
-        if failures or redo_variations:
+        optional_repairs = {}
+        if not declared:
+            errors = {key: error for key, error in task.construction.get("edit_rejections", {}).items()
+                      if key.startswith("variation_") or key in {"packet", "packet_tail", "variations"}}
+            slots = MAX_VARIATIONS - sum(case["provenance"] == "alternative" for case in cases)
+            if errors and slots > 0:
+                if not errors.keys() & {"packet_tail", "packet", "variations"}:
+                    slots = min(slots, len(errors))
+                optional_repairs = {"errors": errors, "slots": slots, "already_admitted": [
+                    case["variation_claim"] for case in cases if case["provenance"] == "alternative"]}
+        if failures or redo_variations or optional_repairs:
             redo, failures = dict(failures), {}
-            cases += await edit_round(sub_id + ":retry", redo, redo_variations=redo_variations)
+            cases += await edit_round(sub_id + ":retry", redo, redo_variations, optional_repairs)
         if failures:
             # Audit must cover these before the grader qualifies
             gen.logger.logger.info("⚠️ Near-misses left to Audit: %s", sorted(failures))

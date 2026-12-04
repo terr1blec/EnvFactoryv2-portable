@@ -318,7 +318,7 @@ _GG_VOLATILE = ("updated_at", "modified_at", "accessed_at", "viewed_at", "last_a
 _GG_READ_FLAGS = {"read", "is_read", "unread", "seen", "is_seen"} # reading a message may flip these
 # Append-only logs any public call may extend; new rows there are never collateral
 _GG_LOGS = ("log", "logs", "events", "history", "audit", "audit_entries", "audit_trail", "journal",
-            "activity", "notifications", "messages", "trail")
+            "activity", "notifications", "trail")
 _GG_NEW = "*new" # Open-drift marker: the env adds records to this collection merely by opening
 
 

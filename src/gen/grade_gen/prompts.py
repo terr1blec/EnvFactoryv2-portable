@@ -88,6 +88,9 @@ cache warmness, wall-clock time or randomness. Bounded replay tests this; repair
   implementation and repair. Preservation that passes on the opening cannot demand new work.
   A binding contradiction needs exact request/public evidence, not a Judge/no-op label alone;
   explain inconsistent inputs rather than fabricate observations to satisfy a label.
+  Flag omitted requested reason/note fields (e.g. hold_reason), same-version joins missing
+  shared substantive payload fields, or non-exact recipient sets where extras are forbidden.
+  Implement the frozen binding or report the contract defect; never silently extend it.
 - Derive expected values from the request and independent authoritative opening/public facts.
   Compare every request/publicly required value (date, amount, count, flag, status, party).
   Do not invent obligations absent from the request and its applicable cited public basis.
@@ -131,7 +134,10 @@ reference. Do not invent observations, substitute text proxies or weaken require
 """
 
 
-GRADE_AGENT_USER_PROMPT = """# Changed Records in Positive Attempts (must be claimed by observed rows)
+GRADE_AGENT_USER_PROMPT = """# Changed Records Provenance Index
+Read-only diagnostic pointers, not authorized IDs. For each check, verify its actual subject
+and relationships inside observe() before carrying table() provenance; never claim by index.
+If no frozen check covers a reference change, report the contract defect.
 {changed_records}
 
 # Attempts
@@ -333,7 +339,8 @@ route differs. No new cases or passes beyond this allowance.
 # Editing and Output
 Keep a reference call by ID; omit it to drop it. To modify only 1-2 arguments of a reference call
 without rewriting its `$from` bindings, prefer a compact patch step:
-`{"patch": "ref_call_id", "set": {"arg": new_value}}` (optional `"delete": ["arg"]`, optional `"id": "new_id"`).
+`{"patch": "send_notice", "set": {"recipient": "Billing"}}` keeps every other argument and
+dependency intact (optional `"delete": ["arg"]`, optional `"id": "new_id"`).
 Write brand-new calls in full with a new ID.
 Generated IDs must use earlier results through {"$from": {"call": "call_id", "path": ["key"]}}.
 Every call must succeed through public tools. Keep prerequisites and every referenced call before
@@ -342,7 +349,7 @@ arguments instead of inventing zero/empty defaults. Never edit raw state or inve
 The reply is honest about executed effects and never graded; every case changes tool actions.
 <edits>{"near_misses": {"check_id": {"tool_calls": ["kept_call_id", {"id": "new_call_id",
  "tool": "public_tool", "arguments": {}}], "reply": "..."}},
- "variations": [{"claim": "concrete supported difference", "covers": ["check_id/route_id"],
+ "variations": [{"claim": "concrete supported difference", "covers": [],
  "tool_calls": [...], "reply": "..."}]}</edits>
 Return valid JSON, escaping quotes and line breaks inside strings.
 """
@@ -358,6 +365,9 @@ CONTRAST_EDIT_USER_PROMPT = """# Public tools
 
 ## Frozen task spec
 {spec}
+
+# Frozen supported_variations IDs for covers
+{variation_enum}
 
 # Priority Hazards
 {hazards}

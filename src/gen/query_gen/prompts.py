@@ -75,6 +75,8 @@ full Review scrutiny on every newly added or widened check.
   generated IDs dynamically, not against reference literals.
 - Distinguish initiation/emission from completion/recipient receipt and respect delegated
   authority. Bind the actual requested effect, not a promise in the reference reply.
+- Reject bindings that omit a requested stored reason/note, or allow extra recipients when
+  dispatch is restricted: require rows_equal over the complete recipient set.
 
 # Scope, order and alternatives
 - Select subjects by identity/relationships BEFORE testing required values. Include every
@@ -294,6 +296,9 @@ BINDING_RULES = """# Reviewed assertion bindings
 Before binding, account for the whole compound request: subject AND required values on the same
 artifact, reason/evidence, dependent context, source restrictions, business order, all/each/only/no/
 unchanged, deadlines and permitted choices. Bind every material dimension, not just the mistake.
+For a requested reason/note, bind the stored field (e.g. hold_reason with a non_empty predicate,
+or contains_tokens for publicly required terms). For "that same" record/version,
+join shared substantive payload fields, not just ID/version; use rows_equal for exclusive recipients.
 Every evidence entry also needs binding = {"assertions": [...], "allowed_variation": "supported routes,
 generated IDs, bookkeeping/normalization permitted by the outcome"}, and optionally
 "unbound_fields": {"Env.collection.field": "why any value of this field is acceptable"}.

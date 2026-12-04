@@ -31,7 +31,7 @@ BLOCKING_KINDS = {"evaluation_error", "reproducibility_mismatch", "check_mismatc
 CONTRAST_PROVENANCE = {"reference", "near_miss", "alternative"}
 MAX_AUDIT_CASES = 3 # Base Audit budget per task; each check without a near-miss adds one
 QUALIFICATION_POLICY_VERSION = 5 # Realized negatives, resolved vectors, admitted final-source Audit, CPU probes
-BOUND_POLICY_VERSION = 14
+BOUND_POLICY_VERSION = 15
 
 
 def development_trials(context: "GradeGenContext") -> list[dict]:
@@ -65,6 +65,8 @@ def uncovered_checks(context: "GradeGenContext") -> list[str]:
 
 
 def _validate_covers(covers, requirements: dict) -> None:
+    if not requirements and covers != []:
+        raise ValueError("Frozen supported_variations is EMPTY; use covers: [] or omit covers.")
     if (not isinstance(covers, list) or any(not isinstance(target, str) for target in covers)
             or len(covers) != len(set(covers)) or not set(covers) <= set(requirements)):
         raise ValueError("Variation covers must name unique known supported variation targets (check/id).")
@@ -244,28 +246,103 @@ def parse_json_object(value: object, label: str) -> dict:
     return value
 
 
+def _complete_edit_prefix(value: object) -> dict:
+    """Recover only whole JSON edits before a syntax error, never repair a call's arguments."""
+    text = unwrap_payload(last_payload(value))
+    text = text[text.find("{"):] if "{" in text else ""
+    decoder = json.JSONDecoder(strict=False)
+    packet = {"near_misses": {}, "variations": []}
+    pos = 0
+
+    def token(symbol):
+        nonlocal pos
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
+        if not text.startswith(symbol, pos):
+            return False
+        pos += len(symbol)
+        return True
+
+    def read():
+        nonlocal pos
+        token("")
+        result, pos = decoder.raw_decode(text, pos)
+        return result
+
+    try:
+        if token("{"):
+            while True:
+                key = read()
+                if key not in ("near_misses", "variations") or not token(":"):
+                    break
+                keyed = key == "near_misses"
+                if not token("{" if keyed else "["):
+                    break
+                end = "}" if keyed else "]"
+                while not token(end):
+                    if keyed:
+                        cid = read()
+                        if not isinstance(cid, str) or not token(":"):
+                            return packet
+                        packet[key][cid] = read()
+                    else:
+                        packet[key].append(read())
+                    if not token(","):
+                        if not token(end):
+                            return packet
+                        break
+                if not token(","):
+                    break
+    except json.JSONDecodeError:
+        pass
+    return packet
+
+
 def parse_edits(
     value: object, *, plan: List[dict], check_ids: List[str], tools: Set[str], variations: bool = True,
     supported_variations: dict | None = None,
 ) -> dict:
     """Resolve Contrast's near-miss and allowed-variation plan edits against the reference plan."""
-    payload = parse_json_object(value, "<edits>")
+    rejected = {}
+    try:
+        payload = parse_json_object(value, "<edits>")
+    except AssertionError as exc:
+        if not isinstance(last_payload(value), str):
+            raise
+        payload = _complete_edit_prefix(value)
+        if not any(payload.values()):
+            raise
+        rejected["packet_tail"] = str(exc)
     by_id = {step["id"]: step for step in plan}
     edits = payload.get("near_misses")
-    assert isinstance(edits, dict), "Your <edits>.near_misses must be an object keyed by check id."
+    if not isinstance(edits, dict):
+        message = "Your <edits>.near_misses must be an object keyed by check id."
+        if not isinstance(payload.get("variations"), list) or not payload["variations"]:
+            raise AssertionError(message)
+        rejected.update(dict.fromkeys(check_ids, message))
+        edits = {}
     unknown = sorted(set(edits) - set(check_ids))
-    assert not unknown, f"Your <edits>.near_misses names unknown checks: {unknown}. Valid check IDs are: {sorted(check_ids)}."
-    near_misses, rejected = {}, {}
+    if unknown:
+        message = f"Your <edits>.near_misses names unknown checks: {unknown}. Valid check IDs are: {sorted(check_ids)}."
+        if not (set(edits) & set(check_ids) or payload.get("variations")):
+            raise AssertionError(message)
+        rejected.update({key: message for key in unknown})
+    near_misses = {}
     for check_id, edit in edits.items():
+        if check_id not in check_ids:
+            continue
         try:
             near_misses[check_id] = _resolve_edit(edit, by_id, plan, tools)
         except ValueError as exc:
             # An unusable edit is redone once, then left to Audit
             rejected[check_id] = str(exc)
     routes = payload.get("variations", []) if variations else []
-    assert isinstance(routes, list) and len(routes) <= MAX_VARIATIONS, (
-        f"Your <edits>.variations must be a list of at most {MAX_VARIATIONS} edits."
-    )
+    if not isinstance(routes, list) or len(routes) > MAX_VARIATIONS:
+        message = f"Your <edits>.variations must be a list of at most {MAX_VARIATIONS} edits."
+        if not near_misses:
+            raise AssertionError(message)
+        rejected["variations"] = message
+        routes = []
     resolved = []
     for index, route in enumerate(routes):
         try:
@@ -577,21 +654,32 @@ def _runtime_outcome(report: GradeReport) -> dict:
 
 
 def render_changed_records(context: "GradeGenContext") -> str:
-    """Exact non-drift changed/added/removed records per admitted positive attempt."""
-    from src.gen.grade_gen.bindings import bound_evidence
+    """Complete reference pointers and scope hints; limit only the supplementary positives."""
+    from src.gen.grade_gen.bindings import _all_binding_assertions, _named_scope_targets, bound_evidence
     from src.gen.grade_gen.helpers import _gg_unclaimed
 
     drift = context.collateral_seed if bound_evidence(getattr(context, "evidence", None) or {}) else {}
-    inventory = {}
+    inventory, other = {}, {}
     for index, trial in enumerate(development_trials(context)):
         if trial.get("judge_decision") is not True:
             continue
         unclaimed = _gg_unclaimed(set(), drift, context.initial_state, trial.get("final_state", {}))
-        if unclaimed:
-            inventory[trial_key(trial, index)] = unclaimed[:40]
-    if not inventory:
-        return "None"
-    return str(truncate_value(render_json(inventory), 4000))
+        if trial.get("provenance") == "reference":
+            refs = sorted([row["env"], row["collection"], row["id"]] for row in unclaimed)
+            collections = {(env, col) for env, col, _ in refs}
+            hints = {}
+            for cid, entry in sorted((context.evidence or {}).items()):
+                targets = set()
+                for assertion in _all_binding_assertions(entry.get("binding") or {}):
+                    targets.update(_named_scope_targets(assertion.get("scope"), collections))
+                if targets:
+                    hints[cid] = sorted(targets)
+            inventory[trial_key(trial, index)] = {"records": refs, "candidate_collections_by_check": hints}
+        elif unclaimed:
+            other[trial_key(trial, index)] = unclaimed[:40]
+    if other:
+        inventory["other_positives"] = truncate_value(other, 4000)
+    return render_json(inventory)
 
 
 _MAX_BULK_CLAIM_COLLECTIONS = 12
