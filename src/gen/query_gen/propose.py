@@ -13,7 +13,8 @@ from src.utils.parser import json_error_context, loads_lenient, parse_structured
 from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
-    PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_HARD_MODE_ADDENDUM, PROPOSE_RETRY_CONTEXT, PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
+    PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_HARD_MODE_ADDENDUM, PROPOSE_PATCH_HINT, PROPOSE_RETRY_CONTEXT,
+    PROPOSE_START_PLAN, PROPOSE_USER_PROMPT,
 )
 
 from .execute import run_public_tool_loop
@@ -37,6 +38,24 @@ def draft_binding_from_execution(spec, initial_state, final_state, trajectory):
 def build_source_catalog(evidence: dict) -> list[dict]:
     from .value_grounding import value_source_catalog
     return value_source_catalog(evidence)
+
+
+def _contract_base(task, context, parent_evidence, preserved_evidence):
+    entries = parent_evidence
+    if entries is None:
+        entries = task.construction.get("parent_evidence", task.construction.get("evidence"))
+    if entries is None:
+        repair = task.construction["contract_repair"]
+        parent_id = repair.get("parent") if isinstance(repair, dict) else None
+        siblings = getattr(getattr(context, "current_turn", None), "tasks", ())
+        parent = next((item for item in siblings if item is not task and item.candidate_index == parent_id), None)
+        entries = parent.construction.get("evidence") if parent is not None else None
+    if entries is None:
+        entries = preserved_evidence
+    if isinstance(entries, dict) and entries:
+        return {"task": {"request": task.query, "reference_reply": task.construction["reference_reply"]},
+                "tool_calls": deepcopy(task.construction["tool_calls"]), "evidence": deepcopy(entries)}
+    return None
 
 
 def render_context(gen, context: QueryGenContext) -> str:
@@ -64,6 +83,7 @@ async def propose(
     blocked_routes: str = "",
     start_plan: str = "",
     preserved_evidence: dict | None = None,
+    parent_evidence: dict | None = None,
 ) -> dict:
     """Realize the task's Design spec after exploring public tools on a disposable world."""
     style = phase_writing_style(context, task)
@@ -104,6 +124,7 @@ async def propose(
         if dossier_block:
             prompt += dossier_block
     contract_repair = bool(task.construction.get("contract_repair")) and getattr(task, "reference", None) is not None
+    base_payload = None
     if contract_repair:
         prompt += (
             "\n# Binding-Only Contract Repair (Tools Disabled)\n"
@@ -111,6 +132,9 @@ async def propose(
             "from the verified parent proposal. Reply directly with <proposal>, preserving those "
             "fields byte-for-byte and repairing only evidence bindings."
         )
+        base_payload = _contract_base(task, context, parent_evidence, preserved_evidence)
+        if base_payload is not None:
+            prompt += PROPOSE_PATCH_HINT.format(digest=sha256_json(base_payload))
         if getattr(task, "spec", None) is not None and getattr(context, "current_turn", None) is not None:
             from .binding_draft import render_binding_draft_for_prompt
             try:
@@ -135,7 +159,7 @@ async def propose(
             use_mailbox=True, raise_on_error=True, budget_hint=True,
             reset_note=(
                 "Format/binding fix only: do not re-explore tools; reply directly with the corrected "
-                "<proposal> (preserve valid task and tool_calls)."
+                "packet (full proposal or permitted patch; preserve valid task and tool_calls)."
                 if repair_attempt or contract_repair else reset_note
             ),
             **loop_kwargs,
@@ -161,7 +185,9 @@ async def propose(
         final_text = trajectory[-1].get("content", "")
         tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
         try:
-            payload = _proposal_payload(final_text)
+            payload = _proposal_payload(final_text, base_payload, freeze_plan=contract_repair)
+            if "rejection" not in payload:
+                base_payload = deepcopy(payload)  # Validation may normalize evidence in place.
             if preserved_evidence:
                 _preserve_evidence(payload, preserved_evidence)
             proposal = parse_proposal(
@@ -203,7 +229,8 @@ async def propose(
                     and (contract_repair or tool_names.intersection(exploration["tools"]))
                     and cm is not None and cm.get_prompt_contract(context.id, sub_id)):
                 task.construction["_binding_retries_used"] = used + 1
-                cm.set_prompt(context.id, sub_id, str(exc))
+                hint = PROPOSE_PATCH_HINT.format(digest=sha256_json(base_payload)) if base_payload is not None else ""
+                cm.set_prompt(context.id, sub_id, str(exc) + hint)
                 continue
             raise
         if reference is not None:
@@ -663,9 +690,67 @@ def _require_disposed_choices(
 _FENCED_JSON = re.compile(r"```(?:json)?[^\S\n]*\n(.*?)\n?```", re.DOTALL)
 
 
-def _proposal_payload(final_text: str) -> dict:
+def apply_proposal_patch(base_payload: dict, patch: dict, *, freeze_plan: bool = False) -> dict:
+    """Apply typed replacements atomically; the caller validates the complete resulting proposal."""
+    allowed = {"base_sha256", "set_evidence", "delete_evidence_checks", "set_task", "set_tool_calls", "patch_tool_calls"}
+    if not isinstance(patch, dict):
+        raise ModelOutputValidationError("proposal_patch must contain one JSON object.")
+    if unknown := patch.keys() - allowed:
+        raise ModelOutputValidationError(f"Unknown proposal_patch keys: {sorted(unknown)}.")
+    if "base_sha256" in patch and patch["base_sha256"] != sha256_json(base_payload):
+        raise ModelOutputValidationError("proposal_patch.base_sha256 does not match the host-held packet.")
+    if freeze_plan and patch.keys() & {"set_task", "set_tool_calls", "patch_tool_calls"}:
+        raise ModelOutputValidationError("The parent task and tool_calls are frozen; patch only evidence.")
+    result = deepcopy(base_payload)
+    entries = patch.get("set_evidence", {})
+    deletes = patch.get("delete_evidence_checks", [])
+    if not isinstance(entries, dict) or not all(isinstance(k, str) and k.strip() and isinstance(v, dict)
+                                                for k, v in entries.items()):
+        raise ModelOutputValidationError("set_evidence must map check IDs to binding entries.")
+    if not isinstance(deletes, list) or not all(isinstance(k, str) and k.strip() for k in deletes):
+        raise ModelOutputValidationError("delete_evidence_checks must be a list of check IDs.")
+    if entries or deletes:
+        evidence = result.setdefault("evidence", {})
+        if not isinstance(evidence, dict):
+            raise ModelOutputValidationError("Base evidence is not an object; send a full proposal.")
+        if len(set(deletes)) != len(deletes) or set(deletes) - evidence.keys() or entries.keys() & deletes:
+            raise ModelOutputValidationError("Delete each existing check at most once; do not also replace it.")
+        for key in deletes:
+            del evidence[key]
+        evidence.update(deepcopy(entries))
+    if "set_task" in patch:
+        fields = patch["set_task"]
+        if (not isinstance(fields, dict) or fields.keys() - {"request", "reference_reply"}
+                or not all(isinstance(v, str) for v in fields.values()) or not isinstance(result.setdefault("task", {}), dict)):
+            raise ModelOutputValidationError("set_task can replace only request/reference_reply strings on an object.")
+        result["task"].update(fields)
+    if "set_tool_calls" in patch:
+        calls = patch["set_tool_calls"]
+        if "patch_tool_calls" in patch or not isinstance(calls, list) or not all(isinstance(c, dict) for c in calls):
+            raise ModelOutputValidationError("set_tool_calls needs a list of calls and cannot accompany patch_tool_calls.")
+        result["tool_calls"] = deepcopy(calls)
+    if "patch_tool_calls" in patch:
+        changes, calls = patch["patch_tool_calls"], base_payload.get("tool_calls")
+        if not isinstance(changes, dict) or not isinstance(calls, list):
+            raise ModelOutputValidationError("patch_tool_calls needs a map of replacements and a base list.")
+        changed = set()
+        for key, call in changes.items():
+            matches = [i for i, old in enumerate(calls) if str(i) == key or isinstance(old, dict) and old.get("id") == key]
+            if len(matches) != 1 or matches[0] in changed or not isinstance(call, dict):
+                raise ModelOutputValidationError(f"Invalid or duplicate patch_tool_calls replacement at {key!r}.")
+            changed.add(matches[0])
+            result["tool_calls"][matches[0]] = deepcopy(call)
+    return result
+
+
+def _proposal_payload(final_text: str, base_payload: dict | None = None, *, freeze_plan: bool = False) -> dict:
     """The <proposal> packet; a tag quoted in prose or a fenced block after prose still yields the last object."""
-    tagged = parse_structured_output(final_text, object_pairs_hook=unique_json_keys).get("proposal")
+    blocks = parse_structured_output(final_text, object_pairs_hook=unique_json_keys)
+    if "proposal_patch" in blocks:
+        if base_payload is None or "proposal" in blocks:
+            raise ModelOutputValidationError("Send a full <proposal> without a patch when there is no unambiguous base.")
+        return apply_proposal_patch(base_payload, blocks["proposal_patch"], freeze_plan=freeze_plan)
+    tagged = blocks.get("proposal")
     candidates = tagged if isinstance(tagged, list) else [tagged] if tagged is not None else []
     candidates += _FENCED_JSON.findall(final_text) if not candidates else []
     if not candidates and final_text.lstrip().startswith("{"):

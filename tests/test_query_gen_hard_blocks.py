@@ -10,6 +10,7 @@ import pytest
 
 from src.gen.query_gen import design, execute, propose
 from src.gen.query_gen.query import Attempt, Event, Phase, Scenario, Task
+from src.gen.query_gen.obstructions import extract_obstruction
 from src.gen.query_gen.run import QueryGen, QueryGenContext
 from src.gen.task_contract import TaskCheck, TaskSpec, load_task_spec
 from src.utils.decorator import ModelOutputError
@@ -90,6 +91,58 @@ def test_second_identical_hard_block_closes_only_exact_design(construction):
     messages = [json.loads(call.args[0]) for call in gen.logger.logger.info.call_args_list
                 if call.args[0].startswith("{")]
     assert event in messages
+
+
+@pytest.mark.parametrize("pivot", ["same", "new_entity", "new_tool", "new_obligation"])
+def test_paraphrased_world_obstruction_is_local_to_its_targets(construction, pivot):
+    gen, context, drafts, proposals = construction
+    context.assistant_tools = [{"function": {"name": n}} for n in ("Frost_preview", "Frost_import")]
+    goals = ["Authorize DE-2026-0006 with Frost_preview", "For DE-2026-0006 use Frost_preview to authorize",
+             {"same": "Run Frost_preview for authorization of DE-2026-0006",
+              "new_entity": "Authorize VINV-2026-0453 with Frost_preview",
+              "new_tool": "Use Frost_import on DE-2026-0006",
+              "new_obligation": "Correct DE-2026-0006 after Frost_preview"}[pivot]]
+    specs = [spec(g) for g in goals]
+    if pivot == "new_obligation":
+        specs[-1].checks[0] = replace(specs[-1].checks[0], intent="Correct the request rather than authorize it")
+    drafts.side_effect = specs
+    evidence = iter(["Frost_preview refuses DE-2026-0006; its window is committed.",
+                     "The window for DE-2026-0006 is already held, according to Frost_preview.", "different route"])
+
+    async def refuse(gen, context, task, **kwargs):
+        task.construction["exploration"] = {"calls": [{"tool": "Frost_preview"}]}
+        return rejection(next(evidence), reason="scope_contradiction")
+
+    proposals.side_effect = refuse
+    assert run(gen, context) is None
+    witness, = drafts.await_args_list[-1].kwargs["world_obstructions"]
+    assert witness.count == 2
+    assert witness.entities_or_collections == ("DE-2026-0006",)
+    assert witness.tools_or_ops == ("Frost_preview",)
+    assert proposals.await_count == (2 if pivot == "same" else 3)
+    stops = context.current_turn.tasks[-1].construction.get("early_route_stops", [])
+    if pivot == "same":
+        assert (stops[0]["scope"], stops[0]["action"]) == ("world_obstruction", "skip_repeated_obstruction")
+    else:
+        assert not stops
+
+
+def test_machine_refusal_matches_same_target_despite_different_diagnostic_examples():
+    state = {"Frost": {"loads": {}, "authorizations": {}}}
+    calls = [{"tool": "Frost_preview"}, {"tool": "Frost_list"}, {"tool": "Frost_import"}]
+    tools = [c["tool"] for c in calls]
+    witnesses = [
+        extract_obstruction(spec(goal), rejection(evidence, "scope_contradiction")["rejection"], calls, state, tools)
+        for goal, evidence in [
+            ("Authorize TANK-02 loads", "Frost_list succeeded. Frost_preview refused WO-123: WINDOW_UNUSABLE."),
+            ("Authorize loads for TANK-02", "WINDOW_UNUSABLE on WO-987 in Frost_preview. Supported instead: Frost_import."),
+        ]
+    ]
+    assert witnesses[0].invariant_key == witnesses[1].invariant_key
+    assert all(w.tools_or_ops == ("Frost_preview",) for w in witnesses)
+    assert "Frost.loads" in witnesses[0].entities_or_collections
+    assert extract_obstruction(spec("Authorize loads"), rejection("Frost is blocked")["rejection"],
+                               calls, state, tools) is None
 
 
 def test_whitespace_only_evidence_variants_share_identity(construction):

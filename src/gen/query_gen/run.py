@@ -4,7 +4,7 @@ import json
 import re
 import traceback
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -56,6 +56,7 @@ from src.gen.grade_gen import contrast, evidence
 from . import design, evolve, execute, propose
 from .complexity import DIFFICULTY_LEVELS
 from .execute import replay_public_calls
+from .obstructions import WorldObstruction, extract_obstruction
 from src.gen.grade_gen.evidence import qualification_evidence_digest
 from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION
 from src.gen.grade_gen.bindings import bound_evidence
@@ -480,6 +481,7 @@ class QueryGen(Gen):
         blocked = "" # Set when two plans die on the same tool exception, which a third cannot fix
         last_crash = "" # The tool exception the previous plan died on, if any
         hard_blocks: dict[tuple[str, str, str], HardBlock] = {}
+        world_obstructions: dict[tuple, WorldObstruction] = {}
 
         def blocked_routes() -> dict:
             if not hard_blocks:
@@ -501,6 +503,7 @@ class QueryGen(Gen):
                 try:
                     design_spec = await design.design(
                         self, context, rejected,
+                        world_obstructions=tuple(world_obstructions.values()),
                         sub_id=f"{self.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}",
                     )
                     repairs = 0
@@ -543,6 +546,17 @@ class QueryGen(Gen):
                     count=closed.count, scope="exact_design", action="skip_closed_design",
                 )
                 rejected.append((design_spec, f"{closed.category}: {closed.evidence}"))
+                design_spec = None
+                continue
+            tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
+            repeated = next((w for w in world_obstructions.values()
+                             if w.matches(design_spec, turn.init_state, tool_names)), None)
+            if repeated:
+                self._reject(task, repeated.category, repeated.evidence)
+                task.construction["world_obstruction"] = repeated.prompt_entry()
+                _early_route_stop(self, task, category=repeated.category, reason="repeated_world_obstruction",
+                                  count=repeated.count, scope="world_obstruction", action="skip_repeated_obstruction")
+                rejected.append((design_spec, f"{repeated.category}: pivot away from {repeated.evidence}"))
                 design_spec = None
                 continue
             fixable = False # A mechanical plan failure or a propose-owned judge finding
@@ -590,6 +604,16 @@ class QueryGen(Gen):
                     rejection["evidence"],
                 )
                 if rejection["reason"] in _HARD_REJECTION_REASONS:
+                    witness = extract_obstruction(
+                        design_spec, rejection, task.construction.get("exploration", {}).get("calls", []),
+                        turn.init_state, tool_names,
+                    )
+                    if witness:
+                        previous = world_obstructions.get(witness.invariant_key)
+                        if previous:
+                            witness = replace(witness, count=previous.count + 1)
+                        world_obstructions[witness.invariant_key] = witness
+                        task.construction["world_obstruction"] = witness.prompt_entry()
                     identity = (design_digest, rejection["reason"], " ".join(rejection["evidence"].split()))
                     block = hard_blocks.get(identity)
                     if block is None:
