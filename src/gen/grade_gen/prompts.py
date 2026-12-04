@@ -16,6 +16,8 @@ evaluate() receives the attempt's tool use only, a flat list of tool events in e
 - The final reply and every other assistant message are not available: your code never grades prose.
   When a binding lists answer_facts, the host alone checks those frozen facts in the final reply;
   observe() still returns the tool and state facts of every assertion, including those ones.
+- When any bound assertion sets "trajectory": true, observe MUST accept and inspect the ordered events
+  via its third argument: def observe(check_id, assertion_id, trajectory, initial_state, final_state).
 
 # Attempt Display
 Each evidence packet has a shared events list. Its attempts' trajectory_refs are zero-based

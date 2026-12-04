@@ -90,7 +90,7 @@ def recommended_batch_timeout(difficulty_tier: str, *, contrastive_family: bool 
                               family_variants: int = 3) -> float:
     if contrastive_family:
         return 600.0 + max(2, int(family_variants)) * (2400.0 if difficulty_tier == "hard" else 1800.0)
-    return 3600.0 if difficulty_tier == "hard" else 2400.0
+    return 4800.0 if difficulty_tier == "hard" else 2400.0
 
 
 def _resolve_batch_timeouts(args) -> tuple[float | None, float | None]:

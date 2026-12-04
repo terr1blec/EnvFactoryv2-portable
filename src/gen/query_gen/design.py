@@ -32,6 +32,11 @@ if TYPE_CHECKING:
 _INVENTORY_MAX_COLLECTIONS_PER_ENV = 20
 _INVENTORY_MAX_FACETS = 5
 _OUTCOME_FIELDS = ("status", "state", "stage", "decision", "outcome")
+_QUANTITATIVE_TOKENS = (
+    "amount", "balance", "budget", "cap", "capacity", "cost", "gallons", "hours", "limit",
+    "pounds", "price", "qty", "quantity", "remaining", "subtotal", "total", "volume",
+    "weight", "acres", "units",
+)
 _DESIGN_COMMENTARY_KEYS = frozenset({"note", "notes", "comment", "comments", "_note", "_comment"})
 
 
@@ -154,6 +159,11 @@ def render_opening_inventory(state: dict) -> str:
         for name, value in world.items():
             if isinstance(value, dict) and all(isinstance(row, dict) for row in value.values()):
                 rows = list(value.values())
+            elif isinstance(value, dict) and value and all(
+                isinstance(v, list) and v and all(isinstance(item, dict) for item in v)
+                for v in value.values()
+            ):
+                rows = [v[-1] for v in value.values()]
             elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
                 rows = value
             else:
@@ -187,6 +197,40 @@ def render_opening_inventory(state: dict) -> str:
             "omitted_collections": eligible - len(collections),
         }
     return json.dumps(inventory, ensure_ascii=False, indent=2)
+
+
+def render_opening_schema_summary(state: dict, *, max_collections_per_env: int = 20, max_fields: int = 16) -> str:
+    """Expose collection shapes and quantitative totals, never individual records."""
+    lines = []
+    for env, world in state.items():
+        if not isinstance(world, dict):
+            continue
+        shown = 0
+        for name, value in world.items():
+            if shown >= max_collections_per_env:
+                break
+            _, rows = _extract_collection_rows(value)
+            if not rows:
+                continue
+            fields = sorted({field for row in rows for field in row})
+            labels = fields[:max_fields]
+            if len(labels) < len(fields):
+                labels.append(f"+{len(fields) - len(labels)} more")
+            line = f"- {env}.{name} ({len(rows)} rows): fields=[{', '.join(labels)}]"
+            stats = []
+            for field in fields:
+                key = field.lower()
+                if key.endswith(("_id", "_ids")) or not any(token in key for token in _QUANTITATIVE_TOKENS):
+                    continue
+                values = [row[field] for row in rows if row.get(field) is not None]
+                if values and all(type(v) in (int, float) for v in values):
+                    total, low, high = (round(n, 6) for n in (sum(values), min(values), max(values)))
+                    stats.append(f"{field}: sum={total} [{low}..{high}]")
+                    if len(stats) == 4:
+                        break
+            lines.append("; ".join([line, *stats]))
+            shown += 1
+    return "\n".join(lines)
 
 
 def _phase_manifest(context: QueryGenContext) -> list:
@@ -232,6 +276,12 @@ def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
                 "\n\nPartial link coverage (aggregate counts only; do not assume every upstream record has a downstream counterpart):\n"
                 + coverage
                 if (coverage := render_link_coverage_summary(opening_state))
+                else ""
+            )
+            + (
+                "\n\nCollection schemas and aggregate numeric ranges (no record IDs; use ONLY collections/fields "
+                "listed here and in Available Tools):\n" + schema
+                if (schema := render_opening_schema_summary(opening_state))
                 else ""
             )
         ),

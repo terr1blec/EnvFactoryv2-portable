@@ -24,7 +24,7 @@ def read(path):
 
 @pytest.mark.parametrize("hard,soft,tier,n,expected", [
     (None, None, "standard", 0, (None, None)), (0, None, "hard", 0, (None, None)),
-    ("auto", None, "standard", 0, (2400, 1920)), ("auto", None, "hard", 0, (3600, 2880)),
+    ("auto", None, "standard", 0, (2400, 1920)), ("auto", None, "hard", 0, (4800, 3900)),
     ("auto", None, "standard", 3, (6000, 5100)), ("auto", None, "hard", 2, (5400, 4500)),
     ("auto", None, "hard", 3, (7800, 6900)), (3600, None, "hard", 0, (3600, 2880)),
     (3600, 0, "hard", 0, (3600, None)), (.05, None, "hard", 0, (.05, None)),

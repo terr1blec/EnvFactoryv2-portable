@@ -746,7 +746,9 @@ async def run_public_tool_loop(
     async def fit_context(pending) -> None:
         if compact_session and interaction_step >= 4 and interaction_step % 4 == 0:
             from .compaction import compact_session_tool_outputs
-            compacted = await compact_session_tool_outputs(session, keep_recent_outputs=4, min_chars=1200)
+            compacted = await compact_session_tool_outputs(
+                session, keep_recent_outputs=12, min_chars=8000, trigger_total_chars=120000,
+            )
             if compacted:
                 gen.logger.logger.info("🗜️ %s: structured-compacted %d earlier tool outputs", sub_id, compacted)
         if not gen.config.max_history_chars:

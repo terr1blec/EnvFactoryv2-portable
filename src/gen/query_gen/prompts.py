@@ -555,6 +555,9 @@ handled the same way is breadth, not difficulty.
   confirmation) already exists for the target item when the Opening-State Inventory or partial link
   coverage shows unlinked upstream rows; design around what is confirmed to exist or needs to be
   created/updated without fabricating an existing downstream target.
+- Ground every check only in collections, fields and status/decision enums documented in
+  # Opening-State Inventory or # Available Tools. Never invent external records (such as crew logs) or undocumented enums;
+  verify a capacity or threshold shortfall against aggregate totals and the manifest before relying on it.
 - mistake names one plausible substantive failure of that check that a capable solver could make:
   the wrong business outcome, such as a missed member of the set, the wrong branch for an
   exception, a stale value or a wrong recorded value. For a preservation check it is the
@@ -863,6 +866,8 @@ Do not pin version=1, prior_version=1, or previous_version=1 (or any exact initi
 number) in bindings when public tools support re-exports, versioned corrections or void-and-replacement
 recovery for that entity — bind the current/latest active version's business fields so legitimate
 self-correction routes remain valid.
+Likewise, when draft-then-export/issue workflows support CORRECTION drafts or exports, bind the current
+exported/active record rather than pinning values on the historical consumed initial ISSUE draft.
 """
 
 PROPOSE_RETRY_CONTEXT = """

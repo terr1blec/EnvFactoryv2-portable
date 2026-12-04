@@ -122,7 +122,8 @@ def compact_tool_payload(raw_text: str, *, max_chars: int = 1200, max_rows: int 
             + raw_text[-half:]
         )
 
-    hint = "Compacted view; call the read/getter tool for full untruncated fields if needed."
+    hint = ("Host history summary (not a tool limit): the live tool returned the full payload; "
+            "re-call the read/getter tool if you need omitted fields or sections.")
     for rows_limit in (max_rows, 10, 5):
         body = _compact_value(parsed, max_rows=rows_limit)
         envelope = {
@@ -132,18 +133,31 @@ def compact_tool_payload(raw_text: str, *, max_chars: int = 1200, max_rows: int 
             "summary": body,
         }
         rendered = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-        if len(rendered) <= max_chars or rows_limit == 5:
-            if len(rendered) > max_chars:
-                preview_budget = max(80, max_chars - len(hint) - 120)
-                fallback = {
-                    "_compacted": True,
-                    "_original_chars": len(raw_text),
-                    "_hint": hint,
-                    "truncated_preview": rendered[:preview_budget],
-                }
-                rendered = json.dumps(fallback, ensure_ascii=False, separators=(",", ":"))
+        if len(rendered) <= max_chars:
             return rendered
-    return raw_text[:max_chars]
+
+    del envelope["summary"]
+    envelope["truncated_preview"] = ""
+
+    def encode():
+        return json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
+
+    if isinstance(parsed, dict):
+        keys = envelope["_top_level_keys"] = list(parsed)[:30]
+        while keys and len(encode()) > max_chars:
+            keys.pop()
+    preview_budget = max_chars - len(encode())
+    if preview_budget < 0:
+        # Too small for the explanatory envelope: keep a valid summary marker when possible.
+        marker = '{"_compacted":true}'
+        return marker if len(marker) <= max_chars else "{}" if max_chars >= 2 else "0"
+    preview = json.dumps(body, ensure_ascii=False, separators=(",", ":"))[:preview_budget]
+    # Quotes and backslashes in the preview expand when serialized again.
+    envelope["truncated_preview"] = preview
+    excess = len(encode()) - max_chars
+    if excess > 0:
+        envelope["truncated_preview"] = preview[:-excess]
+    return encode()
 
 
 class ReadOnlyWorldDossier:
@@ -175,11 +189,11 @@ class ReadOnlyWorldDossier:
         self.entries[key] = {
             "tool": tool_name,
             "arguments": canon,
-            "result": compact_tool_payload(result_text, max_chars=900, max_rows=15),
+            "result": compact_tool_payload(result_text, max_chars=2400, max_rows=20),
         }
         return True
 
-    def render_for_prompt(self, *, max_chars: int = 6000) -> str:
+    def render_for_prompt(self, *, max_chars: int = 10000) -> str:
         if not self.entries:
             return ""
         header = (
@@ -189,6 +203,7 @@ class ReadOnlyWorldDossier:
             "IMPORTANT RULES FOR USING THIS DOSSIER:\n"
             "1. You MUST still make at least one live exploratory public tool call before returning <proposal> (especially to test your writes).\n"
             "2. A solver will NOT see this dossier: inside your final `tool_calls` plan, NEVER use record IDs from this dossier as bare literals — always include the `list`/`get` calls that return them and reference them with `$from`.\n"
+            "3. Summaries marked _compacted are HOST PROMPT ABBREVIATIONS only — live tools return the complete untruncated payload; NEVER reject a Design as inaccessible_evidence solely from a compacted dossier summary without making a live read.\n"
         )
         lines = []
         budget = max_chars - len(header)
@@ -219,9 +234,14 @@ async def compact_session_tool_outputs(
     *,
     keep_recent_outputs: int = 4,
     min_chars: int = 1200,
+    trigger_total_chars: int = 0,
 ) -> int:
     """Compact older verbose tool outputs in the model's session without altering the raw replay trajectory."""
     items = await session.get_items()
+    if trigger_total_chars > 0 and sum(
+        len(json.dumps(item, ensure_ascii=False, default=str)) for item in items
+    ) < trigger_total_chars:
+        return 0
     output_indices = [
         idx for idx, item in enumerate(items)
         if isinstance(item, dict) and (
