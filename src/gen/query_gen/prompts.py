@@ -66,6 +66,8 @@ full Review scrutiny on every newly added or widened check.
   lead time, unit, flag, destination) cannot be arbitrary merely because its API type is string
   or optional. Required document/message meaning needs substantive independent structured facts
   or an authoritative public template with supported equivalence; otherwise design.
+  unbound_fields is strictly per-check: verify each key against the # Per-Check Unbound Fields Summary
+  before attributing it to a check.
 - Across systems (whenever the task writes to >= 2 environments, producer A -> recipient B),
   require explicit join assertions linking each intended recipient to its actual authoritative
   source: producer identity, current version/instant, and all required copied payload fields.
@@ -868,6 +870,9 @@ recovery for that entity — bind the current/latest active version's business f
 self-correction routes remain valid.
 Likewise, when draft-then-export/issue workflows support CORRECTION drafts or exports, bind the current
 exported/active record rather than pinning values on the historical consumed initial ISSUE draft.
+- For an ordering prerequisite ("before ...", "until ...", "first ... then ..."), attach
+  "trajectory": true to an ordered assertion in that check or state only the target state invariant
+  without implying call order.
 """
 
 PROPOSE_RETRY_CONTEXT = """

@@ -39,6 +39,11 @@ def request_sentences(request: str) -> list[str]:
     return [part for part in parts if any(char.isalnum() for char in part)]
 
 
+def _per_check_unbound_summary(evidence: dict) -> dict[str, list[str]]:
+    return {check_id: sorted((entry.get("binding") or {}).get("unbound_fields") or {})
+            for check_id, entry in evidence.items()}
+
+
 def get_review_agent_instructions(context, agent) -> str:
     del agent
     ctx = context.context
@@ -64,6 +69,9 @@ def get_review_agent_instructions(context, agent) -> str:
 
 # Inherited Checks With Host-Preserved Bindings
 {json.dumps(ctx.preserved_check_ids or [])}
+
+# Per-Check Unbound Fields Summary
+{json.dumps(_per_check_unbound_summary(ctx.evidence), ensure_ascii=False, indent=2)}
 
 # Goal-to-Task Evidence
 {json.dumps(ctx.evidence, ensure_ascii=False, separators=(",", ":"))}
@@ -137,6 +145,29 @@ def query_writing_feedback(value: object, request: str) -> list[dict]:
                 "suggestion": suggestion,
             })
     return feedback
+
+
+def _unbound_citation_errors(check_id: str, problem: str, summary: dict[str, list[str]]) -> list[str]:
+    from src.gen.grade_gen.bindings import _waived_matches
+
+    # Match direct affirmative statements, not proposed additions, negations or
+    # incidental paths elsewhere in the finding. An explicit owner must be this check.
+    owner = rf"(?-i:{re.escape(check_id)})"
+    verb = r"(?:declares|lists|waives|marks|sets|includes|contains)"
+    field = r"([A-Za-z_]\w*(?:\.(?:\w+|\*)){2,})"
+    subject = rf"(?:{owner}\.(?:binding\.)?)?unbound_fields"
+    start = r"(?:^|(?<=[.;:!?,])\s+|\b(?:but|yet|and|because)\s+)(?:(?:the|its)\s+)?"
+    finding = problem.strip().translate(str.maketrans("", "", "`'\""))
+    claimed = re.findall(start + rf"{subject}\s+{verb}\s+{field}", finding, re.I)
+    claimed.extend(re.findall(start + rf"{owner}\s+{verb}\s+{field}\s+in\s+unbound_fields\b", finding, re.I))
+    errors = []
+    for path in dict.fromkeys(claimed):
+        owners = [key for key, fields in summary.items() if any(_waived_matches(path, f) for f in fields)]
+        if check_id not in owners:
+            errors.append(f"{check_id}.unbound_fields does not declare {path}; actually contains "
+                          f"{summary.get(check_id, [])}."
+                          + (f" Declared by: {', '.join(sorted(owners))}." if owners else ""))
+    return errors
 
 
 def parse_review(value: object, spec, request: str, evidence: dict, *, require_query_writing: bool = False,
@@ -235,6 +266,7 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
         + answer_field_problems(item["answer_fields"], evidence)
         for item in clauses
     ]
+    unbound_summary = _per_check_unbound_summary(evidence)
     for item in checks:
         assert isinstance(item["verdict"], str) and item["verdict"] in {"ok", "propose", "design"}, (
             "Review verdict must be ok, propose or design."
@@ -243,6 +275,7 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
             f"Review.checks.{item['check_id']}: a defect needs a problem and ok needs an empty one."
         )
         if item["verdict"] != "ok":
+            review_format_errors.extend(_unbound_citation_errors(item["check_id"], item["problem"], unbound_summary))
             feedback.append({
                 "check_id": item["check_id"], "owner": item["verdict"], "problem": item["problem"],
                 "suggestion": "Make the request or a cited public basis state this condition."
@@ -331,7 +364,7 @@ def parse_review(value: object, spec, request: str, evidence: dict, *, require_q
                 })
     if review_format_errors:
         raise ModelOutputValidationError(
-            "Fix these Review clause citation errors using exact frozen assertion IDs and field names: "
+            "Fix these Review citation errors using exact check IDs, frozen assertion IDs and field names: "
             + " ".join(review_format_errors)
         )
     if unquoted:

@@ -679,7 +679,7 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
         paths = [parts for key in sorted(unbound) if len(parts := key.split(".", 2)) == 3]
         waived_scopes = {(env, coll) for env, coll, _ in paths}
         assertions = []
-        for assertion in binding.get("assertions", []):
+        for assertion in _all_binding_assertions(binding):
             op, expected = assertion.get("op"), assertion.get("expected")
             zero_violations = op == "rows_equal" and expected == []
             if op not in ("rows_equal", "rows_include") or (not expected and not zero_violations):
@@ -689,7 +689,7 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
                 if s.get("env") and s.get("path")
             }
             fields = set(assertion.get("fields") or [])
-            scopes = _named_scope_targets(assertion.get("scope"), mutated_collections)
+            scopes = _named_scope_targets(assertion.get("scope"), mutated_collections | waived_scopes)
             if not scopes:
                 # A direct source can identify the waived collection even without a reference choice there.
                 scopes = sources & (mutated_collections | waived_scopes) if mutated_collections else sources
