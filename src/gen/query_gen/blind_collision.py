@@ -85,9 +85,21 @@ def detect_observability_stall(attempts, initial_state):
     return bool(valid_attempts) and all(stalled(attempt) for attempt in valid_attempts)
 
 
+ADJUDICATION_RULES = (
+    "reference_value is the verified reference trajectory's final state; blind_value is the blind solver's final state. "
+    "A missing_record with blind_value: null means the blind solver omitted a record the reference created. "
+    "If the only difference is a swap of tool-allocated sequential IDs because otherwise identical independent "
+    "records were created in a different order, classify it as valid_alternative, never request_ambiguity. "
+    "Use request_ambiguity only when the request leaves a required user-owned choice unspecified or contradicts itself. "
+    "Misreading public rules, failing to reconcile public records, or abstaining prematurely are solver errors "
+    "(authentic_hard_negative), not ambiguity."
+)
+
+
 def build_adjudication_prompt(request, divergences, blind_attempt):
     return json.dumps({'request': request, 'divergences': [asdict(d) for d in divergences],
                        'final_reply': blind_attempt.final_reply,
+                       'rules': ADJUDICATION_RULES,
                        'classifications': ['authentic_hard_negative', 'valid_alternative', 'request_ambiguity', 'unverified'],
                        'output': {'classification': '', 'reason': '', 'target_check_ids': []}}, ensure_ascii=False)
 

@@ -168,7 +168,7 @@ class QueryGenConfig(GenConfig):
                 merged = dict(self.agent_settings.get(agent_key) or {})
                 if agent_key == "forward_judge":
                     merged["effort"] = "low"
-                    merged["max_tokens"] = max(32768, merged.get("max_tokens") or 0)
+                    merged["max_tokens"] = max(65536, merged.get("max_tokens") or 0)
                 else:
                     merged["effort"] = "none"
                     merged.setdefault("max_tokens", 16384)
@@ -775,7 +775,7 @@ class QueryGen(Gen):
 
     async def _run_live_blind_collision(self, context: QueryGenContext, task: Task):
         """Run isolated blind rollouts against the public request before GradeGen."""
-        from .blind_collision import BlindAttempt, build_adjudication_prompt, run_blind_collision
+        from .blind_collision import ADJUDICATION_RULES, BlindAttempt, build_adjudication_prompt, run_blind_collision
         from src.utils.tool_result import is_tool_error
 
         hooks = getattr(self, "_blind_collision_hooks", None) or {}
@@ -821,10 +821,10 @@ class QueryGen(Gen):
                 instructions=(
                     "Return ONLY valid JSON with keys classification, reason, target_check_ids. "
                     "Evaluate solely whether the listed state divergences relative to the reference state represent "
-                    "valid_alternative, request_ambiguity, authentic_hard_negative, or unverified."
+                    f"valid_alternative, request_ambiguity, authentic_hard_negative, or unverified. {ADJUDICATION_RULES}"
                 ),
                 model=self._load_model(provider, replay_reasoning=False),
-                model_settings=self._load_model_setting(effort="none", max_tokens=1024, provider=provider),
+                model_settings=self._load_model_setting(effort="low", max_tokens=8192, provider=provider),
             )
 
             async def adjudicator_fn(request: str, diffs, attempt: BlindAttempt, ref_traj):

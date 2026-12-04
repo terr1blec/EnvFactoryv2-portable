@@ -680,7 +680,9 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
         waived_scopes = {(env, coll) for env, coll, _ in paths}
         assertions = []
         for assertion in binding.get("assertions", []):
-            if assertion.get("op") not in ("rows_equal", "rows_include") or not assertion.get("expected"):
+            op, expected = assertion.get("op"), assertion.get("expected")
+            zero_violations = op == "rows_equal" and expected == []
+            if op not in ("rows_equal", "rows_include") or (not expected and not zero_violations):
                 continue
             sources = {
                 (s["env"], s["path"][0]) for s in assertion.get("sources", [])
@@ -693,11 +695,13 @@ def stale_unbound_field_conflicts(evidence: dict, initial: dict, final: dict, tr
                 scopes = sources & (mutated_collections | waived_scopes) if mutated_collections else sources
             if not scopes and not any(set(f.split("_")) & _JOIN_FIELD_TOKENS for f in fields):
                 scopes = waived_scopes & mutated_collections
-            assertions.append((assertion["id"], scopes or sources, fields))
+            assertions.append((assertion["id"], scopes or sources, fields, zero_violations))
 
         for env, coll, field in paths:
             leaf = field.rsplit(".", 1)[-1]
-            for assertion_id, scopes, fields in assertions:
+            for assertion_id, scopes, fields, zero_violations in assertions:
+                if zero_violations and (leaf in {"id", "record_id", "key"} or leaf.endswith("_id")):
+                    continue
                 if scopes and (env, coll) not in scopes:
                     continue
                 parent = next((f for f in sorted(fields) if field.startswith(f + ".")), None)
