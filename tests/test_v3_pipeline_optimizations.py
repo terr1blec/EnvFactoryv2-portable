@@ -449,4 +449,24 @@ def test_contrastive_family_concurrency_cli_and_review_conciseness():
     assert REVIEW_AGENT_PROMPT.index("# Concise Verification") < REVIEW_AGENT_PROMPT.index("# Output")
 
 
+def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
+    from src.utils.parser import parse_structured_output
+
+    raw = (
+        "<evidence>\n"
+        "check_a: Pass. check_b: Fail.\n"
+        "<check_results>{\"check_a\": true, \"check_b\": false}</check_results>\n"
+        "<decision>false</decision>\n"
+        "<request_satisfied>false</request_satisfied>\n"
+        "</evidence>"
+    )
+    parsed = parse_structured_output(raw)
+    assert parsed["decision"] is False
+    assert parsed["check_results"] == {"check_a": True, "check_b": False}
+    assert parsed["request_satisfied"] is False
+    assert "check_a: Pass" in parsed["evidence"]
+    assert "<decision>" not in parsed["evidence"]
+
+
+
 

@@ -358,4 +358,27 @@ def parse_structured_output(text: str, *, object_pairs_hook=None) -> dict:
         else:
             result[tag] = parsed_content
 
+    # Recover judge sibling tags accidentally nested inside <evidence>...</evidence>
+    # (e.g., when a model closes </evidence> at the very end after <decision>).
+    ev = result.get("evidence")
+    if isinstance(ev, str) and "decision" not in result:
+        nested_tags = ("check_results", "decision", "request_satisfied", "request_gap")
+        cleaned = ev
+        recovered_any = False
+        for ntag in nested_tags:
+            if ntag in result:
+                continue
+            matches = list(re.finditer(rf"(?s)<{ntag}>(.*?)</{ntag}>", cleaned))
+            if not matches:
+                continue
+            raw_val = strip_code_fences(matches[-1].group(1).strip())
+            try:
+                result[ntag] = json.loads(raw_val, object_pairs_hook=object_pairs_hook)
+            except json.JSONDecodeError:
+                result[ntag] = raw_val
+            cleaned = re.sub(rf"(?s)<{ntag}>.*?</{ntag}>", "", cleaned)
+            recovered_any = True
+        if recovered_any:
+            result["evidence"] = cleaned.strip()
+
     return result

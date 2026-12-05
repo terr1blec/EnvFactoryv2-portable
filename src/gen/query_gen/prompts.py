@@ -1082,9 +1082,9 @@ The user task defines the required outcome; Design goals organize independent ch
 - Verification tools must be read-only. A verification run that changed state is discarded.
 
 # Output
-Return each required tag once, in this exact order (analyze in evidence FIRST, commit to decision AFTER):
+Return each required tag once as top-level sibling tags in this exact order (close </evidence> BEFORE opening the next tag; never nest tags inside evidence):
 <evidence>What passed, failed, or could not be verified for each check and the whole request, and why.</evidence>
-Include <check_results> right after <evidence> when requested below.
+Include <check_results> right after </evidence> when requested below.
 <decision>true or false</decision>
 """ + OUTCOME_CONTRACT
 

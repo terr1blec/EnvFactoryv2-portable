@@ -1028,7 +1028,11 @@ async def judge_backward(
             if prompt is None:
                 if ("decision" not in output_json) or ("evidence" not in output_json):
                     termination_reason = "missing_verdict"
-                    prompt = "Your final output must include the XML tag <decision></decision> and <evidence></evidence>."
+                    prompt = (
+                        "Your final output must include separate top-level XML tags <evidence>...</evidence> "
+                        "and <decision>...</decision> (close </evidence> BEFORE opening <check_results> or <decision>; "
+                        "do not nest tags inside <evidence>)."
+                    )
                     continue
                 termination_reason = reason
                 decision, evidence = _parse_judge_verdict(output_json)
