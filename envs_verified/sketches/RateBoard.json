@@ -1,0 +1,1867 @@
+{
+  "name": "RateBoard",
+  "description": "The pricing desk of the Alder Commons car-sharing cooperative, where the pricing coordinator publishes hourly rate codes, prices MemberDesk protection options and states return terms, then compares offers and issues non-binding USD estimates with the exact rate and protection versions the reservations coordinator copies into a booking request.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "RateOffer",
+      "role": "A member-facing hourly rate code: the row the reservations coordinator compares in the public offer list and the key BookingBoard stores in its quote snapshot.",
+      "visibility": "direct",
+      "lifecycle": "publish_rate_offer creates it with status published and current_version 1; revise_rate_offer advances current_version; archive_rate_offer sets status archived with archived_at and archive_reason. No tool deletes, re-labels or republishes a code, and an archived code stays readable forever. Seeded at open (before 2026-07-24T16:00:00-07:00) with three published codes, each at version 1 effective 2026-07-01T00:00:00-07:00: ECO-HR 'Compact hourly' (compact, 1150 cents/hour, minimum 1 hour, 20 included miles/hour, 180-mile daily cap, 45 cents/excess mile, 8900-cent daily cap, 15-minute late grace, hourly late basis, same_level fuel, no cleaning fee); WAGON-HR 'Midsize wagon hourly' (wagon, 1475, 1, 25, 200, 50, 11500, 15, hourly late basis, same_level); VAN-HR 'Cargo van hourly' (cargo_van, 1900, 2, 20, 150, 60, 13900, 15, hourly late basis, same_level).",
+      "fields": [
+        {
+          "name": "rate_code",
+          "type": "string",
+          "description": "Stable key of uppercase letters, digits and hyphens (e.g. ECO-HR); unique for the life of the cooperative including after archiving; this is the value BookingBoard stores in its quote snapshot."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Member-readable name shown in the offer list, e.g. 'Compact hourly'; fixed at publication and changed only by archiving and minting a new code."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "One or two member-readable sentences describing the offer; fixed at publication."
+        },
+        {
+          "name": "applies_to_vehicle_classes",
+          "type": "array",
+          "description": "One or more values from the closed vocabulary compact, hatchback, midsize_sedan, wagon, cargo_van, pickup; the reservations coordinator matches it against the class of the vehicle chosen from VehicleYard's advisory fleet list."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published while the code may be quoted for new trips; archived after withdrawal, which blocks new quotes while every version and every issued quote stays readable."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Number of the newest published version; it may be a future-dated version that is not yet in force for an earlier pickup."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Pacific (UTC-7) timestamp when version 1 was published."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Pacific timestamp of the last revision or archive action."
+        },
+        {
+          "name": "archived_at",
+          "type": "string",
+          "description": "Pacific timestamp of withdrawal, or null while published."
+        },
+        {
+          "name": "archive_reason",
+          "type": "string",
+          "description": "Caller-supplied withdrawal reason, or null while published."
+        }
+      ]
+    },
+    {
+      "name": "RateOfferVersion",
+      "role": "The immutable quote-terms version of a rate code; its values are exactly what the reservations coordinator copies into a booking request and what ChargeSheet later settles against.",
+      "visibility": "direct",
+      "lifecycle": "publish_rate_offer writes version 1; revise_rate_offer appends version n+1 with a mandatory reason_for_change. After publication only superseded_by_version and superseded_reason may be written. A version governs from its effective_from until the next version's effective_from (open-ended for the newest), so the version in force at a pickup is the one with the latest effective_from at or before that pickup; a future-dated version never governs an earlier pickup, and a version superseded before it ever took effect has an empty window. Versions are never edited or deleted and are read through get_rate_offer.",
+      "fields": [
+        {
+          "name": "rate_code",
+          "type": "string",
+          "description": "The owning rate code."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version number starting at 1; cited downstream as rate_code plus version."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Pacific timestamp from which this version governs quotes whose pickup falls at or after it; never earlier than the moment it was published and never earlier than the previous version's effective_from."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Pacific timestamp the version was published; used to prove a version was published before a quote was taken."
+        },
+        {
+          "name": "reason_for_change",
+          "type": "string",
+          "description": "Why this version replaced its predecessor; null for version 1, mandatory for every later version."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that replaced this one, or null while it is the newest."
+        },
+        {
+          "name": "superseded_reason",
+          "type": "string",
+          "description": "Copy of the successor's reason_for_change, so a stale version explains itself when a booking snapshot resolves to it; null while newest."
+        },
+        {
+          "name": "hourly_price_cents",
+          "type": "integer",
+          "description": "Hourly price in USD cents, per hour of billable time; settlement-bearing."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD; every amount in this environment is an integer count of cents."
+        },
+        {
+          "name": "minimum_hours",
+          "type": "integer",
+          "description": "Floor on billable hours: billable_hours = max(estimated_hours, minimum_hours); settlement-bearing."
+        },
+        {
+          "name": "included_miles_per_hour",
+          "type": "integer",
+          "description": "Miles included per billable hour; settlement-bearing."
+        },
+        {
+          "name": "daily_mileage_cap_miles",
+          "type": "integer",
+          "description": "Total included mileage ceiling per rental day; settlement-bearing."
+        },
+        {
+          "name": "excess_mile_price_cents",
+          "type": "integer",
+          "description": "USD cents charged per mile beyond the included mileage; settlement-bearing."
+        },
+        {
+          "name": "daily_rate_cap_cents",
+          "type": "integer",
+          "description": "Optional ceiling in USD cents on the time-plus-mileage component per rental day; null when no cap applies; settlement-bearing."
+        },
+        {
+          "name": "late_grace_minutes",
+          "type": "integer",
+          "description": "Minutes past the booked return before a late charge starts; settlement-bearing and quoted so ChargeSheet knows the basis."
+        },
+        {
+          "name": "late_charge_basis",
+          "type": "string",
+          "description": "Closed enum hourly_rate_per_started_hour (this offer's own hourly price per started hour past the grace) or flat_late_fee (a single stated fee); settlement-bearing."
+        },
+        {
+          "name": "late_flat_fee_cents",
+          "type": "integer",
+          "description": "The single late fee in USD cents, required when late_charge_basis is flat_late_fee and null otherwise."
+        },
+        {
+          "name": "fuel_return_policy",
+          "type": "string",
+          "description": "Closed enum same_level, full_to_full or prepaid; a member-readable return condition only, never an amount RateBoard charges."
+        },
+        {
+          "name": "cleaning_fee_cents",
+          "type": "integer",
+          "description": "Stated cleaning fee in USD cents or null; a published return condition only, never part of the estimate."
+        }
+      ]
+    },
+    {
+      "name": "ProtectionCatalogueEntry",
+      "role": "Read-only mirror of MemberDesk's published protection-option catalogue; RateBoard prices these codes and must never mint one of its own.",
+      "visibility": "indirect",
+      "lifecycle": "Ships with the environment and is never written by any RateBoard tool. Read by publish_protection_offer to validate a code and by list_protection_offers to expose codes that have no priced version. Seeded with PROTECT_STANDARD, PROTECT_REDUCED and PROTECT_ZERO.",
+      "fields": [
+        {
+          "name": "protection_option_code",
+          "type": "string",
+          "description": "MemberDesk's catalogue key, e.g. PROTECT_STANDARD; the only codes RateBoard may price and the value BookingBoard stores in its quote snapshot."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "MemberDesk's human-readable option name, shown alongside the RateBoard price."
+        },
+        {
+          "name": "catalogue_summary",
+          "type": "string",
+          "description": "MemberDesk's member-readable coverage description for the code, shown so the pricing coordinator prices the right product."
+        }
+      ]
+    },
+    {
+      "name": "ProtectionOffer",
+      "role": "One priced protection option owned by RateBoard, keyed by a MemberDesk protection option code; the priced row the reservations coordinator compares and copies into a booking request.",
+      "visibility": "direct",
+      "lifecycle": "publish_protection_offer creates it with status published and current_version 1 for a MemberDesk catalogue code that has never been priced; revise_protection_offer appends versions and, on an archived option, republishes it; archive_protection_offer withdraws it from new quotes. Exactly one record exists per MemberDesk code and it is never deleted. Seeded at open with version 1 effective 2026-07-01T00:00:00-07:00 for all three catalogue codes: PROTECT_STANDARD 'Standard protection' 250 cents/hour, 100000-cent deductible; PROTECT_REDUCED 'Reduced deductible' 600 cents/hour, 25000-cent deductible; PROTECT_ZERO 'Zero deductible' 1100 cents/hour, 0-cent deductible, each with member-readable coverage summary and exclusions.",
+      "fields": [
+        {
+          "name": "protection_option_code",
+          "type": "string",
+          "description": "MemberDesk catalogue code this priced option mirrors, e.g. PROTECT_REDUCED; unique across ProtectionOffer records and the value BookingBoard stores in its quote snapshot."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Member-readable option name, copied from the MemberDesk catalogue entry."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "published while the option may be selected for a new quote; archived after withdrawal, which blocks new selections while every version and every issued quote stays readable."
+        },
+        {
+          "name": "current_version",
+          "type": "integer",
+          "description": "Number of the newest priced version, which may be future-dated."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Pacific (UTC-7) timestamp when version 1 was published."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Pacific timestamp of the last revision or archive action."
+        },
+        {
+          "name": "archived_at",
+          "type": "string",
+          "description": "Pacific timestamp of withdrawal, or null while published."
+        },
+        {
+          "name": "archive_reason",
+          "type": "string",
+          "description": "Caller-supplied withdrawal reason, or null while published."
+        }
+      ]
+    },
+    {
+      "name": "ProtectionOfferVersion",
+      "role": "The immutable priced version of a protection option; its per-hour price and deductible are what a quote and the booking's snapshot cite.",
+      "visibility": "direct",
+      "lifecycle": "publish_protection_offer writes version 1; revise_protection_offer appends version n+1 with a mandatory reason_for_change, which covers both re-pricing and correcting a deductible or coverage description. After publication only superseded_by_version and superseded_reason may be written. A version governs from its effective_from until the next version's effective_from, so the version in force at a pickup is the latest with effective_from at or before that pickup.",
+      "fields": [
+        {
+          "name": "protection_option_code",
+          "type": "string",
+          "description": "The owning priced protection option."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Monotonic version number starting at 1; cited downstream as protection_option_code plus version."
+        },
+        {
+          "name": "per_hour_price_cents",
+          "type": "integer",
+          "description": "USD cents charged per billable hour of protection; multiplied by billable hours in an estimate."
+        },
+        {
+          "name": "deductible_cents",
+          "type": "integer",
+          "description": "Member's deductible in USD cents under this option; 0 for zero-deductible products."
+        },
+        {
+          "name": "coverage_summary",
+          "type": "string",
+          "description": "Member-readable description of what the option covers; no statutory or liability-limit figure is modelled."
+        },
+        {
+          "name": "exclusions",
+          "type": "array",
+          "description": "Short member-readable strings listing what the option does not cover, e.g. 'personal belongings'."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Pacific timestamp from which this version governs quotes for pickups at or after it; never earlier than publication time or the previous version's effective_from."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Pacific timestamp of publication."
+        },
+        {
+          "name": "reason_for_change",
+          "type": "string",
+          "description": "Why this version replaced its predecessor; null for version 1, mandatory afterwards."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that replaced this one, or null while it is the newest."
+        },
+        {
+          "name": "superseded_reason",
+          "type": "string",
+          "description": "Copy of the successor's reason_for_change, or null while newest."
+        }
+      ]
+    },
+    {
+      "name": "OfferQuote",
+      "role": "An immutable, explicitly non-binding USD estimate issued to the reservations coordinator so the case can be re-identified and re-read; it never holds or reserves a vehicle.",
+      "visibility": "direct",
+      "lifecycle": "quote_trip creates it from one published rate version and one published protection version, storing their cited versions and the computed cents. It is never edited; a replacement estimate may be issued with quote_trip passing supersedes_quote_reference, which sets the old quote's superseded_by_quote_reference once. Staleness is computed at read time: a quote is stale when either cited version has been superseded or its code archived. get_quote and list_quotes read quotes.",
+      "fields": [
+        {
+          "name": "quote_reference",
+          "type": "string",
+          "description": "RateBoard-issued reference such as QT-0001, unique and stable; the reservations coordinator quotes it when mapping terms into a booking request."
+        },
+        {
+          "name": "rate_code",
+          "type": "string",
+          "description": "Rate code quoted."
+        },
+        {
+          "name": "rate_version",
+          "type": "integer",
+          "description": "Version in force at pickup_at when the quote was taken; this pair is what a booking snapshot cites."
+        },
+        {
+          "name": "protection_option_code",
+          "type": "string",
+          "description": "Protection option code quoted."
+        },
+        {
+          "name": "protection_version",
+          "type": "integer",
+          "description": "Protection version in force at pickup_at when the quote was taken."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Requested pickup instant in Pacific time; selects which versions govern."
+        },
+        {
+          "name": "estimated_hours",
+          "type": "integer",
+          "description": "Caller-supplied estimated rental hours, at least 1; drives billable hours."
+        },
+        {
+          "name": "estimated_miles",
+          "type": "integer",
+          "description": "Caller-supplied estimated miles, at least 0; compared with included mileage."
+        },
+        {
+          "name": "billable_hours",
+          "type": "integer",
+          "description": "max(estimated_hours, minimum_hours) as stored at quote time."
+        },
+        {
+          "name": "hourly_subtotal_cents",
+          "type": "integer",
+          "description": "hourly_price_cents × billable_hours."
+        },
+        {
+          "name": "included_mileage_miles",
+          "type": "integer",
+          "description": "Included miles computed from the quoted terms and billable hours."
+        },
+        {
+          "name": "estimated_excess_miles",
+          "type": "integer",
+          "description": "max(0, estimated_miles − included_mileage_miles)."
+        },
+        {
+          "name": "estimated_excess_mile_charge_cents",
+          "type": "integer",
+          "description": "estimated_excess_miles × excess_mile_price_cents."
+        },
+        {
+          "name": "protection_subtotal_cents",
+          "type": "integer",
+          "description": "per_hour_price_cents × billable_hours."
+        },
+        {
+          "name": "time_mileage_total_cents",
+          "type": "integer",
+          "description": "Hourly subtotal plus excess-mile charge after applying the daily rate cap, if any; the cap never limits the protection subtotal."
+        },
+        {
+          "name": "estimated_total_cents",
+          "type": "integer",
+          "description": "time_mileage_total_cents + protection_subtotal_cents, in USD cents; an estimate, not a settlement."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "Always USD."
+        },
+        {
+          "name": "quoted_at",
+          "type": "string",
+          "description": "Pacific timestamp the estimate was issued."
+        },
+        {
+          "name": "superseded_by_quote_reference",
+          "type": "string",
+          "description": "Reference of the replacement estimate, or null; a superseded quote stays readable with its original figures."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "archive_protection_offer",
+      "goal": "Withdraws a priced protection option so no new quote can select it, while every priced version and every quote already issued from it stay readable.",
+      "behavior": "Preconditions: a priced record exists for protection_option_code and its status is published; archive_reason is non-empty. On success sets status archived, archived_at, archive_reason and updated_at. The option disappears from list_protection_offers unless include_archived is true, quote_trip refuses it, and its versions and issued quotes remain readable with their figures and are flagged stale on read. It can later be restored by revise_protection_offer. Archiving an already-archived option refuses with nothing changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published priced code to withdraw, e.g. 'PROTECT_ZERO'.",
+          "name": "protection_option_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason for the withdrawal, e.g. 'carrier withdrew the zero-deductible product'.",
+          "name": "archive_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protection_option_code": "PROTECT_ZERO",
+            "label": "Zero deductible",
+            "status": "archived",
+            "current_version": 1,
+            "updated_at": "2026-07-24T16:25:00-07:00",
+            "archived_at": "2026-07-24T16:25:00-07:00",
+            "archive_reason": "carrier withdrew the zero-deductible product",
+            "version": {
+              "version": 1,
+              "per_hour_price_cents": 1100,
+              "deductible_cents": 0,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "message": "Protection option 'PROTECT_PLUS' has no priced record",
+              "param": "protection_option_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "archive_rate_offer",
+      "goal": "Withdraws a rate code so it can no longer be quoted for new trips, while every version and every quote already issued from it stay readable for downstream reconciliation.",
+      "behavior": "Preconditions: rate_code exists and is published, and archive_reason is a non-empty explanation. On success sets status archived, archived_at and archive_reason, and updated_at; the code stops appearing in list_rate_offers unless include_archived is true, and quote_trip refuses it. Versions are untouched: their effective windows and supersession markers stay as they were, and get_rate_offer still returns the code, its version history and its archive_reason. Quotes already issued from the code keep their figures and are flagged stale on read. Archiving never rewrites a booking snapshot and never releases a code for reuse: a new offer for the same vehicle class needs a new rate_code. Archiving an already-archived code refuses with nothing changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published rate code to withdraw, e.g. 'VAN-HR'.",
+          "name": "rate_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason for the withdrawal, e.g. 'cargo van retired from the fleet'.",
+          "name": "archive_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_code": "VAN-HR",
+            "label": "Cargo van hourly",
+            "status": "archived",
+            "current_version": 1,
+            "updated_at": "2026-07-24T16:20:00-07:00",
+            "archived_at": "2026-07-24T16:20:00-07:00",
+            "archive_reason": "cargo van retired from the fleet",
+            "version": {
+              "version": 1,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": null,
+              "hourly_price_cents": 1900,
+              "minimum_hours": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_state",
+              "message": "Rate code 'VAN-HR' is already archived",
+              "param": "rate_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_protection_offer",
+      "goal": "Resolves the protection_option_code plus version recorded in a booking's quote snapshot, so the reservations coordinator or billing coordinator can see the exact priced deductible and coverage that was quoted and whether it has since been superseded.",
+      "behavior": "Pure read. Returns one priced protection option with the requested version plus version_history newest first. Version selection: explicit version when given; else the version in force at pickup_at when given; else current_version. An unknown or unpriced protection_option_code refuses with resource_missing; an unknown version refuses with resource_missing naming version. Archived options are returned normally with status archived and archive_reason. When the resolved version is not the newest, is_current is false; terms are returned unchanged and never repriced.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Priced MemberDesk code to read, e.g. 'PROTECT_REDUCED'.",
+          "name": "protection_option_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional exact priced version to resolve.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pickup instant in Pacific time; resolves the governing version when `version` is omitted.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protection_option_code": "PROTECT_REDUCED",
+            "label": "Reduced deductible",
+            "status": "published",
+            "current_version": 2,
+            "is_current": false,
+            "created_at": "2026-06-15T09:00:00-07:00",
+            "updated_at": "2026-07-24T16:50:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 1,
+              "per_hour_price_cents": 600,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "deductible_cents": 25000,
+              "coverage_summary": "Damage waiver with a reduced deductible for covered damage.",
+              "exclusions": [
+                "personal belongings",
+                "driving by an unlisted driver"
+              ],
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": "2026-08-01T00:00:00-07:00",
+              "published_at": "2026-06-15T09:00:00-07:00",
+              "reason_for_change": null,
+              "superseded_by_version": 2,
+              "superseded_reason": "per-hour price raised for the autumn season"
+            },
+            "version_history": [
+              {
+                "version": 2,
+                "per_hour_price_cents": 650,
+                "deductible_cents": 25000,
+                "effective_from": "2026-08-01T00:00:00-07:00",
+                "effective_until": null,
+                "reason_for_change": "per-hour price raised for the autumn season",
+                "superseded_by_version": null,
+                "superseded_reason": null
+              },
+              {
+                "version": 1,
+                "per_hour_price_cents": 600,
+                "deductible_cents": 25000,
+                "effective_from": "2026-07-01T00:00:00-07:00",
+                "effective_until": "2026-08-01T00:00:00-07:00",
+                "reason_for_change": null,
+                "superseded_by_version": 2,
+                "superseded_reason": "per-hour price raised for the autumn season"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "message": "Protection option 'PROTECT_GOLD' is not priced by RateBoard",
+              "param": "protection_option_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_quote",
+      "goal": "Reads one recorded estimate by quote reference so the reservations coordinator can re-check the figures mapped into a booking request, and so a superseded estimate and its replacement are both visible.",
+      "behavior": "Pure read. Returns the stored quote exactly as issued plus read-time staleness: is_stale is true when the cited rate version or protection version has been superseded or its code archived, with stale_reasons listing rate_version_superseded, rate_offer_archived, protection_version_superseded or protection_offer_archived. Staleness is computed on read and never rewrites the quote; the stored figures, cited versions and superseded_by_quote_reference are returned unchanged. An unknown quote_reference refuses with resource_missing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by quote_trip, e.g. 'QT-0001'.",
+          "name": "quote_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_reference": "QT-0001",
+            "rate_code": "ECO-HR",
+            "rate_version": 1,
+            "protection_option_code": "PROTECT_STANDARD",
+            "protection_version": 1,
+            "pickup_at": "2026-07-25T10:00:00-07:00",
+            "estimated_hours": 4,
+            "estimated_miles": 60,
+            "billable_hours": 4,
+            "hourly_subtotal_cents": 4600,
+            "included_mileage_miles": 80,
+            "estimated_excess_miles": 0,
+            "estimated_excess_mile_charge_cents": 0,
+            "protection_subtotal_cents": 1000,
+            "time_mileage_total_cents": 4600,
+            "estimated_total_cents": 5600,
+            "currency": "USD",
+            "quoted_at": "2026-07-24T16:00:00-07:00",
+            "superseded_by_quote_reference": null,
+            "binding": false,
+            "is_stale": false,
+            "stale_reasons": [],
+            "rate_terms": {
+              "hourly_price_cents": 1150,
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 45,
+              "daily_rate_cap_cents": 8900,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "hourly_rate_per_started_hour",
+              "fuel_return_policy": "same_level",
+              "cleaning_fee_cents": null
+            },
+            "protection_terms": {
+              "per_hour_price_cents": 250,
+              "deductible_cents": 100000,
+              "coverage_summary": "Damage waiver with a standard deductible.",
+              "exclusions": [
+                "personal belongings"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "message": "No such quote: 'QT-9999'",
+              "param": "quote_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_rate_offer",
+      "goal": "The downstream identification tool: the reservations coordinator resolves the rate_code plus version stored in a booking's quote snapshot and sees the exact quoted terms, whether that version is still current, and why it was superseded.",
+      "behavior": "Pure read. Looks up one rate code and returns the full offer with the requested version plus version_history newest first, each history entry carrying version, effective_from, effective_until, hourly_price_cents, superseded_by_version and superseded_reason. Version selection: explicit version when given; else the version in force at pickup_at when given; else current_version. An unknown rate_code refuses with resource_missing; an unknown version refuses with resource_missing naming version. Archived codes are returned normally with status archived and archive_reason. When the resolved version is not the newest, is_current is false so a superseded snapshot is visibly stale; terms are returned unchanged and never repriced. Read-only, so no version, quote or archive state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Rate code to read, as stored in a booking snapshot or listed by list_rate_offers, e.g. 'ECO-HR'.",
+          "name": "rate_code",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional exact version number to resolve.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pickup instant in Pacific time; resolves the governing version when `version` is omitted.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_code": "ECO-HR",
+            "label": "Compact hourly",
+            "description": "Hourly use of a cooperative compact car.",
+            "applies_to_vehicle_classes": [
+              "compact"
+            ],
+            "status": "published",
+            "current_version": 2,
+            "is_current": false,
+            "created_at": "2026-06-15T09:00:00-07:00",
+            "updated_at": "2026-07-24T16:40:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 1,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": "2026-08-01T00:00:00-07:00",
+              "published_at": "2026-06-15T09:00:00-07:00",
+              "reason_for_change": null,
+              "superseded_by_version": 2,
+              "superseded_reason": "hourly price keyed as 11.50 instead of 15.10",
+              "hourly_price_cents": 1150,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 45,
+              "daily_rate_cap_cents": 8900,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "hourly_rate_per_started_hour",
+              "late_flat_fee_cents": null,
+              "fuel_return_policy": "same_level",
+              "cleaning_fee_cents": null
+            },
+            "version_history": [
+              {
+                "version": 2,
+                "effective_from": "2026-08-01T00:00:00-07:00",
+                "effective_until": null,
+                "published_at": "2026-07-24T16:40:00-07:00",
+                "reason_for_change": "hourly price keyed as 11.50 instead of 15.10",
+                "superseded_by_version": null,
+                "superseded_reason": null,
+                "hourly_price_cents": 1510
+              },
+              {
+                "version": 1,
+                "effective_from": "2026-07-01T00:00:00-07:00",
+                "effective_until": "2026-08-01T00:00:00-07:00",
+                "published_at": "2026-06-15T09:00:00-07:00",
+                "reason_for_change": null,
+                "superseded_by_version": 2,
+                "superseded_reason": "hourly price keyed as 11.50 instead of 15.10",
+                "hourly_price_cents": 1150
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "message": "No such rate code: 'ECO-XX'",
+              "param": "rate_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_protection_offers",
+      "goal": "Shows the priced insurance options the reservations coordinator compares in step 2 — per-hour price, deductible, coverage summary and exclusions — and exposes any MemberDesk protection code that RateBoard has not yet priced, so a gap is never filled with a guessed price.",
+      "behavior": "Pure read. Returns one row per MemberDesk protection catalogue entry (PROTECT_STANDARD, PROTECT_REDUCED, PROTECT_ZERO) joined to its RateBoard pricing. The version shown is the version in force at pickup_at when given, otherwise the option's current_version; a row whose in-force version is not yet effective at pickup_at is returned with effective false. A catalogue code with no ProtectionOffer record is returned with priced false, status 'not_priced' and null price fields, and cannot be selected by quote_trip until publish_protection_offer prices it. pricing_status filters priced, unpriced or both. include_archived controls whether withdrawn priced options appear; withdrawn options keep their price fields and archive_reason. include_history adds each option's priced version history newest first. Rows are ordered by protection_option_code and paged by page/per_page (max 100).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact MemberDesk code filter, e.g. 'PROTECT_REDUCED'.",
+          "nullable": true,
+          "name": "protection_option_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pickup instant in Pacific time; selects the priced version in force then instead of the newest version.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "priced, unpriced or both; default both.",
+          "enum": [
+            "priced",
+            "unpriced",
+            "both"
+          ],
+          "name": "pricing_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Also return withdrawn priced options; default false.",
+          "name": "include_archived",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include each priced option's version history; default false.",
+          "name": "include_history",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 10.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "page": 1,
+            "per_page": 10,
+            "has_more": false,
+            "data": [
+              {
+                "protection_option_code": "PROTECT_REDUCED",
+                "label": "Reduced deductible",
+                "catalogue_summary": "Damage waiver with a reduced deductible.",
+                "priced": true,
+                "status": "published",
+                "current_version": 1,
+                "effective": true,
+                "archived_at": null,
+                "archive_reason": null,
+                "version": {
+                  "version": 1,
+                  "per_hour_price_cents": 600,
+                  "currency": "USD",
+                  "price_unit": "per_hour",
+                  "deductible_cents": 25000,
+                  "coverage_summary": "Damage waiver with a reduced deductible for covered damage.",
+                  "exclusions": [
+                    "personal belongings",
+                    "driving by an unlisted driver"
+                  ],
+                  "effective_from": "2026-07-01T00:00:00-07:00",
+                  "effective_until": null,
+                  "published_at": "2026-06-15T09:00:00-07:00",
+                  "reason_for_change": null,
+                  "superseded_by_version": null,
+                  "superseded_reason": null
+                }
+              },
+              {
+                "protection_option_code": "PROTECT_PLUS",
+                "label": "Plus protection",
+                "catalogue_summary": "Extended damage waiver.",
+                "priced": false,
+                "status": "not_priced",
+                "current_version": null,
+                "effective": false,
+                "archived_at": null,
+                "archive_reason": null,
+                "version": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_parameter",
+              "message": "pricing_status must be one of priced, unpriced, both",
+              "param": "pricing_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_quotes",
+      "goal": "Lists recent estimates, including superseded ones, so the pricing coordinator can find a quote reference taken earlier and confirm what terms were issued before it was mapped into a booking.",
+      "behavior": "Pure read. Returns quotes newest first with each row's reference, cited rate and protection codes and versions, pickup_at, estimated hours and miles, estimated_total_cents, quoted_at, superseded_by_quote_reference and read-time is_stale. rate_code and protection_option_code filter exactly; quoted_after and quoted_before filter on quoted_at inclusive; include_superseded defaults to true, and when false only quotes not replaced by a newer estimate are returned. Paged by page/per_page (max 100) with has_more.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact rate code filter, e.g. 'ECO-HR'.",
+          "nullable": true,
+          "name": "rate_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact protection code filter.",
+          "nullable": true,
+          "name": "protection_option_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on quoted_at in Pacific time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "quoted_after",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on quoted_at in Pacific time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "quoted_before",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When false, hide quotes replaced by a newer estimate; default true.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 10.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "page": 1,
+            "per_page": 10,
+            "has_more": false,
+            "data": [
+              {
+                "quote_reference": "QT-0002",
+                "rate_code": "ECO-HR",
+                "rate_version": 1,
+                "protection_option_code": "PROTECT_REDUCED",
+                "protection_version": 1,
+                "pickup_at": "2026-07-25T10:00:00-07:00",
+                "estimated_hours": 4,
+                "estimated_miles": 60,
+                "estimated_total_cents": 7000,
+                "currency": "USD",
+                "quoted_at": "2026-07-24T16:55:00-07:00",
+                "superseded_by_quote_reference": null,
+                "is_stale": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_parameter",
+              "message": "quoted_after must not be later than quoted_before",
+              "param": "quoted_before"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_rate_offers",
+      "goal": "The public offer list the reservations coordinator compares in step 2: current terms per rate code with hourly price, included mileage, late and return conditions, so one rate code can be chosen and mapped into a booking request.",
+      "behavior": "Pure read, no state change. Returns every rate offer whose status matches include_archived, one row per rate code. The version shown is the version in force at pickup_at when pickup_at is given (latest effective_from at or before it), otherwise the code's current_version; a row whose in-force version is not yet in effect at pickup_at is still returned but marked effective false so a future-dated revision is never mistaken for the Saturday terms. rate_code is a case-insensitive substring filter, vehicle_class keeps offers whose applies_to_vehicle_classes contains that class. Results are ordered by rate_code ascending and paged by page/per_page (per_page max 100); has_more reports whether a further page exists. Archived offers remain readable with their terms and archive_reason. No booking, vehicle or availability information is implied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional class filter, one of compact, hatchback, midsize_sedan, wagon, cargo_van, pickup; matches the class of the chosen fleet vehicle.",
+          "enum": [
+            "compact",
+            "hatchback",
+            "midsize_sedan",
+            "wagon",
+            "cargo_van",
+            "pickup",
+            null
+          ],
+          "nullable": true,
+          "name": "vehicle_class",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring match on the rate code.",
+          "nullable": true,
+          "name": "rate_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pickup instant in Pacific time; selects the governing version.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Also return withdrawn offers; default false.",
+          "name": "include_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100; default 10.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "object": "list",
+            "page": 1,
+            "per_page": 10,
+            "has_more": false,
+            "data": [
+              {
+                "rate_code": "ECO-HR",
+                "label": "Compact hourly",
+                "description": "Hourly use of a cooperative compact car.",
+                "applies_to_vehicle_classes": [
+                  "compact"
+                ],
+                "status": "published",
+                "current_version": 1,
+                "effective": true,
+                "version": {
+                  "version": 1,
+                  "effective_from": "2026-07-01T00:00:00-07:00",
+                  "effective_until": null,
+                  "published_at": "2026-06-15T09:00:00-07:00",
+                  "reason_for_change": null,
+                  "superseded_by_version": null,
+                  "superseded_reason": null,
+                  "hourly_price_cents": 1150,
+                  "currency": "USD",
+                  "price_unit": "per_hour",
+                  "minimum_hours": 1,
+                  "included_miles_per_hour": 20,
+                  "daily_mileage_cap_miles": 180,
+                  "excess_mile_price_cents": 45,
+                  "daily_rate_cap_cents": 8900,
+                  "late_grace_minutes": 15,
+                  "late_charge_basis": "hourly_rate_per_started_hour",
+                  "late_flat_fee_cents": null,
+                  "fuel_return_policy": "same_level",
+                  "cleaning_fee_cents": null
+                },
+                "created_at": "2026-06-15T09:00:00-07:00",
+                "updated_at": "2026-06-15T09:00:00-07:00",
+                "archived_at": null,
+                "archive_reason": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_parameter",
+              "message": "vehicle_class must be one of compact, hatchback, midsize_sedan, wagon, cargo_van, pickup",
+              "param": "vehicle_class"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_protection_offer",
+      "goal": "Prices a MemberDesk protection option for the first time by creating its version 1, so the reservations coordinator can select and quote it.",
+      "behavior": "Preconditions: protection_option_code exists in the MemberDesk catalogue mirror (an unknown code is refused as resource_missing with a message that no MemberDesk option carries it — RateBoard never mints a competing code); the code has no existing priced record in any status; per_hour_price_cents > 0, deductible_cents >= 0, coverage_summary non-empty, exclusions a list of short strings; effective_from defaults to the current instant and may not precede it. On success writes ProtectionOffer with status published, current_version 1, label copied from the catalogue, plus ProtectionOfferVersion version 1. A future effective_from is accepted and the option is then not selectable for a pickup before it. Refusals create nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "MemberDesk catalogue code to price, e.g. 'PROTECT_ZERO'.",
+          "name": "protection_option_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents charged per billable hour, greater than 0.",
+          "name": "per_hour_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Member deductible in USD cents, 0 or more.",
+          "name": "deductible_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Member-readable description of what the option covers.",
+          "name": "coverage_summary",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of short member-readable strings listing what is not covered.",
+          "items": {
+            "type": "string"
+          },
+          "name": "exclusions",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific date-time from which version 1 governs quotes; defaults to the current instant and may not be in the past.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protection_option_code": "PROTECT_PLUS",
+            "label": "Plus protection",
+            "status": "published",
+            "current_version": 1,
+            "created_at": "2026-07-24T16:10:00-07:00",
+            "updated_at": "2026-07-24T16:10:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 1,
+              "per_hour_price_cents": 750,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "deductible_cents": 50000,
+              "coverage_summary": "Damage waiver with a mid deductible and roadside assistance.",
+              "exclusions": [
+                "personal belongings"
+              ],
+              "effective_from": "2026-07-24T16:10:00-07:00",
+              "effective_until": null,
+              "published_at": "2026-07-24T16:10:00-07:00",
+              "reason_for_change": null,
+              "superseded_by_version": null,
+              "superseded_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_missing",
+              "message": "No MemberDesk protection option carries code 'PROTECT_GOLD'; RateBoard cannot mint a protection code",
+              "param": "protection_option_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_rate_offer",
+      "goal": "Creates a brand-new hourly rate code at version 1 so it becomes quotable; used when the cooperative introduces an offer for a vehicle class that has none.",
+      "behavior": "Preconditions: rate_code is not already used by any rate offer, published or archived (a code is never recycled because bookings cite rate_code plus version forever, so a mistaken code is repaired by archiving it and minting a new one); every vehicle class is in the closed vocabulary; hourly_price_cents > 0, minimum_hours >= 1, included_miles_per_hour >= 0, daily_mileage_cap_miles >= 0, excess_mile_price_cents >= 0, late_grace_minutes >= 0; late_flat_fee_cents is required and positive when late_charge_basis is flat_late_fee and must be omitted otherwise; daily_rate_cap_cents and cleaning_fee_cents are optional positive integers. effective_from defaults to the current instant and may not precede it; a future effective_from is accepted and the code is then not in force until that instant. On success writes one RateOffer with status published, current_version 1 and one RateOfferVersion, currency USD, price_unit per_hour. Refusals create nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New stable key of uppercase letters, digits and hyphens, e.g. 'PICKUP-HR'.",
+          "name": "rate_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Member-readable name, e.g. 'Pickup hourly'.",
+          "name": "label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One or two member-readable sentences describing the offer.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty list from compact, hatchback, midsize_sedan, wagon, cargo_van, pickup.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "hatchback",
+              "midsize_sedan",
+              "wagon",
+              "cargo_van",
+              "pickup"
+            ]
+          },
+          "name": "applies_to_vehicle_classes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hourly price in USD cents, greater than 0.",
+          "name": "hourly_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Floor on billable hours, at least 1.",
+          "name": "minimum_hours",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Miles included per billable hour, 0 or more.",
+          "name": "included_miles_per_hour",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Included-mileage ceiling per rental day, 0 or more.",
+          "name": "daily_mileage_cap_miles",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents per mile beyond the included mileage.",
+          "name": "excess_mile_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Minutes past the booked return before a late charge starts.",
+          "name": "late_grace_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hourly_rate_per_started_hour or flat_late_fee.",
+          "enum": [
+            "hourly_rate_per_started_hour",
+            "flat_late_fee"
+          ],
+          "name": "late_charge_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "same_level, full_to_full or prepaid; a return condition only.",
+          "enum": [
+            "same_level",
+            "full_to_full",
+            "prepaid"
+          ],
+          "name": "fuel_return_policy",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional ceiling on the time-plus-mileage component per day.",
+          "nullable": true,
+          "name": "daily_rate_cap_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required when late_charge_basis is flat_late_fee, else omit.",
+          "nullable": true,
+          "name": "late_flat_fee_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional stated cleaning fee; a return condition only.",
+          "nullable": true,
+          "name": "cleaning_fee_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific date-time from which version 1 governs quotes; defaults to the current instant and may not be in the past.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_code": "PICKUP-HR",
+            "label": "Pickup hourly",
+            "description": "Hourly use of a cooperative pickup truck.",
+            "applies_to_vehicle_classes": [
+              "pickup"
+            ],
+            "status": "published",
+            "current_version": 1,
+            "is_current": true,
+            "created_at": "2026-07-24T16:05:00-07:00",
+            "updated_at": "2026-07-24T16:05:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 1,
+              "effective_from": "2026-07-24T16:05:00-07:00",
+              "effective_until": null,
+              "published_at": "2026-07-24T16:05:00-07:00",
+              "reason_for_change": null,
+              "superseded_by_version": null,
+              "superseded_reason": null,
+              "hourly_price_cents": 2100,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "minimum_hours": 1,
+              "included_miles_per_hour": 18,
+              "daily_mileage_cap_miles": 160,
+              "excess_mile_price_cents": 65,
+              "daily_rate_cap_cents": null,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "hourly_rate_per_started_hour",
+              "late_flat_fee_cents": null,
+              "fuel_return_policy": "same_level",
+              "cleaning_fee_cents": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "resource_already_exists",
+              "message": "Rate code 'ECO-HR' already exists; a code is never reused, publish a new code instead",
+              "param": "rate_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "quote_trip",
+      "goal": "Produces the member-readable USD estimate the reservations coordinator maps into the BookingBoard request: it resolves the rate and protection versions governing the pickup, returns their quoted terms and return conditions, and records the non-binding quote so it can be re-read later.",
+      "behavior": "Preconditions: rate_code exists with status published; protection_option_code exists with a priced record and status published; pickup_at is not earlier than the current instant; estimated_hours >= 1; estimated_miles >= 0. Version resolution ignores the code's newest version when it is future-dated: the rate version is the one with the latest effective_from at or before pickup_at, the protection version likewise, and version may be pinned explicitly only if that version is in force at pickup_at. Refusal cases (archived or unknown rate code, archived or unpriced protection code, unknown pickup date, past pickup, pinned version not in force) create nothing. Arithmetic in integer cents: billable_hours = max(estimated_hours, minimum_hours); included_mileage = min(included_miles_per_hour x billable_hours, daily_mileage_cap_miles x ceil(billable_hours / 24)); excess miles = max(0, estimated_miles - included_mileage); hourly_subtotal = hourly_price_cents x billable_hours; excess charge = excess miles x excess_mile_price_cents; time_mileage_total = hourly_subtotal + excess charge, reduced to daily_rate_cap_cents x ceil(billable_hours / 24) when that cap is set and lower, and the cap never limits protection; protection_subtotal = protection per_hour_price_cents x billable_hours; estimated_total = time_mileage_total + protection_subtotal. fuel_return_policy and cleaning_fee_cents are returned as quoted return conditions only and are never added to the estimate. When supersedes_quote_reference is supplied the earlier quote is marked superseded by the new reference; it stays readable with its original figures. On success writes one OfferQuote with a fresh QT-nnnn quote_reference and returns it together with the cited rate and protection version records.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published rate code chosen from list_rate_offers, e.g. 'ECO-HR'.",
+          "name": "rate_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published priced code from list_protection_offers.",
+          "name": "protection_option_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requested pickup instant in Pacific time, e.g. '2026-07-25T10:00:00-07:00'; may not be earlier than the current instant.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Estimated rental hours, at least 1.",
+          "name": "estimated_hours",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Estimated trip miles, 0 or more.",
+          "name": "estimated_miles",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional pin of a rate version, refused unless it governs pickup_at.",
+          "nullable": true,
+          "name": "rate_version",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional pin of a priced version, refused unless it governs pickup_at.",
+          "nullable": true,
+          "name": "protection_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional earlier quote this estimate replaces; that quote is marked superseded once and keeps its original figures.",
+          "nullable": true,
+          "name": "supersedes_quote_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quote_reference": "QT-0001",
+            "rate_code": "ECO-HR",
+            "rate_version": 1,
+            "protection_option_code": "PROTECT_STANDARD",
+            "protection_version": 1,
+            "pickup_at": "2026-07-25T10:00:00-07:00",
+            "estimated_hours": 4,
+            "estimated_miles": 60,
+            "billable_hours": 4,
+            "hourly_subtotal_cents": 4600,
+            "included_mileage_miles": 80,
+            "estimated_excess_miles": 0,
+            "estimated_excess_mile_charge_cents": 0,
+            "protection_subtotal_cents": 1000,
+            "time_mileage_total_cents": 4600,
+            "estimated_total_cents": 5600,
+            "currency": "USD",
+            "quoted_at": "2026-07-24T16:00:00-07:00",
+            "superseded_by_quote_reference": null,
+            "rate_terms": {
+              "hourly_price_cents": 1150,
+              "price_unit": "per_hour",
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 45,
+              "daily_rate_cap_cents": 8900,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "hourly_rate_per_started_hour",
+              "late_flat_fee_cents": null,
+              "fuel_return_policy": "same_level",
+              "cleaning_fee_cents": null,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": null
+            },
+            "protection_terms": {
+              "per_hour_price_cents": 250,
+              "deductible_cents": 100000,
+              "coverage_summary": "Damage waiver with a standard deductible.",
+              "exclusions": [
+                "personal belongings",
+                "use outside the cooperative's operating area"
+              ],
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": null
+            },
+            "binding": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_state",
+              "message": "Rate code 'VAN-HR' is archived and cannot be quoted for a new trip",
+              "param": "rate_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_protection_offer",
+      "goal": "Publishes a new priced version of an existing protection option — a re-price or a corrected deductible, coverage summary or exclusions — superseding the prior version while leaving it readable, and also restores a previously archived option.",
+      "behavior": "Preconditions: a priced record exists for protection_option_code; reason_for_change is non-empty; per_hour_price_cents > 0, deductible_cents >= 0, coverage_summary non-empty; effective_from defaults to the current instant, may not precede it and must be later than the latest version's effective_from, so effective instants strictly increase. The call restates the complete priced term set because each version is self-contained and the prior one is never edited; a revision identical to the latest version is refused as a no-op. On success writes ProtectionOfferVersion n+1, sets the prior version's superseded_by_version and superseded_reason, advances current_version and updated_at; if the option was archived it returns to status published with archived_at and archive_reason cleared. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing priced MemberDesk code, e.g. 'PROTECT_STANDARD'.",
+          "name": "protection_option_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason copied into the prior version's superseded_reason, e.g. 'deductible keyed as 1000.00 instead of 100.00'.",
+          "name": "reason_for_change",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents charged per billable hour, greater than 0.",
+          "name": "per_hour_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Member deductible in USD cents, 0 or more.",
+          "name": "deductible_cents",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Member-readable coverage description for the new version.",
+          "name": "coverage_summary",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of short member-readable strings listing what is not covered.",
+          "items": {
+            "type": "string"
+          },
+          "name": "exclusions",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific date-time from which the new version governs quotes; defaults to the current instant, may not be in the past or at or before the latest version's effective_from.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "protection_option_code": "PROTECT_STANDARD",
+            "label": "Standard protection",
+            "status": "published",
+            "current_version": 2,
+            "updated_at": "2026-07-24T16:45:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 2,
+              "per_hour_price_cents": 250,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "deductible_cents": 10000,
+              "coverage_summary": "Damage waiver with a standard deductible.",
+              "exclusions": [
+                "personal belongings",
+                "use outside the cooperative's operating area"
+              ],
+              "effective_from": "2026-08-01T00:00:00-07:00",
+              "effective_until": null,
+              "published_at": "2026-07-24T16:45:00-07:00",
+              "reason_for_change": "deductible keyed as 1000.00 instead of 100.00",
+              "superseded_by_version": null,
+              "superseded_reason": null
+            },
+            "superseded_version": {
+              "version": 1,
+              "per_hour_price_cents": 250,
+              "deductible_cents": 100000,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": "2026-08-01T00:00:00-07:00",
+              "superseded_by_version": 2,
+              "superseded_reason": "deductible keyed as 1000.00 instead of 100.00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_parameter",
+              "message": "The supplied priced terms match the latest version; nothing to revise",
+              "param": "deductible_cents"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_rate_offer",
+      "goal": "Publishes a new immutable version of an existing rate code for a re-price or a correction, superseding the prior version while leaving it readable so a booking's earlier snapshot still resolves.",
+      "behavior": "Preconditions: rate_code exists and its status is published; reason_for_change is a non-empty explanation; effective_from defaults to the current instant and may not precede it nor be at or before the effective_from of the code's latest version, so version effective instants strictly increase and at most one version is ever in force at an instant; the supplied terms must differ from the latest version's terms, otherwise the revision is refused as a no-op. The call restates the complete term set — a correction to one figure must carry the unchanged figures forward, because each version is self-contained and the prior version is never edited. On success it writes RateOfferVersion n+1, sets the prior version's superseded_by_version = n+1 and superseded_reason = reason_for_change (also when that prior version was future-dated and never took effect, which leaves it an empty window), advances current_version, and sets updated_at. A version effective in the future does not govern a pickup before it, so the Saturday pickup keeps resolving to the version in force that day. A code already cited by a booking or quote is never rewritten or repriced; the supersession only becomes visible through get_rate_offer. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Existing published rate code to revise, e.g. 'ECO-HR'.",
+          "name": "rate_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank explanation copied into the prior version's superseded_reason, e.g. 'hourly price keyed as 11.50 instead of 15.10'.",
+          "name": "reason_for_change",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Hourly price in USD cents for the new version, greater than 0.",
+          "name": "hourly_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Floor on billable hours, at least 1.",
+          "name": "minimum_hours",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Miles included per billable hour, 0 or more.",
+          "name": "included_miles_per_hour",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Included-mileage ceiling per rental day, 0 or more.",
+          "name": "daily_mileage_cap_miles",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "USD cents per mile beyond the included mileage.",
+          "name": "excess_mile_price_cents",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Minutes past the booked return before a late charge starts.",
+          "name": "late_grace_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "hourly_rate_per_started_hour or flat_late_fee.",
+          "enum": [
+            "hourly_rate_per_started_hour",
+            "flat_late_fee"
+          ],
+          "name": "late_charge_basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "same_level, full_to_full or prepaid; a return condition only.",
+          "enum": [
+            "same_level",
+            "full_to_full",
+            "prepaid"
+          ],
+          "name": "fuel_return_policy",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional ceiling on the time-plus-mileage component per day.",
+          "nullable": true,
+          "name": "daily_rate_cap_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required when late_charge_basis is flat_late_fee, else omit.",
+          "nullable": true,
+          "name": "late_flat_fee_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional stated cleaning fee; a return condition only.",
+          "nullable": true,
+          "name": "cleaning_fee_cents",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific date-time from which the new version governs quotes; defaults to the current instant, may not be in the past or at or before the latest version's effective_from.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "effective_from",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rate_code": "ECO-HR",
+            "label": "Compact hourly",
+            "status": "published",
+            "current_version": 2,
+            "is_current": true,
+            "updated_at": "2026-07-24T16:40:00-07:00",
+            "archived_at": null,
+            "archive_reason": null,
+            "version": {
+              "version": 2,
+              "effective_from": "2026-08-01T00:00:00-07:00",
+              "effective_until": null,
+              "published_at": "2026-07-24T16:40:00-07:00",
+              "reason_for_change": "hourly price keyed as 11.50 instead of 15.10",
+              "superseded_by_version": null,
+              "superseded_reason": null,
+              "hourly_price_cents": 1510,
+              "currency": "USD",
+              "price_unit": "per_hour",
+              "minimum_hours": 1,
+              "included_miles_per_hour": 20,
+              "daily_mileage_cap_miles": 180,
+              "excess_mile_price_cents": 45,
+              "daily_rate_cap_cents": 8900,
+              "late_grace_minutes": 15,
+              "late_charge_basis": "hourly_rate_per_started_hour",
+              "late_flat_fee_cents": null,
+              "fuel_return_policy": "same_level",
+              "cleaning_fee_cents": null
+            },
+            "superseded_version": {
+              "version": 1,
+              "effective_from": "2026-07-01T00:00:00-07:00",
+              "effective_until": "2026-08-01T00:00:00-07:00",
+              "superseded_by_version": 2,
+              "superseded_reason": "hourly price keyed as 11.50 instead of 15.10",
+              "hourly_price_cents": 1150
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "type": "invalid_request_error",
+              "code": "invalid_parameter",
+              "message": "effective_from must be later than the latest version's effective_from (2026-07-01T00:00:00-07:00)",
+              "param": "effective_from"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

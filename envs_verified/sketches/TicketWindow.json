@@ -1,0 +1,2191 @@
+{
+  "name": "TicketWindow",
+  "description": "The Wickham Theater box office manager's order desk. Records single-ticket orders against StageCalendar performance references with seats, USD totals and campaign attribution, answers which orders a moved or cancelled performance affects, dispositions each as an exchange or refund, and records HouseAccounts refund confirmations.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "PerformanceRecord",
+      "role": "The desk's own copy of the current StageCalendar state for one performance reference; every order, campaign source and disposition report is matched to a performance by this reference, never by title or by an old date.",
+      "visibility": "direct",
+      "lifecycle": "Created by the first record_performance_version call and advanced only by a later call carrying a higher stage_version; read by get_performance and list_performances; consumed by create_order, exchange_order and get_disposition_report, which derive the affected-order set from current_stage_version. The desk opens with the 2026-08-07 preview and the 2026-08-08 19:30 opening night on record at stage version 1, both on sale; no performance has moved or been cancelled.",
+      "fields": [
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "Opaque stable reference shared with StageCalendar and Playbill, e.g. PRF-2026-MAIN-0808-1930; the only key orders, campaign sources and disposition reports use."
+        },
+        {
+          "name": "production_title",
+          "type": "string",
+          "description": "Production title copied from StageCalendar, e.g. The Cartographer's Daughter."
+        },
+        {
+          "name": "performance_type",
+          "type": "string",
+          "description": "preview, opening or regular, copied from StageCalendar."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Opaque StageCalendar space code such as MAINSTAGE or STUDIO; TicketWindow defines no space catalogue and never derives it."
+        },
+        {
+          "name": "current_stage_version",
+          "type": "integer",
+          "description": "Highest stage_version recorded for this reference; an order whose sold_stage_version is lower is affected by the change that produced it."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "America/New_York local performance date YYYY-MM-DD, copied from the current version and never computed by this desk."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "America/New_York local start time HH:MM (24-hour), copied from the current version."
+        },
+        {
+          "name": "schedule_status",
+          "type": "string",
+          "description": "scheduled or cancelled."
+        },
+        {
+          "name": "on_sale_state",
+          "type": "string",
+          "description": "on_sale or off_sale; create_order and exchange_order require on_sale."
+        },
+        {
+          "name": "last_change_type",
+          "type": "string",
+          "description": "initial, move, cancellation, correction or sale_change of the current version."
+        },
+        {
+          "name": "last_change_reason_code",
+          "type": "string",
+          "description": "Nullable; the StageCalendar reason code carried on a move, cancellation or correction."
+        },
+        {
+          "name": "last_change_note",
+          "type": "string",
+          "description": "Nullable free-text note copied from StageCalendar."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the current version was recorded on this desk."
+        }
+      ]
+    },
+    {
+      "name": "PerformanceVersionRecord",
+      "role": "Append-only copy of each StageCalendar version read for a reference, so the desk can still prove the date, time and on-sale state an order was sold under after a move or cancellation.",
+      "visibility": "indirect",
+      "lifecycle": "Appended only by record_performance_version; returned as the versions array of get_performance; never edited or deleted, so a superseded date stays readable after a later version replaces it.",
+      "fields": [
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The performance reference this version belongs to."
+        },
+        {
+          "name": "stage_version",
+          "type": "integer",
+          "description": "StageCalendar version number; strictly greater than every earlier version of the same reference."
+        },
+        {
+          "name": "production_title",
+          "type": "string",
+          "description": "Title as copied in this version."
+        },
+        {
+          "name": "performance_type",
+          "type": "string",
+          "description": "preview, opening or regular as copied in this version."
+        },
+        {
+          "name": "space_code",
+          "type": "string",
+          "description": "Opaque space code as copied in this version."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "America/New_York local date YYYY-MM-DD as copied in this version."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "America/New_York local start time HH:MM as copied in this version."
+        },
+        {
+          "name": "schedule_status",
+          "type": "string",
+          "description": "scheduled or cancelled as copied in this version."
+        },
+        {
+          "name": "on_sale_state",
+          "type": "string",
+          "description": "on_sale or off_sale as copied in this version."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "initial, move, cancellation, correction or sale_change."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Nullable; the StageCalendar reason code for a move, cancellation or correction."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Nullable free-text note stated by the production office."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this version was recorded on this desk."
+        }
+      ]
+    },
+    {
+      "name": "CampaignSource",
+      "role": "The CampaignDesk handoff the box office needs before it can attribute a sale: the campaign source code, the one performance it targets, and its send window.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_campaign_source when the coordinator's handoff is received and refreshed by a later handoff for the same code; read by list_campaign_sources and validated by create_order and correct_order; never deleted, so an order's attribution stays resolvable after the campaign closes. The desk holds no campaign source and no order carries one at opening; the first handoff arrives with the scheduled campaign.",
+      "fields": [
+        {
+          "name": "campaign_source_code",
+          "type": "string",
+          "description": "Opaque CampaignDesk-issued code, unique on this desk, e.g. CD-AUG-OPEN-01; the value an order carries and the coordinator reconciles against."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The single performance reference the campaign targets; an order may carry this code only against that same reference."
+        },
+        {
+          "name": "send_window_start",
+          "type": "string",
+          "description": "Instant the CampaignDesk send window opens, America/New_York display; stored for context, not enforced on a sale."
+        },
+        {
+          "name": "send_window_end",
+          "type": "string",
+          "description": "Instant the send window closes; stored for context, not enforced on a sale."
+        },
+        {
+          "name": "campaign_label",
+          "type": "string",
+          "description": "Nullable human label, e.g. August Mainstage opening."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this handoff was first recorded on this desk."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant the most recent handoff for this code was recorded."
+        }
+      ]
+    },
+    {
+      "name": "TicketOrder",
+      "role": "The desk's unit of record and its own identifier: one single-ticket sale against one performance reference, with its seats, USD total, campaign attribution, exchange and refund handling.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_order (status open); header and seat facts corrected by correct_order; moved to exchanged by exchange_order, to refund_pending by request_refund, to refunded when a succeeded refund confirmation for the requested amount is recorded, and to void by void_order. Opening fixtures are a handful of paid and comped orders on the 2026-08-07 preview and the 2026-08-08 opening night, all open and none carrying a campaign source. An exchanged order whose new performance later moves or is cancelled re-enters the affected set by its current performance_reference and is then refunded, not exchanged again. refunded and void are terminal; their seats are released for resale.",
+      "fields": [
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "TicketWindow-issued identifier, format TW-2026-NNNN, unique and never reused; the value HouseAccounts posts refunds against and CampaignDesk reads back."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The order's current performance reference; set at sale and changed only by exchange_order."
+        },
+        {
+          "name": "sold_stage_version",
+          "type": "integer",
+          "description": "The StageCalendar stage_version the seats were sold or last exchanged under, retained so the desk can prove the original date after a move and can tell a stale order from a current one."
+        },
+        {
+          "name": "sold_local_date",
+          "type": "string",
+          "description": "America/New_York local performance date as sold, YYYY-MM-DD."
+        },
+        {
+          "name": "sold_local_time",
+          "type": "string",
+          "description": "America/New_York local start time as sold, HH:MM."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "Opaque PatronBook household reference used to look up subscription entitlement at exchange; stored, never mirrored as a PatronBook table."
+        },
+        {
+          "name": "buyer_name",
+          "type": "string",
+          "description": "Name of the buying patron; correctable with a reason."
+        },
+        {
+          "name": "buyer_email",
+          "type": "string",
+          "description": "Contact email for the order; correctable with a reason."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One object per seat: seat_label (e.g. ORCH-C12), section_code (ORCH, MEZZ, BALC, STUDIO_GA), price_type_code (ADULT, SENIOR, STUDENT, YOUTH, SUBSCRIBER_EXTRA, COMP), unit_price_usd (2dp). One seat per line; a party is several lines."
+        },
+        {
+          "name": "seat_count",
+          "type": "integer",
+          "description": "Number of lines, i.e. seats held."
+        },
+        {
+          "name": "total_usd",
+          "type": "number",
+          "description": "USD total to 2 decimals, always the sum of line unit prices; recomputed when lines are corrected or exchanged."
+        },
+        {
+          "name": "amount_paid_usd",
+          "type": "number",
+          "description": "USD actually taken at the window, 2 decimals; 0.00 for comps and house seats. Caps and defines the full-refund amount."
+        },
+        {
+          "name": "campaign_source_code",
+          "type": "string",
+          "description": "Nullable; the CampaignDesk source code the buyer used. Absent means unattributed. Kept through exchange and refund so the coordinator's reconciliation reads the campaign's real outcome; correctable with a reason."
+        },
+        {
+          "name": "placed_at",
+          "type": "string",
+          "description": "Instant the sale was placed; may not be after the performance's local start or after the current clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, exchanged, refund_pending, refunded or void."
+        },
+        {
+          "name": "exchange",
+          "type": "object",
+          "description": "Nullable ExchangeRecord: exchange_reference, from_performance_reference, from_stage_version, from_local_date, from_local_time, to_performance_reference, to_stage_version, to_local_date, to_local_time, new_seats, entitlement_code and entitlement_source_version (the PatronBook read relied on), fee_policy_code, fee_usd, reason_code, note, exchanged_at. At most one exchange per order this season."
+        },
+        {
+          "name": "refund_requests",
+          "type": "array",
+          "description": "RefundRequest records in order: refund_request_reference (TW-RQ-NNNN), amount_usd, reason_code, note, requested_at, status (requested, superseded, void), supersedes_refund_request_reference."
+        },
+        {
+          "name": "refund_confirmations",
+          "type": "array",
+          "description": "Every HouseAccounts RefundConfirmation recorded on the order with is_current flags: confirmation_reference, refund_request_reference, status, amount_usd, confirmed_at, recorded_at, correction_reason, supersedes_confirmation_reference. Only a current succeeded confirmation for the requested amount makes the order refunded."
+        },
+        {
+          "name": "refund_confirmation",
+          "type": "object",
+          "description": "Nullable convenience copy of the current confirmation: confirmation_reference, refund_request_reference, status, amount_usd."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only list of {corrected_at, reason_code, fields_changed, prior_values}; kept so a corrected order still shows what was changed."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Nullable reason code recorded when the order was voided."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the order was recorded on this desk."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the most recent change to the order."
+        }
+      ]
+    },
+    {
+      "name": "RefundConfirmation",
+      "role": "HouseAccounts' answer recorded on an order: the only evidence that money was actually returned, carrying HouseAccounts' own confirmation reference and status.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_refund_confirmation; a mis-recorded answer is superseded by a later confirmation with a correction reason, never deleted; the order's refunded state always follows the latest confirmation, so a latest failed answer returns it to refund_pending. Read through get_order and list_refund_confirmations.",
+      "fields": [
+        {
+          "name": "confirmation_reference",
+          "type": "string",
+          "description": "HouseAccounts' identifier, recorded not generated here, e.g. HA-RF-2026-0042."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The TicketWindow order the refund was posted against."
+        },
+        {
+          "name": "refund_request_reference",
+          "type": "string",
+          "description": "The desk's refund request this answer settles; must name a live requested request on the same order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending, succeeded or failed, per Eventbrite v3 refund vocabulary; only succeeded for the requested amount closes the order."
+        },
+        {
+          "name": "amount_usd",
+          "type": "number",
+          "description": "USD amount returned, 2 decimals; must equal the requested amount for the order to become refunded."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "Instant HouseAccounts confirmed the refund."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the desk recorded the confirmation."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Nullable reason code when this confirmation supersedes an earlier one."
+        },
+        {
+          "name": "supersedes_confirmation_reference",
+          "type": "string",
+          "description": "Nullable; the confirmation reference this one replaces."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the latest confirmation on the order; superseded confirmations remain readable with false."
+        }
+      ]
+    },
+    {
+      "name": "OrderEvent",
+      "role": "Append-only audit trail of every action taken on an order, so sales, exchanges, refunds, corrections and voids remain inspectable after the fact.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating order tool; returned in the events array of get_order; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic event identifier, e.g. EV-2026-000123."
+        },
+        {
+          "name": "order_reference",
+          "type": "string",
+          "description": "The order the event belongs to."
+        },
+        {
+          "name": "performance_reference",
+          "type": "string",
+          "description": "The order's performance reference at the time of the event."
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "order_created, order_corrected, order_voided, order_exchanged, refund_requested, refund_request_superseded, refund_confirmation_recorded, refund_confirmation_superseded."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short human-readable summary of what changed."
+        },
+        {
+          "name": "from_status",
+          "type": "string",
+          "description": "Order status before the action, or empty on creation."
+        },
+        {
+          "name": "to_status",
+          "type": "string",
+          "description": "Order status after the action."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "Instant the action was recorded."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceData",
+      "role": "One read serving the closed catalogues, currency, time zone and exchange fee policy the desk's tools validate against.",
+      "visibility": "direct",
+      "lifecycle": "Static for the season; read by get_reference_data before creating orders or exchanges so the operator uses valid section, price-type, reason and policy codes.",
+      "fields": [
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD only; all amounts are 2-decimal major units."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; performance dates and times are local, instants are stored with offsets."
+        },
+        {
+          "name": "sections",
+          "type": "array",
+          "description": "ORCH, MEZZ, BALC, STUDIO_GA."
+        },
+        {
+          "name": "price_types",
+          "type": "array",
+          "description": "ADULT, SENIOR, STUDENT, YOUTH, SUBSCRIBER_EXTRA, COMP; labels only, unit price is supplied per line."
+        },
+        {
+          "name": "order_statuses",
+          "type": "array",
+          "description": "open, exchanged, refund_pending, refunded, void."
+        },
+        {
+          "name": "refund_request_statuses",
+          "type": "array",
+          "description": "requested, superseded, void."
+        },
+        {
+          "name": "refund_confirmation_statuses",
+          "type": "array",
+          "description": "pending, succeeded, failed."
+        },
+        {
+          "name": "exchange_fee_policy",
+          "type": "array",
+          "description": "Objects {fee_policy_code, fee_usd_per_seat, applies_when}: SUBSCRIBER_FREE_EXCHANGE at 0.00 when the household's entitlement covers free exchange, SINGLE_TICKET_EXCHANGE_FEE at 5.00 per seat otherwise."
+        },
+        {
+          "name": "reason_codes",
+          "type": "object",
+          "description": "refund: PERFORMANCE_MOVED, PERFORMANCE_CANCELLED, PATRON_REQUEST, DESK_ERROR; exchange: PERFORMANCE_MOVED, PATRON_REQUEST, DESK_ERROR; void and correction: DUPLICATE_ORDER, MIS_KEYED_REFERENCE, MIS_KEYED_SEATS, WRONG_CAMPAIGN_SOURCE, WRONG_HOUSEHOLD."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_order",
+      "goal": "Repair a mis-keyed order before or after a move: buyer name/email, household reference, campaign attribution (set, replace or clear) and seat labels, with a stated reason and an audit entry, so the wrong value never has to be pushed through an exchange or refund.",
+      "behavior": "Applies only to an order with status open or refund_pending; refuses exchanged, refunded and void orders. Requires a reason_code from the void/correction catalogue and at least one changeable field. performance_reference is not a parameter: a wrong performance is repaired by void_order (no money held) or request_refund then re-record, never by correction. A supplied campaign_source_code must be a recorded handoff targeting the order's current performance; sending an empty string clears the attribution. Replaced lines must satisfy the section and price-type catalogues and the seat-conflict rule against the order's current performance, excluding this order's own seats. Recomputed values: total_usd becomes the sum of the corrected line prices, seat_count becomes the line count, and amount_paid_usd may not exceed the new total. Appends the prior values to corrections and an order_corrected OrderEvent; attribution stays attached across a later exchange or refund. Returns the corrected order. Refuses with nothing stored when the order status is terminal, the reason code is unknown, or a corrected line conflicts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to correct, from list_orders or get_order.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE_ORDER, MIS_KEYED_REFERENCE, MIS_KEYED_SEATS, WRONG_CAMPAIGN_SOURCE or WRONG_HOUSEHOLD.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected buyer name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "buyer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact email; omit to leave unchanged.",
+          "nullable": true,
+          "name": "buyer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected PatronBook household reference; omit to leave unchanged.",
+          "nullable": true,
+          "name": "household_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Source code to set or replace; empty string clears the attribution.",
+          "nullable": true,
+          "name": "campaign_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement seat lines (seat_label, section_code, price_type_code, unit_price_usd); replaces every existing line when supplied.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "household_reference": "PB-HH-4471",
+            "buyer_name": "Dana Whitfield",
+            "buyer_email": "d.whitfield@example.org",
+            "lines": [
+              {
+                "seat_label": "ORCH-C14",
+                "section_code": "ORCH",
+                "price_type_code": "ADULT",
+                "unit_price_usd": 45.0
+              }
+            ],
+            "seat_count": 1,
+            "total_usd": 45.0,
+            "amount_paid_usd": 45.0,
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "status": "open",
+            "corrections": [
+              {
+                "corrected_at": "2026-07-23T16:20:00+00:00",
+                "reason_code": "MIS_KEYED_SEATS",
+                "fields_changed": [
+                  "lines",
+                  "buyer_email"
+                ],
+                "prior_values": {
+                  "buyer_email": "dana.whitfeld@example.org",
+                  "lines": [
+                    {
+                      "seat_label": "ORCH-C13",
+                      "unit_price_usd": 45.0
+                    }
+                  ]
+                }
+              }
+            ],
+            "updated_at": "2026-07-23T16:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "ORDER_NOT_CORRECTABLE",
+              "message": "Order TW-2026-0104 is refunded; only open or refund_pending orders can be corrected.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_order",
+      "goal": "Record a single-ticket sale at the box office: its seats, USD total, buyer, household and optional campaign source code, against a performance reference the desk currently has on sale.",
+      "behavior": "Preconditions: performance_reference is recorded, its current version is on_sale and schedule_status is scheduled; placed_at is not after the performance's local start (compared in America/New_York) and not after the current clock; each line names a known section_code and price_type_code with a unit_price_usd of 0.00 or more; each seat_label is unique within the request and not already held on that performance by an order with status open or exchanged; campaign_source_code, when supplied, must be a recorded handoff whose performance_reference equals this order's performance. On success the desk issues order_reference TW-2026-NNNN (never reused, including after void), copies sold_stage_version/sold_local_date/sold_local_time from the current version, computes seat_count and total_usd as the sum of line unit prices, sets status open, appends an order_created OrderEvent and returns the full order. amount_paid_usd must not exceed total_usd. Refuses a cancelled or off-sale performance, a seat conflict, a mismatched campaign source, an over-paid amount and a future placed_at; nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance reference from list_performances.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque PatronBook household reference used later for exchange entitlement.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the buying patron.",
+          "name": "buyer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact email for the order.",
+          "name": "buyer_email",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per seat with seat_label, section_code (ORCH, MEZZ, BALC, STUDIO_GA), price_type_code (ADULT, SENIOR, STUDENT, YOUTH, SUBSCRIBER_EXTRA, COMP) and unit_price_usd (0.00 or more).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "lines",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD actually taken at the window, 0.00 for comps; not above the total.",
+          "name": "amount_paid_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the sale was placed; not after the local start or the current clock.",
+          "format": "date-time",
+          "name": "placed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional CampaignDesk source code; must target this same performance.",
+          "nullable": true,
+          "name": "campaign_source_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "sold_stage_version": 1,
+            "sold_local_date": "2026-08-08",
+            "sold_local_time": "19:30",
+            "household_reference": "PB-HH-4471",
+            "buyer_name": "Dana Whitfield",
+            "buyer_email": "dana.whitfield@example.org",
+            "lines": [
+              {
+                "seat_label": "ORCH-C12",
+                "section_code": "ORCH",
+                "price_type_code": "ADULT",
+                "unit_price_usd": 45.0
+              },
+              {
+                "seat_label": "ORCH-C13",
+                "section_code": "ORCH",
+                "price_type_code": "ADULT",
+                "unit_price_usd": 45.0
+              }
+            ],
+            "seat_count": 2,
+            "total_usd": 90.0,
+            "amount_paid_usd": 90.0,
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "placed_at": "2026-07-22T14:12:00+00:00",
+            "status": "open",
+            "exchange": null,
+            "refund_requests": [],
+            "refund_confirmation": null,
+            "corrections": [],
+            "void_reason": null,
+            "created_at": "2026-07-22T14:12:30+00:00",
+            "updated_at": "2026-07-22T14:12:30+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "SEAT_CONFLICT",
+              "message": "Seat ORCH-C12 is already held on performance PRF-2026-MAIN-0808-1930 by order TW-2026-0087.",
+              "field": "lines"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "exchange_order",
+      "goal": "Disposition an order whose performance moved by moving it to another performance with new seats, recording the PatronBook entitlement read and the exchange fee the desk's policy derives from it.",
+      "behavior": "Preconditions: order status is open, or refund_pending with no succeeded refund confirmation (the desk then exchanges instead, and the live request is superseded with note 'order exchanged instead of refunded'); refuses refunded and void orders, and refuses any order whose current performance reference's current version is a cancellation — a cancelled performance is refunded, never exchanged. to_performance_reference must differ from the order's current reference, be recorded, have a current version on_sale and scheduled, and start after exchanged_at; a cancelled or off-sale target is refused. new_seats obey the section/price-type catalogues and the seat-conflict rule on the target performance, excluding seats released by this order. entitlement_code is the PatronBook entitlement the operator read (FREE_EXCHANGE or FEE_EXCHANGE) with entitlement_source_version, the PatronBook version it was read at; the desk derives fee_policy_code (SUBSCRIBER_FREE_EXCHANGE or SINGLE_TICKET_EXCHANGE_FEE) and fee_usd (0.00, or 5.00 USD per seat exchanged) — the caller supplies no price. Effect: releases the old seats, sets lines/seat_count/total_usd to the new seats, moves performance_reference and sold_stage_version/sold_local_date/sold_local_time to the target's current version, sets status exchanged, stores the ExchangeRecord including the from_* values, appends an order_exchanged OrderEvent and returns the order. Campaign attribution and household_reference are unchanged, so a later move of the new performance re-affects the order by its current reference. exchanged_at must not precede placed_at or the current clock. Refuses a seat conflict, a past target start and an unknown reason_code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Affected open order, from list_orders with performance_reference and status open.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target reference from list_performances; must differ from the order's current reference and be scheduled, on sale and in the future.",
+          "name": "to_performance_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement seat lines on the target performance, each with seat_label, section_code, price_type_code and unit_price_usd.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "new_seats",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PatronBook entitlement read for the household: FREE_EXCHANGE or FEE_EXCHANGE.",
+          "enum": [
+            "FREE_EXCHANGE",
+            "FEE_EXCHANGE"
+          ],
+          "name": "entitlement_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "PatronBook record version the entitlement was read at.",
+          "name": "entitlement_source_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PERFORMANCE_MOVED, PATRON_REQUEST or DESK_ERROR.",
+          "enum": [
+            "PERFORMANCE_MOVED",
+            "PATRON_REQUEST",
+            "DESK_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the exchange was agreed; not before placed_at or after the clock.",
+          "format": "date-time",
+          "name": "exchanged_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note kept on the exchange record.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "performance_reference": "PRF-2026-MAIN-0815-1930",
+            "sold_stage_version": 1,
+            "sold_local_date": "2026-08-15",
+            "sold_local_time": "19:30",
+            "status": "exchanged",
+            "seat_count": 1,
+            "total_usd": 45.0,
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "exchange": {
+              "exchange_reference": "TW-EX-0012",
+              "from_performance_reference": "PRF-2026-MAIN-0808-1930",
+              "from_stage_version": 1,
+              "from_local_date": "2026-08-08",
+              "from_local_time": "19:30",
+              "to_performance_reference": "PRF-2026-MAIN-0815-1930",
+              "to_stage_version": 1,
+              "to_local_date": "2026-08-15",
+              "to_local_time": "19:30",
+              "new_seats": [
+                {
+                  "seat_label": "ORCH-C14",
+                  "section_code": "ORCH",
+                  "price_type_code": "ADULT",
+                  "unit_price_usd": 45.0
+                }
+              ],
+              "entitlement_code": "FREE_EXCHANGE",
+              "entitlement_source_version": 7,
+              "fee_policy_code": "SUBSCRIBER_FREE_EXCHANGE",
+              "fee_usd": 0.0,
+              "reason_code": "PERFORMANCE_MOVED",
+              "note": "Subscriber, free exchange",
+              "exchanged_at": "2026-07-29T14:10:00+00:00"
+            },
+            "updated_at": "2026-07-29T14:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PERFORMANCE_CANCELLED",
+              "message": "Performance PRF-2026-MAIN-0808-1930 is cancelled; affected orders must be refunded, not exchanged.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_campaign_attribution",
+      "goal": "Produce the read the marketing coordinator stores: for one campaign source code, the attributed order references with their USD totals and current states, plus the aggregates CampaignDesk reconciles against.",
+      "behavior": "Requires a recorded campaign_source_code; refuses an unknown code. Returns every order currently carrying that code — including voided, refunded and exchanged ones — with order_reference, total_usd, amount_paid_usd, refunded_usd (sum of succeeded confirmations), status, current performance_reference, current local_date/local_time, and exchange summary (to_performance_reference, to_local_date, fee_usd) or null. Aggregates: orders_attributed (all attributed orders), gross_sales_usd (sum of total_usd over orders with status open, exchanged, refund_pending or refunded — voided orders excluded), refunded_usd (sum of succeeded refund amounts), net_usd (gross_sales_usd minus refunded_usd), exchanged_count, refunded_count, open_count, refund_pending_count and voided_count. Carries no seats, no patron records and no CampaignDesk send reference. Read at the current clock; nothing is stored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CampaignDesk source code to attribute, from list_campaign_sources.",
+          "name": "campaign_source_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "orders": [
+              {
+                "order_reference": "TW-2026-0104",
+                "total_usd": 45.0,
+                "amount_paid_usd": 45.0,
+                "refunded_usd": 45.0,
+                "status": "refunded",
+                "performance_reference": "PRF-2026-MAIN-0808-1930",
+                "local_date": "2026-08-08",
+                "local_time": "19:30",
+                "exchange": null
+              }
+            ],
+            "totals": {
+              "orders_attributed": 3,
+              "gross_sales_usd": 180.0,
+              "refunded_usd": 90.0,
+              "net_usd": 90.0,
+              "exchanged_count": 1,
+              "refunded_count": 1,
+              "open_count": 1,
+              "refund_pending_count": 0,
+              "voided_count": 0
+            },
+            "read_at": "2026-08-01T16:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_CAMPAIGN_SOURCE",
+              "message": "No campaign source is recorded for code CD-XXX.",
+              "field": "campaign_source_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_disposition_report",
+      "goal": "Produce the box-office notice Playbill republishes from: the current recorded stage version with its revised local date, time and on-sale state, the disposition counts, a readiness flag and a stable notice reference.",
+      "behavior": "For one performance reference, returns the current recorded version (performance_reference, stage_version, production_title, local_date, local_time, space_code, schedule_status, on_sale_state, change_type, reason_code, change_note), the disposition counts over the reference's affected set — orders_total (affected orders), orders_open, orders_refund_pending, orders_exchanged (affected orders whose status is exchanged, whether exchanged away from this reference or into it), orders_refunded, orders_void, orders_exchanged_or_refunded — the disposition_ready flag, a box_office_notice_reference stable for the same reference and stage version and changing only when a new stage version is recorded, and reported_at from the current clock. The affected set is every order that held this reference under a stage version below its current version: orders still on it with a lower sold_stage_version plus orders exchanged away from it from a lower version. disposition_ready is true only when the current version's change_type is move or cancellation, orders_open and orders_refund_pending are both 0, every affected refunded order carries a current succeeded confirmation for its full held amount, and — when change_type is cancellation — orders_exchanged is also 0, because a cancelled performance has no exchange target and every affected order must be refunded or, when it holds no money, void; it is false for a performance that has not moved or been cancelled. The report is a read — it stores nothing — and returns counts and readiness even when not ready so the operator can see what remains. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference being reported, from list_performances with changed_only or from list_orders.",
+          "name": "performance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "box_office_notice_reference": "TW-NOTICE-PRF-2026-MAIN-0808-1930-V2",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "stage_version": 2,
+            "production_title": "The Cartographer's Daughter",
+            "space_code": "MAINSTAGE",
+            "local_date": "2026-08-15",
+            "local_time": "19:30",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "change_type": "move",
+            "reason_code": "VENUE_CONFLICT",
+            "change_note": "Stage floor repair",
+            "counts": {
+              "orders_total": 4,
+              "orders_open": 0,
+              "orders_refund_pending": 0,
+              "orders_exchanged": 3,
+              "orders_refunded": 1,
+              "orders_void": 0,
+              "orders_exchanged_or_refunded": 4
+            },
+            "disposition_ready": true,
+            "reported_at": "2026-08-01T16:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No performance is recorded for reference PRF-2026-XXXX.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order",
+      "goal": "Read one order in full — lines, campaign attribution, status, exchange, refund requests, current and superseded refund confirmations, corrections and audit events — the read the box office and the finance clerk use to verify a sale or a disposition.",
+      "behavior": "Returns the complete TicketOrder, its refund_requests in chronological order, its refund confirmations with is_current flags, its corrections and its OrderEvents in chronological order. Refuses an unknown order reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TicketWindow order reference, e.g. TW-2026-0001.",
+          "name": "order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "sold_stage_version": 1,
+            "sold_local_date": "2026-08-08",
+            "sold_local_time": "19:30",
+            "household_reference": "PB-HH-4471",
+            "buyer_name": "Dana Whitfield",
+            "buyer_email": "dana.whitfield@example.org",
+            "lines": [
+              {
+                "seat_label": "ORCH-C12",
+                "section_code": "ORCH",
+                "price_type_code": "ADULT",
+                "unit_price_usd": 45.0
+              }
+            ],
+            "seat_count": 1,
+            "total_usd": 45.0,
+            "amount_paid_usd": 45.0,
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "placed_at": "2026-07-22T14:12:00+00:00",
+            "status": "refunded",
+            "exchange": null,
+            "refund_requests": [
+              {
+                "refund_request_reference": "TW-RQ-0031",
+                "amount_usd": 45.0,
+                "reason_code": "PERFORMANCE_MOVED",
+                "note": "Moved to 2026-08-15; patron cannot attend",
+                "requested_at": "2026-07-29T13:40:00+00:00",
+                "status": "requested",
+                "supersedes_refund_request_reference": null
+              }
+            ],
+            "refund_confirmations": [
+              {
+                "confirmation_reference": "HA-RF-2026-0042",
+                "refund_request_reference": "TW-RQ-0031",
+                "status": "succeeded",
+                "amount_usd": 45.0,
+                "confirmed_at": "2026-07-30T15:00:00+00:00",
+                "recorded_at": "2026-07-30T15:02:00+00:00",
+                "correction_reason": null,
+                "supersedes_confirmation_reference": null,
+                "is_current": true
+              }
+            ],
+            "refund_confirmation": {
+              "confirmation_reference": "HA-RF-2026-0042",
+              "status": "succeeded",
+              "amount_usd": 45.0
+            },
+            "corrections": [],
+            "void_reason": null,
+            "created_at": "2026-07-22T14:12:30+00:00",
+            "updated_at": "2026-07-30T15:02:00+00:00",
+            "events": [
+              {
+                "event_id": "EV-2026-000212",
+                "action": "refund_confirmation_recorded",
+                "detail": "HouseAccounts confirmed refund HA-RF-2026-0042 succeeded",
+                "from_status": "refund_pending",
+                "to_status": "refunded",
+                "at": "2026-07-30T15:02:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No order is recorded for reference TW-2026-9999.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_performance",
+      "goal": "Read one performance reference the desk holds: current version, full version chain, order counts and whether its dispositions are complete — the read the box office uses after a move and before selling.",
+      "behavior": "Returns the current PerformanceRecord, its PerformanceVersionRecords in ascending stage_version (superseded dates stay readable), orders_on_reference (orders whose current performance_reference is this one), and the affected set with its counts and disposition_ready. The affected set for a reference R is every order that held R under a stage version below R's current stage version: orders still on R with sold_stage_version below the current version, plus orders exchanged away from R whose exchange.from_performance_reference is R and exchange.from_stage_version is below the current version. It reports affected_orders_count, open_affected_orders_count, refund_pending_affected_count, exchanged_affected_count (affected orders whose status is exchanged, whether exchanged away from R or into it) and refunded_affected_count. disposition_ready is true only when the current version's last_change_type is move or cancellation, no affected order is open or refund_pending, every affected refunded order carries a current succeeded confirmation for its full held amount, and — when last_change_type is cancellation — no affected order remains exchanged, because a cancelled performance has no exchange target and every affected order must be refunded or, when it holds no money, void. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Performance reference from list_performances, an order or StageCalendar.",
+          "name": "performance_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance": {
+              "performance_reference": "PRF-2026-MAIN-0808-1930",
+              "production_title": "The Cartographer's Daughter",
+              "performance_type": "opening",
+              "space_code": "MAINSTAGE",
+              "current_stage_version": 2,
+              "local_date": "2026-08-15",
+              "local_time": "19:30",
+              "schedule_status": "scheduled",
+              "on_sale_state": "on_sale",
+              "last_change_type": "move",
+              "last_change_reason_code": "VENUE_CONFLICT",
+              "last_change_note": "Stage floor repair",
+              "recorded_at": "2026-07-28T18:05:00+00:00"
+            },
+            "versions": [
+              {
+                "stage_version": 1,
+                "local_date": "2026-08-08",
+                "local_time": "19:30",
+                "schedule_status": "scheduled",
+                "on_sale_state": "on_sale",
+                "change_type": "initial",
+                "reason_code": null,
+                "change_note": null,
+                "recorded_at": "2026-07-20T14:00:00+00:00"
+              },
+              {
+                "stage_version": 2,
+                "local_date": "2026-08-15",
+                "local_time": "19:30",
+                "schedule_status": "scheduled",
+                "on_sale_state": "on_sale",
+                "change_type": "move",
+                "reason_code": "VENUE_CONFLICT",
+                "change_note": "Stage floor repair",
+                "recorded_at": "2026-07-28T18:05:00+00:00"
+              }
+            ],
+            "orders_on_reference": 1,
+            "affected_orders_count": 4,
+            "open_affected_orders_count": 2,
+            "refund_pending_affected_count": 1,
+            "exchanged_affected_count": 1,
+            "refunded_affected_count": 0,
+            "disposition_ready": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No performance is recorded for reference PRF-2026-XXXX.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the closed catalogues, currency/time-zone convention and exchange fee policy once per session so create_order, correct_order, exchange_order, request_refund and void_order are called with codes this desk accepts.",
+      "behavior": "Pure read of static season reference data; no parameters. Returns currency, time_zone, sections, price_types, order_statuses, refund_request_statuses, refund_confirmation_statuses, exchange_fee_policy, entitlement_mapping, reason_codes and a money_convention note stating that every amount is a 2-decimal USD major-unit number. Always succeeds.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "currency": "USD",
+            "time_zone": "America/New_York",
+            "sections": [
+              "ORCH",
+              "MEZZ",
+              "BALC",
+              "STUDIO_GA"
+            ],
+            "price_types": [
+              "ADULT",
+              "SENIOR",
+              "STUDENT",
+              "YOUTH",
+              "SUBSCRIBER_EXTRA",
+              "COMP"
+            ],
+            "order_statuses": [
+              "open",
+              "exchanged",
+              "refund_pending",
+              "refunded",
+              "void"
+            ],
+            "refund_request_statuses": [
+              "requested",
+              "superseded",
+              "void"
+            ],
+            "refund_confirmation_statuses": [
+              "pending",
+              "succeeded",
+              "failed"
+            ],
+            "exchange_fee_policy": [
+              {
+                "fee_policy_code": "SUBSCRIBER_FREE_EXCHANGE",
+                "fee_usd_per_seat": 0.0
+              },
+              {
+                "fee_policy_code": "SINGLE_TICKET_EXCHANGE_FEE",
+                "fee_usd_per_seat": 5.0
+              }
+            ],
+            "entitlement_mapping": {
+              "FREE_EXCHANGE": "SUBSCRIBER_FREE_EXCHANGE",
+              "FEE_EXCHANGE": "SINGLE_TICKET_EXCHANGE_FEE"
+            },
+            "reason_codes": {
+              "refund": [
+                "PERFORMANCE_MOVED",
+                "PERFORMANCE_CANCELLED",
+                "PATRON_REQUEST",
+                "DESK_ERROR"
+              ],
+              "exchange": [
+                "PERFORMANCE_MOVED",
+                "PATRON_REQUEST",
+                "DESK_ERROR"
+              ],
+              "void": [
+                "DUPLICATE_ORDER",
+                "MIS_KEYED_REFERENCE",
+                "MIS_KEYED_SEATS",
+                "WRONG_CAMPAIGN_SOURCE",
+                "WRONG_HOUSEHOLD",
+                "PERFORMANCE_MOVED",
+                "PERFORMANCE_CANCELLED"
+              ]
+            },
+            "money_convention": "All amounts are USD major-unit numbers with 2 decimals."
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_campaign_sources",
+      "goal": "List the campaign handoffs on record so the box office can pick a valid source code for an order and the coordinator's reconciliation can be run against a known code.",
+      "behavior": "Returns CampaignSource records newest first, each with attributed_orders_count. Optional campaign_source_code filter (exact) and performance_reference filter (exact). limit defaults to 50, max 200; offset defaults to 0. Returns total and results.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact campaign source code to filter on.",
+          "nullable": true,
+          "name": "campaign_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact performance reference the campaign targets.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 50, maximum 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "results": [
+              {
+                "campaign_source_code": "CD-AUG-OPEN-01",
+                "performance_reference": "PRF-2026-MAIN-0808-1930",
+                "send_window_start": "2026-07-21T13:00:00+00:00",
+                "send_window_end": "2026-07-23T03:59:00+00:00",
+                "campaign_label": "August Mainstage opening",
+                "recorded_at": "2026-07-20T15:10:00+00:00",
+                "updated_at": "2026-07-20T15:10:00+00:00",
+                "attributed_orders_count": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_orders",
+      "goal": "Filtered order search: answer which orders a moved or cancelled performance affects, which orders a campaign source produced, and which orders belong to a household.",
+      "behavior": "All filters optional and combined with AND: performance_reference (exact, matched against the order's current performance reference), status (open, exchanged, refund_pending, refunded, void), campaign_source_code (exact), household_reference (exact), placed_from and placed_to (inclusive ISO-8601 instants on placed_at), and affected_only (boolean, requires performance_reference: restricts to that reference's affected set — orders still on it sold under a stage version below its current version, plus orders exchanged away from it from a version below the current one). Results ordered by placed_at then order_reference, each a compact row with order_reference, performance_reference, sold_local_date, sold_local_time, seat_count, total_usd, amount_paid_usd, campaign_source_code, status, exchange summary (to_performance_reference, to_local_date, fee_usd) or null, and refunded_usd. limit defaults to 50, max 200; offset defaults to 0. Returns total and results. Refuses affected_only without performance_reference or for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact performance reference of the order's current performance.",
+          "nullable": true,
+          "name": "performance_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, exchanged, refund_pending, refunded or void.",
+          "enum": [
+            "open",
+            "exchanged",
+            "refund_pending",
+            "refunded",
+            "void",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact CampaignDesk source code attributed to the order.",
+          "nullable": true,
+          "name": "campaign_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact PatronBook household reference.",
+          "nullable": true,
+          "name": "household_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on placed_at, ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "placed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on placed_at, ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "placed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True restricts to the reference's affected set; requires performance_reference.",
+          "nullable": true,
+          "name": "affected_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 50, maximum 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "limit": 50,
+            "offset": 0,
+            "results": [
+              {
+                "order_reference": "TW-2026-0104",
+                "performance_reference": "PRF-2026-MAIN-0808-1930",
+                "sold_local_date": "2026-08-08",
+                "sold_local_time": "19:30",
+                "seat_count": 1,
+                "total_usd": 45.0,
+                "amount_paid_usd": 45.0,
+                "campaign_source_code": "CD-AUG-OPEN-01",
+                "status": "open",
+                "exchange": null,
+                "refunded_usd": 0.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "MISSING_PERFORMANCE_REFERENCE",
+              "message": "affected_only requires performance_reference.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_performances",
+      "goal": "Find the performance reference to sell against, the reference that moved, or the reference to exchange into, without knowing its identifier in advance.",
+      "behavior": "Returns performance records newest local_date first, each with the current version fields plus orders_on_reference and open_orders_on_reference. All filters are optional and combine with AND: production_title (case-insensitive substring), local_date_from and local_date_to (inclusive YYYY-MM-DD bounds on the current local_date), schedule_status (scheduled or cancelled), on_sale_state (on_sale or off_sale), changed_only (true returns only references whose current version is a move or cancellation). limit defaults to 50, max 200; offset defaults to 0. Returns total and results.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the production title.",
+          "nullable": true,
+          "name": "production_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the current local performance date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "local_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the current local performance date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "local_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "scheduled or cancelled.",
+          "enum": [
+            "scheduled",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "schedule_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "on_sale or off_sale.",
+          "enum": [
+            "on_sale",
+            "off_sale",
+            null
+          ],
+          "nullable": true,
+          "name": "on_sale_state",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only references whose current version is a move or cancellation.",
+          "nullable": true,
+          "name": "changed_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 50, maximum 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "results": [
+              {
+                "performance_reference": "PRF-2026-MAIN-0808-1930",
+                "production_title": "The Cartographer's Daughter",
+                "performance_type": "opening",
+                "space_code": "MAINSTAGE",
+                "current_stage_version": 2,
+                "local_date": "2026-08-15",
+                "local_time": "19:30",
+                "schedule_status": "scheduled",
+                "on_sale_state": "on_sale",
+                "last_change_type": "move",
+                "orders_on_reference": 4,
+                "open_orders_on_reference": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_refund_confirmations",
+      "goal": "Make HouseAccounts' confirmations independently queryable on the order desk: which confirmation references exist, for which orders, at what amount and status, and which ones have been superseded.",
+      "behavior": "Returns RefundConfirmation records newest recorded_at first, each with confirmation_reference, order_reference, refund_request_reference, status, amount_usd, confirmed_at, recorded_at, correction_reason, supersedes_confirmation_reference and is_current. Filters, all optional and combined with AND: order_reference (exact), status (pending, succeeded, failed), confirmation_reference (exact), current_only (boolean, true returns only is_current confirmations), confirmed_from and confirmed_to (inclusive ISO-8601 instants on confirmed_at). limit defaults to 50, max 200; offset defaults to 0. Returns total and results.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact TicketWindow order reference.",
+          "nullable": true,
+          "name": "order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "pending, succeeded or failed.",
+          "enum": [
+            "pending",
+            "succeeded",
+            "failed",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact HouseAccounts confirmation reference.",
+          "nullable": true,
+          "name": "confirmation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only each order's latest confirmation.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on confirmed_at, ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "confirmed_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on confirmed_at, ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "confirmed_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, default 50, maximum 200.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of records to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 50,
+            "offset": 0,
+            "results": [
+              {
+                "confirmation_reference": "HA-RF-2026-0042",
+                "order_reference": "TW-2026-0104",
+                "refund_request_reference": "TW-RQ-0031",
+                "status": "succeeded",
+                "amount_usd": 45.0,
+                "confirmed_at": "2026-07-30T15:00:00+00:00",
+                "recorded_at": "2026-07-30T15:02:00+00:00",
+                "correction_reason": null,
+                "supersedes_confirmation_reference": null,
+                "is_current": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_campaign_source",
+      "goal": "Record the CampaignDesk handoff (campaign source code, the one performance it targets, send window) so create_order and correct_order can validate a buyer's attribution against a real handoff instead of a guessed code.",
+      "behavior": "Creates the CampaignSource, or refreshes the handoff when the same campaign_source_code is recorded again (performance_reference, send window and label are replaced; recorded_at keeps the first handoff instant). Refuses when send_window_end is not after send_window_start. Refuses when performance_reference is not a reference this desk has recorded — the coordinator takes the reference from the live listing, so the desk must already hold it. A handoff that changes the targeted performance does not rewrite existing orders that carry the code; those keep their attribution and are reported as now_targeting_mismatch_count. Returns the stored source.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CampaignDesk-issued opaque code, e.g. CD-AUG-OPEN-01; unique per campaign.",
+          "name": "campaign_source_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single performance the campaign targets; must already be recorded here.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the send window opens, e.g. 2026-07-21T13:00:00+00:00.",
+          "format": "date-time",
+          "name": "send_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the window closes; must be after send_window_start.",
+          "format": "date-time",
+          "name": "send_window_end",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional human label, e.g. August Mainstage opening.",
+          "nullable": true,
+          "name": "campaign_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "campaign_source_code": "CD-AUG-OPEN-01",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "send_window_start": "2026-07-21T13:00:00+00:00",
+            "send_window_end": "2026-07-23T03:59:00+00:00",
+            "campaign_label": "August Mainstage opening",
+            "recorded_at": "2026-07-20T15:10:00+00:00",
+            "updated_at": "2026-07-20T15:10:00+00:00",
+            "attributed_orders_count": 0,
+            "now_targeting_mismatch_count": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "UNKNOWN_PERFORMANCE",
+              "message": "No performance is recorded for reference PRF-2026-XXXX; record the StageCalendar version first.",
+              "field": "performance_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_performance_version",
+      "goal": "Transcribe a StageCalendar performance read onto the desk: the first record of a reference before selling against it, and every later version when the production office moves, cancels or corrects that performance. The recorded reference is what create_order, exchange_order and get_disposition_report consume.",
+      "behavior": "Appends a PerformanceVersionRecord and makes it the PerformanceRecord's current state. Each call is a complete snapshot of the StageCalendar read; there is no partial version. Refuses when stage_version is not greater than the reference's current version (or is below 1 for a new reference), when change_type is 'initial' for an existing reference, when change_type is move/cancellation/correction/sale_change for a reference with no earlier version, when local_date falls outside the 2026-07-24 to 2026-11-15 season window, when a move, cancellation or correction carries no reason_code, when change_type is cancellation but schedule_status is not 'cancelled', and when a move leaves both local_date and local_time unchanged from the current version. Recording a move or cancellation rewrites no order: it makes every order that held this reference under an older sold_stage_version affected (orders still on the reference plus orders previously exchanged away from it), and those orders keep their status until the box office dispositions them. A cancellation leaves no exchange target, so an affected order that is still exchanged must be refunded, or voided when it holds no money, before the disposition report can be ready. Returns the updated performance record, the version just recorded, and the affected-order counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque stable reference from StageCalendar, e.g. PRF-2026-MAIN-0808-1930. Creates the reference when unknown.",
+          "name": "performance_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "StageCalendar version number; must exceed the recorded version (>= 1 for a new reference).",
+          "name": "stage_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Production title copied from StageCalendar.",
+          "name": "production_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "preview, opening or regular.",
+          "enum": [
+            "preview",
+            "opening",
+            "regular"
+          ],
+          "name": "performance_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque StageCalendar space code such as MAINSTAGE or STUDIO; copied, never derived.",
+          "name": "space_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York performance date YYYY-MM-DD within 2026-07-24 to 2026-11-15.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York start time HH:MM (24-hour), e.g. 19:30.",
+          "name": "local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scheduled or cancelled.",
+          "enum": [
+            "scheduled",
+            "cancelled"
+          ],
+          "name": "schedule_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "on_sale or off_sale.",
+          "enum": [
+            "on_sale",
+            "off_sale"
+          ],
+          "name": "on_sale_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "initial, move, cancellation, correction or sale_change.",
+          "enum": [
+            "initial",
+            "move",
+            "cancellation",
+            "correction",
+            "sale_change"
+          ],
+          "name": "change_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "StageCalendar reason code; required for move, cancellation and correction.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note stated by the production office.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "production_title": "The Cartographer's Daughter",
+            "performance_type": "opening",
+            "space_code": "MAINSTAGE",
+            "current_stage_version": 2,
+            "local_date": "2026-08-15",
+            "local_time": "19:30",
+            "schedule_status": "scheduled",
+            "on_sale_state": "on_sale",
+            "last_change_type": "move",
+            "last_change_reason_code": "VENUE_CONFLICT",
+            "last_change_note": "Stage floor repair",
+            "recorded_at": "2026-07-28T18:05:00+00:00",
+            "version_recorded": {
+              "stage_version": 2,
+              "local_date": "2026-08-15",
+              "local_time": "19:30",
+              "change_type": "move"
+            },
+            "affected_orders_count": 4,
+            "open_affected_orders_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "STALE_STAGE_VERSION",
+              "message": "stage_version 2 is not greater than the recorded version 2 for this performance.",
+              "field": "stage_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_refund_confirmation",
+      "goal": "Record HouseAccounts' answer against a refund request, including a superseding answer that repairs a mis-recorded confirmation, so the order's refunded state always follows the finance desk's latest word.",
+      "behavior": "Preconditions: the order is refund_pending, or refunded when the call supersedes the current confirmation; refund_request_reference names an existing request on that order with status requested; amount_usd equals that request's amount and is greater than 0.00; confirmed_at is not earlier than the request's requested_at and not after the current clock. When supersedes_confirmation_reference is supplied it must equal the order's current confirmation, correction_reason is required, and confirmation_reference must differ from it; otherwise confirmation_reference must not already be recorded on this order. Effect: appends a RefundConfirmation with is_current true and marks the superseded one is_current false. If status is succeeded and amount_usd equals the requested amount the order becomes refunded; if status is pending or failed the order stays or returns to refund_pending with the request still live so a fresh request can be raised. Appends a refund_confirmation_recorded or refund_confirmation_superseded OrderEvent and returns the order with all confirmations. Refuses a mismatched amount, a duplicate confirmation reference, a supersede without correction_reason, a confirmation dated before its request, and an order that is void or open.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order carrying the refund request.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HouseAccounts' confirmation reference, e.g. HA-RF-2026-0042; recorded, never generated here.",
+          "name": "confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The desk's live request this answer settles, e.g. TW-RQ-0001.",
+          "name": "refund_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HouseAccounts' answer: pending, succeeded or failed.",
+          "enum": [
+            "pending",
+            "succeeded",
+            "failed"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD amount returned, 2dp; must equal the requested amount.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant HouseAccounts confirmed; not before the request, not after the clock.",
+          "format": "date-time",
+          "name": "confirmed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The mis-recorded confirmation being replaced; omit for a first answer.",
+          "nullable": true,
+          "name": "supersedes_confirmation_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when superseding: why the earlier confirmation was wrong.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "status": "refunded",
+            "refund_requests": [
+              {
+                "refund_request_reference": "TW-RQ-0031",
+                "amount_usd": 45.0,
+                "status": "requested",
+                "requested_at": "2026-07-29T13:40:00+00:00"
+              }
+            ],
+            "refund_confirmations": [
+              {
+                "confirmation_reference": "HA-RF-2026-0042",
+                "refund_request_reference": "TW-RQ-0031",
+                "status": "succeeded",
+                "amount_usd": 45.0,
+                "confirmed_at": "2026-07-30T15:00:00+00:00",
+                "recorded_at": "2026-07-30T15:02:00+00:00",
+                "correction_reason": null,
+                "supersedes_confirmation_reference": null,
+                "is_current": true
+              }
+            ],
+            "refund_confirmation": {
+              "confirmation_reference": "HA-RF-2026-0042",
+              "status": "succeeded",
+              "amount_usd": 45.0
+            },
+            "updated_at": "2026-07-30T15:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "CONFIRMATION_AMOUNT_MISMATCH",
+              "message": "Confirmation amount 40.00 USD does not equal the requested 45.00 USD; the order stays refund_pending.",
+              "field": "amount_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_refund",
+      "goal": "Ask HouseAccounts to return the money held on an affected order: issues the desk's own refund request reference and parks the order in refund_pending until HouseAccounts answers.",
+      "behavior": "Preconditions: order status is open, exchanged or refund_pending; amount_paid_usd is greater than 0.00 (a 0.00 comp order affected by a move or cancellation is closed with void_order); amount_usd equals amount_paid_usd exactly, because only full-order refunds are in scope and an exchange moves no money; requested_at is not before the order's placed_at and not after the current clock. An affected order that is already exchanged, including one exchanged away from the moved or cancelled reference, is refunded through this tool: its exchange record stays readable and its seats on the current performance are released. When the order is already refund_pending with a live request, the new request supersedes it: the earlier request becomes status superseded, the new request records supersedes_refund_request_reference, and supersede_reason is required. Effect: issues refund_request_reference TW-RQ-NNNN, appends the request with status requested, sets the order status refund_pending, appends a refund_requested or refund_request_superseded OrderEvent and returns the order with its full refund_requests list. Refuses refunded and void orders, a 0.00 order, an amount that is not the full held amount, a request dated in the future, and a supersede without a reason. Nothing is stored on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Affected order, from list_orders with performance_reference and affected_only.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD to return, 2dp; must equal the order's amount_paid_usd exactly.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PERFORMANCE_MOVED, PERFORMANCE_CANCELLED, PATRON_REQUEST or DESK_ERROR.",
+          "enum": [
+            "PERFORMANCE_MOVED",
+            "PERFORMANCE_CANCELLED",
+            "PATRON_REQUEST",
+            "DESK_ERROR"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant; not before placed_at and not after the current clock.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note passed to the finance clerk.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required only when a live request already exists on the order.",
+          "nullable": true,
+          "name": "supersede_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0104",
+            "status": "refund_pending",
+            "amount_paid_usd": 45.0,
+            "refund_requests": [
+              {
+                "refund_request_reference": "TW-RQ-0031",
+                "amount_usd": 45.0,
+                "reason_code": "PERFORMANCE_MOVED",
+                "note": "Moved to 2026-08-15; patron cannot attend",
+                "requested_at": "2026-07-29T13:40:00+00:00",
+                "status": "requested",
+                "supersedes_refund_request_reference": null
+              }
+            ],
+            "refund_confirmation": null,
+            "updated_at": "2026-07-29T13:40:05+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "REFUND_AMOUNT_MISMATCH",
+              "message": "Only a full refund of the 45.00 USD held on this order is supported.",
+              "field": "amount_usd"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_order",
+      "goal": "Retire an order recorded in error (duplicate, mis-keyed reference) or a no-money order affected by a move or cancellation, releasing its seats and clearing it from the disposition count.",
+      "behavior": "Allowed in two cases: (a) amount_paid_usd is 0.00 and status is open, exchanged or refund_pending — including comp orders stranded by a move or cancellation, which carry no money to refund; or (b) status is already refunded. Refuses a paid order that is not refunded: that order must go through request_refund. reason_code must be DUPLICATE_ORDER, MIS_KEYED_REFERENCE, MIS_KEYED_SEATS, WRONG_CAMPAIGN_SOURCE, WRONG_HOUSEHOLD, PERFORMANCE_MOVED or PERFORMANCE_CANCELLED; PERFORMANCE_MOVED and PERFORMANCE_CANCELLED are accepted only for a 0.00 order that belongs to the affected set of a reference whose current version is a move or cancellation — either its current performance_reference or its exchange.from_performance_reference — so a 0.00 order exchanged away from a cancelled reference can also be closed and stop blocking the disposition report. Sets status void, stores void_reason, releases the seats so the same labels may be sold again on that performance, appends an order_voided OrderEvent and returns the order. The order_reference is never reused, and the voided order is excluded from campaign gross sales while staying readable in list_orders and get_order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to void, from list_orders or get_order.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DUPLICATE_ORDER, MIS_KEYED_REFERENCE, MIS_KEYED_SEATS, WRONG_CAMPAIGN_SOURCE, WRONG_HOUSEHOLD, PERFORMANCE_MOVED or PERFORMANCE_CANCELLED; the two performance reasons apply only to a 0.00 order on a reference whose current version is a move or cancellation.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation kept on the void event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_reference": "TW-2026-0098",
+            "performance_reference": "PRF-2026-MAIN-0808-1930",
+            "status": "void",
+            "void_reason": "DUPLICATE_ORDER",
+            "amount_paid_usd": 0.0,
+            "seat_count": 2,
+            "total_usd": 0.0,
+            "released_seats": [
+              "ORCH-D01",
+              "ORCH-D02"
+            ],
+            "updated_at": "2026-07-23T17:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "PAID_ORDER_REQUIRES_REFUND",
+              "message": "Order TW-2026-0104 holds 45.00 USD; use request_refund instead of voiding.",
+              "field": "order_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2304 @@
+{
+  "name": "FrostRidgeAirport",
+  "description": "Airport environmental compliance console for Frost Ridge Regional Airport's 2026-27 deicing season. The operator imports provider and laboratory records, tracks glycol-runoff inventory, exports sample orders and sewer discharge requests, imports POTW determinations, and records authorized discharges.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "ReceivedDeicingEvent",
+      "role": "Holds each imported LakeEffectDeicing application-event version as evidence for runoff accounting and sample-order source citations; fluid_gallons is never converted into a runoff quantity.",
+      "visibility": "direct",
+      "lifecycle": "import_deicing_event inserts each version; list_received_deicing_events reads all versions; record_runoff_inventory_entry with source_kind EVENT_EVIDENCE marks the cited event inbox_status PROCESSED. A VOID version is terminal for the business ID and leaves no current version. Opening state: DE-2026-0006 v1 is present and UNPROCESSED with event_id DE-2026-0006, event_version 1, airport_id FRR-2026, pad_id PAD-B, carrier_id CARRIER-NW-07, aircraft_tail N742NW, fluid_type Type I, fluid_gallons 38.5, event_started_at 2026-11-16T06:10:00-05:00, event_ended_at 2026-11-16T06:28:00-05:00, status SENT, supersedes_event_version null.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Provider business event identifier; exact string."
+        },
+        {
+          "name": "event_version",
+          "type": "integer",
+          "description": "Integer version starting at 1; later correction or VOID versions increment by 1."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Always FRR-2026 for Frost Ridge Regional Airport."
+        },
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "Deicing pad; PAD-A or PAD-B."
+        },
+        {
+          "name": "carrier_id",
+          "type": "string",
+          "description": "Carrier reference; CARRIER-NW-07 is Northwind Airways."
+        },
+        {
+          "name": "aircraft_tail",
+          "type": "string",
+          "description": "Aircraft tail number; mutable business string such as N742NW."
+        },
+        {
+          "name": "fluid_type",
+          "type": "string",
+          "description": "Applied fluid; Type I or Type IV."
+        },
+        {
+          "name": "fluid_gallons",
+          "type": "number",
+          "description": "Applied fluid in decimal gallons; evidence only, never an arithmetic runoff input."
+        },
+        {
+          "name": "event_started_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO 8601 instant preserving the provider offset spelling."
+        },
+        {
+          "name": "event_ended_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Timezone-aware ISO 8601 instant; must be after event_started_at and at or before the receipt clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Wire status SENT or VOID; VOID is terminal for the event_id."
+        },
+        {
+          "name": "supersedes_event_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on version 1; otherwise the immediate predecessor integer version."
+        },
+        {
+          "name": "inbox_status",
+          "type": "string",
+          "description": "Local inbox state UNPROCESSED or PROCESSED; not part of the wire."
+        }
+      ]
+    },
+    {
+      "name": "RunoffInventoryEntry",
+      "role": "Local measured movement of a runoff or holding container; the balance basis for discharge requests and the physical discharge gate.",
+      "visibility": "direct",
+      "lifecycle": "record_runoff_inventory_entry creates RECORDED movements for EVENT_EVIDENCE or ADJUSTMENT; record_discharge automatically creates a DISCHARGE OUT movement; void_runoff_inventory_entry sets VOID. Balance at an instant is non-void IN gallons minus non-void OUT gallons measured at or before that instant. TANK-03 stormwater inventory is local only and is never a GLYCOL_RUNOFF sample or sewer discharge source.",
+      "fields": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "description": "Local inventory movement identifier."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Container; TANK-02 glycol runoff or TANK-03 stormwater holding."
+        },
+        {
+          "name": "direction",
+          "type": "string",
+          "description": "Movement direction IN or OUT."
+        },
+        {
+          "name": "gallons",
+          "type": "number",
+          "description": "Measured decimal gallons, greater than zero."
+        },
+        {
+          "name": "measured_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Instant of the actual measurement; within the season and not after current_time."
+        },
+        {
+          "name": "source_kind",
+          "type": "string",
+          "description": "EVENT_EVIDENCE, DISCHARGE, or ADJUSTMENT."
+        },
+        {
+          "name": "source_ref_id",
+          "type": "string",
+          "nullable": true,
+          "description": "Cited event_id for EVENT_EVIDENCE, local discharge_entry_id for DISCHARGE, or null for ADJUSTMENT."
+        },
+        {
+          "name": "source_ref_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Cited event_version for EVENT_EVIDENCE; otherwise null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID; VOID entries are excluded from balances but remain readable."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant when the entry was created."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrderDraft",
+      "role": "Unsent local TANK-02 glycol-runoff sample-order draft; editable and discardable without appearing in the laboratory's world.",
+      "visibility": "direct",
+      "lifecycle": "save_sample_order_draft creates or updates a DRAFT; discard_draft deletes it; export_sample_order consumes it and marks it EXPORTED. Opening state: SODRAFT-0001 is DRAFT for TANK-02, cites DE-2026-0006 v1, has collected_at unset, and has no wire.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier; not a wire business ID."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02 for glycol-runoff sampling."
+        },
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "PAD-A or PAD-B derived from the cited received event."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Always FRR-APRON-3."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "Always GLYCOL_RUNOFF."
+        },
+        {
+          "name": "source_event_id",
+          "type": "string",
+          "description": "Received deicing event business identifier."
+        },
+        {
+          "name": "source_event_version",
+          "type": "integer",
+          "description": "Received event version cited by the draft."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Actual sample collection instant; null until set, then between event end and current_time."
+        },
+        {
+          "name": "requested_analytes",
+          "type": "array",
+          "description": "Exactly GLYCOL_PERCENT, BOD5, PH in that order."
+        },
+        {
+          "name": "sampler_name",
+          "type": "string",
+          "nullable": true,
+          "description": "Local sampler identity for the 40 CFR 403.12(o) sample record; not sent on the wire."
+        },
+        {
+          "name": "sampling_method",
+          "type": "string",
+          "nullable": true,
+          "description": "Local method or composite-window detail; not sent on the wire."
+        },
+        {
+          "name": "preservative",
+          "type": "string",
+          "nullable": true,
+          "description": "Local preservative detail; not sent on the wire."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or EXPORTED; discarded drafts are deleted."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant when the draft was created."
+        }
+      ]
+    },
+    {
+      "name": "SampleOrder",
+      "role": "Exported versioned sample order to LakeViewAnalytical, carrying the wire subset and local sampler detail.",
+      "visibility": "direct",
+      "lifecycle": "export_sample_order creates version 1 from an EXPORTED draft or creates a later SENT or VOID version for the same sample_order_id. A VOID version is terminal. Subject, location, source event, and collected_at are immutable for a business ID; wrong values require voiding the ID and creating a new ID from a new draft. get_season_compliance_file reads every version.",
+      "fields": [
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Airport business sample-order identifier."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Always FRR-2026."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Always FRR-APRON-3."
+        },
+        {
+          "name": "pad_id",
+          "type": "string",
+          "description": "PAD-A or PAD-B derived from the cited event."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02."
+        },
+        {
+          "name": "sample_type",
+          "type": "string",
+          "description": "Always GLYCOL_RUNOFF."
+        },
+        {
+          "name": "source_event_id",
+          "type": "string",
+          "description": "Received event identifier cited by the order."
+        },
+        {
+          "name": "source_event_version",
+          "type": "integer",
+          "description": "Event version cited by the order."
+        },
+        {
+          "name": "collected_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual collection instant; preserved across correction versions."
+        },
+        {
+          "name": "requested_analytes",
+          "type": "array",
+          "description": "Exactly GLYCOL_PERCENT, BOD5, PH in that order."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_sample_order_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on version 1; otherwise the immediate predecessor integer version."
+        },
+        {
+          "name": "sampler_name",
+          "type": "string",
+          "nullable": true,
+          "description": "Local sampler identity; not part of the wire."
+        },
+        {
+          "name": "sampling_method",
+          "type": "string",
+          "nullable": true,
+          "description": "Local sampling method detail; not part of the wire."
+        },
+        {
+          "name": "preservative",
+          "type": "string",
+          "nullable": true,
+          "description": "Local preservative detail; not part of the wire."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant of this version's export."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLabResult",
+      "role": "Imported LakeViewAnalytical result version; the current laboratory evidence for discharge requests and the discharge gate.",
+      "visibility": "direct",
+      "lifecycle": "import_lab_result stores FINAL, CORRECTED, or VOID versions; list_received_lab_results reads all versions; export_discharge_request may cite only a current non-VOID result linked to a sent sample order; record_discharge rechecks the exact result version. A VOID version is terminal. A result may be accepted even when it cites a sample order the airport never sent, but it cannot be cited on a discharge request without that link.",
+      "fields": [
+        {
+          "name": "result_id",
+          "type": "string",
+          "description": "Laboratory business result identifier."
+        },
+        {
+          "name": "result_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "lab_id",
+          "type": "string",
+          "description": "Always LAKEVIEW-LAB-07."
+        },
+        {
+          "name": "sample_order_id",
+          "type": "string",
+          "description": "Sample-order business identifier cited by the lab."
+        },
+        {
+          "name": "sample_order_version",
+          "type": "integer",
+          "description": "Sample-order version cited by the lab."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Always FRR-2026."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02 in this program."
+        },
+        {
+          "name": "results",
+          "type": "array",
+          "description": "Exactly three objects with analyte GLYCOL_PERCENT, BOD5, or PH; value is a number with BOD5 integer; unit is exactly percent, mg/L, or pH respectively."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID; VOID is terminal."
+        },
+        {
+          "name": "resulted_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Laboratory analysis completion instant; preserved across correction versions and not after current_time."
+        },
+        {
+          "name": "supersedes_result_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on version 1; otherwise the immediate predecessor integer version."
+        }
+      ]
+    },
+    {
+      "name": "DischargeRequestDraft",
+      "role": "Unsent local SEWER discharge request for TANK-02, editable and discardable before the plant sees anything.",
+      "visibility": "direct",
+      "lifecycle": "save_discharge_request_draft creates or updates a DRAFT citing a received lab result; discard_draft deletes it; export_discharge_request consumes it and marks it EXPORTED.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier; not a wire business ID."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02."
+        },
+        {
+          "name": "industrial_user_id",
+          "type": "string",
+          "description": "Always POTW-FRR-0142."
+        },
+        {
+          "name": "volume_gallons",
+          "type": "number",
+          "nullable": true,
+          "description": "Requested decimal gallons; may be unset until filled."
+        },
+        {
+          "name": "discharge_route",
+          "type": "string",
+          "description": "Always SEWER."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Received lab-result business identifier."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Received lab-result version cited by the draft."
+        },
+        {
+          "name": "requested_discharge_start",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Requested window start; may be unset until filled."
+        },
+        {
+          "name": "requested_discharge_end",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "Requested window end; may be unset until filled."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or EXPORTED; discarded drafts are deleted."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant when the draft was created."
+        }
+      ]
+    },
+    {
+      "name": "DischargeRequest",
+      "role": "Exported versioned SEWER discharge request to CattaraugusWastewater, citing the exact lab-result version the plant will review.",
+      "visibility": "direct",
+      "lifecycle": "export_discharge_request creates version 1 from a draft or a later SENT or VOID version for the same discharge_request_id. A VOID version is terminal. Volume, requested window, and cited lab-result version may be corrected with a new version; a wrong container is fixed by new business ID. get_season_compliance_file reads every version.",
+      "fields": [
+        {
+          "name": "discharge_request_id",
+          "type": "string",
+          "description": "Airport business discharge-request identifier."
+        },
+        {
+          "name": "discharge_request_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "airport_id",
+          "type": "string",
+          "description": "Always FRR-2026."
+        },
+        {
+          "name": "industrial_user_id",
+          "type": "string",
+          "description": "Always POTW-FRR-0142."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02."
+        },
+        {
+          "name": "volume_gallons",
+          "type": "number",
+          "description": "Requested decimal gallons; exact comparison, no rounding."
+        },
+        {
+          "name": "discharge_route",
+          "type": "string",
+          "description": "Always SEWER."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Received lab-result identifier relied upon."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Exact received lab-result version relied upon."
+        },
+        {
+          "name": "requested_discharge_start",
+          "type": "string",
+          "format": "date-time",
+          "description": "Requested window start; preserved as selected."
+        },
+        {
+          "name": "requested_discharge_end",
+          "type": "string",
+          "format": "date-time",
+          "description": "Requested window end; preserved as selected."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "SENT or VOID; VOID is terminal."
+        },
+        {
+          "name": "supersedes_discharge_request_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on version 1; otherwise the immediate predecessor integer version."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant of this version's export."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedAcceptanceDetermination",
+      "role": "Imported CattaraugusWastewater acceptance determination version; exact-version authorization for a local physical discharge.",
+      "visibility": "direct",
+      "lifecycle": "import_acceptance_determination stores FINAL, CORRECTED, or VOID versions; list_received_acceptance_determinations reads all versions; acknowledge_conditional_determination records local conditions and acknowledgment for CONDITIONAL decisions; preflight_discharge and record_discharge consume the current version. A VOID version is terminal. A later request or lab-result correction makes an old determination non-current for new discharges without retroactively voiding an already recorded local discharge.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Plant business determination identifier."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Integer version starting at 1."
+        },
+        {
+          "name": "discharge_request_id",
+          "type": "string",
+          "description": "Discharge-request business identifier authorized."
+        },
+        {
+          "name": "discharge_request_version",
+          "type": "integer",
+          "description": "Exact discharge-request version authorized."
+        },
+        {
+          "name": "industrial_user_id",
+          "type": "string",
+          "description": "Always POTW-FRR-0142."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Lab-result business identifier authorized."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Exact lab-result version authorized."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "ACCEPTED, CONDITIONAL, or REJECTED; REJECTED never authorizes discharge."
+        },
+        {
+          "name": "authorized_volume_gallons",
+          "type": "number",
+          "description": "Maximum authorized decimal gallons for the named request version; may be 0.00."
+        },
+        {
+          "name": "surcharge_usd",
+          "type": "number",
+          "description": "Plant decimal USD surcharge; may be 0.00 and is never recomputed by the airport."
+        },
+        {
+          "name": "valid_from",
+          "type": "string",
+          "format": "date-time",
+          "description": "Inclusive start of the authorized discharge window."
+        },
+        {
+          "name": "valid_through",
+          "type": "string",
+          "format": "date-time",
+          "description": "Inclusive end of the authorized discharge window."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "FINAL, CORRECTED, or VOID; VOID is terminal."
+        },
+        {
+          "name": "determined_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Plant decision instant; not after current_time at import."
+        },
+        {
+          "name": "supersedes_determination_version",
+          "type": "integer",
+          "nullable": true,
+          "description": "Null on version 1; otherwise the immediate predecessor integer version."
+        },
+        {
+          "name": "conditional_note",
+          "type": "string",
+          "nullable": true,
+          "description": "Local note recording the plant's communicated conditions for a CONDITIONAL decision; not part of the wire."
+        },
+        {
+          "name": "conditional_acknowledged",
+          "type": "boolean",
+          "description": "Local acknowledgment flag used only for CONDITIONAL decisions; false until acknowledge_conditional_determination succeeds."
+        }
+      ]
+    },
+    {
+      "name": "LocalDischargeEntry",
+      "role": "Airport custody record of a physical TANK-02 sewer discharge under an exact determination, request, and lab-result version triple.",
+      "visibility": "direct",
+      "lifecycle": "record_discharge creates RECORDED after the full gate passes and automatically creates a linked DISCHARGE OUT inventory movement; void_discharge_entry sets VOID but does not reverse the inventory movement. A voided entry remains readable in the season file; a replacement discharge must pass the gate again.",
+      "fields": [
+        {
+          "name": "discharge_entry_id",
+          "type": "string",
+          "description": "Local custody record identifier."
+        },
+        {
+          "name": "container_id",
+          "type": "string",
+          "description": "Always TANK-02."
+        },
+        {
+          "name": "gallons",
+          "type": "number",
+          "description": "Actual decimal gallons discharged; exact comparison, no rounding."
+        },
+        {
+          "name": "discharged_start",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual discharge start instant, within the determination window."
+        },
+        {
+          "name": "discharged_end",
+          "type": "string",
+          "format": "date-time",
+          "description": "Actual discharge end instant, within the determination window and not after current_time."
+        },
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Relied-upon determination identifier."
+        },
+        {
+          "name": "determination_version",
+          "type": "integer",
+          "description": "Relied-upon determination version."
+        },
+        {
+          "name": "discharge_request_id",
+          "type": "string",
+          "description": "Relied-upon request identifier."
+        },
+        {
+          "name": "discharge_request_version",
+          "type": "integer",
+          "description": "Relied-upon request version."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Relied-upon lab-result identifier."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Relied-upon lab-result version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED or VOID; VOID remains readable."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "Local clock instant when custody was recorded."
+        },
+        {
+          "name": "inventory_entry_id",
+          "type": "string",
+          "description": "Linked DISCHARGE OUT inventory entry created automatically by record_discharge."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_conditional_determination",
+      "goal": "Record the plant's communicated conditions for a current CONDITIONAL determination and mark local acknowledgment required before discharge.",
+      "behavior": "Finds the named determination version; it must be the current non-VOID version for its determination_id, have decision CONDITIONAL, and not be VOID. Stores the non-empty conditions_note locally and sets conditional_acknowledged true on that version. Repeating the call on the same current version updates the note and keeps acknowledgment true. Non-CONDITIONAL, stale, VOID, or unknown versions refuse. Returns the full determination with local fields. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Plant determination business identifier.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current CONDITIONAL determination version to acknowledge.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty local transcription of the plant's conditions; not on the wire.",
+          "name": "conditions_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "POTW-DET-2026-0031",
+            "determination_version": 1,
+            "decision": "CONDITIONAL",
+            "conditional_note": "Discharge only between 08:00 and 12:00; verify tank level before release.",
+            "conditional_acknowledged": true,
+            "status": "FINAL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Delete an unsent sample-order or discharge-request draft that should never reach a peer.",
+      "behavior": "Finds an active DRAFT of the requested type and deletes it. Unknown drafts and already-exported records refuse. Returns draft_type, draft_id, and status DISCARDED. No wire record is created and no peer is notified. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SAMPLE_ORDER_DRAFT or DISCHARGE_REQUEST_DRAFT.",
+          "enum": [
+            "SAMPLE_ORDER_DRAFT",
+            "DISCHARGE_REQUEST_DRAFT"
+          ],
+          "name": "draft_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local draft identifier to delete.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_type": "SAMPLE_ORDER_DRAFT",
+            "draft_id": "SODRAFT-0001",
+            "status": "DISCARDED"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_discharge_request",
+      "goal": "Emit the sewer discharge-request wire to CattaraugusWastewater, including version 1 from a draft and later correction or VOID versions for the same business ID.",
+      "behavior": "For a new discharge_request_id, status must be SENT, draft_id is required, and the active DRAFT must have volume, requested start and end, and a held lab_result_id and version; creates version 1 with supersedes_discharge_request_version null and marks the draft EXPORTED. For an existing discharge_request_id, a prior VOID version is terminal and later versions refuse. A SENT correction creates the next version with supersedes equal to the current version, using supplied volume, window, or lab-result fields where present and otherwise copying current values. A VOID creates the next version, copies current wire fields, and is terminal; any optional wire values supplied with VOID refuse. For SENT, the cited lab result must be the current non-VOID version for that result_id and must cite a sample_order_id and version the airport exported with status SENT whose business ID has no VOID version; the lab result container must be TANK-02. Volume must be greater than zero and at or below the current TANK-02 balance. Start must be before end, start at or after current_time, both within the season, and start at or after the lab result resulted_at and the cited sample collection. Volume and gallon limits use exact stored decimals with no rounding. Returns exactly the agreed wire keys. Success example projects the complete wire at payload_path []. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Airport business identifier; new on the first export.",
+          "name": "discharge_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT for a first export or correction; VOID to withdraw.",
+          "enum": [
+            "SENT",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active DRAFT to consume; required only for the first export.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Correction override for the cited received lab-result identifier.",
+          "nullable": true,
+          "name": "lab_result_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Override for the cited lab-result version; integer of at least 1.",
+          "nullable": true,
+          "name": "lab_result_version",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Requested decimal gallons; overrides the draft on a first export and the current value on a correction. Must be a finite number greater than zero.",
+          "nullable": true,
+          "name": "volume_gallons",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Correction override for the requested window start.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "requested_discharge_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Correction override for the requested window end.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "requested_discharge_end",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discharge_request_id": "DR-2026-0009",
+            "discharge_request_version": 1,
+            "airport_id": "FRR-2026",
+            "industrial_user_id": "POTW-FRR-0142",
+            "container_id": "TANK-02",
+            "volume_gallons": 6200.0,
+            "discharge_route": "SEWER",
+            "lab_result_id": "LR-2026-0021",
+            "lab_result_version": 1,
+            "requested_discharge_start": "2026-11-18T08:00:00-05:00",
+            "requested_discharge_end": "2026-11-18T12:00:00-05:00",
+            "status": "SENT",
+            "supersedes_discharge_request_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sample_order",
+      "goal": "Emit the sample-order wire to LakeViewAnalytical, including version 1 from a draft and later correction or VOID versions for the same business ID.",
+      "behavior": "For a new sample_order_id, status must be SENT, draft_id is required, and the active DRAFT must have collected_at set with source event, pad, container, site, sample type, and requested analytes valid; creates version 1 with supersedes_sample_order_version null and marks the draft EXPORTED. For an existing sample_order_id, a prior VOID version is terminal and later versions refuse. A SENT correction creates the next version with supersedes equal to the current version, copying immutable wire fields and applying any supplied local sampler details. A VOID creates the next version, copies wire fields, and is terminal; sampler details supplied with VOID refuse. Wire subject, location, source event, and collected_at cannot be changed by correction; wrong values require voiding this ID and creating a new ID from a new draft. Returns exactly the agreed wire keys. Success example projects the complete wire at payload_path []. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Airport business identifier; new on the first export.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT for a first export or correction; VOID to withdraw.",
+          "enum": [
+            "SENT",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active DRAFT to consume; required only for the first export.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local sampler identity update; allowed only on SENT.",
+          "nullable": true,
+          "name": "sampler_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local sampling method update; allowed only on SENT.",
+          "nullable": true,
+          "name": "sampling_method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local preservative update; allowed only on SENT.",
+          "nullable": true,
+          "name": "preservative",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sample_order_id": "SO-2026-0014",
+            "sample_order_version": 1,
+            "airport_id": "FRR-2026",
+            "site_id": "FRR-APRON-3",
+            "pad_id": "PAD-A",
+            "container_id": "TANK-02",
+            "sample_type": "GLYCOL_RUNOFF",
+            "source_event_id": "DE-2026-0007",
+            "source_event_version": 1,
+            "collected_at": "2026-11-16T14:20:00-05:00",
+            "requested_analytes": [
+              "GLYCOL_PERCENT",
+              "BOD5",
+              "PH"
+            ],
+            "status": "SENT",
+            "supersedes_sample_order_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_season_compliance_file",
+      "goal": "Read the 2026-27 season compliance file across events, inventory, sample orders, lab results, discharge requests, determinations, and local discharges, including superseded and VOID versions.",
+      "behavior": "Read-only. record_types may contain DEICING_EVENT, INVENTORY_ENTRY, SAMPLE_ORDER, LAB_RESULT, DISCHARGE_REQUEST, ACCEPTANCE_DETERMINATION, and LOCAL_DISCHARGE; omitted means all types. include_void defaults to true so the file includes superseded and terminal versions. Returns fixed season metadata for 2026-11-01 through 2027-03-31 in America/New_York, an array of records each with record_type and a record object retaining every stored field, total, limit, and offset. Imported records retain all wire fields and original timezone-aware instants; sample orders and discharge requests also show local fields; local discharges show exact relied-on versions. Unsent drafts are excluded; use list_drafts. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Optional array of DEICING_EVENT, INVENTORY_ENTRY, SAMPLE_ORDER, LAB_RESULT, DISCHARGE_REQUEST, ACCEPTANCE_DETERMINATION, LOCAL_DISCHARGE; omitted means all types.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "record_types",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include VOID and superseded versions; defaults to true.",
+          "name": "include_void",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 500; defaults to 100.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "season": {
+              "start": "2026-11-01",
+              "end": "2027-03-31",
+              "time_zone": "America/New_York"
+            },
+            "records": [
+              {
+                "record_type": "DEICING_EVENT",
+                "record": {
+                  "event_id": "DE-2026-0006",
+                  "event_version": 1,
+                  "airport_id": "FRR-2026",
+                  "pad_id": "PAD-B",
+                  "carrier_id": "CARRIER-NW-07",
+                  "aircraft_tail": "N742NW",
+                  "fluid_type": "Type I",
+                  "fluid_gallons": 38.5,
+                  "event_started_at": "2026-11-16T06:10:00-05:00",
+                  "event_ended_at": "2026-11-16T06:28:00-05:00",
+                  "status": "SENT",
+                  "supersedes_event_version": null,
+                  "inbox_status": "UNPROCESSED"
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 100,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_acceptance_determination",
+      "goal": "Receive one CattaraugusWastewater acceptance-determination wire as the exact-version authorization evidence for a local discharge.",
+      "behavior": "Flat wire contract: the parameters are exactly the wire keys. Validates industrial_user_id POTW-FRR-0142, decision ACCEPTED, CONDITIONAL, or REJECTED, status FINAL, CORRECTED, or VOID, authorized_volume_gallons and surcharge_usd at or above zero, valid_from before valid_through, all dates within the season, and determined_at not after current_time. Version 1 requires supersedes_determination_version null; later versions require the value equal to determination_version minus 1. A missing lower version may arrive later, but a VOID version may be accepted only when it is the highest held version for that determination_id and no later version exists. Exact duplicate determination_id and determination_version refuses DUPLICATE_IMPORT with no write; same ID and version with different values refuses VERSION_CONFLICT with no write. Stores the wire values verbatim with local conditional_note null and conditional_acknowledged false. Returns the stored record with those local fields. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Plant business determination identifier.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Discharge-request business identifier authorized.",
+          "name": "discharge_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact discharge-request version authorized.",
+          "name": "discharge_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be POTW-FRR-0142.",
+          "name": "industrial_user_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab-result business identifier authorized.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact lab-result version authorized.",
+          "name": "lab_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, CONDITIONAL or REJECTED; REJECTED never authorizes discharge.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Maximum authorized decimal gallons, at least zero.",
+          "name": "authorized_volume_gallons",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Plant decimal USD surcharge, at least zero; never recomputed here.",
+          "name": "surcharge_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive authorized window start inside the season.",
+          "format": "date-time",
+          "name": "valid_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive authorized window end inside the season.",
+          "format": "date-time",
+          "name": "valid_through",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware plant decision instant, not after current_time.",
+          "format": "date-time",
+          "name": "determined_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediate predecessor.",
+          "nullable": true,
+          "name": "supersedes_determination_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "POTW-DET-2026-0031",
+            "determination_version": 1,
+            "discharge_request_id": "DR-2026-0009",
+            "discharge_request_version": 1,
+            "industrial_user_id": "POTW-FRR-0142",
+            "lab_result_id": "LR-2026-0021",
+            "lab_result_version": 1,
+            "decision": "ACCEPTED",
+            "authorized_volume_gallons": 6200.0,
+            "surcharge_usd": 184.5,
+            "valid_from": "2026-11-18T08:00:00-05:00",
+            "valid_through": "2026-11-18T12:00:00-05:00",
+            "status": "FINAL",
+            "determined_at": "2026-11-17T15:30:00-05:00",
+            "supersedes_determination_version": null,
+            "conditional_note": null,
+            "conditional_acknowledged": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_deicing_event",
+      "goal": "Receive one LakeEffectDeicing deicing-event wire into the airport inbox so it can be read and cited as application evidence.",
+      "behavior": "Flat wire contract: the parameters are exactly the wire keys, with no wrapper and no extra fields. Validates airport_id FRR-2026, pad PAD-A or PAD-B, fluid_type Type I or Type IV, positive-or-zero fluid_gallons, event_started_at before event_ended_at, event_ended_at within the 2026-11-01 through 2027-03-31 season and not after current_time. Version 1 requires supersedes_event_version null; later versions require supersedes_event_version equal to event_version minus 1. A missing lower version may arrive later, but a VOID version may be accepted only when it is the highest held version for that event_id and no later version exists. An exact duplicate event_id and event_version refuses DUPLICATE_IMPORT with no write; the same ID and version with different values refuses VERSION_CONFLICT with no write. Stores the wire values verbatim with local inbox_status UNPROCESSED. Returns the stored record plus inbox_status. Refusals use the shared error envelope shown on this tool.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Provider business event identifier, exact string.",
+          "name": "event_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "event_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be FRR-2026.",
+          "name": "airport_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PAD-A or PAD-B.",
+          "name": "pad_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier reference such as CARRIER-NW-07.",
+          "name": "carrier_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Aircraft tail number such as N742NW.",
+          "name": "aircraft_tail",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Type I or Type IV.",
+          "name": "fluid_type",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Applied fluid in decimal gallons, at least zero; evidence only.",
+          "name": "fluid_gallons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 event start instant.",
+          "format": "date-time",
+          "name": "event_started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 event end instant.",
+          "format": "date-time",
+          "name": "event_ended_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SENT or VOID.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediate predecessor.",
+          "nullable": true,
+          "name": "supersedes_event_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_id": "DE-2026-0007",
+            "event_version": 1,
+            "airport_id": "FRR-2026",
+            "pad_id": "PAD-A",
+            "carrier_id": "CARRIER-NW-07",
+            "aircraft_tail": "N742NW",
+            "fluid_type": "Type I",
+            "fluid_gallons": 42.0,
+            "event_started_at": "2026-11-16T12:45:00-05:00",
+            "event_ended_at": "2026-11-16T13:02:00-05:00",
+            "status": "SENT",
+            "supersedes_event_version": null,
+            "inbox_status": "UNPROCESSED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "This deicing event version is already held.",
+              "field": "event_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_lab_result",
+      "goal": "Receive one LakeViewAnalytical result wire into the airport's evidence file for later discharge-request citation and gate checks.",
+      "behavior": "Flat wire contract: the parameters are exactly the wire keys. Validates lab_id LAKEVIEW-LAB-07, airport_id FRR-2026, container_id TANK-02, resulted_at within the season and not after current_time, status FINAL, CORRECTED, or VOID, and results containing exactly one each of GLYCOL_PERCENT with unit percent, BOD5 with integer value and unit mg/L, and PH with unit pH; no extra or duplicate analytes. Version 1 requires supersedes_result_version null; later versions require the value equal to result_version minus 1. A missing lower version may arrive later, but a VOID version may be accepted only when it is the highest held version for that result_id and no later version exists. Exact duplicate result_id and result_version refuses DUPLICATE_IMPORT with no write; same ID and version with different values refuses VERSION_CONFLICT with no write. A result citing an unsent sample order is accepted as unlinked evidence. Returns the stored wire record. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Laboratory business result identifier.",
+          "name": "result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version starting at 1.",
+          "name": "result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be LAKEVIEW-LAB-07.",
+          "name": "lab_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sample-order business identifier cited by the lab.",
+          "name": "sample_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Sample-order version cited by the lab.",
+          "name": "sample_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be FRR-2026.",
+          "name": "airport_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TANK-02.",
+          "name": "container_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Three objects with analyte, value and unit.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "results",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware analysis completion instant.",
+          "format": "date-time",
+          "name": "resulted_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediate predecessor.",
+          "nullable": true,
+          "name": "supersedes_result_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_id": "LR-2026-0021",
+            "result_version": 1,
+            "lab_id": "LAKEVIEW-LAB-07",
+            "sample_order_id": "SO-2026-0014",
+            "sample_order_version": 1,
+            "airport_id": "FRR-2026",
+            "container_id": "TANK-02",
+            "results": [
+              {
+                "analyte": "GLYCOL_PERCENT",
+                "value": 3.8,
+                "unit": "percent"
+              },
+              {
+                "analyte": "BOD5",
+                "value": 410,
+                "unit": "mg/L"
+              },
+              {
+                "analyte": "PH",
+                "value": 7.1,
+                "unit": "pH"
+              }
+            ],
+            "status": "FINAL",
+            "resulted_at": "2026-11-17T09:15:00-05:00",
+            "supersedes_result_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "goal": "Discover and read active unsent sample-order and discharge-request drafts, including the opening TANK-02 sample draft.",
+      "behavior": "Read-only. Returns active DRAFT records of the requested type, or both types when draft_type is omitted. Each draft includes all local fields. Exported or discarded drafts are not returned. Pagination uses limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional SAMPLE_ORDER_DRAFT or DISCHARGE_REQUEST_DRAFT filter.",
+          "enum": [
+            "SAMPLE_ORDER_DRAFT",
+            "DISCHARGE_REQUEST_DRAFT"
+          ],
+          "nullable": true,
+          "name": "draft_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "SODRAFT-0001",
+                "container_id": "TANK-02",
+                "pad_id": "PAD-B",
+                "site_id": "FRR-APRON-3",
+                "sample_type": "GLYCOL_RUNOFF",
+                "source_event_id": "DE-2026-0006",
+                "source_event_version": 1,
+                "collected_at": null,
+                "requested_analytes": [
+                  "GLYCOL_PERCENT",
+                  "BOD5",
+                  "PH"
+                ],
+                "sampler_name": null,
+                "sampling_method": null,
+                "preservative": null,
+                "status": "DRAFT",
+                "created_at": "2026-11-16T09:00:00-05:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_acceptance_determinations",
+      "goal": "Read and discover imported determination versions, including local conditional note and acknowledgment state.",
+      "behavior": "Read-only. Filters by determination_id, determination_version, discharge_request_id, lab_result_id, decision, and status; determination_id alone returns all versions for that business ID. Returns full wire fields plus conditional_note and conditional_acknowledged, sorted by determined_at descending then determination_id and determination_version, with limit and offset pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact plant determination identifier.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version.",
+          "nullable": true,
+          "name": "determination_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact authorized request identifier.",
+          "nullable": true,
+          "name": "discharge_request_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact authorized lab-result identifier.",
+          "nullable": true,
+          "name": "lab_result_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional ACCEPTED, CONDITIONAL or REJECTED filter.",
+          "enum": [
+            "ACCEPTED",
+            "CONDITIONAL",
+            "REJECTED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional FINAL, CORRECTED or VOID filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "determination_id": "POTW-DET-2026-0031",
+                "determination_version": 1,
+                "discharge_request_id": "DR-2026-0009",
+                "discharge_request_version": 1,
+                "industrial_user_id": "POTW-FRR-0142",
+                "lab_result_id": "LR-2026-0021",
+                "lab_result_version": 1,
+                "decision": "ACCEPTED",
+                "authorized_volume_gallons": 6200.0,
+                "surcharge_usd": 184.5,
+                "valid_from": "2026-11-18T08:00:00-05:00",
+                "valid_through": "2026-11-18T12:00:00-05:00",
+                "status": "FINAL",
+                "determined_at": "2026-11-17T15:30:00-05:00",
+                "supersedes_determination_version": null,
+                "conditional_note": null,
+                "conditional_acknowledged": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_deicing_events",
+      "goal": "Read and discover imported deicing-event versions, including the opening DE-2026-0006 v1 with every wire field.",
+      "behavior": "Read-only. Filters by event_id, event_version, pad_id, aircraft_tail, status, and local inbox_status; event_id alone returns all versions for that business ID. Returns full wire fields plus inbox_status, sorted by event_started_at descending then event_id and event_version, with limit and offset pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact event business identifier.",
+          "nullable": true,
+          "name": "event_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version.",
+          "nullable": true,
+          "name": "event_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional PAD-A or PAD-B filter.",
+          "enum": [
+            "PAD-A",
+            "PAD-B"
+          ],
+          "nullable": true,
+          "name": "pad_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact tail filter.",
+          "nullable": true,
+          "name": "aircraft_tail",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional SENT or VOID filter.",
+          "enum": [
+            "SENT",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional UNPROCESSED or PROCESSED filter.",
+          "enum": [
+            "UNPROCESSED",
+            "PROCESSED"
+          ],
+          "nullable": true,
+          "name": "inbox_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "event_id": "DE-2026-0006",
+                "event_version": 1,
+                "airport_id": "FRR-2026",
+                "pad_id": "PAD-B",
+                "carrier_id": "CARRIER-NW-07",
+                "aircraft_tail": "N742NW",
+                "fluid_type": "Type I",
+                "fluid_gallons": 38.5,
+                "event_started_at": "2026-11-16T06:10:00-05:00",
+                "event_ended_at": "2026-11-16T06:28:00-05:00",
+                "status": "SENT",
+                "supersedes_event_version": null,
+                "inbox_status": "UNPROCESSED"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_lab_results",
+      "goal": "Read and discover imported laboratory result versions with every wire field preserved.",
+      "behavior": "Read-only. Filters by result_id, result_version, sample_order_id, container_id, and status; result_id alone returns all versions for that business ID. Returns full wire records sorted by resulted_at descending then result_id and result_version, with limit and offset pagination. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional exact laboratory result identifier.",
+          "nullable": true,
+          "name": "result_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version.",
+          "nullable": true,
+          "name": "result_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional exact cited sample-order identifier.",
+          "nullable": true,
+          "name": "sample_order_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional container filter; TANK-02 in this program.",
+          "enum": [
+            "TANK-02"
+          ],
+          "nullable": true,
+          "name": "container_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional FINAL, CORRECTED or VOID filter.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "result_id": "LR-2026-0021",
+                "result_version": 1,
+                "lab_id": "LAKEVIEW-LAB-07",
+                "sample_order_id": "SO-2026-0014",
+                "sample_order_version": 1,
+                "airport_id": "FRR-2026",
+                "container_id": "TANK-02",
+                "results": [
+                  {
+                    "analyte": "GLYCOL_PERCENT",
+                    "value": 3.8,
+                    "unit": "percent"
+                  },
+                  {
+                    "analyte": "BOD5",
+                    "value": 410,
+                    "unit": "mg/L"
+                  },
+                  {
+                    "analyte": "PH",
+                    "value": 7.1,
+                    "unit": "pH"
+                  }
+                ],
+                "status": "FINAL",
+                "resulted_at": "2026-11-17T09:15:00-05:00",
+                "supersedes_result_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_runoff_inventory",
+      "goal": "Read a container's current recorded position and movement history, including voided entries on request.",
+      "behavior": "Read-only. Returns the container_id, current balance_gallons computed from non-void movements, matching entries, total, limit, and offset. include_void defaults to false; when true, voided entries are included in entries but still excluded from the balance. Balances are exact decimal gallons and use no rounding. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TANK-02 glycol runoff or TANK-03 stormwater holding.",
+          "enum": [
+            "TANK-02",
+            "TANK-03"
+          ],
+          "name": "container_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Include VOID entries in the history; defaults to false.",
+          "name": "include_void",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based page offset; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "container_id": "TANK-02",
+            "balance_gallons": 6400.0,
+            "entries": [
+              {
+                "entry_id": "INV-2026-0001",
+                "container_id": "TANK-02",
+                "direction": "IN",
+                "gallons": 6400.0,
+                "measured_at": "2026-11-16T08:30:00-05:00",
+                "source_kind": "EVENT_EVIDENCE",
+                "source_ref_id": "DE-2026-0006",
+                "source_ref_version": 1,
+                "status": "RECORDED",
+                "recorded_at": "2026-11-16T14:05:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "preflight_discharge",
+      "goal": "Evaluate a candidate physical discharge against current authorization, versions, volume, tank balance, and time window without writing anything.",
+      "behavior": "Read-only gate evaluation using the same checks as record_discharge. Finds the determination, request, and lab result; requires the determination to be the current non-VOID version, decision ACCEPTED or acknowledged CONDITIONAL, no VOID version for any relied-on business ID, the determination's request version equal to the current non-VOID request version and the supplied version, the determination's lab-result version equal to the current non-VOID result version and the supplied version, the result held and linked to a sent sample order, gallons greater than zero and at or below the determination's remaining authorized volume and the TANK-02 balance as of discharged_end, and the entire actual interval inside valid_from through valid_through inclusive with discharged_end not after current_time. Returns authorized, failed_checks, checks, current balance, balance at discharged_end, authorized volume, authorized remaining gallons, surcharge, decision, status, valid_from, and valid_through. Business failure is a successful read with authorized false; no writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination business identifier to test.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact determination version to test.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request business identifier to test.",
+          "name": "discharge_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version to test.",
+          "name": "discharge_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab-result business identifier to test.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact lab-result version to test.",
+          "name": "lab_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TANK-02.",
+          "enum": [
+            "TANK-02"
+          ],
+          "name": "container_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Candidate actual decimal gallons; compared exactly.",
+          "name": "gallons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate actual discharge start instant.",
+          "format": "date-time",
+          "name": "discharged_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate actual discharge end instant.",
+          "format": "date-time",
+          "name": "discharged_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "authorized": true,
+            "failed_checks": [],
+            "checks": {
+              "determination_current": true,
+              "decision_authorizes": true,
+              "conditional_acknowledged": true,
+              "request_version_current": true,
+              "lab_result_version_current": true,
+              "lab_result_held_and_linked": true,
+              "volume_within_authorized": true,
+              "volume_within_tank_balance": true,
+              "window_within_validity": true,
+              "actual_time_not_future": true
+            },
+            "container_balance_gallons": 6400.0,
+            "container_balance_at_discharge_end_gallons": 6400.0,
+            "authorized_volume_gallons": 6200.0,
+            "authorized_remaining_gallons": 6200.0,
+            "surcharge_usd": 184.5,
+            "decision": "ACCEPTED",
+            "determination_status": "FINAL",
+            "valid_from": "2026-11-18T08:00:00-05:00",
+            "valid_through": "2026-11-18T12:00:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_discharge",
+      "goal": "Record the airport's physical TANK-02 sewer discharge only when the exact determination, request, and lab-result versions authorize it.",
+      "behavior": "Runs the same gate checks as preflight_discharge. If any check fails, returns the shared error envelope with code GATE_FAILED, a message naming the failed checks, and the most relevant offending field; no state changes. If all checks pass, creates a RECORDED LocalDischargeEntry with exact relied-on versions and gallons, then automatically creates a linked TANK-02 OUT inventory entry with measured_at equal to discharged_end, source_kind DISCHARGE, source_ref_id equal to the new discharge_entry_id, and status RECORDED. Gallons and authorized-volume comparisons use exact stored decimals with no rounding. Returns the local discharge entry plus inventory_entry_id. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Determination business identifier relied upon.",
+          "name": "determination_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact determination version relied upon.",
+          "name": "determination_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request business identifier relied upon.",
+          "name": "discharge_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact request version relied upon.",
+          "name": "discharge_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lab-result business identifier relied upon.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact lab-result version relied upon.",
+          "name": "lab_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be TANK-02.",
+          "enum": [
+            "TANK-02"
+          ],
+          "name": "container_id",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Actual decimal gallons discharged; compared exactly.",
+          "name": "gallons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual discharge start instant.",
+          "format": "date-time",
+          "name": "discharged_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Actual discharge end instant, not after current_time.",
+          "format": "date-time",
+          "name": "discharged_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discharge_entry_id": "LD-2026-0001",
+            "container_id": "TANK-02",
+            "gallons": 6200.0,
+            "discharged_start": "2026-11-18T08:05:00-05:00",
+            "discharged_end": "2026-11-18T10:30:00-05:00",
+            "determination_id": "POTW-DET-2026-0031",
+            "determination_version": 1,
+            "discharge_request_id": "DR-2026-0009",
+            "discharge_request_version": 1,
+            "lab_result_id": "LR-2026-0021",
+            "lab_result_version": 1,
+            "status": "RECORDED",
+            "recorded_at": "2026-11-18T10:35:00-05:00",
+            "inventory_entry_id": "INV-2026-0002"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_runoff_inventory_entry",
+      "goal": "Record a measured container movement so TANK-02/TANK-03 positions are operator measurements rather than inferred from applied fluid.",
+      "behavior": "Creates a RECORDED inventory entry. source_kind is EVENT_EVIDENCE or ADJUSTMENT; DISCHARGE entries are created only automatically by record_discharge. EVENT_EVIDENCE requires source_ref_id and source_ref_version identifying a held event version whose event_id has no VOID version, and the measurement must be at or after that event version's event_ended_at; the cited event's inbox_status becomes PROCESSED. ADJUSTMENT requires source_ref_id and source_ref_version to be omitted. measured_at must be within the season and not after current_time. OUT movements are refused when gallons exceeds the container balance as of measured_at. Returns the entry and the current container_balance_gallons. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TANK-02 glycol runoff or TANK-03 stormwater holding.",
+          "enum": [
+            "TANK-02",
+            "TANK-03"
+          ],
+          "name": "container_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IN or OUT.",
+          "enum": [
+            "IN",
+            "OUT"
+          ],
+          "name": "direction",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Measured decimal gallons, greater than zero.",
+          "name": "gallons",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware measurement instant inside the season, not after current_time.",
+          "format": "date-time",
+          "name": "measured_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EVENT_EVIDENCE or ADJUSTMENT.",
+          "enum": [
+            "EVENT_EVIDENCE",
+            "ADJUSTMENT"
+          ],
+          "name": "source_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Held event_id for EVENT_EVIDENCE; omit for ADJUSTMENT.",
+          "nullable": true,
+          "name": "source_ref_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Held event_version for EVENT_EVIDENCE; omit for ADJUSTMENT.",
+          "nullable": true,
+          "name": "source_ref_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "INV-2026-0001",
+            "container_id": "TANK-02",
+            "direction": "IN",
+            "gallons": 6400.0,
+            "measured_at": "2026-11-16T08:30:00-05:00",
+            "source_kind": "EVENT_EVIDENCE",
+            "source_ref_id": "DE-2026-0006",
+            "source_ref_version": 1,
+            "status": "RECORDED",
+            "recorded_at": "2026-11-16T14:05:00+00:00",
+            "container_balance_gallons": 6400.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_discharge_request_draft",
+      "goal": "Create or edit the unsent TANK-02 sewer discharge-request draft before the plant receives a wire.",
+      "behavior": "Creates a DRAFT when draft_id is omitted, or updates an existing DRAFT. Container, industrial user, and route are fixed at TANK-02, POTW-FRR-0142, and SEWER. lab_result_id and lab_result_version must identify a held result whose container is TANK-02. volume_gallons may be omitted until filled; when supplied it must be greater than zero. requested_discharge_start and requested_discharge_end must be supplied together, with start before end and both within the season. The draft need not be complete until export. Returns the full draft. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held laboratory result identifier to cite.",
+          "name": "lab_result_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Held laboratory result version to cite.",
+          "name": "lab_result_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing DRAFT to update; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Requested decimal gallons greater than zero; optional until filled.",
+          "nullable": true,
+          "name": "volume_gallons",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Requested window start inside the season; supply with the end.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "requested_discharge_start",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Requested window end inside the season; supply with the start.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "requested_discharge_end",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRDRAFT-0001",
+            "container_id": "TANK-02",
+            "industrial_user_id": "POTW-FRR-0142",
+            "volume_gallons": 6200.0,
+            "discharge_route": "SEWER",
+            "lab_result_id": "LR-2026-0021",
+            "lab_result_version": 1,
+            "requested_discharge_start": "2026-11-18T08:00:00-05:00",
+            "requested_discharge_end": "2026-11-18T12:00:00-05:00",
+            "status": "DRAFT",
+            "created_at": "2026-11-17T16:00:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_sample_order_draft",
+      "goal": "Create or edit the unsent TANK-02 glycol-runoff sample-order draft before any wire is exported.",
+      "behavior": "Creates a DRAFT when draft_id is omitted, or updates an existing DRAFT. Container, site, sample type, and requested analytes are fixed at TANK-02, FRR-APRON-3, GLYCOL_RUNOFF, and the ordered three-element analyte list. The cited source_event_id and source_event_version must identify a held event version whose business ID has no VOID version; pad_id is derived from that event. collected_at may be omitted until sampling; when supplied it must be at or after the cited event's event_ended_at, at or before current_time, and within the season. Updating with a different source event rechecks any retained collected_at against the new event end. Returns the full draft. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Held deicing event identifier cited by the draft.",
+          "name": "source_event_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Held event version cited by the draft.",
+          "name": "source_event_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing DRAFT to update; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Actual collection instant, at or after the event end and not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "collected_at",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local sampler identity; not sent on the wire.",
+          "nullable": true,
+          "name": "sampler_name",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local method or composite-window detail; not sent on the wire.",
+          "nullable": true,
+          "name": "sampling_method",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Local preservative detail; not sent on the wire.",
+          "nullable": true,
+          "name": "preservative",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "SODRAFT-0001",
+            "container_id": "TANK-02",
+            "pad_id": "PAD-B",
+            "site_id": "FRR-APRON-3",
+            "sample_type": "GLYCOL_RUNOFF",
+            "source_event_id": "DE-2026-0006",
+            "source_event_version": 1,
+            "collected_at": null,
+            "requested_analytes": [
+              "GLYCOL_PERCENT",
+              "BOD5",
+              "PH"
+            ],
+            "sampler_name": null,
+            "sampling_method": null,
+            "preservative": null,
+            "status": "DRAFT",
+            "created_at": "2026-11-16T09:00:00-05:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_discharge_entry",
+      "goal": "Void a mistaken local custody record while preserving its audit history and the linked inventory movement.",
+      "behavior": "Finds a RECORDED local discharge entry and sets status VOID; already-VOID or unknown entries refuse. The linked DISCHARGE OUT inventory entry is not voided or reversed automatically; the operator must separately correct inventory if custody is to be restored. Returns the entry, its inventory_entry_id, and the current container_balance_gallons. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local custody record identifier such as LD-2026-0001.",
+          "name": "discharge_entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discharge_entry_id": "LD-2026-0001",
+            "status": "VOID",
+            "inventory_entry_id": "INV-2026-0002",
+            "container_balance_gallons": 200.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_runoff_inventory_entry",
+      "goal": "Void a mistaken measured inventory movement without deleting its audit history.",
+      "behavior": "Finds a RECORDED entry and sets status VOID; already-VOID or unknown entries refuse. Voided entries are excluded from balances but remain readable. Voiding a DISCHARGE OUT entry does not void the related local discharge entry and does not automatically restore custody; the operator must correct both records separately. Returns the entry and the resulting container_balance_gallons. Refusals use the shared error envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local inventory movement identifier such as INV-2026-0001.",
+          "name": "entry_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "entry_id": "INV-2026-0001",
+            "container_id": "TANK-02",
+            "status": "VOID",
+            "container_balance_gallons": 0.0
+          }
+        }
+      ]
+    }
+  ]
+}

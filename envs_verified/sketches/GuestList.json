@@ -1,0 +1,1829 @@
+{
+  "name": "GuestList",
+  "description": "Registration coordinator's roster of record for the 2026 Watershed Practice Forum at Kettler Hall, Bloomington, Indiana. Mirrors published sessions with their capacity, registers or waitlists invitees, versions their dietary and accessibility statements, and issues the citable headcount confirmation with a frozen participant list that the venue and caterer work from.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SessionMirror",
+      "role": "The coordinator's recorded read of one published SessionBoard session; the only precondition for any roster write and the source of meeting kind, local time, room, capacity, reserved places and published status.",
+      "visibility": "direct",
+      "lifecycle": "Created or re-read by record_session_mirror, retired by void_session_mirror and reactivated by a later read; roster_revision advances on every roster change and is what headcount confirmations freeze and compare against; confirmed, waitlisted and available counts are derived on every read.",
+      "fields": [
+        {
+          "name": "mirror_id",
+          "type": "string",
+          "description": "Stable local identifier, format MIR-0001."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Published SessionBoard session reference; the business key registrations, participant lists and confirmations cite."
+        },
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "Published schedule version this read was taken from; a newer read replaces it and the old value moves into prior_reads."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Published meeting title."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Meeting date in the forum time zone, YYYY-MM-DD."
+        },
+        {
+          "name": "start",
+          "type": "object",
+          "description": "Instant triple {time_zone, local, utc}; UTC derived at -04:00 for 6-8 August 2026."
+        },
+        {
+          "name": "end",
+          "type": "object",
+          "description": "Instant triple with the same keys; must be after start."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Room on the mirrored version, or null when that version pinned no room."
+        },
+        {
+          "name": "places",
+          "type": "integer",
+          "description": "Registration capacity from the published entry: 40 keynote, 20 roundtable."
+        },
+        {
+          "name": "places_held",
+          "type": "integer",
+          "description": "Places reserved outside registration and not registrable; 2 on the roundtable for the speaker and panelist, 0 on the keynote."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "SCHEDULED or CANCELLED as published; CANCELLED blocks new registrations, promotions and new confirmations without erasing existing rows."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timestamp with offset of this read; the earliest instant a headcount cut-off may name."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True after void_session_mirror retires the read; blocks roster writes until a corrected read is recorded."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "MIS_KEYED_SESSION, WRONG_SCHEDULE_VERSION or DUPLICATE_MIRROR, otherwise null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Local timestamp of the void, otherwise null."
+        },
+        {
+          "name": "roster_revision",
+          "type": "integer",
+          "description": "Monotonic counter of roster changes; a confirmation frozen at a lower value is reported stale."
+        },
+        {
+          "name": "prior_reads",
+          "type": "array",
+          "description": "Earlier reads of the same session (schedule version, times, room, places, held places, status, recorded_at), newest first."
+        }
+      ]
+    },
+    {
+      "name": "Registration",
+      "role": "One person's place, waitlist position or withdrawal in one mirrored meeting; the row participant lists and confirmation lines are built from.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_attendee as CONFIRMED or WAITLISTED; WAITLISTED becomes CONFIRMED only through promote_waitlisted_registration; an active row becomes WITHDRAWN through withdraw_registration or VOIDED through void_registration, both terminal, with recovery only as a fresh registration under a new reference; every transition bumps roster_revision and appends a RegistrationEvent.",
+      "fields": [
+        {
+          "name": "registration_reference",
+          "type": "string",
+          "description": "Stable local identifier, format REG-2026-000001."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Mirrored session the place belongs to."
+        },
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "Published version held when the person registered; informational only."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Participant name; correctable through correct_participant_statement."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Duplicate key within a session, compared case-insensitively; correctable."
+        },
+        {
+          "name": "organisation",
+          "type": "string",
+          "description": "Optional free-text affiliation, otherwise null."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "SPEAKER, PANELIST, INVITEE, STAFF or PRESS."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CONFIRMED, WAITLISTED, WITHDRAWN or VOIDED."
+        },
+        {
+          "name": "waitlist_position",
+          "type": "integer",
+          "description": "Ascending FIFO position assigned once when waitlisted (one greater than the highest ever assigned on that session, never renumbered); null otherwise."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "Local timestamp with offset; the instant an as-of cut-off compares against."
+        },
+        {
+          "name": "source",
+          "type": "string",
+          "description": "PORTAL_SELF_SERVICE or COORDINATOR_ENTRY."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Opaque AttendeePortal request reference for a portal registration, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Local timestamp of withdrawal, otherwise null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "WITHDRAWN_BY_INVITEE, NO_LONGER_ATTENDING or MEETING_CANCELLED, otherwise null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "MIS_KEYED_SESSION, MIS_KEYED_IDENTITY or DUPLICATE_REGISTRATION, otherwise null."
+        },
+        {
+          "name": "current_statement_version_number",
+          "type": "integer",
+          "description": "Version of the participant statement in force; a correction must name it as expected."
+        }
+      ]
+    },
+    {
+      "name": "ParticipantStatement",
+      "role": "Immutable numbered version of one registrant's dietary and accessibility declaration, so a changed requirement is a new version a later confirmation can freeze.",
+      "visibility": "indirect",
+      "lifecycle": "Version 1 written by register_attendee with reason INITIAL_STATEMENT; later versions appended by correct_participant_statement, each naming the version it supersedes; read through get_registration and frozen into confirmation lines; never edited or deleted.",
+      "fields": [
+        {
+          "name": "registration_reference",
+          "type": "string",
+          "description": "Registration whose declaration this version holds."
+        },
+        {
+          "name": "statement_version_number",
+          "type": "integer",
+          "description": "1, 2, 3 ... per registration, contiguous."
+        },
+        {
+          "name": "supersedes_statement_version_number",
+          "type": "integer",
+          "description": "Version replaced by this one; null on version 1."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free-text remark, otherwise null."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "INITIAL_STATEMENT, DIETARY_CHANGED, ACCESSIBILITY_CHANGED, BOTH_CHANGED or IDENTITY_CORRECTED."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Local timestamp with offset; an as-of cut-off uses the newest version recorded at or before that instant."
+        }
+      ]
+    },
+    {
+      "name": "HeadcountConfirmation",
+      "role": "The citable headcount confirmation reference with a frozen participant list and counts evaluated as of a stated local cut-off.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_headcount_confirmation, which freezes lines and counts and marks the prior CURRENT confirmation SUPERSEDED with links both ways; never edited, replaced only by issuing again; citable status withdrawn by void_headcount_confirmation; get_headcount_confirmation reports staleness, session cancellation and mirror voiding.",
+      "fields": [
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "Stable local identifier, format HCC-2026-0001; the shared cited reference."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Mirrored session this count was taken for."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING copied from the mirror."
+        },
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "Informational copy of the mirrored published version at issue."
+        },
+        {
+          "name": "confirmed_count",
+          "type": "integer",
+          "description": "CONFIRMED registrations in force at the cut-off; the only number the caterer orders against."
+        },
+        {
+          "name": "waitlisted_count",
+          "type": "integer",
+          "description": "WAITLISTED registrations at the cut-off."
+        },
+        {
+          "name": "places",
+          "type": "integer",
+          "description": "Capacity snapshot at issue."
+        },
+        {
+          "name": "places_held",
+          "type": "integer",
+          "description": "Reserved-place snapshot at issue."
+        },
+        {
+          "name": "as_of_local",
+          "type": "object",
+          "description": "Cut-off instant triple {time_zone, local, utc}."
+        },
+        {
+          "name": "cut_off_note",
+          "type": "string",
+          "description": "Free-text description of the cut-off, otherwise null."
+        },
+        {
+          "name": "roster_revision_at_issue",
+          "type": "integer",
+          "description": "Roster revision frozen at issue; a higher current revision makes the confirmation stale."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or VOIDED; only CURRENT is citable."
+        },
+        {
+          "name": "supersedes_headcount_confirmation_reference",
+          "type": "string",
+          "description": "Confirmation this one replaced, otherwise null."
+        },
+        {
+          "name": "superseded_by_headcount_confirmation_reference",
+          "type": "string",
+          "description": "Confirmation that replaced this one, otherwise null."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Local timestamp with offset of issue."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_SESSION, WRONG_CUTOFF or DUPLICATE_CONFIRMATION, otherwise null."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Frozen participant list, one row per confirmed registrant at the cut-off: {registration_reference, full_name, role, dietary_code, accessibility_code, statement_version_number}; never changes."
+        }
+      ]
+    },
+    {
+      "name": "RegistrationEvent",
+      "role": "Append-only trail row making every roster transition explainable after the row itself becomes terminal.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every registration, statement, withdrawal, promotion, void and confirmation tool; read through get_registration and get_headcount_confirmation; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Stable identifier, format EVT-000001, in append order."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "REGISTERED, WAITLISTED, STATEMENT_CORRECTED, WITHDRAWN, PROMOTED, VOIDED, HEADCOUNT_ISSUED or HEADCOUNT_VOIDED."
+        },
+        {
+          "name": "registration_reference",
+          "type": "string",
+          "description": "Registration the event concerns, otherwise null."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Session the event concerns."
+        },
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "Confirmation the event concerns, otherwise null."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Local timestamp with offset; a withdrawal or void at or before a cut-off excludes that registration from that count."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code supplied on the transition, otherwise null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional free text, otherwise null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of fields the event changed."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_participant_statement",
+      "goal": "Appends a new numbered dietary and accessibility statement version, optionally repairing name, email or role, so a changed requirement reaches the caterer through a superseding confirmation without altering earlier versions.",
+      "behavior": "Preconditions: registration CONFIRMED or WAITLISTED on a non-voided mirror; expected version equals the current one; at least one of the code or identity fields supplied and every code closed-set. Effect: appends a new statement version carrying the previous codes for unsupplied fields, supersedes the prior version, updates supplied header fields (refusing an email already active on the session), advances the current version, bumps roster_revision, appends the event and reports any CURRENT confirmation as stale. Refuses a terminal registration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration being corrected, from list_registrations.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The statement version last read; a mismatch is refused so a concurrent correction is never overwritten.",
+          "name": "expected_statement_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DIETARY_CHANGED, ACCESSIBILITY_CHANGED, BOTH_CHANGED or IDENTITY_CORRECTED; it must describe exactly the fields supplied, so an identity correction cannot drop a dietary or accessibility code and a code change cannot carry identity fields.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; omit to keep.",
+          "nullable": true,
+          "name": "dietary_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER; omit to keep.",
+          "nullable": true,
+          "name": "accessibility_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected name; omit to keep.",
+          "nullable": true,
+          "name": "full_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email; omit to keep. It must not be an active registration on the same session.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SPEAKER, PANELIST, INVITEE, STAFF or PRESS; omit to keep.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional remark stored on the new statement version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000004",
+            "status": "CONFIRMED",
+            "current_statement_version_number": 2,
+            "statement": {
+              "statement_version_number": 2,
+              "supersedes_statement_version_number": 1,
+              "dietary_code": "GLUTEN_FREE",
+              "accessibility_code": "NONE",
+              "note": "Coeliac diagnosis confirmed.",
+              "change_reason_code": "DIETARY_CHANGED",
+              "recorded_at": "2026-07-20T11:02:10-04:00"
+            },
+            "header": {
+              "full_name": "Marta Reyes",
+              "email": "marta.reyes@example.org",
+              "role": "INVITEE"
+            },
+            "session_reference": "SES-2026-RT01",
+            "roster_revision": 19,
+            "stale_headcount_confirmation_reference": "HCC-2026-0001",
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 18,
+              "waitlisted_count": 1,
+              "available_places": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "STATEMENT_VERSION_CONFLICT",
+            "error_description": "expected_statement_version_number does not match the current statement version.",
+            "field": "expected_statement_version_number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_headcount_confirmation",
+      "goal": "The read the venue and caterer cite: returns one confirmation's frozen lines and counts, its cut-off, supersession links and whether it is still usable for its session.",
+      "behavior": "Pure read by reference. Returns the confirmation as issued with frozen lines and counts, the as-of local and UTC instants, status, both supersession links, issued_at, and usability flags: stale when the session's roster_revision exceeds roster_revision_at_issue, session_cancelled, session_mirror_voided, and citable true only when status is CURRENT and none of those flags is set. Reading changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmation reference from issue_headcount_confirmation or list_headcount_confirmations.",
+          "name": "headcount_confirmation_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "headcount_confirmation_reference": "HCC-2026-0001",
+            "session_reference": "SES-2026-RT01",
+            "meeting_kind": "ROUNDTABLE",
+            "schedule_version_number": 1,
+            "confirmed_count": 18,
+            "waitlisted_count": 0,
+            "places": 20,
+            "places_held": 2,
+            "as_of_local": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-07-20T12:00:00",
+              "utc": "2026-07-20T16:00:00Z"
+            },
+            "cut_off_note": "as of 20 July 12:00 local",
+            "roster_revision_at_issue": 18,
+            "current_roster_revision": 19,
+            "status": "CURRENT",
+            "supersedes_headcount_confirmation_reference": null,
+            "superseded_by_headcount_confirmation_reference": null,
+            "issued_at": "2026-07-20T12:05:12-04:00",
+            "void_reason_code": null,
+            "lines": [
+              {
+                "registration_reference": "REG-2026-000004",
+                "full_name": "Marta Reyes",
+                "role": "INVITEE",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "NONE",
+                "statement_version_number": 1
+              }
+            ],
+            "stale": true,
+            "session_cancelled": false,
+            "session_mirror_voided": false,
+            "citable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "CONFIRMATION_NOT_FOUND",
+            "error_description": "No headcount confirmation exists with this reference.",
+            "field": "headcount_confirmation_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_participant_list",
+      "goal": "Serves the live participant list the venue coordinator retrieves for an affected booking: attendees, their dietary and accessibility codes and the capacity position, without freezing anything.",
+      "behavior": "Pure read by session_reference. Returns the session summary, confirmed and waitlisted counts, places, places_held, available_places, roster_revision, line rows for the requested status (CONFIRMED default, or WAITLISTED) with registration_reference, full_name, role, dietary_code, accessibility_code, statement_version_number and registered_at, plus a dietary_summary per code. Refuses an unknown or never-mirrored session.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session whose roster is read, from list_session_mirrors.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED (default) or WAITLISTED; selects which line rows are returned.",
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Line rows per page, 1-200; defaults to 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Continuation token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "continuation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "SES-2026-RT01",
+            "meeting_kind": "ROUNDTABLE",
+            "title": "Practitioner Roundtable",
+            "start": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-08-07T12:30:00",
+              "utc": "2026-08-07T16:30:00Z"
+            },
+            "room_name": null,
+            "schedule_version_number": 1,
+            "session_status": "SCHEDULED",
+            "places": 20,
+            "places_held": 2,
+            "confirmed_count": 18,
+            "waitlisted_count": 0,
+            "available_places": 0,
+            "roster_revision": 18,
+            "pagination": {
+              "object_count": 18,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "continuation": null,
+              "has_more_items": false
+            },
+            "lines": [
+              {
+                "registration_reference": "REG-2026-000004",
+                "full_name": "Marta Reyes",
+                "role": "INVITEE",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "NONE",
+                "statement_version_number": 1,
+                "registered_at": "2026-07-14T11:02:11-04:00"
+              }
+            ],
+            "dietary_summary": {
+              "NONE": 12,
+              "VEGETARIAN": 3,
+              "VEGAN": 1,
+              "GLUTEN_FREE": 1,
+              "NUT_FREE": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "SESSION_NOT_MIRRORED",
+            "error_description": "No session mirror exists for this session reference.",
+            "field": "session_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed code sets, forum constants, published session references and the capacity rule before any roster write.",
+      "behavior": "Pure read; stores nothing. Returns the forum block, the current clock in local and UTC form, every closed code set used by the write tools, the two published forum meetings with their session references, capacities and whether a mirror already exists for each, and the capacity rule.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forum": {
+              "name": "2026 Watershed Practice Forum",
+              "dates": "2026-08-06/2026-08-07",
+              "venue": "Kettler Hall, Bloomington, Indiana, USA",
+              "time_zone": "America/Indiana/Indianapolis",
+              "utc_offset": "-04:00"
+            },
+            "current_time": {
+              "utc": "2026-07-20T14:00:00Z",
+              "local": "2026-07-20T10:00:00-04:00"
+            },
+            "code_sets": {
+              "meeting_kind": [
+                "KEYNOTE",
+                "ROUNDTABLE",
+                "BRIEFING"
+              ],
+              "dietary_code": [
+                "NONE",
+                "VEGETARIAN",
+                "VEGAN",
+                "GLUTEN_FREE",
+                "NUT_FREE"
+              ],
+              "accessibility_code": [
+                "NONE",
+                "STEP_FREE",
+                "WHEELCHAIR_SPACE",
+                "SIGN_INTERPRETER"
+              ],
+              "participant_role": [
+                "SPEAKER",
+                "PANELIST",
+                "INVITEE",
+                "STAFF",
+                "PRESS"
+              ],
+              "registration_status": [
+                "CONFIRMED",
+                "WAITLISTED",
+                "WITHDRAWN",
+                "VOIDED"
+              ],
+              "registration_source": [
+                "PORTAL_SELF_SERVICE",
+                "COORDINATOR_ENTRY"
+              ],
+              "confirmation_status": [
+                "CURRENT",
+                "SUPERSEDED",
+                "VOIDED"
+              ]
+            },
+            "forum_meetings": [
+              {
+                "session_reference": "SES-2026-RT01",
+                "meeting_kind": "ROUNDTABLE",
+                "title": "Practitioner Roundtable",
+                "local_date": "2026-08-07",
+                "start_local_time": "12:30:00",
+                "end_local_time": "13:30:00",
+                "places": 20,
+                "mirror_recorded": true
+              },
+              {
+                "session_reference": "SES-2026-KN01",
+                "meeting_kind": "KEYNOTE",
+                "title": "Watershed Practice Keynote",
+                "local_date": "2026-08-07",
+                "start_local_time": "09:00:00",
+                "end_local_time": "10:00:00",
+                "places": 40,
+                "mirror_recorded": false
+              }
+            ],
+            "capacity_rule": "available_places = places - places_held - confirmed_count; CONFIRMED when available_places >= 1, otherwise WAITLISTED at the next position"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 500,
+            "error": "REFERENCE_DATA_UNAVAILABLE",
+            "error_description": "Reference data could not be read.",
+            "field": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registration",
+      "goal": "Reads one registration with its statement chain, waitlist position, status history and event trail, so the coordinator can answer a participant and confirm a correction or withdrawal took effect.",
+      "behavior": "Pure read by reference. Returns the header, every statement version newest first with the current flagged, the event trail in append order, live session counts, mirror-voided and session status, and whether a CURRENT confirmation went stale because of this row. Unknown reference is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local registration reference from register_attendee or list_registrations.",
+          "name": "registration_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000019",
+            "session_reference": "SES-2026-RT01",
+            "schedule_version_number": 1,
+            "full_name": "Priya Raman",
+            "email": "priya.raman@example.org",
+            "organisation": null,
+            "role": "INVITEE",
+            "status": "WAITLISTED",
+            "waitlist_position": 1,
+            "registered_at": "2026-07-20T10:21:44-04:00",
+            "source": "PORTAL_SELF_SERVICE",
+            "source_reference": "PORTAL-REQ-88213",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "void_reason_code": null,
+            "current_statement_version_number": 1,
+            "statements": [
+              {
+                "statement_version_number": 1,
+                "supersedes_statement_version_number": null,
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "WHEELCHAIR_SPACE",
+                "note": null,
+                "change_reason_code": "INITIAL_STATEMENT",
+                "recorded_at": "2026-07-20T10:21:44-04:00"
+              }
+            ],
+            "events": [
+              {
+                "event_reference": "EVT-000019",
+                "event_kind": "WAITLISTED",
+                "occurred_at": "2026-07-20T10:21:44-04:00",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": [
+                  "status",
+                  "waitlist_position"
+                ]
+              }
+            ],
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 18,
+              "waitlisted_count": 1,
+              "available_places": 0
+            },
+            "session_mirror_voided": false,
+            "session_status": "SCHEDULED",
+            "current_headcount_confirmation_reference": null,
+            "current_confirmation_stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "REGISTRATION_NOT_FOUND",
+            "error_description": "No registration exists with this reference.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_headcount_confirmation",
+      "goal": "Issues the citable headcount confirmation reference with a frozen participant list and counts as of a stated local cut-off, which the caterer orders against and the venue reads for the affected booking.",
+      "behavior": "Preconditions: non-voided SCHEDULED mirror; as_of_local not later than the current instant and not earlier than the mirror's recorded_at; at least one CONFIRMED registration in force at the cut-off. Effect: evaluates the roster at the cut-off (CONFIRMED with registered_at at or before it and no withdrawal or void at or before it; each line carries the statement version current then), freezes counts, places, lines, roster_revision_at_issue and the UTC instant, allocates the reference, marks the prior CURRENT confirmation SUPERSEDED with links both ways, and appends the event. A future cut-off is refused, so a count is issued only once the clock passes it or at the actual current instant.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session with a current mirror, from list_session_mirrors.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cut-off instant in the forum time zone as YYYY-MM-DDTHH:MM:SS, at or after the first read of the mirrored schedule version and at or before the current instant.",
+          "name": "as_of_local",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional description of the cut-off, e.g. 'as of 20 July 12:00 local'.",
+          "nullable": true,
+          "name": "cut_off_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "headcount_confirmation_reference": "HCC-2026-0001",
+            "session_reference": "SES-2026-RT01",
+            "meeting_kind": "ROUNDTABLE",
+            "schedule_version_number": 1,
+            "confirmed_count": 18,
+            "waitlisted_count": 0,
+            "places": 20,
+            "places_held": 2,
+            "as_of_local": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-07-20T12:00:00",
+              "utc": "2026-07-20T16:00:00Z"
+            },
+            "cut_off_note": "as of 20 July 12:00 local",
+            "roster_revision_at_issue": 18,
+            "status": "CURRENT",
+            "supersedes_headcount_confirmation_reference": null,
+            "superseded_by_headcount_confirmation_reference": null,
+            "issued_at": "2026-07-20T12:05:12-04:00",
+            "lines": [
+              {
+                "registration_reference": "REG-2026-000004",
+                "full_name": "Marta Reyes",
+                "role": "INVITEE",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "NONE",
+                "statement_version_number": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "CUTOFF_IN_FUTURE",
+            "error_description": "as_of_local is later than the current instant; a future-dated headcount cannot be issued.",
+            "field": "as_of_local"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_headcount_confirmations",
+      "goal": "Discovery of the confirmations issued for a session so the coordinator can see which is current, which were superseded and pick a reference to read or void.",
+      "behavior": "Pure read with continuation pagination, newest first. Optional filters session_reference, status and an inclusive local cut-off date range as_of_from/as_of_to combine. Each row carries counts, the cut-off triple, supersession links and the stale flag against the current roster revision.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one session; omit for all.",
+          "nullable": true,
+          "name": "session_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT, SUPERSEDED or VOIDED; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local cut-off date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "as_of_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local cut-off date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "as_of_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200; defaults to 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Continuation token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "continuation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 2,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "continuation": null,
+              "has_more_items": false
+            },
+            "headcount_confirmations": [
+              {
+                "headcount_confirmation_reference": "HCC-2026-0002",
+                "session_reference": "SES-2026-RT01",
+                "confirmed_count": 18,
+                "waitlisted_count": 0,
+                "places": 20,
+                "places_held": 2,
+                "as_of_local": {
+                  "time_zone": "America/Indiana/Indianapolis",
+                  "local": "2026-07-20T15:00:00",
+                  "utc": "2026-07-20T19:00:00Z"
+                },
+                "roster_revision_at_issue": 19,
+                "status": "CURRENT",
+                "supersedes_headcount_confirmation_reference": "HCC-2026-0001",
+                "superseded_by_headcount_confirmation_reference": null,
+                "stale": false
+              },
+              {
+                "headcount_confirmation_reference": "HCC-2026-0001",
+                "session_reference": "SES-2026-RT01",
+                "confirmed_count": 18,
+                "waitlisted_count": 0,
+                "places": 20,
+                "places_held": 2,
+                "as_of_local": {
+                  "time_zone": "America/Indiana/Indianapolis",
+                  "local": "2026-07-20T12:00:00",
+                  "utc": "2026-07-20T16:00:00Z"
+                },
+                "roster_revision_at_issue": 18,
+                "status": "SUPERSEDED",
+                "supersedes_headcount_confirmation_reference": null,
+                "superseded_by_headcount_confirmation_reference": "HCC-2026-0002",
+                "stale": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "INVALID_FILTER",
+            "error_description": "status must be CURRENT, SUPERSEDED or VOIDED.",
+            "field": "status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_registrations",
+      "goal": "Discovery of roster rows for one session so the coordinator can review the roster, find a participant and pick the reference a correction, withdrawal or promotion will act on.",
+      "behavior": "Pure read with continuation pagination ordered by registered_at then reference. Filters by required session_reference plus optional status, role and case-insensitive search over name, email and organisation. Rows carry header fields, current codes and version, and waitlist position.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session whose roster is listed, from list_session_mirrors.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CONFIRMED, WAITLISTED, WITHDRAWN or VOIDED; omit for all.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "SPEAKER, PANELIST, INVITEE, STAFF or PRESS; omit for all.",
+          "nullable": true,
+          "name": "role",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive fragment matched against full_name, email and organisation.",
+          "nullable": true,
+          "name": "search",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200; defaults to 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Continuation token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "continuation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 19,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "continuation": null,
+              "has_more_items": false
+            },
+            "registrations": [
+              {
+                "registration_reference": "REG-2026-000019",
+                "session_reference": "SES-2026-RT01",
+                "full_name": "Priya Raman",
+                "email": "priya.raman@example.org",
+                "role": "INVITEE",
+                "status": "WAITLISTED",
+                "waitlist_position": 1,
+                "registered_at": "2026-07-20T10:21:44-04:00",
+                "current_statement_version_number": 1,
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "WHEELCHAIR_SPACE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "INVALID_FILTER",
+            "error_description": "status must be CONFIRMED, WAITLISTED, WITHDRAWN or VOIDED.",
+            "field": "status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_session_mirrors",
+      "goal": "Discovery of mirrored sessions with capacities, live counts and whether a current confirmation exists, so the coordinator can pick the session before registering, listing or confirming.",
+      "behavior": "Pure read with continuation pagination. Filters meeting_kind, session_reference, local_date and include_voided (default false) combine. Counts are derived from current rows. Each row reports the current confirmation reference and whether it is stale.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; omit for all kinds.",
+          "nullable": true,
+          "name": "meeting_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one session reference.",
+          "nullable": true,
+          "name": "session_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to mirrors on this local date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "local_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include voided mirrors; defaults to false.",
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-200; defaults to 50.",
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Continuation token from the previous page; omit for the first page.",
+          "nullable": true,
+          "name": "continuation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 1,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "continuation": null,
+              "has_more_items": false
+            },
+            "session_mirrors": [
+              {
+                "mirror_id": "MIR-0001",
+                "session_reference": "SES-2026-RT01",
+                "schedule_version_number": 1,
+                "meeting_kind": "ROUNDTABLE",
+                "title": "Practitioner Roundtable",
+                "local_date": "2026-08-07",
+                "start": {
+                  "time_zone": "America/Indiana/Indianapolis",
+                  "local": "2026-08-07T12:30:00",
+                  "utc": "2026-08-07T16:30:00Z"
+                },
+                "end": {
+                  "time_zone": "America/Indiana/Indianapolis",
+                  "local": "2026-08-07T13:30:00",
+                  "utc": "2026-08-07T17:30:00Z"
+                },
+                "room_name": null,
+                "places": 20,
+                "places_held": 2,
+                "session_status": "SCHEDULED",
+                "recorded_at": "2026-07-13T09:30:00-04:00",
+                "is_voided": false,
+                "roster_revision": 18,
+                "confirmed_count": 18,
+                "waitlisted_count": 0,
+                "available_places": 0,
+                "current_headcount_confirmation_reference": null,
+                "current_confirmation_stale": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "INVALID_FILTER",
+            "error_description": "meeting_kind must be KEYNOTE, ROUNDTABLE or BRIEFING.",
+            "field": "meeting_kind"
+          }
+        }
+      ]
+    },
+    {
+      "name": "promote_waitlisted_registration",
+      "goal": "Moves one waitlisted registration into a free place as an explicit coordinator decision after a withdrawal or capacity change.",
+      "behavior": "Preconditions: registration WAITLISTED, non-voided SCHEDULED mirror, available_places >= 1. Effect: sets CONFIRMED, clears waitlist_position, bumps roster_revision, appends the event and makes a CURRENT confirmation stale. Order is advisory, so a later position may be promoted while a place is free; the response reports the remaining lowest-position WAITLISTED reference. Refuses a non-waitlisted row, no free place, or a CANCELLED session.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Waitlisted registration to promote, from list_registrations with status WAITLISTED.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored on the promotion event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000019",
+            "session_reference": "SES-2026-RT01",
+            "status": "CONFIRMED",
+            "waitlist_position": null,
+            "promoted_at": "2026-07-20T10:47:19-04:00",
+            "roster_revision": 21,
+            "stale_headcount_confirmation_reference": null,
+            "next_waitlisted_registration_reference": null,
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 18,
+              "waitlisted_count": 0,
+              "available_places": 0
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "NO_AVAILABLE_PLACE",
+            "error_description": "No registrable place is free on this session.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_session_mirror",
+      "goal": "Records the coordinator's read of a published session so registrations, participant lists and confirmations can cite it; the keynote mirror must be recorded this way before any keynote registration is accepted.",
+      "behavior": "Preconditions: known session_reference, schedule_version_number >= 1, closed-set meeting_kind, end after start, places > 0, places_held < places. The first call creates the session's single mirror (roster_revision 0, derived UTC instants); a later call replaces version, title, times, room, places, places_held and status and moves the previous values into prior_reads, leaving registrations, statements and confirmations untouched. A lower schedule version is refused unless reason_code CORRECTED_READ or STALE_VERSION_NOTICE is supplied. A read on a voided session reactivates it. Returns the mirror with derived counts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published session reference from get_reference_data.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published schedule version being read, >= 1.",
+          "name": "schedule_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published meeting title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Meeting date in the forum time zone, YYYY-MM-DD.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start, HH:MM:SS in America/Indiana/Indianapolis.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end, HH:MM:SS; must be after the start.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Registration capacity from the published entry (40 keynote, 20 roundtable).",
+          "name": "places",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room on the published version, or null when none is pinned.",
+          "nullable": true,
+          "name": "room_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Places reserved outside registration, not registrable; defaults to 0 and must be lower than `places`. The roundtable mirror uses 2.",
+          "name": "places_held",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SCHEDULED (default) or CANCELLED as published.",
+          "name": "session_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CORRECTED_READ or STALE_VERSION_NOTICE; required only when naming a lower schedule version than the one already mirrored.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "MIR-0002",
+            "session_reference": "SES-2026-KN01",
+            "schedule_version_number": 2,
+            "meeting_kind": "KEYNOTE",
+            "title": "Watershed Practice Keynote",
+            "local_date": "2026-08-07",
+            "start": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-08-07T09:00:00",
+              "utc": "2026-08-07T13:00:00Z"
+            },
+            "end": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-08-07T10:00:00",
+              "utc": "2026-08-07T14:00:00Z"
+            },
+            "room_name": "Kettler Auditorium",
+            "places": 40,
+            "places_held": 0,
+            "session_status": "SCHEDULED",
+            "recorded_at": "2026-07-20T10:06:31-04:00",
+            "is_voided": false,
+            "void_reason_code": null,
+            "roster_revision": 0,
+            "confirmed_count": 0,
+            "waitlisted_count": 0,
+            "available_places": 40,
+            "prior_reads": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "INVALID_SCHEDULE_READ",
+            "error_description": "A schedule version lower than the one already mirrored requires reason_code CORRECTED_READ or STALE_VERSION_NOTICE.",
+            "field": "schedule_version_number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_attendee",
+      "goal": "Puts one person on the roster of a mirrored session, taking a free place or joining the waitlist, and records their dietary and accessibility statement.",
+      "behavior": "Preconditions: a non-voided SCHEDULED mirror exists; full_name and email non-empty; role and codes closed-set; PORTAL_SELF_SERVICE carries source_reference. Refuses a second active registration for the same email on the session. Effect: allocates the reference, writes statement version 1, sets CONFIRMED when available_places >= 1 else WAITLISTED at the next position, bumps roster_revision and appends the event. Returns the registration, current statement, counts and the promotable waitlist reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session reference with a current mirror, from list_session_mirrors.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Participant name for the participant list.",
+          "name": "full_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Participant email; the duplicate key within a session, compared case-insensitively.",
+          "name": "email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPEAKER, PANELIST, INVITEE, STAFF or PRESS.",
+          "name": "role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE.",
+          "name": "dietary_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER.",
+          "name": "accessibility_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PORTAL_SELF_SERVICE or COORDINATOR_ENTRY.",
+          "name": "source",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque AttendeePortal request reference; required for PORTAL_SELF_SERVICE.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional affiliation; omit or null when unknown.",
+          "nullable": true,
+          "name": "organisation",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional remark stored on statement version 1.",
+          "nullable": true,
+          "name": "statement_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000019",
+            "session_reference": "SES-2026-RT01",
+            "schedule_version_number": 1,
+            "full_name": "Priya Raman",
+            "email": "priya.raman@example.org",
+            "organisation": null,
+            "role": "INVITEE",
+            "status": "WAITLISTED",
+            "waitlist_position": 1,
+            "registered_at": "2026-07-20T10:21:44-04:00",
+            "source": "PORTAL_SELF_SERVICE",
+            "source_reference": "PORTAL-REQ-88213",
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "void_reason_code": null,
+            "current_statement": {
+              "statement_version_number": 1,
+              "supersedes_statement_version_number": null,
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "WHEELCHAIR_SPACE",
+              "note": null,
+              "change_reason_code": "INITIAL_STATEMENT",
+              "recorded_at": "2026-07-20T10:21:44-04:00"
+            },
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 18,
+              "waitlisted_count": 1,
+              "available_places": 0
+            },
+            "promotable_registration_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "DUPLICATE_ACTIVE_REGISTRATION",
+            "error_description": "An active registration already exists for this email on this session.",
+            "field": "email"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_headcount_confirmation",
+      "goal": "Retires a confirmation issued against the wrong session or cut-off so it is no longer citable and a replacement must be issued, without altering the frozen lines.",
+      "behavior": "Preconditions: the confirmation exists and is not already VOIDED. Effect: sets status VOIDED with the reason, keeps every frozen field and line unchanged, leaves the supersession links intact and appends the event. If it was the session's CURRENT confirmation, the session has no citable confirmation afterwards and a replacement must be issued. Refuses a second void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmation to retire, from list_headcount_confirmations or get_headcount_confirmation.",
+          "name": "headcount_confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_SESSION, WRONG_CUTOFF or DUPLICATE_CONFIRMATION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored on the void and its event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "headcount_confirmation_reference": "HCC-2026-0001",
+            "session_reference": "SES-2026-RT01",
+            "status": "VOIDED",
+            "void_reason_code": "WRONG_CUTOFF",
+            "confirmed_count": 18,
+            "as_of_local": {
+              "time_zone": "America/Indiana/Indianapolis",
+              "local": "2026-07-20T12:00:00",
+              "utc": "2026-07-20T16:00:00Z"
+            },
+            "superseded_by_headcount_confirmation_reference": null,
+            "citable": false,
+            "session_has_current_confirmation": false,
+            "note": "Cut-off stated in the wrong local day; reissued as HCC-2026-0002."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "CONFIRMATION_ALREADY_VOIDED",
+            "error_description": "This headcount confirmation is already voided.",
+            "field": "headcount_confirmation_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_registration",
+      "goal": "Retires a mis-keyed roster row as a coordinator correction, freeing any place it held while keeping the row readable as evidence.",
+      "behavior": "Preconditions: registration CONFIRMED or WAITLISTED on a non-voided mirror. Effect: sets VOIDED with the reason, clears waitlist_position, frees any place held, bumps roster_revision, appends the event and makes a CURRENT confirmation stale. The row keeps its statements and events and no longer blocks a fresh registration for the same email. Refuses an already terminal row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration to retire, from list_registrations.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED_SESSION, MIS_KEYED_IDENTITY or DUPLICATE_REGISTRATION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored on the void and its event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000012",
+            "session_reference": "SES-2026-RT01",
+            "status": "VOIDED",
+            "void_reason_code": "DUPLICATE_REGISTRATION",
+            "voided_at": "2026-07-20T10:52:37-04:00",
+            "place_freed": true,
+            "promotable_registration_reference": "REG-2026-000019",
+            "roster_revision": 22,
+            "stale_headcount_confirmation_reference": null,
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 17,
+              "waitlisted_count": 1,
+              "available_places": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "REGISTRATION_TERMINAL",
+            "error_description": "A WITHDRAWN or VOIDED registration cannot be voided.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_session_mirror",
+      "goal": "Retires a mirror recorded against the wrong session or published version so a corrected mirror can be recorded, while the voided row and its registrations stay readable.",
+      "behavior": "Precondition: the session has a non-voided mirror. Sets is_voided, stores the reason and voided_at and appends an event. Afterwards every roster write and new confirmation for that session is refused until record_session_mirror reactivates it; existing rows and confirmations keep their content and are reported as not usable. Refuses a second void.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session whose mirror is being retired, from list_session_mirrors.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MIS_KEYED_SESSION, WRONG_SCHEDULE_VERSION or DUPLICATE_MIRROR.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional explanation stored on the void and its event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_id": "MIR-0001",
+            "session_reference": "SES-2026-RT01",
+            "is_voided": true,
+            "void_reason_code": "WRONG_SCHEDULE_VERSION",
+            "voided_at": "2026-07-20T10:12:05-04:00",
+            "registrations_retained": 18,
+            "headcount_confirmations_affected": [
+              "HCC-2026-0001"
+            ],
+            "note": "Read against version 1 after version 2 pinned Room 214."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "MIRROR_ALREADY_VOIDED",
+            "error_description": "This session mirror is already voided.",
+            "field": "session_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_registration",
+      "goal": "Ends a participant's place at their own or the coordinator's request, freeing a place and naming the next waitlisted person who may be promoted while keeping the row readable.",
+      "behavior": "Preconditions: registration CONFIRMED or WAITLISTED on a non-voided mirror. Effect: sets WITHDRAWN with withdrawn_at and reason, clears waitlist_position, frees the place or waitlist slot, bumps roster_revision, appends the event and makes a CURRENT confirmation stale. No automatic promotion; the response names the lowest-position WAITLISTED reference when a place is now free. Refuses an already terminal row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Registration being ended, from list_registrations.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WITHDRAWN_BY_INVITEE, NO_LONGER_ATTENDING or MEETING_CANCELLED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored on the withdrawal and its event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-000002",
+            "session_reference": "SES-2026-RT01",
+            "status": "WITHDRAWN",
+            "withdrawn_at": "2026-07-20T10:44:02-04:00",
+            "withdrawal_reason_code": "WITHDRAWN_BY_INVITEE",
+            "place_freed": true,
+            "promotable_registration_reference": "REG-2026-000019",
+            "roster_revision": 20,
+            "stale_headcount_confirmation_reference": null,
+            "session_counts": {
+              "places": 20,
+              "places_held": 2,
+              "confirmed_count": 17,
+              "waitlisted_count": 1,
+              "available_places": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "REGISTRATION_TERMINAL",
+            "error_description": "A WITHDRAWN or VOIDED registration cannot be withdrawn again.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    }
+  ]
+}

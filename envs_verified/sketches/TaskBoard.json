@@ -1,0 +1,1273 @@
+{
+  "name": "TaskBoard",
+  "description": "Ridgeline Project Office's delivery-coordinator board system of record: boards, ordered lists, board custom fields, task cards with assignee and due date, guarded moves and field writes, and a dated activity history. Used to apply the Tamarack Utilities scope change to task MP-148 and to read the resulting board state.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Board",
+      "role": "The engagement's board of record; owns its lists, custom-field definitions, member roster and activity feed, and is the object every list and card belongs to.",
+      "visibility": "direct",
+      "lifecycle": "Created before opening as the single board for MP-2026; resolved by list_boards and read by get_board; date_last_activity advances whenever a card, list membership, due date, custom-field value or assignee on the board changes. No workflow creates, renames or deletes a board.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex board id; returned by list_boards and required by get_board, search_cards and create_card."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Shared engagement handle MP-2026, stored on the board and used to match the engagement across ProjectOffice members; never parsed out of the board name."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Board name, MP-2026 Delivery."
+        },
+        {
+          "name": "desc",
+          "type": "string",
+          "description": "Free-text description naming the client engagement, Tamarack Utilities — Meter Portal Rollout."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the board was created, before the opening instant."
+        },
+        {
+          "name": "date_last_activity",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the latest board mutation; every card, list-membership, due-date, custom-field or assignee write sets it from current_time."
+        }
+      ]
+    },
+    {
+      "name": "BoardList",
+      "role": "A column on the board; membership in a list is the task's state because cards carry no separate status field.",
+      "visibility": "direct",
+      "lifecycle": "The five lists exist at opening in order Intake, Sprint 11, Sprint 12, Client review, Done; read by get_board; a card enters a list through create_card, move_card or apply_scope_change, which refresh card_count. No tool creates, renames or archives a list.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex list id; the value move_card and apply_scope_change take as the target and expected list."
+        },
+        {
+          "name": "id_board",
+          "type": "string",
+          "description": "Board id this list belongs to; a card can only be moved to a list on its own board."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "One of the fixed five names in board order: Intake, Sprint 11, Sprint 12, Client review, Done; the closed movement vocabulary for this board."
+        },
+        {
+          "name": "pos",
+          "type": "number",
+          "description": "Ordering value; the five opening lists ascend in the order above."
+        },
+        {
+          "name": "card_count",
+          "type": "integer",
+          "description": "Derived count of cards currently in the list; refreshed whenever a card is created or moved into or out of the list."
+        }
+      ]
+    },
+    {
+      "name": "CustomFieldDefinition",
+      "role": "Board-level custom-field definition that owns the closed option sets (Workstream, Client impact) and the two citation text fields.",
+      "visibility": "direct",
+      "lifecycle": "Four definitions exist at opening with no card values; read by get_board, which supplies the option ids required by set_card_custom_field; no workflow creates, edits or removes a definition.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex field id; the value set_card_custom_field and clear_card_custom_field take."
+        },
+        {
+          "name": "id_model",
+          "type": "string",
+          "description": "Board id this definition belongs to."
+        },
+        {
+          "name": "model_type",
+          "type": "string",
+          "description": "Always board."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Workstream, Client impact, Decision reference or Document reference."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Custom-field type; only list (Workstream, Client impact) and text (Decision reference, Document reference) are defined here, though the vocabulary also includes checkbox, date and number."
+        },
+        {
+          "name": "pos",
+          "type": "number",
+          "description": "Display order on the board."
+        },
+        {
+          "name": "options",
+          "type": "array",
+          "description": "Ordered array of {id, value, pos} for list fields; option ids are what set_card_custom_field accepts. Empty for text fields."
+        }
+      ]
+    },
+    {
+      "name": "Card",
+      "role": "The unit of work the coordinator moves, re-dates, assigns and cites; its list membership, due date and custom-field values are the board's state of record.",
+      "visibility": "direct",
+      "lifecycle": "Opening card MP-148 sits in Sprint 11 with due 2026-07-24, Workstream METER, Client impact High and no citations; located by search_cards and read by get_card; changed by move_card, set_card_due_date, set_card_custom_field, clear_card_custom_field, apply_scope_change, set_card_members and archive_card; created by create_card. Every change advances date_last_activity and appends a CardActivity entry, and no workflow deletes a card: archive_card only sets closed and leaves the card readable.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex card id; returned by search_cards and taken by every card-scoped tool."
+        },
+        {
+          "name": "id_short",
+          "type": "integer",
+          "description": "Per-board integer counter from the source model; 148 on the opening card and 149 on the next card created. It is not the operator handle, and the counter is monotonic so an archived card's number is never reused."
+        },
+        {
+          "name": "task_key",
+          "type": "string",
+          "description": "Carried task handle MP-148, stored on the card and matched by search_cards; never derived from id_short or the board name on the opening card, while cards created here take MP-<id_short>."
+        },
+        {
+          "name": "id_board",
+          "type": "string",
+          "description": "Board id the card belongs to."
+        },
+        {
+          "name": "id_list",
+          "type": "string",
+          "description": "Exactly one list id on the same board; list membership is the task's state and there is no separate status field."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Card title, fixed at creation; Meter data migration — batch reconciliation on MP-148."
+        },
+        {
+          "name": "desc",
+          "type": "string",
+          "description": "Free-text task description supplied at creation, empty by default."
+        },
+        {
+          "name": "due",
+          "type": "string",
+          "description": "America/Denver calendar date YYYY-MM-DD, nullable; adapted from the source API's UTC datetime so the stored value is the Denver date, never a truncated instant."
+        },
+        {
+          "name": "due_complete",
+          "type": "boolean",
+          "description": "Completion flag, false at opening and read on every card response; no workflow write changes it."
+        },
+        {
+          "name": "id_members",
+          "type": "array",
+          "description": "Array of board member ids currently assigned; empty at opening and replaced by set_card_members."
+        },
+        {
+          "name": "pos",
+          "type": "number",
+          "description": "Position within the list; new and moved cards go to the bottom of the target list."
+        },
+        {
+          "name": "closed",
+          "type": "boolean",
+          "description": "Archive flag, false at opening; set true only by archive_card, after which the card is excluded from list card_count and from default searches but stays readable."
+        },
+        {
+          "name": "date_last_activity",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the latest card mutation, set from current_time on every write."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO-8601 UTC instant the card was created; before the opening instant for MP-148."
+        }
+      ]
+    },
+    {
+      "name": "CustomFieldValue",
+      "role": "One card's value for one board custom-field definition; replaced in place so the card read shows the current citation or option.",
+      "visibility": "direct",
+      "lifecycle": "Created when set_card_custom_field first writes a field on a card, replaced by a later set_card_custom_field on the same card and field, and removed by clear_card_custom_field; read inside get_card with the field name and, for list fields, the option value. The replaced value survives only in the CardActivity entry.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex item id."
+        },
+        {
+          "name": "id_custom_field",
+          "type": "string",
+          "description": "Definition this value belongs to; one item per card and field."
+        },
+        {
+          "name": "id_model",
+          "type": "string",
+          "description": "Card id holding the value."
+        },
+        {
+          "name": "model_type",
+          "type": "string",
+          "description": "Always card."
+        },
+        {
+          "name": "value",
+          "type": "object",
+          "description": "Typed value: {\"idValue\": \"<option id>\"} for list fields, {\"text\": \"<string>\"} for text fields; other shapes (checked, date, number) are not written by this workflow."
+        }
+      ]
+    },
+    {
+      "name": "CardActivity",
+      "role": "The dated, append-only record that makes every board change auditable and is the surface the downstream wiki and meeting steps cite.",
+      "visibility": "direct",
+      "lifecycle": "Appended by create_card, move_card, set_card_due_date, set_card_custom_field, clear_card_custom_field, apply_scope_change, set_card_members and update_card; read newest-first by list_card_activity; never edited or deleted.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex action id."
+        },
+        {
+          "name": "id_card",
+          "type": "string",
+          "description": "Card the action belongs to."
+        },
+        {
+          "name": "id_board",
+          "type": "string",
+          "description": "Board the action belongs to; the filter key for list_board_activity."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "createCard, updateCard, updateCustomFieldItem, addMemberToCard or removeMemberFromCard."
+        },
+        {
+          "name": "date",
+          "type": "string",
+          "description": "ISO-8601 UTC instant of the action, taken from current_time when the call is accepted."
+        },
+        {
+          "name": "id_member_creator",
+          "type": "string",
+          "description": "Board member id of the signed-in delivery coordinator who performed the action."
+        },
+        {
+          "name": "data",
+          "type": "object",
+          "description": "Per-type before/after evidence: {card, board, listBefore, listAfter, old{...}} for moves and re-dates, {card, board, customField, customFieldItem{value}, old{value}} for field writes, {card, board, member} for assignee changes, {card, board, list} for creation."
+        }
+      ]
+    },
+    {
+      "name": "BoardMember",
+      "role": "The member roster a card can be assigned to and the identity recorded as the creator of each activity entry.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and returned by get_board; referenced by id from set_card_members and by name/initials in card and activity reads. No tool creates or edits members.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "24-character hex member id."
+        },
+        {
+          "name": "full_name",
+          "type": "string",
+          "description": "Display name, e.g. Nia Okafor."
+        },
+        {
+          "name": "username",
+          "type": "string",
+          "description": "Short handle, e.g. nokafor."
+        },
+        {
+          "name": "initials",
+          "type": "string",
+          "description": "Two-letter initials shown on cards."
+        },
+        {
+          "name": "member_type",
+          "type": "string",
+          "description": "Office role in this roster: delivery coordinator, team lead, documentation editor, correspondence coordinator or records clerk; descriptive only, it grants nothing."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_scope_change",
+      "goal": "Apply the coordinator's whole scope-change decision to one card in a single guarded write: move it to the target list, set the revised due date and record the peer-issued decision and document references, so the board reaches the complete state the downstream wiki step reads.",
+      "behavior": "Preconditions: card exists; expected_list_id equals the card's current id_list and expected_due equals its current due (otherwise conflict, nothing written); target_list_id is a list on the card's own board and differs from the current list; due_date is a real YYYY-MM-DD America/Denver calendar date; decision_reference and document_reference are non-empty after trimming. Effect: id_list becomes target_list_id, due becomes due_date, Decision reference and Document reference custom-field items are set (Workstream and Client impact are untouched and keep METER/High), pos becomes the bottom of the target list, date_last_activity becomes current_time, and three activity entries are appended: one updateCard carrying listBefore/listAfter and old/new due, plus one updateCustomFieldItem per citation. Returns the full card record (same shape as get_card) with action_ids listing the three appended entries. Refuses with not_found (unknown card), invalid_list (unknown list or a list on another board), invalid_date, invalid_field (blank reference), conflict (expected-current-state mismatch) or no_change (card already has exactly the requested list, due and both citations), and every refusal leaves the card, lists and activity untouched. TaskBoard stores the two references as opaque strings: it never validates their format, derives a decision state or moves anything from a citation alone.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "List id the card is expected to be in now, from get_card.",
+          "name": "expected_list_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Due date the card currently shows, YYYY-MM-DD, from get_card.",
+          "name": "expected_due",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination list id on the same board, from get_board.",
+          "name": "target_list_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised due date as an America/Denver calendar date, YYYY-MM-DD.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque peer-issued decision handle, e.g. D-7; stored verbatim.",
+          "name": "decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque reference issued when the letter was filed; stored verbatim.",
+          "name": "document_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+            "task_key": "MP-148",
+            "id_short": 148,
+            "id_board": "5f9e8d7c6b5a49382716a5b4",
+            "id_list": "6a0b1c2d3e4f5a6b7c8d9e12",
+            "list_name": "Sprint 12",
+            "name": "Meter data migration — batch reconciliation",
+            "desc": "",
+            "due": "2026-07-31",
+            "due_complete": false,
+            "pos": 32768,
+            "closed": false,
+            "created_at": "2026-07-06T16:20:00.000Z",
+            "date_last_activity": "2026-07-20T15:24:11.000Z",
+            "members": [],
+            "custom_fields": [
+              {
+                "id_custom_field": "6b1c2d3e4f5a6b7c8d9e0f12",
+                "name": "Workstream",
+                "type": "list",
+                "option_id": "6c1d2e3f4a5b6c7d8e9f0a13",
+                "option_value": "METER",
+                "text": null
+              },
+              {
+                "id_custom_field": "6b1c2d3e4f5a6b7c8d9e0f19",
+                "name": "Decision reference",
+                "type": "text",
+                "option_id": null,
+                "option_value": null,
+                "text": "D-7"
+              }
+            ],
+            "action_ids": [
+              "6e1f2a3b4c5d6e7f8a9b0c18",
+              "6e1f2a3b4c5d6e7f8a9b0c19",
+              "6e1f2a3b4c5d6e7f8a9b0c20"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "conflict",
+              "message": "Card is no longer in the expected list or due date; re-read the card.",
+              "field": "expected_list_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_card_custom_field",
+      "goal": "Remove a citation or option value that is no longer correct, so a withdrawn or replaced reference stops being read as current while the cleared value stays in the activity history.",
+      "behavior": "Preconditions: card exists; the field is a definition on the card's board; the card currently holds a value for it. Effect: the card's CustomFieldValue item for that field is deleted, date_last_activity becomes current_time, and one updateCustomFieldItem activity entry carries the field identity, the old value and a null new value. Clearing is always explicit: no other tool blanks a value the operator did not name. Returns the updated card record (get_card shape) plus action_id. Refuses with not_found (unknown card or field) or no_change (nothing stored for that field), writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field definition id from get_board whose stored value should be removed.",
+          "name": "id_custom_field",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+              "list_name": "Sprint 11",
+              "due": "2026-07-24",
+              "custom_fields": [],
+              "date_last_activity": "2026-07-20T15:40:12.000Z"
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c23"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_change",
+              "message": "The card holds no value for that field.",
+              "field": "id_custom_field"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_card",
+      "goal": "Add a new task to a list of the engagement board (typically Intake), giving it a board-sequence task key so a new item of work can be tracked alongside MP-148.",
+      "behavior": "Preconditions: board exists; id_list is a list on that board; name is non-empty after trimming; due, when supplied, is a real America/Denver calendar date YYYY-MM-DD. Effect: a card is created in id_list at the bottom, with a fresh 24-character id, the board's next id_short and a task_key formatted MP-<id_short> (MP-148 is the existing opening card, so the next created card receives MP-149), id_members defaulting to an empty array, due_complete false, created_at and date_last_activity set to current_time, that list's card_count refreshed, and one createCard activity entry. Returns the new card record (get_card shape) plus action_id. Refuses with not_found (unknown board or list) or invalid_list (list on another board), invalid_name or invalid_date, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board id from list_boards.",
+          "name": "board_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "List id on that board from get_board.",
+          "name": "id_list",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Card title; must be non-empty after trimming.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text description; defaults to an empty string.",
+          "nullable": true,
+          "name": "desc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional due date as an America/Denver calendar date, YYYY-MM-DD; omitted means no due date.",
+          "nullable": true,
+          "name": "due",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e1a",
+              "task_key": "MP-149",
+              "id_short": 149,
+              "id_board": "5f9e8d7c6b5a49382716a5b4",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e10",
+              "list_name": "Intake",
+              "name": "Meter portal SSO readiness check",
+              "desc": "",
+              "due": null,
+              "due_complete": false,
+              "pos": 32768,
+              "closed": false,
+              "created_at": "2026-07-20T15:12:44.000Z",
+              "date_last_activity": "2026-07-20T15:12:44.000Z",
+              "members": [],
+              "custom_fields": []
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c25"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_list",
+              "message": "That list is not on the given board.",
+              "field": "id_list"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_board",
+      "goal": "Read the board's structure before writing: the five ordered lists with their ids, the four custom-field definitions with the option ids a list-field write needs, and the member roster an assignee must come from.",
+      "behavior": "Returns the board object plus lists (ordered by pos, each with id, name, id_board, pos, card_count of open cards), custom_fields (id, id_model, model_type, name, type, pos, options array of {id, value, pos} — empty for text fields) and members (id, full_name, username, initials, member_type). This read is the only legitimate source of list ids and option ids. Unknown board id refuses with not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board id from list_boards.",
+          "name": "board_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "board": {
+              "id": "5f9e8d7c6b5a49382716a5b4",
+              "engagement_code": "MP-2026",
+              "name": "MP-2026 Delivery",
+              "desc": "Tamarack Utilities — Meter Portal Rollout",
+              "created_at": "2026-07-01T15:00:00.000Z",
+              "date_last_activity": "2026-07-17T21:05:00.000Z"
+            },
+            "lists": [
+              {
+                "id": "6a0b1c2d3e4f5a6b7c8d9e11",
+                "name": "Sprint 11",
+                "id_board": "5f9e8d7c6b5a49382716a5b4",
+                "pos": 32768,
+                "card_count": 1
+              }
+            ],
+            "custom_fields": [
+              {
+                "id": "6b1c2d3e4f5a6b7c8d9e0f12",
+                "id_model": "5f9e8d7c6b5a49382716a5b4",
+                "model_type": "board",
+                "name": "Workstream",
+                "type": "list",
+                "pos": 1,
+                "options": [
+                  {
+                    "id": "6c1d2e3f4a5b6c7d8e9f0a13",
+                    "value": "METER",
+                    "pos": 1
+                  },
+                  {
+                    "id": "6c1d2e3f4a5b6c7d8e9f0a14",
+                    "value": "BILL",
+                    "pos": 2
+                  },
+                  {
+                    "id": "6c1d2e3f4a5b6c7d8e9f0a15",
+                    "value": "PORTAL",
+                    "pos": 3
+                  }
+                ]
+              },
+              {
+                "id": "6b1c2d3e4f5a6b7c8d9e0f19",
+                "id_model": "5f9e8d7c6b5a49382716a5b4",
+                "model_type": "board",
+                "name": "Decision reference",
+                "type": "text",
+                "pos": 3,
+                "options": []
+              }
+            ],
+            "members": [
+              {
+                "id": "5d0e1f2a3b4c5d6e7f8a9b1c",
+                "full_name": "Nia Okafor",
+                "username": "nokafor",
+                "initials": "NO",
+                "member_type": "delivery coordinator"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No board with that id.",
+              "field": "board_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_card",
+      "goal": "The proof surface for the scope-change application: read one card's list, due date, assignee(s) and every custom-field value, so the coordinator (and the downstream wiki step) can confirm MP-148 is in Sprint 12, due 2026-07-31, still METER/High, and carries both citations.",
+      "behavior": "Returns the card record with id, task_key, id_short, id_board, id_list, list_name, name, desc, due (Denver calendar date YYYY-MM-DD or null), due_complete, pos, closed, created_at, date_last_activity, members (expanded to {id, full_name, initials}) and custom_fields (one entry per stored value: {id_custom_field, name, type, option_id, option_value, text} — option_id/option_value null for text fields, text null for list fields). Archived cards stay readable. Unknown card id refuses with not_found.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+            "task_key": "MP-148",
+            "id_short": 148,
+            "id_board": "5f9e8d7c6b5a49382716a5b4",
+            "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+            "list_name": "Sprint 11",
+            "name": "Meter data migration — batch reconciliation",
+            "desc": "",
+            "due": "2026-07-24",
+            "due_complete": false,
+            "pos": 32768,
+            "closed": false,
+            "created_at": "2026-07-06T16:20:00.000Z",
+            "date_last_activity": "2026-07-17T21:05:00.000Z",
+            "members": [],
+            "custom_fields": [
+              {
+                "id_custom_field": "6b1c2d3e4f5a6b7c8d9e0f12",
+                "name": "Workstream",
+                "type": "list",
+                "option_id": "6c1d2e3f4a5b6c7d8e9f0a13",
+                "option_value": "METER",
+                "text": null
+              },
+              {
+                "id_custom_field": "6b1c2d3e4f5a6b7c8d9e0f19",
+                "name": "Decision reference",
+                "type": "text",
+                "option_id": null,
+                "option_value": null,
+                "text": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No card with that id.",
+              "field": "card_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_board_activity",
+      "goal": "Read the board's whole activity feed so the coordinator can show that the board history carries the move, the new due date and both citations across the engagement, not only on one card.",
+      "behavior": "Returns actions for every card on the board, newest first, with the same entry shape as list_card_activity. type filters to one activity type; since and before bound the action date; limit defaults 50, maximum 1000. An unknown board id refuses with not_found; a board with no history returns {\"actions\": []}.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board id from list_boards.",
+          "name": "board_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional activity type filter: createCard, updateCard, updateCustomFieldItem, addMemberToCard or removeMemberFromCard.",
+          "nullable": true,
+          "name": "type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant; only actions dated at or after it are returned.",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant; only actions dated before it are returned.",
+          "nullable": true,
+          "name": "before",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum entries returned; defaults to 50, maximum 1000.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "actions": [
+              {
+                "id": "6e1f2a3b4c5d6e7f8a9b0c19",
+                "id_card": "6a0b1c2d3e4f5a6b7c8d9e0f",
+                "id_board": "5f9e8d7c6b5a49382716a5b4",
+                "type": "updateCustomFieldItem",
+                "date": "2026-07-20T15:25:02.000Z",
+                "id_member_creator": "5d0e1f2a3b4c5d6e7f8a9b1c",
+                "data": {
+                  "card": {
+                    "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+                    "task_key": "MP-148"
+                  },
+                  "customField": {
+                    "id": "6b1c2d3e4f5a6b7c8d9e0f19",
+                    "name": "Decision reference"
+                  },
+                  "customFieldItem": {
+                    "value": {
+                      "text": "D-7"
+                    }
+                  },
+                  "old": {
+                    "value": {
+                      "text": null
+                    }
+                  }
+                }
+              }
+            ],
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_boards",
+      "goal": "Resolve the shared engagement handle MP-2026 to the board of record before any list, field or card is read; the returned board id feeds get_board, search_cards and create_card.",
+      "behavior": "Returns every board in the office, newest activity first. query is matched case-insensitively as a substring of engagement_code or name; omitted query returns all boards. No match returns {\"boards\": []} rather than an invented board.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional substring matched case-insensitively against a board's engagement_code (for example MP-2026) or name. Omit to list all boards.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "boards": [
+              {
+                "id": "5f9e8d7c6b5a49382716a5b4",
+                "engagement_code": "MP-2026",
+                "name": "MP-2026 Delivery",
+                "desc": "Tamarack Utilities — Meter Portal Rollout",
+                "created_at": "2026-07-01T15:00:00.000Z",
+                "date_last_activity": "2026-07-17T21:05:00.000Z",
+                "list_count": 5,
+                "card_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "no_match",
+          "return": {
+            "boards": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_card_activity",
+      "goal": "Read the dated history that makes the applied change auditable: the move Sprint 11 → Sprint 12, the due change 2026-07-24 → 2026-07-31 and both citation writes, newest first with UTC instants the operator renders in America/Denver.",
+      "behavior": "Returns actions for one card, newest first. type filters to a single activity type; since and before are ISO-8601 instants bounding the action date (since inclusive, before exclusive); limit defaults 50, maximum 1000. Each entry carries id, id_card, id_board, type, date (UTC instant), id_member_creator, and data with the before/after evidence for its type. Unknown card id refuses with not_found; an empty history returns {\"actions\": []}.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional activity type filter: createCard, updateCard, updateCustomFieldItem, addMemberToCard or removeMemberFromCard.",
+          "nullable": true,
+          "name": "type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant; only actions dated at or after it are returned.",
+          "nullable": true,
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant; only actions dated before it are returned.",
+          "nullable": true,
+          "name": "before",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum entries returned; defaults to 50, maximum 1000.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "actions": [
+              {
+                "id": "6e1f2a3b4c5d6e7f8a9b0c18",
+                "id_card": "6a0b1c2d3e4f5a6b7c8d9e0f",
+                "id_board": "5f9e8d7c6b5a49382716a5b4",
+                "type": "updateCard",
+                "date": "2026-07-20T15:24:11.000Z",
+                "id_member_creator": "5d0e1f2a3b4c5d6e7f8a9b1c",
+                "data": {
+                  "card": {
+                    "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+                    "task_key": "MP-148",
+                    "id_short": 148
+                  },
+                  "board": {
+                    "id": "5f9e8d7c6b5a49382716a5b4",
+                    "name": "MP-2026 Delivery"
+                  },
+                  "listBefore": {
+                    "id": "6a0b1c2d3e4f5a6b7c8d9e11",
+                    "name": "Sprint 11"
+                  },
+                  "listAfter": {
+                    "id": "6a0b1c2d3e4f5a6b7c8d9e12",
+                    "name": "Sprint 12"
+                  },
+                  "old": {
+                    "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+                    "due": "2026-07-24"
+                  },
+                  "new": {
+                    "id_list": "6a0b1c2d3e4f5a6b7c8d9e12",
+                    "due": "2026-07-31"
+                  }
+                }
+              }
+            ],
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "move_card",
+      "goal": "Move a card to another list on the same board as a standalone correction (for example moving a mis-filed card back), independently of its due date and citations.",
+      "behavior": "Preconditions: card exists; expected_list_id equals the card's current id_list; id_list names a list on the card's own board and differs from the current list. Effect: id_list becomes the target, pos becomes the bottom of the target list, date_last_activity becomes current_time, both lists' card_count refresh, and one updateCard activity entry records listBefore/listAfter. Returns the updated card record (get_card shape) plus action_id. Refuses with not_found (unknown card), invalid_list (unknown list or a list on another board — cross-board moves are not supported), conflict (expected list mismatch) or no_change (card already in that list), writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination list id on the same board, from get_board.",
+          "name": "id_list",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "List id the card is expected to be in now, from get_card; a mismatch refuses the move so a newer change is never overwritten.",
+          "name": "expected_list_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+              "list_name": "Sprint 11",
+              "due": "2026-07-24",
+              "date_last_activity": "2026-07-20T15:31:40.000Z"
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c21"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_list",
+              "message": "That list is not on this card's board.",
+              "field": "id_list"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_cards",
+      "goal": "Locate the task on the engagement board by its carried task key (MP-148) or by title text, and see which list it currently sits in before deciding on a write.",
+      "behavior": "Board-scoped search. query is matched case-insensitively: exact task_key match ranks first, then substring of name or desc. list_id narrows to one list; include_closed default false hides archived cards. limit defaults 50, maximum 1000. Returns summary rows; the full record comes from get_card. An unknown task key returns {\"cards\": []}; it is never treated as a new card.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Board id from list_boards.",
+          "name": "board_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Task key such as MP-148, or title/description text; matched case-insensitively with exact task-key matches ranked first.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional list id from get_board restricting results to that list.",
+          "nullable": true,
+          "name": "list_id",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True also returns archived cards; defaults to false.",
+          "nullable": true,
+          "name": "include_closed",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum rows returned; defaults to 50, maximum 1000.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cards": [
+              {
+                "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+                "task_key": "MP-148",
+                "id_short": 148,
+                "name": "Meter data migration — batch reconciliation",
+                "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+                "list_name": "Sprint 11",
+                "due": "2026-07-24",
+                "due_complete": false,
+                "id_members": [],
+                "closed": false,
+                "date_last_activity": "2026-07-17T21:05:00.000Z"
+              }
+            ],
+            "has_more": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_card_archived",
+      "goal": "Archive a card that is no longer live work, or re-open a wrongly archived one, without deleting the card, its citations or its activity history.",
+      "behavior": "Preconditions: card exists; closed differs from the card's current closed flag. Effect: closed becomes the supplied value, date_last_activity becomes current_time, the containing list's card_count refreshes, and one updateCard activity entry records the old and new closed flag. An archived card stays readable through get_card and list_card_activity and can be found with search_cards include_closed true; it is excluded from default searches and from card_count. Returns the updated card record (get_card shape) plus action_id. Refuses with not_found (unknown card) or no_change, writing nothing. Nothing in this environment deletes a card.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "True archives the card, false re-opens it.",
+          "name": "closed",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e12",
+              "list_name": "Sprint 12",
+              "due": "2026-07-31",
+              "closed": true,
+              "date_last_activity": "2026-07-20T15:52:30.000Z"
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c26"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_change",
+              "message": "Card already has that archived state.",
+              "field": "closed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_card_custom_field",
+      "goal": "Write one custom-field value on a card — set Workstream or Client impact by option id, or record a decision/document reference as text — and replace a wrong value with a corrected one while the earlier value stays in the activity history.",
+      "behavior": "Preconditions: card exists; the field is a definition on the card's board; for a list field, value is exactly one option id defined on that field (a label string is refused); for a text field, value is a non-empty string after trimming; the resulting value differs from the current one. Effect: the card's CustomFieldValue item for that field is created or replaced, date_last_activity becomes current_time, and one updateCustomFieldItem activity entry carries the field identity, the old value and the new value. Returns the updated card record (get_card shape) plus action_id. Refuses with not_found (unknown card or field), invalid_field (field not on this board, or a shape the field type does not accept), invalid_option (option id not defined on that list field) or no_change, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Field definition id from get_board (Workstream, Client impact, Decision reference or Document reference).",
+          "name": "id_custom_field",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "For a list field the option id from get_board (a label such as METER is refused); for a text field the non-empty string to store, stored verbatim.",
+          "name": "value",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e0f11",
+              "list_name": "Sprint 11",
+              "due": "2026-07-24",
+              "custom_fields": [
+                {
+                  "id_custom_field": "6b1c2d3e4f5a6b7c8d9e0f19",
+                  "name": "Decision reference",
+                  "type": "text",
+                  "option_id": null,
+                  "option_value": null,
+                  "text": "D-7"
+                }
+              ],
+              "date_last_activity": "2026-07-20T15:25:02.000Z"
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c19"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_option",
+              "message": "That option id is not defined on this list field.",
+              "field": "value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_card_due_date",
+      "goal": "Set or correct a card's due date as a standalone write, appending the before/after evidence the board history needs.",
+      "behavior": "Preconditions: card exists; due is a real America/Denver calendar date in YYYY-MM-DD form (no time component; the Denver date is never derived by truncating a UTC instant) and differs from the current value. Effect: due becomes the supplied date, date_last_activity becomes current_time, and one updateCard activity entry carries old.due and the new due. Returns the updated card record (get_card shape) plus action_id. Refuses with not_found, invalid_date (unparseable or non-existent calendar date) or no_change, writing nothing. No rule restricts the date to the future, to office hours or to a sprint window.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New due date as an America/Denver calendar date, YYYY-MM-DD; no time component and no rule restricts it to the future or to a sprint window.",
+          "name": "due",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e11",
+              "list_name": "Sprint 11",
+              "due": "2026-07-31",
+              "date_last_activity": "2026-07-20T15:33:05.000Z"
+            },
+            "action_id": "6e1f2a3b4c5d6e7f8a9b0c22"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_date",
+              "message": "due must be a calendar date in YYYY-MM-DD form.",
+              "field": "due"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_card_members",
+      "goal": "Replace the assignee set on a card using roster member ids read from the board, so a task's owner is a board record rather than free text.",
+      "behavior": "Preconditions: card exists; every member id is on the card's board roster; the resulting id set differs from the current one (an empty array unassigns everyone). Effect: id_members becomes the supplied set, date_last_activity becomes current_time, and one addMemberToCard or removeMemberFromCard activity entry per changed member records the member and the card. Returns the updated card record (get_card shape, members expanded to {id, full_name, initials}) plus action_ids. Refuses with not_found (unknown card or member) or no_change, writing nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Card id from search_cards.",
+          "name": "card_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Complete replacement list of board member ids from get_board; an empty list removes all assignees.",
+          "items": {
+            "type": "string"
+          },
+          "name": "id_members",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "card": {
+              "id": "6a0b1c2d3e4f5a6b7c8d9e0f",
+              "task_key": "MP-148",
+              "id_list": "6a0b1c2d3e4f5a6b7c8d9e12",
+              "list_name": "Sprint 12",
+              "due": "2026-07-31",
+              "members": [
+                {
+                  "id": "5d0e1f2a3b4c5d6e7f8a9b1c",
+                  "full_name": "Nia Okafor",
+                  "initials": "NO"
+                }
+              ],
+              "date_last_activity": "2026-07-20T15:45:00.000Z"
+            },
+            "action_ids": [
+              "6e1f2a3b4c5d6e7f8a9b0c24"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "Member id is not on this board's roster.",
+              "field": "id_members"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

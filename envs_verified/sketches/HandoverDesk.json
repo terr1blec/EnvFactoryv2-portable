@@ -1,0 +1,2096 @@
+{
+  "name": "HandoverDesk",
+  "description": "The Marquette Lofts building manager's key-release desk: it mirrors a lettings negotiator's accepted tenancy and offer version, records unit readiness, schedules and confirms a two-hour key-handover window, records coded delays with a revised window, and issues the numbered key release a moving company cites before reserving a crew.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "TenancyMirror",
+      "role": "Read-only mirror of the OfferDesk tenancy standing (tenancy reference, accepted offer version and lease terms) that gates every handover action; one row per mirror revision so supersession and transcription corrections stay readable.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_tenancy_reference when the negotiator's accepted version is first recorded; a higher accepted version appends a new revision and sets the prior revision to superseded-by-newer-accepted-version; correct_tenancy_mirror appends a corrected revision only while no key release for the tenancy is citable. Read by list_tenancy_mirrors, get_handover_appointment and check_key_release_standing; schedule_handover, revise_handover_appointment and confirm_handover refuse unless the current revision names the offer version the appointment cites.",
+      "fields": [
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Opaque reference minted by OfferDesk and entered by the building manager; shared across every revision of the same tenancy."
+        },
+        {
+          "name": "mirror_revision_number",
+          "type": "integer",
+          "description": "1-based revision counter for this tenancy reference; a new accepted version or a correction appends revision n+1 rather than editing."
+        },
+        {
+          "name": "mirror_status",
+          "type": "string",
+          "description": "current, superseded-by-newer-accepted-version, or superseded-by-correction."
+        },
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "OfferDesk offer reference the standing belongs to, as read by the manager."
+        },
+        {
+          "name": "accepted_version_number",
+          "type": "integer",
+          "description": "The numbered accepted offer version mirrored; an appointment is stale whenever its cited offer_version_number differs from this value."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Lease start date (YYYY-MM-DD, America/Chicago local) carried from the accepted offer version; copied onto each appointment version. Never computed or altered by this desk."
+        },
+        {
+          "name": "lease_end_date",
+          "type": "string",
+          "description": "Lease end date (YYYY-MM-DD local) from the accepted offer version; bounds the latest handover date the desk will schedule."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Monthly rent echoed from the accepted offer version for reference only; the desk computes no proration and changes no amount."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Security deposit echoed from the accepted offer version for reference only; unchanged by any delay recorded here."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit the tenancy covers (e.g. \"4C\"); copied onto appointment versions and key releases, and refreshed on scheduled/revised versions when the mirror is corrected."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Building name; must be \"Marquette Lofts\", the only property this desk serves."
+        },
+        {
+          "name": "standing_as_of_utc",
+          "type": "string",
+          "description": "RFC 3339 instant at which the manager read the standing at OfferDesk; may not be later than the current clock."
+        },
+        {
+          "name": "mirrored_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant this revision was recorded locally."
+        },
+        {
+          "name": "correction_note",
+          "type": "string",
+          "description": "Operator note explaining a superseded-by-correction revision; null for an ordinary mirror or supersession."
+        }
+      ]
+    },
+    {
+      "name": "BuildingReadinessRecord",
+      "role": "Dated evidence that the unit is releasable, bound to the single appointment version it supports; the second record the confirmation gate requires.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_building_readiness against the current appointment version with readiness_status derived from the seven catalog item outcomes; retired by void_readiness_record, which refuses while it authorized a citable key release; never edited or deleted. A later appointment version needs its own record, so an earlier readiness record silently stops supporting anything.",
+      "fields": [
+        {
+          "name": "readiness_reference",
+          "type": "string",
+          "description": "Desk-minted reference for the readiness check, e.g. RDY-2026-0003."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Appointment this evidence supports."
+        },
+        {
+          "name": "appointment_version_number",
+          "type": "integer",
+          "description": "The exact appointment version this record supports; confirmation for any other version is refused."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit checked, copied from the appointment version."
+        },
+        {
+          "name": "item_outcomes",
+          "type": "object",
+          "description": "Boolean outcome for each closed catalog item: unit_vacated_and_turned, cleaning_complete, repairs_complete, keys_cut_and_verified, fobs_and_mailbox_keys_ready, loading_and_elevator_access_confirmed, utilities_transferred."
+        },
+        {
+          "name": "readiness_status",
+          "type": "string",
+          "description": "ready only when all seven item outcomes are true, otherwise not_ready; derived, never caller-supplied."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "Optional free-text evidence from the check; not used by any gate."
+        },
+        {
+          "name": "record_status",
+          "type": "string",
+          "description": "active or voided; only an active, ready record for the exact appointment version authorizes confirmation."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Why the record was retired; null while active."
+        },
+        {
+          "name": "checked_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant the check was recorded (the clock at record time)."
+        },
+        {
+          "name": "recorded_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant the record entered the desk; used only for ordering."
+        }
+      ]
+    },
+    {
+      "name": "HandoverAppointment",
+      "role": "The building manager's own handover book, stored one row per appointment version: the two-hour key-handover window, unit, access note and cited accepted offer version that possession is released against.",
+      "visibility": "direct",
+      "lifecycle": "schedule_handover creates version 1 as scheduled; confirm_handover moves it to confirmed and points it at a key release; record_handover_delay moves it to delayed; revise_handover_appointment appends version n+1 as revised against a newer accepted offer version and sets superseded_by_appointment_version on the prior version; correct_handover_appointment edits a scheduled/revised version in place; void_key_release returns a confirmed version to scheduled (or revised); withdraw_handover_appointment ends the current version as withdrawn. Every prior version stays readable with is_current_version false.",
+      "fields": [
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Desk-minted reference shared by every version of the same appointment, e.g. HA-2026-0001."
+        },
+        {
+          "name": "appointment_version_number",
+          "type": "integer",
+          "description": "1-based version counter; a revision appends n+1 and never edits a version that cited an earlier offer version."
+        },
+        {
+          "name": "is_current_version",
+          "type": "boolean",
+          "description": "True for exactly one version per appointment reference; only the current version can be confirmed, delayed, corrected, revised or withdrawn."
+        },
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Mirrored tenancy this appointment serves."
+        },
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Offer reference copied from the mirror revision cited by this version."
+        },
+        {
+          "name": "offer_version_number",
+          "type": "integer",
+          "description": "Accepted offer version this version cites; compared with the mirror's current accepted_version_number to decide staleness."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Lease start date named by the cited offer version (YYYY-MM-DD local); moves only when a revision cites a newer accepted version."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Building name copied from the mirror (\"Marquette Lofts\")."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit copied from the mirror (e.g. \"4C\"); the manager cannot set it independently."
+        },
+        {
+          "name": "appointment_date_local",
+          "type": "string",
+          "description": "Local handover date in America/Chicago (YYYY-MM-DD)."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "Local window start as 24-hour HH:MM; must fall at or after 08:30."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "Local window end as 24-hour HH:MM; exactly two hours after the start and at or before 17:30."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Always \"America/Chicago\"."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the window start (CDT is UTC-5 through 2026-11-01)."
+        },
+        {
+          "name": "ends_at_utc",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the window end; the confirmation and delay gates compare the clock against it."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Gate, loading, parking or elevator instructions handed to the mover with the key release."
+        },
+        {
+          "name": "appointment_status",
+          "type": "string",
+          "description": "scheduled, confirmed, delayed, revised or withdrawn."
+        },
+        {
+          "name": "readiness_reference",
+          "type": "string",
+          "description": "The active ready readiness record that authorized confirmation of this version; null before confirmation and after a revision."
+        },
+        {
+          "name": "key_release_reference",
+          "type": "string",
+          "description": "Key release issued from this version; null while unconfirmed."
+        },
+        {
+          "name": "key_release_version_number",
+          "type": "integer",
+          "description": "Which key-release version this appointment version issued; null while unconfirmed."
+        },
+        {
+          "name": "superseded_by_appointment_version",
+          "type": "integer",
+          "description": "Set on a prior version when revise_handover_appointment appends a successor; null while the version is current."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "household_withdrew, unit_off_market, duplicate_appointment or recorded_in_error; null unless withdrawn."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Optional operator note stored with a withdrawal."
+        },
+        {
+          "name": "created_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant the version was created."
+        },
+        {
+          "name": "updated_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant of the last status or field change on this version."
+        }
+      ]
+    },
+    {
+      "name": "DelayRecord",
+      "role": "Coded evidence that the key release slipped, with the revised two-hour window; it retires the live key release and supplies the window for the reissue but never changes a lease term.",
+      "visibility": "direct",
+      "lifecycle": "record_handover_delay creates a recorded delay against the current appointment version and sets the appointment to delayed; correct_handover_delay appends a corrected record while keeping the original readable; withdraw_handover_delay retires a mistaken delay as withdrawn and restores the appointment's prior standing only while the original window is still open. Read by get_handover_appointment and consumed by revise_handover_appointment.",
+      "fields": [
+        {
+          "name": "delay_reference",
+          "type": "string",
+          "description": "Desk-minted reference, e.g. DLY-2026-0001."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Appointment the delay was recorded against."
+        },
+        {
+          "name": "appointment_version_number",
+          "type": "integer",
+          "description": "The appointment version that was live when the delay was recorded."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed catalog: outgoing_tenant_not_vacated, unit_turnover_incomplete, repairs_outstanding, cleaning_outstanding, keys_not_cut_or_not_verified, building_access_or_elevator_unavailable, documentation_incomplete, other_with_note."
+        },
+        {
+          "name": "revised_date_local",
+          "type": "string",
+          "description": "Revised local handover date (YYYY-MM-DD, America/Chicago) proposed by the delay."
+        },
+        {
+          "name": "revised_window_start_local",
+          "type": "string",
+          "description": "Revised local start HH:MM; the revised window obeys the same two-hour, 08:30-17:30, Mon-Fri rule."
+        },
+        {
+          "name": "revised_window_end_local",
+          "type": "string",
+          "description": "Revised local end HH:MM, exactly two hours after the revised start."
+        },
+        {
+          "name": "evidence_note",
+          "type": "string",
+          "description": "What the manager observed; required when reason_code is other_with_note."
+        },
+        {
+          "name": "correction_note",
+          "type": "string",
+          "description": "What a corrected record fixes; null for a first record."
+        },
+        {
+          "name": "delay_status",
+          "type": "string",
+          "description": "recorded, corrected or withdrawn; only a recorded/corrected delay supplies the revised window used by revise_handover_appointment."
+        },
+        {
+          "name": "reported_by",
+          "type": "string",
+          "description": "Name of the building manager who recorded the delay."
+        },
+        {
+          "name": "reported_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant the delay was recorded; must precede the original window end."
+        },
+        {
+          "name": "supersedes_delay_reference",
+          "type": "string",
+          "description": "The earlier delay record this correction replaces; null for a first record."
+        },
+        {
+          "name": "restored_appointment_status",
+          "type": "string",
+          "description": "On a withdrawn delay, the appointment status restored (scheduled or confirmed); null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "KeyRelease",
+      "role": "The citable artefact the mover reserves against: a numbered key-release version naming the date, two-hour window, unit and access note, with exactly one version citable at a time.",
+      "visibility": "direct",
+      "lifecycle": "confirm_handover issues version 1 as confirmed; record_handover_delay flips the citable version to delayed; revise_handover_appointment supersedes it and leaves the appointment unconfirmed for a fresh readiness check and reissue; confirm_handover then issues version n+1 as confirmed; void_key_release marks the citable version voided with a reason and returns the appointment to scheduled/revised; withdraw_handover_appointment marks it withdrawn. Superseded, delayed, voided and withdrawn versions stay readable through get_key_release and check_key_release_standing but are never citable.",
+      "fields": [
+        {
+          "name": "key_release_reference",
+          "type": "string",
+          "description": "Desk-minted reference cited by the mover, e.g. KR-2026-0001; stable across versions of the same release."
+        },
+        {
+          "name": "key_release_version_number",
+          "type": "integer",
+          "description": "1-based version; a reissue appends n+1 and supersedes n."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Appointment that issued this release."
+        },
+        {
+          "name": "appointment_version_number",
+          "type": "integer",
+          "description": "The appointment version this release was issued from."
+        },
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Mirrored tenancy reference copied onto the release."
+        },
+        {
+          "name": "offer_version_number",
+          "type": "integer",
+          "description": "Accepted offer version in force when this release was issued; the standing gate flags the release stale if the mirror has since moved to a newer accepted version."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "\"Marquette Lofts\"."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit whose keys are released, e.g. \"4C\"."
+        },
+        {
+          "name": "release_date_local",
+          "type": "string",
+          "description": "Local key-release date YYYY-MM-DD."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "Local window start HH:MM."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "Local window end HH:MM, exactly two hours later."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Always \"America/Chicago\"."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the window start."
+        },
+        {
+          "name": "ends_at_utc",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the window end."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Access instructions copied from the appointment version for the mover."
+        },
+        {
+          "name": "key_set_description",
+          "type": "string",
+          "description": "What is handed over, e.g. \"2 unit keys, 1 mailbox key, 1 building fob\"."
+        },
+        {
+          "name": "release_status",
+          "type": "string",
+          "description": "confirmed (citable), delayed, superseded, withdrawn or voided; only a confirmed version whose cited offer version still matches the current mirror is citable."
+        },
+        {
+          "name": "issued_at_utc",
+          "type": "string",
+          "description": "RFC 3339 instant the version was issued."
+        },
+        {
+          "name": "supersedes_key_release_version",
+          "type": "integer",
+          "description": "Prior version replaced by this one; null for version 1."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "wrong_tenancy_reference, wrong_offer_version, wrong_unit, readiness_withdrawn or other_with_note; null unless voided."
+        },
+        {
+          "name": "void_reason_note",
+          "type": "string",
+          "description": "Operator explanation stored with a void; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_key_release_standing",
+      "goal": "The gate the moving company calls before reserving a crew and vehicle: report whether a key release is currently citable and hand back the local date, two-hour window, unit and access note to plan around.",
+      "behavior": "Pure read of the named version, or the latest when the version is omitted. citable is true only when release_status is confirmed and offer_version_number equals the tenancy's current mirror accepted_version_number; otherwise false with not_citable_reason of delayed, superseded, withdrawn, voided, stale_offer_version or mirror_missing. A stale release is reported rather than upgraded — its window, unit and access note are returned for context together with the current citable release reference for the tenancy when one exists. Never changes state and never expires a release by itself.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release reference the mover holds, e.g. KR-2026-0001.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to check; omit for the latest version.",
+          "nullable": true,
+          "name": "key_release_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0001",
+            "key_release_version_number": 2,
+            "citable": true,
+            "not_citable_reason": null,
+            "tenancy_reference": "TEN-2026-0417",
+            "offer_version_number": 2,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "release_date_local": "2026-08-17",
+            "window_start_local": "09:00",
+            "window_end_local": "11:00",
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-08-17T14:00:00Z",
+            "ends_at_utc": "2026-08-17T16:00:00Z",
+            "access_note": "Loading dock off E. Mifflin; freight elevator reserved 08:45-11:15.",
+            "key_set_description": "2 unit keys, 1 mailbox key, 1 building fob",
+            "release_status": "confirmed",
+            "current_citable_release_reference": "KR-2026-0001",
+            "current_citable_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_not_found",
+              "message": "No key release KR-2026-9999.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_handover",
+      "goal": "Make possession real: authorize the window only when the mirrored accepted version and a ready readiness record for that exact version agree, and issue the numbered key release the mover cites.",
+      "behavior": "Requires the current version with status 'scheduled' or 'revised'. Refuses with stale_offer_version when the mirror's accepted version differs from the version cited, readiness_not_ready when no active ready record is bound to that exact version, window_passed when the window has already ended, and appointment_already_confirmed for a confirmed version. On success issues the next key-release version for the appointment (1, else n+1 with supersedes_key_release_version n) as confirmed, carrying tenancy, cited offer version, property, unit, local date, two-hour window, UTC instants, access note and key set, and marks any earlier release for the appointment superseded. The appointment becomes confirmed with readiness_reference and key-release reference/version set.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to confirm.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version being confirmed; a non-current version is refused.",
+          "name": "appointment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the household receives, e.g. \"2 unit keys, 1 mailbox key, 1 building fob\".",
+          "name": "key_set_description",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "HA-2026-0001",
+              "appointment_version_number": 1,
+              "appointment_status": "confirmed",
+              "offer_version_number": 1,
+              "readiness_reference": "RDY-2026-0003",
+              "key_release_reference": "KR-2026-0001",
+              "key_release_version_number": 1,
+              "unit_code": "4C",
+              "appointment_date_local": "2026-08-14",
+              "window_start_local": "10:00",
+              "window_end_local": "12:00"
+            },
+            "key_release": {
+              "key_release_reference": "KR-2026-0001",
+              "key_release_version_number": 1,
+              "release_status": "confirmed",
+              "tenancy_reference": "TEN-2026-0417",
+              "offer_version_number": 1,
+              "property_name": "Marquette Lofts",
+              "unit_code": "4C",
+              "release_date_local": "2026-08-14",
+              "window_start_local": "10:00",
+              "window_end_local": "12:00",
+              "timezone": "America/Chicago",
+              "starts_at_utc": "2026-08-14T15:00:00Z",
+              "ends_at_utc": "2026-08-14T17:00:00Z",
+              "access_note": "Loading dock off E. Mifflin; freight elevator reserved 09:45-12:15.",
+              "key_set_description": "2 unit keys, 1 mailbox key, 1 building fob",
+              "supersedes_key_release_version": null,
+              "issued_at_utc": "2026-08-11T16:22:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "readiness_not_ready",
+              "message": "No active ready readiness record is bound to appointment HA-2026-0001 version 1.",
+              "field": "appointment_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_handover_appointment",
+      "goal": "Fix a wrong date, window or access note on a handover that has not been confirmed, without erasing the earlier version or stranding the case.",
+      "behavior": "Requires the current version with status 'scheduled' or 'revised' (a confirmed handover must first be void_key_release'd back to scheduled). Validates the same two-hour 08:30–17:30 Monday–Friday and lease-window rules and a window end after the current clock; at least one supplied field must differ. Updates the version in place, sets updated_at_utc and stores correction_note. Unit and cited offer version are not correctable here — use correct_tenancy_mirror or revise_handover_appointment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to correct.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version being corrected.",
+          "name": "appointment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what was corrected; stored and readable.",
+          "name": "correction_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local date YYYY-MM-DD; omit to keep the current date.",
+          "nullable": true,
+          "name": "appointment_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local start HH:MM; omit to keep the current start.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local end HH:MM, exactly two hours after the start.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected access instructions; omit to keep the current note.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "appointment_status": "scheduled",
+            "appointment_date_local": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-08-14T15:00:00Z",
+            "ends_at_utc": "2026-08-14T17:00:00Z",
+            "access_note": "Loading dock off E. Mifflin; freight elevator reserved 09:45-12:15.",
+            "unit_code": "4C",
+            "offer_version_number": 1,
+            "key_release_reference": null,
+            "updated_at_utc": "2026-07-28T14:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_outside_office_hours",
+              "message": "The handover window must lie inside 08:30-17:30 local; 17:00-19:00 was supplied.",
+              "field": "window_end_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_handover_delay",
+      "goal": "Fix a mis-coded reason, mistyped revised window or wrong note on a delay while keeping the original delay readable, so the reissue is driven by the right evidence.",
+      "behavior": "Requires a delay with status 'recorded' or 'corrected' and at least one differing field. Appends a new DelayRecord as corrected with supersedes_delay_reference set to the prior record and marks the prior record corrected; the appointment stays delayed and the release stays non-citable. reason_code is validated against the catalog, evidence_note is required for other_with_note, and the revised window obeys the two-hour 08:30–17:30 Monday–Friday rule and ends after the current clock. Lease terms are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live delay record being corrected.",
+          "name": "delay_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what was corrected; stored on the new record.",
+          "name": "correction_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected reason code from the delay catalog; omit to keep the current code.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected revised local date YYYY-MM-DD; omit to keep the current date.",
+          "nullable": true,
+          "name": "revised_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected revised start HH:MM; omit to keep the current start.",
+          "nullable": true,
+          "name": "revised_window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected revised end HH:MM; omit to keep the current end.",
+          "nullable": true,
+          "name": "revised_window_end_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected observation note; required when the reason code is other_with_note.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delay_reference": "DLY-2026-0002",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "reason_code": "unit_turnover_incomplete",
+            "delay_status": "corrected",
+            "revised_date_local": "2026-08-17",
+            "revised_window_start_local": "09:00",
+            "revised_window_end_local": "11:00",
+            "supersedes_delay_reference": "DLY-2026-0001",
+            "reported_at_utc": "2026-08-05T17:05:00Z",
+            "appointment_status": "delayed",
+            "key_release_status": "delayed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "delay_not_correctable",
+              "message": "Delay DLY-2026-0001 is withdrawn and cannot be corrected.",
+              "field": "delay_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_tenancy_mirror",
+      "goal": "Fix an operator transcription error in the mirrored tenancy as a new mirror revision, so a mis-keyed handover never reaches a mover.",
+      "behavior": "Requires an existing mirror and no citable key release for the tenancy (void_key_release first). Appends a revision with the supplied values at the same accepted_version_number, marks it current with correction_note, and marks the prior revision superseded-by-correction. Scheduled or revised appointment versions of the tenancy are refreshed to the corrected unit, property and lease dates; delayed, confirmed or withdrawn versions are left untouched and reported stale where their cited data no longer matches. Refuses when nothing differs from the current revision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tenancy whose current mirror revision is being corrected.",
+          "name": "tenancy_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected OfferDesk offer reference.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The accepted version the corrected mirror should carry.",
+          "name": "accepted_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected lease start date, YYYY-MM-DD local.",
+          "name": "lease_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected lease end date, YYYY-MM-DD local.",
+          "name": "lease_end_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected monthly rent in USD as read from the accepted version.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected deposit in USD as read from the accepted version.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected unit code, e.g. \"4C\".",
+          "name": "unit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was wrong and what was corrected; stored and readable.",
+          "name": "correction_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tenancy_reference": "TEN-2026-0417",
+            "mirror_revision_number": 2,
+            "mirror_status": "current",
+            "offer_reference": "OFR-2026-0142",
+            "accepted_version_number": 1,
+            "lease_start_date": "2026-08-15",
+            "lease_end_date": "2027-08-14",
+            "unit_code": "4C",
+            "property_name": "Marquette Lofts",
+            "correction_note": "Unit mistyped as 4B; corrected to 4C.",
+            "mirrored_at_utc": "2026-07-24T19:02:00Z",
+            "superseded_revision_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citable_key_release_exists",
+              "message": "A confirmed key release is citable for this tenancy; void it before correcting the mirror.",
+              "field": "tenancy_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_handover_appointment",
+      "goal": "Read one appointment in full — every version, its readiness records, delay records and key-release standing — so the manager can see why a handover is delayed or stale and what a mover can cite.",
+      "behavior": "Pure read. Returns current_version, every version newest first with cited offer version, lease start, unit, window (local and UTC), access note, status, readiness and release pointers, supersession and withdrawal fields; plus the tenancy's current mirror revision, all readiness records, all delay records and all key-release versions with statuses. is_stale is true when the current version's offer_version_number differs from the current mirror accepted_version_number. Unknown reference returns a not_found refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to read, from schedule_handover or list_handover_appointments.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "HA-2026-0001",
+            "is_stale": false,
+            "current_version": {
+              "appointment_version_number": 1,
+              "appointment_status": "confirmed",
+              "tenancy_reference": "TEN-2026-0417",
+              "offer_reference": "OFR-2026-0142",
+              "offer_version_number": 1,
+              "lease_start_date": "2026-08-15",
+              "property_name": "Marquette Lofts",
+              "unit_code": "4C",
+              "appointment_date_local": "2026-08-14",
+              "window_start_local": "10:00",
+              "window_end_local": "12:00",
+              "timezone": "America/Chicago",
+              "starts_at_utc": "2026-08-14T15:00:00Z",
+              "ends_at_utc": "2026-08-14T17:00:00Z",
+              "access_note": "Loading dock off E. Mifflin; freight elevator reserved 09:45-12:15.",
+              "readiness_reference": "RDY-2026-0003",
+              "key_release_reference": "KR-2026-0001",
+              "key_release_version_number": 1
+            },
+            "versions": [
+              {
+                "appointment_version_number": 1,
+                "is_current_version": true,
+                "appointment_status": "confirmed",
+                "offer_version_number": 1,
+                "appointment_date_local": "2026-08-14",
+                "window_start_local": "10:00",
+                "window_end_local": "12:00",
+                "superseded_by_appointment_version": null,
+                "withdrawal_reason_code": null,
+                "created_at_utc": "2026-07-27T15:10:00Z",
+                "updated_at_utc": "2026-08-11T16:22:00Z"
+              }
+            ],
+            "readiness_records": [
+              {
+                "readiness_reference": "RDY-2026-0003",
+                "appointment_version_number": 1,
+                "readiness_status": "ready",
+                "record_status": "active",
+                "checked_at_utc": "2026-08-11T16:05:00Z"
+              }
+            ],
+            "delay_records": [],
+            "key_releases": [
+              {
+                "key_release_reference": "KR-2026-0001",
+                "key_release_version_number": 1,
+                "release_status": "confirmed",
+                "release_date_local": "2026-08-14",
+                "window_start_local": "10:00",
+                "window_end_local": "12:00",
+                "issued_at_utc": "2026-08-11T16:22:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_found",
+              "message": "No handover appointment HA-2026-9999.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_handover_reference_data",
+      "goal": "Read the closed catalogs and window rules this desk enforces, so the operator codes a delay, withdrawal or readiness check with a valid value and knows the legal handover windows.",
+      "behavior": "Pure read, no state change. Returns the delay reason codes, seven readiness items, appointment statuses, key-release statuses, withdrawal reason codes, key-release void reasons, and the window rules: 120-minute windows, 08:30-17:30 local, weekdays only, America/Chicago, property Marquette Lofts, release window from 7 days before the mirrored lease start through the lease end.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delay_reason_codes": [
+              "outgoing_tenant_not_vacated",
+              "unit_turnover_incomplete",
+              "repairs_outstanding",
+              "cleaning_outstanding",
+              "keys_not_cut_or_not_verified",
+              "building_access_or_elevator_unavailable",
+              "documentation_incomplete",
+              "other_with_note"
+            ],
+            "readiness_items": [
+              "unit_vacated_and_turned",
+              "cleaning_complete",
+              "repairs_complete",
+              "keys_cut_and_verified",
+              "fobs_and_mailbox_keys_ready",
+              "loading_and_elevator_access_confirmed",
+              "utilities_transferred"
+            ],
+            "appointment_statuses": [
+              "scheduled",
+              "confirmed",
+              "delayed",
+              "revised",
+              "withdrawn"
+            ],
+            "key_release_statuses": [
+              "confirmed",
+              "delayed",
+              "superseded",
+              "withdrawn",
+              "voided"
+            ],
+            "withdrawal_reason_codes": [
+              "household_withdrew",
+              "unit_off_market",
+              "duplicate_appointment",
+              "recorded_in_error"
+            ],
+            "key_release_void_reasons": [
+              "wrong_tenancy_reference",
+              "wrong_offer_version",
+              "wrong_unit",
+              "readiness_withdrawn",
+              "other_with_note"
+            ],
+            "window_rules": {
+              "window_length_minutes": 120,
+              "office_hours_local": "08:30-17:30",
+              "weekdays_only": true,
+              "timezone": "America/Chicago",
+              "property_name": "Marquette Lofts",
+              "earliest_release_days_before_lease_start": 7
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unexpected_error",
+              "message": "Reference data unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_key_release",
+      "goal": "Read one key release at a specific version, including superseded, delayed, voided and withdrawn versions, so a mover or adviser can verify what was issued and why an earlier plan no longer stands.",
+      "behavior": "Pure read. Returns the requested version (latest when the version is omitted) with the fields a mover cites, plus citable and, when not citable, not_citable_reason of delayed, superseded, withdrawn, voided or stale_offer_version. Unknown reference or version returns a not_found refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release reference, e.g. KR-2026-0001.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read; omit for the latest version.",
+          "nullable": true,
+          "name": "key_release_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0001",
+            "key_release_version_number": 1,
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "tenancy_reference": "TEN-2026-0417",
+            "offer_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "release_date_local": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-08-14T15:00:00Z",
+            "ends_at_utc": "2026-08-14T17:00:00Z",
+            "access_note": "Loading dock off E. Mifflin; freight elevator reserved 09:45-12:15.",
+            "key_set_description": "2 unit keys, 1 mailbox key, 1 building fob",
+            "release_status": "superseded",
+            "issued_at_utc": "2026-08-11T16:22:00Z",
+            "supersedes_key_release_version": null,
+            "void_reason": null,
+            "citable": false,
+            "not_citable_reason": "superseded"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "key_release_not_found",
+              "message": "No key release KR-2026-9999 version 1.",
+              "field": "key_release_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_handover_appointments",
+      "goal": "Find the handovers on the building manager's book by tenancy, unit, status or date, so the operator can pick the appointment reference the mover or adviser is asking about.",
+      "behavior": "Pure read over current appointment versions, newest created first, filtered by tenancy_reference, unit_code, appointment_status, appointment_date_local and inclusive date_from/date_to, paged by limit (default 50, max 200) and offset with total. Each row is the current version summary plus is_stale against the current mirror.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one tenancy; omit for all.",
+          "nullable": true,
+          "name": "tenancy_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one unit, e.g. \"4C\".",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of scheduled, confirmed, delayed, revised, withdrawn.",
+          "nullable": true,
+          "name": "appointment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact local handover date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "appointment_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local handover date, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local handover date, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "offset": 0,
+            "limit": 50,
+            "items": [
+              {
+                "appointment_reference": "HA-2026-0001",
+                "appointment_version_number": 2,
+                "appointment_status": "revised",
+                "is_stale": false,
+                "tenancy_reference": "TEN-2026-0417",
+                "offer_version_number": 2,
+                "unit_code": "4C",
+                "appointment_date_local": "2026-08-17",
+                "window_start_local": "09:00",
+                "window_end_local": "11:00",
+                "key_release_reference": null,
+                "readiness_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "appointment_status must be one of scheduled, confirmed, delayed, revised, withdrawn.",
+              "field": "appointment_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_key_releases",
+      "goal": "Discover the key releases this desk has issued by tenancy, unit, status or date, so a mover or the adviser can find the reference to check before reserving.",
+      "behavior": "Pure read over key-release versions, newest issued first, filtered by tenancy_reference, unit_code, release_status, release_date_local, inclusive date_from/date_to and citable_only (default false returns every version), paged by limit (default 50, max 200) and offset with total. Rows carry reference, version, status, citable flag, cited offer version, local date, window and unit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one tenancy; omit for all.",
+          "nullable": true,
+          "name": "tenancy_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one unit, e.g. \"4C\".",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of confirmed, delayed, superseded, withdrawn, voided.",
+          "nullable": true,
+          "name": "release_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact local release date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "release_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local release date, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local release date, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true return only versions the standing gate would cite.",
+          "name": "citable_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "offset": 0,
+            "limit": 50,
+            "items": [
+              {
+                "key_release_reference": "KR-2026-0001",
+                "key_release_version_number": 2,
+                "release_status": "confirmed",
+                "citable": true,
+                "tenancy_reference": "TEN-2026-0417",
+                "offer_version_number": 2,
+                "unit_code": "4C",
+                "release_date_local": "2026-08-17",
+                "window_start_local": "09:00",
+                "window_end_local": "11:00",
+                "issued_at_utc": "2026-08-12T14:02:00Z"
+              },
+              {
+                "key_release_reference": "KR-2026-0001",
+                "key_release_version_number": 1,
+                "release_status": "superseded",
+                "citable": false,
+                "tenancy_reference": "TEN-2026-0417",
+                "offer_version_number": 1,
+                "unit_code": "4C",
+                "release_date_local": "2026-08-14",
+                "window_start_local": "10:00",
+                "window_end_local": "12:00",
+                "issued_at_utc": "2026-08-11T16:22:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_limit",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_tenancy_mirrors",
+      "goal": "Discover which tenancy references are mirrored and read each revision's standing, so the operator can pick the reference to schedule against.",
+      "behavior": "Pure read, newest revision first, filtered by tenancy_reference and mirror_status, paged by limit (default 50, max 200) and offset with total. Each row carries the revision fields, is_current and the tenancy's citable key release reference when one exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one tenancy's revisions; omit to list all.",
+          "nullable": true,
+          "name": "tenancy_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of current, superseded-by-newer-accepted-version, superseded-by-correction; omit for every status.",
+          "nullable": true,
+          "name": "mirror_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, default 50, maximum 200.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "offset": 0,
+            "limit": 50,
+            "items": [
+              {
+                "tenancy_reference": "TEN-2026-0417",
+                "mirror_revision_number": 2,
+                "mirror_status": "current",
+                "is_current": true,
+                "offer_reference": "OFR-2026-0142",
+                "accepted_version_number": 2,
+                "lease_start_date": "2026-08-17",
+                "lease_end_date": "2027-08-16",
+                "unit_code": "4C",
+                "property_name": "Marquette Lofts",
+                "standing_as_of_utc": "2026-08-05T15:40:00Z",
+                "mirrored_at_utc": "2026-08-05T15:44:00Z",
+                "citable_key_release_reference": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_limit",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_tenancy_reference",
+      "goal": "Record the lettings negotiator's tenancy standing so the desk can identify the same case the adviser sees and gate possession on an accepted offer version.",
+      "behavior": "Requires property_name 'Marquette Lofts', lease_start_date before lease_end_date, positive rent and deposit, and standing_as_of_utc not later than the current clock. First call creates mirror revision 1 as current; a later call must carry a strictly greater accepted_version_number, which becomes current while the prior revision becomes superseded-by-newer-accepted-version. An equal or lower version is refused. Nothing about appointments, readiness or releases changes, but a confirmed release stops being citable at the standing gate as soon as a newer accepted version is mirrored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque tenancy reference minted by OfferDesk.",
+          "name": "tenancy_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offer reference the accepted version belongs to.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered accepted offer version being mirrored.",
+          "name": "accepted_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lease start date, YYYY-MM-DD local.",
+          "name": "lease_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lease end date, YYYY-MM-DD local.",
+          "name": "lease_end_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Monthly rent echoed from the accepted version, in USD.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Security deposit echoed from the accepted version, in USD.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit the tenancy covers, e.g. \"4C\".",
+          "name": "unit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Building name; must be \"Marquette Lofts\".",
+          "name": "property_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 3339 instant the standing was read at OfferDesk; defaults to the current clock and may not be later than it.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "standing_as_of_utc",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tenancy_reference": "TEN-2026-0417",
+            "mirror_revision_number": 1,
+            "mirror_status": "current",
+            "offer_reference": "OFR-2026-0142",
+            "accepted_version_number": 1,
+            "lease_start_date": "2026-08-15",
+            "lease_end_date": "2027-08-14",
+            "monthly_rent_usd": 1845.0,
+            "deposit_usd": 1845.0,
+            "unit_code": "4C",
+            "property_name": "Marquette Lofts",
+            "standing_as_of_utc": "2026-07-24T18:20:00Z",
+            "mirrored_at_utc": "2026-07-24T18:26:00Z",
+            "correction_note": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "mirror_version_not_newer",
+              "message": "accepted_version_number 1 is not newer than the mirrored version 1.",
+              "field": "accepted_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_building_readiness",
+      "goal": "Record dated readiness evidence for the unit against the exact appointment version it supports, because the desk will not confirm a key release on the operator's word.",
+      "behavior": "Requires the current appointment version and a 'scheduled' or 'revised' status; unit and property come from that version. All seven catalog item outcomes must be supplied and readiness_status is derived (ready only when every item is true). The record is stored active and bound to that version; re-recording for the same version appends a new record and voids the earlier one with void_reason 'superseded_by_newer_check'. Refuses for a confirmed, delayed or withdrawn version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment the evidence supports.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The exact current version this check supports.",
+          "name": "appointment_version_number",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Boolean for each of unit_vacated_and_turned, cleaning_complete, repairs_complete, keys_cut_and_verified, fobs_and_mailbox_keys_ready, loading_and_elevator_access_confirmed, utilities_transferred.",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "name": "item_outcomes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note on what was observed; not used by any gate.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "readiness_reference": "RDY-2026-0003",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "unit_code": "4C",
+            "item_outcomes": {
+              "unit_vacated_and_turned": true,
+              "cleaning_complete": true,
+              "repairs_complete": true,
+              "keys_cut_and_verified": true,
+              "fobs_and_mailbox_keys_ready": true,
+              "loading_and_elevator_access_confirmed": true,
+              "utilities_transferred": true
+            },
+            "readiness_status": "ready",
+            "record_status": "active",
+            "evidence_note": "Walkthrough with turnover crew; fob tested.",
+            "checked_at_utc": "2026-08-11T16:05:00Z",
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_schedulable",
+              "message": "Readiness can only be recorded against a scheduled or revised appointment version.",
+              "field": "appointment_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_handover_delay",
+      "goal": "Record that a confirmed or revised key release slipped, with a coded reason and a revised two-hour window, retiring the citable release while leaving every lease term untouched.",
+      "behavior": "Requires the current version with status 'confirmed' or 'revised' and a clock before that version's ends_at_utc (delay_window_passed after it). reason_code comes from the closed catalog and evidence_note is required for other_with_note; the revised window obeys the two-hour 08:30–17:30 Monday–Friday rule and ends after the current clock. Stores a recorded DelayRecord, sets the appointment to delayed, and sets its live release to delayed so the standing gate stops citing it; no lease date, rent, deposit or proration changes. One live delay per appointment version — correct rather than re-record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment whose key release slipped.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current confirmed or revised version.",
+          "name": "appointment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of outgoing_tenant_not_vacated, unit_turnover_incomplete, repairs_outstanding, cleaning_outstanding, keys_not_cut_or_not_verified, building_access_or_elevator_unavailable, documentation_incomplete, other_with_note.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised local handover date, YYYY-MM-DD.",
+          "name": "revised_date_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised local start, 24-hour HH:MM.",
+          "name": "revised_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Revised local end, exactly two hours after the start.",
+          "name": "revised_window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the building manager recording the delay.",
+          "name": "reported_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the manager observed; required when reason_code is other_with_note.",
+          "nullable": true,
+          "name": "evidence_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delay_reference": "DLY-2026-0001",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "reason_code": "outgoing_tenant_not_vacated",
+            "delay_status": "recorded",
+            "revised_date_local": "2026-08-17",
+            "revised_window_start_local": "09:00",
+            "revised_window_end_local": "11:00",
+            "evidence_note": "Outgoing tenant's move slipped; unit not released until Saturday.",
+            "reported_by": "Dana Whitfield",
+            "reported_at_utc": "2026-08-05T16:30:00Z",
+            "supersedes_delay_reference": null,
+            "appointment_status": "delayed",
+            "key_release_reference": "KR-2026-0001",
+            "key_release_version_number": 1,
+            "key_release_status": "delayed"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "delay_window_passed",
+              "message": "The handover window ended at 2026-08-14T17:00:00Z; a delay cannot be recorded after it.",
+              "field": "appointment_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_handover_appointment",
+      "goal": "Append a new appointment version citing the newer accepted offer version after a delay, so the desk reissues its notice against the version the letting agent just issued and the stale notice stops matching.",
+      "behavior": "Requires the current version to be delayed or confirmed and the mirror's current accepted_version_number to be strictly greater than the cited one (same_offer_version otherwise). Appends version n+1 as current with status revised, citing the mirror's accepted version, lease start, unit and property, and marks the prior version superseded_by_appointment_version n. The window comes from the live recorded/corrected delay; access_note is taken from the parameter when supplied, otherwise from the prior version. Readiness is not carried over (readiness_reference null) and any earlier release for the appointment is marked superseded, so nothing is citable until record_building_readiness covers version n+1 and confirm_handover issues the next key-release version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to revise.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Access instructions for the new version; omit to carry the prior note.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 2,
+            "is_current_version": true,
+            "appointment_status": "revised",
+            "tenancy_reference": "TEN-2026-0417",
+            "offer_reference": "OFR-2026-0142",
+            "offer_version_number": 2,
+            "lease_start_date": "2026-08-17",
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "appointment_date_local": "2026-08-17",
+            "window_start_local": "09:00",
+            "window_end_local": "11:00",
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-08-17T14:00:00Z",
+            "ends_at_utc": "2026-08-17T16:00:00Z",
+            "access_note": "Loading dock off E. Mifflin; freight elevator reserved 08:45-11:15.",
+            "readiness_reference": null,
+            "key_release_reference": null,
+            "key_release_version_number": null,
+            "superseded_appointment_version": 1,
+            "earlier_key_release": {
+              "key_release_reference": "KR-2026-0001",
+              "key_release_version_number": 1,
+              "release_status": "superseded"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "same_offer_version",
+              "message": "The current mirror still names accepted version 1; a revision must cite a newer accepted version.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_handover",
+      "goal": "Open the key-handover book for a mirrored tenancy with a local date, exactly two-hour window, unit and access note, so readiness can be recorded and the window confirmed.",
+      "behavior": "Reads the current mirror revision for the tenancy and copies its offer reference, accepted version, unit, property and lease start; the manager cannot supply those. Creates appointment version 1 as scheduled; when an existing appointment for the tenancy is withdrawn, creates a fresh appointment reference as version 1, and in any other existing state refuses. Validates a Monday–Friday local date no earlier than 7 days before the mirrored lease start and no later than the lease end, a window whose end is exactly two hours after the start, both ends inside 08:30–17:30 local, and a window end after the current clock; stores UTC instants for America/Chicago.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored tenancy reference from mirror_tenancy_reference.",
+          "name": "tenancy_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local handover date, YYYY-MM-DD, America/Chicago.",
+          "name": "appointment_date_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window start, 24-hour HH:MM, at or after 08:30.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local window end, 24-hour HH:MM, exactly two hours after the start.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Gate, loading, parking or elevator instructions handed to the mover.",
+          "name": "access_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "is_current_version": true,
+            "tenancy_reference": "TEN-2026-0417",
+            "offer_reference": "OFR-2026-0142",
+            "offer_version_number": 1,
+            "lease_start_date": "2026-08-15",
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "appointment_date_local": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-08-14T15:00:00Z",
+            "ends_at_utc": "2026-08-14T17:00:00Z",
+            "access_note": "Loading dock off E. Mifflin; freight elevator reserved 09:45-12:15.",
+            "appointment_status": "scheduled",
+            "readiness_reference": null,
+            "key_release_reference": null,
+            "key_release_version_number": null,
+            "superseded_by_appointment_version": null,
+            "withdrawal_reason_code": null,
+            "created_at_utc": "2026-07-27T15:10:00Z",
+            "updated_at_utc": "2026-07-27T15:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_not_two_hours",
+              "message": "The handover window must be exactly two hours; 10:00-12:30 was supplied.",
+              "field": "window_end_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_key_release",
+      "goal": "Retire a citable key release issued for the wrong tenancy, offer version or unit, so no mover reserves against bad evidence while the appointment stays open for correction and reissue.",
+      "behavior": "Requires the citable version with status confirmed. Marks it voided with a coded reason (wrong_tenancy_reference, wrong_offer_version, wrong_unit, readiness_withdrawn, other_with_note) and stores the note. The issuing appointment version returns to the status it held before confirmation (scheduled, or revised when created by revise_handover_appointment) and its readiness_reference is cleared only for readiness_withdrawn. The voided release stays readable but never citable. Refuses for delayed, superseded, withdrawn or already voided releases.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release reference from confirm_handover or a read tool.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The citable version being voided.",
+          "name": "key_release_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_tenancy_reference, wrong_offer_version, wrong_unit, readiness_withdrawn, other_with_note.",
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What was wrong; required when void_reason is other_with_note.",
+          "nullable": true,
+          "name": "void_reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0001",
+            "key_release_version_number": 1,
+            "release_status": "voided",
+            "void_reason": "wrong_unit",
+            "void_reason_note": "Release named unit 4B; the tenancy covers 4C.",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "appointment_status": "scheduled",
+            "readiness_reference": "RDY-2026-0003",
+            "citable": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "release_not_voidable",
+              "message": "Key release KR-2026-0001 version 1 has status delayed; withdraw the delay instead.",
+              "field": "key_release_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_readiness_record",
+      "goal": "Retire readiness evidence that turned out to be wrong or no longer holds, so a stale ready check cannot authorize a key release.",
+      "behavior": "Requires an active record that did not authorize a citable key release (void_key_release first). Marks it voided with the supplied reason, leaves the appointment otherwise unchanged and keeps the record readable with record_status 'voided'. Refuses when already voided or when it supports a citable release.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Readiness record to retire, from record_building_readiness.",
+          "name": "readiness_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the evidence no longer holds; stored and readable.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "readiness_reference": "RDY-2026-0003",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "readiness_status": "ready",
+            "record_status": "voided",
+            "void_reason": "Lock core replaced after the check; keys no longer verified.",
+            "checked_at_utc": "2026-08-11T16:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "readiness_supports_citable_release",
+              "message": "This readiness record authorized a citable key release; void the release first.",
+              "field": "readiness_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_handover_appointment",
+      "goal": "End a handover that will not happen with a coded reason and retire any live key release, so no mover can cite it while the record stays readable.",
+      "behavior": "Requires a current version not already withdrawn. reason_code is household_withdrew, unit_off_market, duplicate_appointment or recorded_in_error. Sets the version withdrawn with the code and optional note, and retires its live release: a confirmed or delayed release becomes withdrawn while earlier superseded or voided versions keep their status. Readiness records stay readable and unchanged. The appointment reference and all versions remain readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Appointment to end.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current version being withdrawn.",
+          "name": "appointment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of household_withdrew, unit_off_market, duplicate_appointment, recorded_in_error.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note stored with the withdrawal.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 2,
+            "appointment_status": "withdrawn",
+            "withdrawal_reason_code": "household_withdrew",
+            "withdrawal_note": "Household signed elsewhere; keys not released.",
+            "retired_key_releases": [
+              {
+                "key_release_reference": "KR-2026-0001",
+                "key_release_version_number": 1,
+                "release_status": "superseded"
+              },
+              {
+                "key_release_reference": "KR-2026-0001",
+                "key_release_version_number": 2,
+                "release_status": "withdrawn"
+              }
+            ],
+            "updated_at_utc": "2026-08-10T20:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_already_withdrawn",
+              "message": "Appointment HA-2026-0001 version 2 is already withdrawn.",
+              "field": "appointment_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_handover_delay",
+      "goal": "Retire a delay recorded in error and restore the appointment's earlier standing, so a mistaken delay does not permanently retire a legitimate key release.",
+      "behavior": "Requires a live recorded or corrected delay and a clock still before the original appointment version's ends_at_utc. Marks the delay withdrawn with the note, sets restored_appointment_status, and returns the appointment to its prior status: confirmed with its delayed release citable again, or scheduled when it was never confirmed. The revised window stays on the withdrawn record as evidence but drives nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live delay record to retire.",
+          "name": "delay_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the delay was recorded in error; stored and readable.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delay_reference": "DLY-2026-0001",
+            "delay_status": "withdrawn",
+            "withdrawal_note": "Outgoing tenant confirmed they are vacating on 13 August after all.",
+            "restored_appointment_status": "confirmed",
+            "appointment_reference": "HA-2026-0001",
+            "appointment_version_number": 1,
+            "appointment_status": "confirmed",
+            "key_release_reference": "KR-2026-0001",
+            "key_release_version_number": 1,
+            "key_release_status": "confirmed",
+            "citable": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "delay_window_passed",
+              "message": "The original handover window ended at 2026-08-14T17:00:00Z; a delay cannot be withdrawn after it.",
+              "field": "delay_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

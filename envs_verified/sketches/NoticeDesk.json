@@ -1,0 +1,2529 @@
+{
+  "name": "NoticeDesk",
+  "description": "Northbridge Evening School's course-office result-notice desk: the signed-in course-office operator mirrors ResultBook gradebook-entry versions and RosterDesk roster versions, keeps each adult learner's consented email or SMS channel, drafts and sends RESULT or CORRECTION notices pinned to one exact result version, records provider delivery evidence, resends, voids, and gives each learner a private read of her own notices. At the opening instant Maya Chen's institutional EMAIL channel and consent are already registered, and no result entry or notice exists yet.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "CourseOfficeOperator",
+      "role": "The single signed-in course-office staff identity that owns every NoticeDesk write; no public tool accepts an operator identifier from the caller.",
+      "visibility": "internal",
+      "lifecycle": "Seeded static record; never created or modified by a public tool. Its staff_reference is attached internally to NoticeEvents and SuppressedSend rows for audit.",
+      "fields": [
+        {
+          "name": "staff_reference",
+          "type": "string",
+          "description": "Stable staff identifier, e.g. CO-2026-001; used only internally."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Course-office operator's display name."
+        },
+        {
+          "name": "staff_role",
+          "type": "string",
+          "description": "Fixed value COURSE_OFFICE."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Fixed value America/New_York; all local display and deadline comparisons use it."
+        }
+      ]
+    },
+    {
+      "name": "LearnerRosterMirror",
+      "role": "Read-only local copy of one RosterDesk roster version, supplying the learner's identity, institutional email, term, section and enrollment standing used by send eligibility.",
+      "visibility": "direct",
+      "lifecycle": "Created or superseded by mirror_roster_version; read by get_learner_notice_profile and consulted by submit_notice and resend_notice. The newest mirrored version for a learner and term is governing (is_governing=true); older versions remain readable as history.",
+      "fields": [
+        {
+          "name": "roster_mirror_reference",
+          "type": "string",
+          "description": "Local mirror identity, e.g. RMR-2026-00417-v4."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "RosterDesk learner reference, e.g. NS-2026-00417."
+        },
+        {
+          "name": "learner_display_name",
+          "type": "string",
+          "description": "Learner's name as shown on the roster."
+        },
+        {
+          "name": "institutional_email",
+          "type": "string",
+          "description": "Institutional email address from the roster version."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term code, e.g. 2026SUMMER."
+        },
+        {
+          "name": "section_reference",
+          "type": "string",
+          "description": "Section identifier, e.g. DATA-110-EN-01."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course code, e.g. DATA-110-EN."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "Section code, e.g. 01."
+        },
+        {
+          "name": "enrollment_status",
+          "type": "string",
+          "description": "ACTIVE, COMPLETED, or WITHDRAWN; only ACTIVE or COMPLETED permits a result notice."
+        },
+        {
+          "name": "tutor_reference",
+          "type": "string",
+          "description": "Assigned tutor reference, e.g. TUT-2026-001."
+        },
+        {
+          "name": "roster_version_number",
+          "type": "integer",
+          "description": "RosterDesk version number."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Instant the roster version was issued by RosterDesk, in UTC."
+        },
+        {
+          "name": "is_governing",
+          "type": "boolean",
+          "description": "True only for the newest mirrored version for this learner and term."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "Instant NoticeDesk stored the mirror, in UTC."
+        }
+      ]
+    },
+    {
+      "name": "ResultEntryMirror",
+      "role": "Read-only local copy of one ResultBook gradebook-entry version; the sole basis a notice may cite.",
+      "visibility": "direct",
+      "lifecycle": "Created, superseded or voided by mirror_result_entry; read by get_learner_notice_profile, get_notice and get_notice_delivery_standing; cited by create_notice_draft and checked by submit_notice. A newer version linked by supersedes_version_number marks the prior version SUPERSEDED.",
+      "fields": [
+        {
+          "name": "result_entry_reference",
+          "type": "string",
+          "description": "ResultBook entry identity, e.g. GB-2026-00417-A3."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "ResultBook entry version number."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner this entry belongs to."
+        },
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "Assignment identity, e.g. A3."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Published assignment version number, e.g. 1 for A3-v1."
+        },
+        {
+          "name": "assignment_title",
+          "type": "string",
+          "description": "Assignment title copied from ResultBook."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "PASS, FAIL, or INCOMPLETE, copied from ResultBook."
+        },
+        {
+          "name": "total_points_awarded",
+          "type": "number",
+          "description": "Points awarded when ResultBook supplies them; otherwise null."
+        },
+        {
+          "name": "max_points",
+          "type": "number",
+          "description": "Maximum points when ResultBook supplies them; otherwise null."
+        },
+        {
+          "name": "entry_standing",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED, or VOID; SUPERSEDED is derived locally when a later version names this version in supersedes_version_number."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Prior ResultBook version this entry replaces, or null."
+        },
+        {
+          "name": "source_decision_reference",
+          "type": "string",
+          "description": "GradingDesk decision reference cited by ResultBook."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ResultBook publication instant in UTC; a notice may not be submitted before it."
+        },
+        {
+          "name": "mirrored_at",
+          "type": "string",
+          "description": "Instant NoticeDesk stored the mirror, in UTC."
+        }
+      ]
+    },
+    {
+      "name": "NoticeChannel",
+      "role": "A learner-owned destination on one channel type; the address a notice may be sent to.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_notice_channel; an ACTIVE channel of the same learner and channel_type is retired when a new destination is registered. Read by get_learner_notice_profile; consulted by submit_notice and resend_notice for ACTIVE status and destination match.",
+      "fields": [
+        {
+          "name": "channel_reference",
+          "type": "string",
+          "description": "Channel identity, e.g. CH-2026-00417-EMAIL-1."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner who owns the destination."
+        },
+        {
+          "name": "channel_type",
+          "type": "string",
+          "description": "EMAIL or SMS."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Addr-spec for EMAIL or E.164 number for SMS, normalized to lowercase for email."
+        },
+        {
+          "name": "destination_source",
+          "type": "string",
+          "description": "ROSTER_INSTITUTIONAL_EMAIL or LEARNER_SUPPLIED."
+        },
+        {
+          "name": "channel_status",
+          "type": "string",
+          "description": "ACTIVE or RETIRED; RETIRED channels cannot receive a new submission or resend."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Reference to the enrolment form, signed request or written instruction holding the destination."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the channel was registered, in UTC."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "Instant the channel was retired, or null."
+        },
+        {
+          "name": "retirement_reason_code",
+          "type": "string",
+          "description": "REPLACED_BY_NEW_DESTINATION or CONSENT_WITHDRAWN when retired; otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "NoticeConsent",
+      "role": "The only evidence permitting a send, bound to the exact destination it was given for.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_notice_consent; withdrawn by withdraw_notice_consent. A new consent row may supersede an earlier one for the same learner and channel_type via supersedes_consent_reference. Read by get_learner_notice_profile and checked by submit_notice and resend_notice.",
+      "fields": [
+        {
+          "name": "consent_reference",
+          "type": "string",
+          "description": "Consent identity, e.g. CNS-2026-00417-EMAIL-1."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner giving consent."
+        },
+        {
+          "name": "channel_type",
+          "type": "string",
+          "description": "EMAIL or SMS."
+        },
+        {
+          "name": "consented_destination",
+          "type": "string",
+          "description": "Exact destination consented to; never carried over to a changed channel destination."
+        },
+        {
+          "name": "consent_source",
+          "type": "string",
+          "description": "LEARNER_SIGNED_REQUEST, ENROLMENT_FORM, or WRITTEN_INSTRUCTION."
+        },
+        {
+          "name": "evidence_reference",
+          "type": "string",
+          "description": "Reference to the signed or written evidence held by the course office."
+        },
+        {
+          "name": "consented_at",
+          "type": "string",
+          "description": "Instant consent was given, in UTC."
+        },
+        {
+          "name": "consent_status",
+          "type": "string",
+          "description": "ACTIVE or WITHDRAWN."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant consent was withdrawn, or null."
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "type": "string",
+          "description": "LEARNER_REQUEST, CHANNEL_CLOSED, or PREFERS_OTHER_CHANNEL; null while ACTIVE."
+        },
+        {
+          "name": "supersedes_consent_reference",
+          "type": "string",
+          "description": "Earlier consent row this one replaces, or null."
+        }
+      ]
+    },
+    {
+      "name": "Notice",
+      "role": "The citable outbound notice pinned to one exact result-entry version, with frozen content and a numbered attempt chain.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by create_notice_draft; edited by update_notice_draft; discarded by discard_notice_draft (draft disappears, reference never visible to the learner); frozen and set SUBMITTED by submit_notice; advanced to SENT/DELIVERED/UNDELIVERED/FAILED by record_delivery_receipt from its highest-numbered attempt; set VOID by void_notice. Read by get_notice, list_notices, get_notice_delivery_standing and the learner-scoped read.",
+      "fields": [
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice identity, e.g. NTC-2026-0001."
+        },
+        {
+          "name": "notice_type",
+          "type": "string",
+          "description": "RESULT or CORRECTION."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, SUBMITTED, SENT, DELIVERED, UNDELIVERED, FAILED, or VOID; derived from the highest-numbered non-void attempt once submitted."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Recipient learner, taken from the mirrored result entry."
+        },
+        {
+          "name": "assignment_reference",
+          "type": "string",
+          "description": "Assignment identity copied from the mirrored entry."
+        },
+        {
+          "name": "assignment_version_number",
+          "type": "integer",
+          "description": "Assignment version copied from the mirrored entry."
+        },
+        {
+          "name": "assignment_title",
+          "type": "string",
+          "description": "Assignment title copied from the mirrored entry."
+        },
+        {
+          "name": "result_entry_reference",
+          "type": "string",
+          "description": "Pinned ResultBook entry reference."
+        },
+        {
+          "name": "result_entry_version_number",
+          "type": "integer",
+          "description": "Pinned ResultBook entry version number."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "PASS, FAIL, or INCOMPLETE copied from the pinned entry version."
+        },
+        {
+          "name": "entry_published_at",
+          "type": "string",
+          "description": "Publication instant of the pinned entry version, in UTC."
+        },
+        {
+          "name": "template_code",
+          "type": "string",
+          "description": "RESULT_NOTICE_V1 or CORRECTION_NOTICE_V1."
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "description": "Rendered subject line, max 200 characters."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Rendered body naming outcome code, assignment title, assignment version label and points where supplied; never contains tutor feedback; max 2000 characters."
+        },
+        {
+          "name": "personal_note",
+          "type": "string",
+          "description": "Optional operator note appended to the body, max 500 characters; null when absent."
+        },
+        {
+          "name": "chosen_channel_reference",
+          "type": "string",
+          "description": "Channel selected at submission time."
+        },
+        {
+          "name": "chosen_destination",
+          "type": "string",
+          "description": "Destination frozen at submission; never rewritten by a later channel change."
+        },
+        {
+          "name": "consent_reference_used",
+          "type": "string",
+          "description": "Consent row that authorised the submission."
+        },
+        {
+          "name": "roster_version_cited",
+          "type": "integer",
+          "description": "Roster mirror version read when the notice was submitted."
+        },
+        {
+          "name": "corrected_notice_reference",
+          "type": "string",
+          "description": "For a CORRECTION notice, the earlier notice it corrects; null for RESULT."
+        },
+        {
+          "name": "superseded_result_entry_reference",
+          "type": "string",
+          "description": "For a CORRECTION notice, the earlier entry reference corrected; null for RESULT."
+        },
+        {
+          "name": "superseded_result_entry_version_number",
+          "type": "integer",
+          "description": "For a CORRECTION notice, the earlier entry version corrected; null for RESULT."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was created, in UTC."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant content was frozen and attempt 1 recorded, or null."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant the notice was voided, or null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_LEARNER, WRONG_RESULT_VERSION, WRONG_CHANNEL, DUPLICATE, MISDIRECTED_DISCLOSURE, or CONTENT_ERROR; null unless VOID."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Short operator explanation of the void, max 300 characters."
+        }
+      ]
+    },
+    {
+      "name": "NoticeDeliveryAttempt",
+      "role": "Append-only provider evidence for one submission of a notice; the only record that a notice reached, bounced or failed.",
+      "visibility": "indirect",
+      "lifecycle": "Created as QUEUED by submit_notice (attempt 1) or resend_notice (next number); advanced by record_delivery_receipt which appends a receipt to the highest-numbered non-void attempt. Read inside get_notice and get_notice_delivery_standing.",
+      "fields": [
+        {
+          "name": "attempt_reference",
+          "type": "string",
+          "description": "Attempt identity, e.g. ATM-2026-0001-1."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice this attempt belongs to."
+        },
+        {
+          "name": "attempt_number",
+          "type": "integer",
+          "description": "1-based, increasing per notice."
+        },
+        {
+          "name": "channel_type",
+          "type": "string",
+          "description": "EMAIL or SMS used for this attempt."
+        },
+        {
+          "name": "destination_used",
+          "type": "string",
+          "description": "Destination actually used, frozen at submission of the attempt."
+        },
+        {
+          "name": "provider_message_reference",
+          "type": "string",
+          "description": "Provider message identity minted at submission."
+        },
+        {
+          "name": "provider_status_raw",
+          "type": "string",
+          "description": "Raw provider status string as recorded, e.g. queued, delivered, HardBounce."
+        },
+        {
+          "name": "attempt_status",
+          "type": "string",
+          "description": "QUEUED, SENT, DELIVERED, UNDELIVERED, or FAILED."
+        },
+        {
+          "name": "failure_code",
+          "type": "string",
+          "description": "Normalized failure code such as INVALID_DESTINATION, RECIPIENT_OPTED_OUT, MAILBOX_FULL, TRANSIENT_PROVIDER_FAILURE; null on success."
+        },
+        {
+          "name": "failure_detail",
+          "type": "string",
+          "description": "Provider diagnostic text, e.g. smtp; 550 5.1.1 user unknown; null on success."
+        },
+        {
+          "name": "enhanced_status_code",
+          "type": "string",
+          "description": "RFC 5321 enhanced code such as 5.1.1 or 4.2.2, or provider numeric code such as 21610; null when not supplied."
+        },
+        {
+          "name": "segments",
+          "type": "integer",
+          "description": "Provider segment count for SMS, or null."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Instant the attempt was submitted, in UTC."
+        },
+        {
+          "name": "last_receipt_at",
+          "type": "string",
+          "description": "Provider occurrence instant of the latest receipt on this attempt, or null."
+        },
+        {
+          "name": "receipt_source",
+          "type": "string",
+          "description": "PROVIDER_CALLBACK or OPERATOR_RECORDED_READ."
+        }
+      ]
+    },
+    {
+      "name": "NoticeEvent",
+      "role": "Append-only audit row for every consequential write, so a misdirected disclosure and a corrected notice stay defensible.",
+      "visibility": "internal",
+      "lifecycle": "Appended by every mutating tool (mirror ingest, channel/consent change, draft, send, receipt, resend, void, suppression); read only through list_notice_events.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Event identity, e.g. EVT-2026-000001."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of ROSTER_MIRRORED, RESULT_ENTRY_MIRRORED, CHANNEL_REGISTERED, CHANNEL_RETIRED, CONSENT_RECORDED, CONSENT_WITHDRAWN, NOTICE_DRAFTED, NOTICE_UPDATED, NOTICE_DISCARDED, NOTICE_SUBMITTED, RECEIPT_RECORDED, NOTICE_RESENT, NOTICE_VOIDED, SEND_SUPPRESSED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant of the write, in UTC, from the environment clock."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the write concerned."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Notice concerned, when applicable; otherwise null."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "Reference of the record created or changed, e.g. channel, consent, mirror or attempt reference."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short machine-readable detail, e.g. attempt_number=2 or status=DELIVERED."
+        },
+        {
+          "name": "operator_staff_reference",
+          "type": "string",
+          "description": "Signed-in course-office staff reference."
+        }
+      ]
+    },
+    {
+      "name": "SuppressedSend",
+      "role": "The refused-send record, so the operator learns a refusal reason from a read as well as from an error.",
+      "visibility": "direct",
+      "lifecycle": "Appended by submit_notice or resend_notice when a precondition fails; the draft or notice is left intact. Read by get_notice and list_suppressed_sends.",
+      "fields": [
+        {
+          "name": "suppression_reference",
+          "type": "string",
+          "description": "Suppression identity, e.g. SUP-2026-000001."
+        },
+        {
+          "name": "notice_reference",
+          "type": "string",
+          "description": "Draft or notice whose send was refused."
+        },
+        {
+          "name": "learner_reference",
+          "type": "string",
+          "description": "Learner the refused notice concerned, used for filtering."
+        },
+        {
+          "name": "attempted_at",
+          "type": "string",
+          "description": "Instant of the refused send, in UTC."
+        },
+        {
+          "name": "blocking_reason_code",
+          "type": "string",
+          "description": "One of RESULT_ENTRY_NOT_MIRRORED, RESULT_ENTRY_SUPERSEDED, RESULT_ENTRY_VOID, RESULT_NOT_YET_PUBLISHED, ENROLMENT_NOT_ACTIVE, NO_CONSENT, CONSENT_WITHDRAWN, CHANNEL_RETIRED, DESTINATION_MISMATCH, DUPLICATE_NOTICE, THIRD_PARTY_DESTINATION, CORRECTION_WITHOUT_PRIOR_VERSION, NOTICE_VOID, NOTICE_NOT_SUBMITTED, RESEND_NOT_PERMITTED."
+        },
+        {
+          "name": "detail",
+          "type": "string",
+          "description": "Short explanation, e.g. the consent destination that no longer matches the channel."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_notice_draft",
+      "goal": "Create a DRAFT RESULT or CORRECTION notice pinned to one exact mirrored result-entry version and a chosen channel, rendering subject and body from the named template; the draft is then edited, discarded or submitted.",
+      "behavior": "Requires the pinned result_entry_reference + result_entry_version_number to be mirrored and CURRENT for a learner whose governing roster enrollment is ACTIVE or COMPLETED; a SUPERSEDED or VOID version cannot be pinned. notice_type RESULT requires that no non-void notice of type RESULT already exists for that learner, assignment and entry version (otherwise DUPLICATE_NOTICE) — a voided notice does not block. notice_type CORRECTION requires corrected_notice_reference: an existing non-void notice for the same learner and assignment whose pinned entry version is lower than the pinned version, otherwise CORRECTION_WITHOUT_PRIOR_VERSION; template_code defaults to CORRECTION_NOTICE_V1 and its superseded entry reference/version are copied from that prior notice. template_code defaults to RESULT_NOTICE_V1 for RESULT. channel_reference must be an ACTIVE channel of the learner. subject (max 200) and body (max 2000) are rendered from the template placeholders (learner display name, assignment title, assignment version label, outcome code, points when supplied, term/section code, local publication date in America/New_York, school name); the body never includes tutor feedback. personal_note is optional, max 500 characters. Appends a NOTICE_DRAFTED event and returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored ResultBook entry reference to pin.",
+          "name": "result_entry_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version of that entry; must currently be CURRENT.",
+          "name": "result_entry_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RESULT or CORRECTION.",
+          "enum": [
+            "RESULT",
+            "CORRECTION"
+          ],
+          "name": "notice_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE learner channel to send through.",
+          "name": "channel_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RESULT_NOTICE_V1 or CORRECTION_NOTICE_V1; defaults to the template matching notice_type.",
+          "enum": [
+            "RESULT_NOTICE_V1",
+            "CORRECTION_NOTICE_V1",
+            null
+          ],
+          "nullable": true,
+          "name": "template_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For CORRECTION, the earlier non-void notice corrected.",
+          "nullable": true,
+          "name": "corrected_notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note appended to the body, max 500 characters.",
+          "nullable": true,
+          "name": "personal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "notice_type": "RESULT",
+            "status": "DRAFT",
+            "learner_reference": "NS-2026-00417",
+            "assignment_reference": "A3",
+            "assignment_version_number": 1,
+            "assignment_title": "Cleaning a Public Dataset",
+            "result_entry_reference": "GB-2026-00417-A3",
+            "result_entry_version_number": 1,
+            "outcome_code": "PASS",
+            "entry_published_at": "2026-07-20T21:50:00Z",
+            "template_code": "RESULT_NOTICE_V1",
+            "subject": "Your DATA-110-EN result for A3 Cleaning a Public Dataset (A3-v1)",
+            "body": "Dear Maya Chen, your result for A3 Cleaning a Public Dataset (A3-v1) in DATA-110-EN section 01, Summer 2026, is PASS — 88 of 100 points. Published 20 July 2026. Northbridge Evening School.",
+            "personal_note": null,
+            "chosen_channel_reference": "CH-2026-00417-EMAIL-1",
+            "chosen_destination": "maya.chen@northbridge.example.edu",
+            "corrected_notice_reference": null,
+            "superseded_result_entry_reference": null,
+            "superseded_result_entry_version_number": null,
+            "created_at": "2026-07-20T22:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CORRECTION_WITHOUT_PRIOR_VERSION",
+              "message": "A CORRECTION notice requires an earlier non-void notice on a lower entry version for this learner and assignment.",
+              "field": "corrected_notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_notice_draft",
+      "goal": "Delete an unsent draft that will not be sent, so an abandoned draft does not linger and does not block a fresh notice for the same result version.",
+      "behavior": "Requires the notice to exist and be DRAFT; any other status is refused and nothing changes. The draft row is removed from active storage, so its reference is never visible to the learner and a later RESULT draft for the same learner, assignment and entry version is permitted. No attempt, receipt or consent row is affected. Appends a NOTICE_DISCARDED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice to discard, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "DISCARDED",
+            "discarded_at": "2026-07-20T22:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_NOT_DRAFT",
+              "message": "Notice NTC-2026-0001 is DELIVERED and cannot be discarded; void it instead.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_learner_notice_profile",
+      "goal": "Read everything NoticeDesk holds about one learner — governing and historical roster mirrors, mirrored result entries, channels, consent rows and notice summaries — so the operator can confirm eligibility before drafting.",
+      "behavior": "Pure read. Returns the governing roster mirror plus superseded mirrors in descending version order, all mirrored result entries for the learner with standing, all channels (ACTIVE first) and all consent rows, and a notice summary list. Refused only when the learner reference is unknown to NoticeDesk.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner to inspect, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "governing_roster": {
+              "roster_version_number": 4,
+              "enrollment_status": "ACTIVE",
+              "section_reference": "DATA-110-EN-01",
+              "institutional_email": "maya.chen@northbridge.example.edu",
+              "is_governing": true
+            },
+            "roster_history": [],
+            "result_entries": [],
+            "channels": [
+              {
+                "channel_reference": "CH-2026-00417-EMAIL-1",
+                "channel_type": "EMAIL",
+                "destination": "maya.chen@northbridge.example.edu",
+                "destination_source": "ROSTER_INSTITUTIONAL_EMAIL",
+                "channel_status": "ACTIVE"
+              }
+            ],
+            "consents": [
+              {
+                "consent_reference": "CNS-2026-00417-EMAIL-1",
+                "channel_type": "EMAIL",
+                "consented_destination": "maya.chen@northbridge.example.edu",
+                "consent_status": "ACTIVE",
+                "consented_at": "2026-07-06T13:05:00Z"
+              }
+            ],
+            "notices": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LEARNER_NOT_MIRRORED",
+              "message": "No roster mirror exists for learner NS-2026-99999.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_learner_notices",
+      "goal": "Give the signed-in learner a private read of her own notices in a learner-safe projection — no provider references, no consent records and no other learner's data.",
+      "behavior": "Pure read scoped to one learner_reference. Returns only notices for that learner whose status is not DRAFT; VOID notices are included with their void reason so the learner can see a notice was withdrawn. Each row exposes notice type, outcome code, assignment title and version label, points when supplied, subject and body, the local send date in America/New_York, the destination masked (e.g. m***@northbridge.example.edu or +1***0142), the delivery state, and correction links (corrects_notice_reference / corrected_by_notice_reference). Provider message references, attempt rows, consent references, operator fields and void notes are omitted. Ordered newest first; paginated by page_size (default 20, max 100) with next_cursor. Refused when the learner has no roster mirror in NoticeDesk.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The learner whose own notices are read, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous call.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "items": [
+              {
+                "notice_type": "RESULT",
+                "outcome_code": "PASS",
+                "assignment_title": "Cleaning a Public Dataset",
+                "assignment_version_label": "A3-v1",
+                "points": "88 of 100",
+                "subject": "Your DATA-110-EN result for A3 Cleaning a Public Dataset (A3-v1)",
+                "body": "Dear Maya Chen, your result for A3 Cleaning a Public Dataset (A3-v1) in DATA-110-EN section 01, Summer 2026, is PASS — 88 of 100 points. Published 20 July 2026. Northbridge Evening School.",
+                "sent_local_date": "2026-07-20",
+                "destination_masked": "m***@northbridge.example.edu",
+                "delivery_state": "DELIVERED",
+                "status": "DELIVERED",
+                "corrects_notice_reference": null,
+                "corrected_by_notice_reference": null
+              }
+            ],
+            "page_size": 20,
+            "next_cursor": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LEARNER_NOT_MIRRORED",
+              "message": "No roster mirror exists for learner NS-2026-99999.",
+              "field": "learner_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice",
+      "goal": "Read one notice in full — frozen content, pinned entry version, every attempt with the destination actually used and every receipt, refusal records and void record — so staff can cite or defend a disclosure.",
+      "behavior": "Pure read by notice_reference. Returns the notice with all attempts in attempt-number order, the append-only receipt history of each attempt, every SuppressedSend row recorded for that notice, and the corrected/superseded links. A discarded draft no longer exists and is refused. Superseded, voided and failed notices remain fully readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to read, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_reference": "NTC-2026-0001",
+              "notice_type": "RESULT",
+              "status": "DELIVERED",
+              "learner_reference": "NS-2026-00417",
+              "assignment_reference": "A3",
+              "assignment_version_number": 1,
+              "assignment_title": "Cleaning a Public Dataset",
+              "result_entry_reference": "GB-2026-00417-A3",
+              "result_entry_version_number": 1,
+              "outcome_code": "PASS",
+              "entry_published_at": "2026-07-20T21:50:00Z",
+              "template_code": "RESULT_NOTICE_V1",
+              "subject": "Your DATA-110-EN result for A3 Cleaning a Public Dataset (A3-v1)",
+              "body": "Dear Maya Chen, your result for A3 Cleaning a Public Dataset (A3-v1) in DATA-110-EN section 01, Summer 2026, is PASS — 88 of 100 points. Published 20 July 2026. Northbridge Evening School.",
+              "personal_note": null,
+              "chosen_channel_reference": "CH-2026-00417-EMAIL-1",
+              "chosen_destination": "maya.chen@northbridge.example.edu",
+              "consent_reference_used": "CNS-2026-00417-EMAIL-1",
+              "roster_version_cited": 4,
+              "corrected_notice_reference": null,
+              "superseded_result_entry_reference": null,
+              "superseded_result_entry_version_number": null,
+              "created_at": "2026-07-20T22:12:00Z",
+              "submitted_at": "2026-07-20T22:14:00Z",
+              "voided_at": null,
+              "void_reason_code": null,
+              "void_note": null
+            },
+            "attempts": [
+              {
+                "attempt_reference": "ATM-2026-0001-1",
+                "attempt_number": 1,
+                "channel_type": "EMAIL",
+                "destination_used": "maya.chen@northbridge.example.edu",
+                "provider_message_reference": "PM-2026-0001-1-a41f",
+                "provider_status_raw": "delivered",
+                "attempt_status": "DELIVERED",
+                "failure_code": null,
+                "failure_detail": null,
+                "enhanced_status_code": "2.0.0",
+                "segments": null,
+                "submitted_at": "2026-07-20T22:14:00Z",
+                "last_receipt_at": "2026-07-20T22:14:09Z",
+                "receipt_source": "PROVIDER_CALLBACK",
+                "receipts": [
+                  {
+                    "occurred_at": "2026-07-20T22:14:09Z",
+                    "provider_status_raw": "delivered",
+                    "attempt_status": "DELIVERED",
+                    "failure_code": null,
+                    "enhanced_status_code": "2.0.0",
+                    "receipt_source": "PROVIDER_CALLBACK"
+                  }
+                ]
+              }
+            ],
+            "suppressed_sends": [],
+            "corrects_notice": null,
+            "corrected_by_notices": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_NOT_FOUND",
+              "message": "No notice NTC-2026-9999 exists.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_notice_delivery_standing",
+      "goal": "The handoff read for the course office and tutor: whether a standing notice exists for a learner, assignment and result-entry version, and whether the recorded result has actually been notified.",
+      "behavior": "Pure read. The target entry is the version supplied, or the CURRENT mirrored version for that learner and assignment when omitted. standing_notice is the newest non-VOID notice pinned to the target version (a CORRECTION notice counts; VOID notices never count). notified is true only when that notice's derived status is DELIVERED; SENT or SUBMITTED means not yet proven. When no notice stands, reason_code is NO_NOTICE (none exists for this learner and assignment), NOTICE_VOIDED_ONLY (only voided notices exist), NOTICE_NOT_MIRRORED (the entry version is not mirrored), NOT_DELIVERED (the standing notice's latest attempt is UNDELIVERED, FAILED, QUEUED or SENT), or BASIS_SUPERSEDED (a delivered notice exists only on a superseded entry version). correction_required is true when the newest delivered non-void notice is pinned to a SUPERSEDED version; stale_notice then names it.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment, e.g. A3.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific entry version to check; omit for CURRENT.",
+          "nullable": true,
+          "name": "result_entry_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "assignment_reference": "A3",
+            "result_entry_reference": "GB-2026-00417-A3",
+            "result_entry_version_number": 1,
+            "entry_standing": "CURRENT",
+            "notified": true,
+            "standing_notice": {
+              "notice_reference": "NTC-2026-0001",
+              "notice_type": "RESULT",
+              "status": "DELIVERED",
+              "channel_type": "EMAIL",
+              "destination_masked": "m***@northbridge.example.edu",
+              "delivered_at": "2026-07-20T22:14:09Z",
+              "attempt_number": 1
+            },
+            "reason_code": null,
+            "correction_required": false,
+            "stale_notice": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the closed catalogs, templates, time-zone rule and current clock NoticeDesk enforces, so callers know the accepted values before writing.",
+      "behavior": "Pure read, no parameters. Returns channel types, notice types, result codes, notice statuses, attempt statuses, failure codes, consent sources, withdrawal reasons, void reasons, blocking reason codes, the two template codes with their placeholder lists, the display time zone America/New_York with its current UTC offset, and the current clock instant.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel_types": [
+              "EMAIL",
+              "SMS"
+            ],
+            "notice_types": [
+              "RESULT",
+              "CORRECTION"
+            ],
+            "result_codes": [
+              "PASS",
+              "FAIL",
+              "INCOMPLETE"
+            ],
+            "notice_statuses": [
+              "DRAFT",
+              "SUBMITTED",
+              "SENT",
+              "DELIVERED",
+              "UNDELIVERED",
+              "FAILED",
+              "VOID"
+            ],
+            "attempt_statuses": [
+              "QUEUED",
+              "SENT",
+              "DELIVERED",
+              "UNDELIVERED",
+              "FAILED"
+            ],
+            "failure_codes": [
+              "INVALID_DESTINATION",
+              "UNKNOWN_DESTINATION",
+              "DESTINATION_UNREACHABLE",
+              "MESSAGE_BLOCKED",
+              "LANDLINE_DESTINATION",
+              "MAILBOX_FULL",
+              "RECIPIENT_OPTED_OUT",
+              "TRANSIENT_PROVIDER_FAILURE",
+              "UNKNOWN_ERROR"
+            ],
+            "consent_sources": [
+              "LEARNER_SIGNED_REQUEST",
+              "ENROLMENT_FORM",
+              "WRITTEN_INSTRUCTION"
+            ],
+            "withdrawal_reasons": [
+              "LEARNER_REQUEST",
+              "CHANNEL_CLOSED",
+              "PREFERS_OTHER_CHANNEL"
+            ],
+            "void_reasons": [
+              "WRONG_LEARNER",
+              "WRONG_RESULT_VERSION",
+              "WRONG_CHANNEL",
+              "DUPLICATE",
+              "MISDIRECTED_DISCLOSURE",
+              "CONTENT_ERROR"
+            ],
+            "templates": [
+              {
+                "template_code": "RESULT_NOTICE_V1",
+                "placeholders": [
+                  "learner_display_name",
+                  "assignment_title",
+                  "assignment_version_label",
+                  "outcome_code",
+                  "points",
+                  "term_section_code",
+                  "published_local_date",
+                  "school_name"
+                ]
+              },
+              {
+                "template_code": "CORRECTION_NOTICE_V1",
+                "placeholders": [
+                  "learner_display_name",
+                  "assignment_title",
+                  "assignment_version_label",
+                  "outcome_code",
+                  "points",
+                  "term_section_code",
+                  "published_local_date",
+                  "school_name",
+                  "corrected_entry_version_label"
+                ]
+              }
+            ],
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "current_time": "2026-07-20T22:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mirrored_learners",
+      "goal": "Discover which learners have a roster mirror in NoticeDesk so the operator can open the right profile or learner-scoped read without guessing a reference.",
+      "behavior": "Pure read of governing roster mirrors (is_governing=true), newest first. Optional filters: term_code, section_reference, enrollment_status and a learner_reference_contains substring. Paginated by page_size (default 20, max 100) with next_cursor. Each row returns the learner reference, display name, term, section, enrollment status, tutor reference and governing roster version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional term filter, e.g. 2026SUMMER.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional section filter, e.g. DATA-110-EN-01.",
+          "nullable": true,
+          "name": "section_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: ACTIVE, COMPLETED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "WITHDRAWN",
+            "COMPLETED",
+            null
+          ],
+          "nullable": true,
+          "name": "enrollment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring on learner reference.",
+          "nullable": true,
+          "name": "learner_reference_contains",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous call.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "learner_reference": "NS-2026-00417",
+                "learner_display_name": "Maya Chen",
+                "term_code": "2026SUMMER",
+                "section_reference": "DATA-110-EN-01",
+                "enrollment_status": "ACTIVE",
+                "tutor_reference": "TUT-2026-001",
+                "roster_version_number": 4
+              }
+            ],
+            "page_size": 20,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notice_events",
+      "goal": "Audit read of the append-only NoticeEvent trail so a misdirected disclosure, a consent change or a correction can be reconstructed in order.",
+      "behavior": "Pure read over NoticeEvent rows, oldest first by occurred_at then event_reference. Optional filters: learner_reference, notice_reference, event_type (ROSTER_MIRRORED, RESULT_ENTRY_MIRRORED, CHANNEL_REGISTERED, CHANNEL_RETIRED, CONSENT_RECORDED, CONSENT_WITHDRAWN, NOTICE_DRAFTED, NOTICE_UPDATED, NOTICE_DISCARDED, NOTICE_SUBMITTED, RECEIPT_RECORDED, NOTICE_RESENT, NOTICE_VOIDED, SEND_SUPPRESSED) and since. Paginated by page_size (default 50, max 200) with next_cursor.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by learner.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by notice or draft reference.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by one event type from the documented set.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events at or after this ISO 8601 instant with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous call.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_reference": "EVT-2026-000001",
+                "event_type": "RESULT_ENTRY_MIRRORED",
+                "occurred_at": "2026-07-20T22:06:00Z",
+                "learner_reference": "NS-2026-00417",
+                "notice_reference": null,
+                "subject_reference": "GB-2026-00417-A3",
+                "detail": "version=1 standing=CURRENT",
+                "operator_staff_reference": "CO-2026-001"
+              }
+            ],
+            "page_size": 50,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_notices",
+      "goal": "Discover notices across learners and assignments, filtered by result-entry version, type, status, channel or delivery state, so the course office can find a notice to resend, correct or void.",
+      "behavior": "Pure read. Every filter is optional and combined with AND. Filters: learner_reference, assignment_reference, result_entry_reference, result_entry_version_number, notice_type (RESULT or CORRECTION), status (DRAFT, SUBMITTED, SENT, DELIVERED, UNDELIVERED, FAILED, VOID), channel_type (EMAIL or SMS), delivery_state (DELIVERED, NOT_DELIVERED, AWAITING_RECEIPT). Results are ordered newest created_at first, paginated by page_size (default 20, max 100) and an opaque cursor returned as next_cursor when more rows exist. Each row carries the identifying, pinned-version, status and latest-attempt fields; no attempt bodies are returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by learner, e.g. NS-2026-00417.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by assignment, e.g. A3.",
+          "nullable": true,
+          "name": "assignment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by pinned ResultBook entry reference.",
+          "nullable": true,
+          "name": "result_entry_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Filter by pinned entry version; pair with the entry reference.",
+          "nullable": true,
+          "name": "result_entry_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RESULT or CORRECTION.",
+          "enum": [
+            "RESULT",
+            "CORRECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "notice_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, SUBMITTED, SENT, DELIVERED, UNDELIVERED, FAILED or VOID.",
+          "enum": [
+            "DRAFT",
+            "SUBMITTED",
+            "SENT",
+            "DELIVERED",
+            "UNDELIVERED",
+            "FAILED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS of the notice's chosen channel.",
+          "enum": [
+            "EMAIL",
+            "SMS",
+            null
+          ],
+          "nullable": true,
+          "name": "channel_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DELIVERED, NOT_DELIVERED, or AWAITING_RECEIPT (only QUEUED/SENT attempts so far).",
+          "enum": [
+            "DELIVERED",
+            "NOT_DELIVERED",
+            "AWAITING_RECEIPT",
+            null
+          ],
+          "nullable": true,
+          "name": "delivery_state",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous call.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "notice_reference": "NTC-2026-0001",
+                "notice_type": "RESULT",
+                "status": "DELIVERED",
+                "learner_reference": "NS-2026-00417",
+                "assignment_reference": "A3",
+                "result_entry_reference": "GB-2026-00417-A3",
+                "result_entry_version_number": 1,
+                "outcome_code": "PASS",
+                "chosen_channel_reference": "CH-2026-00417-EMAIL-1",
+                "latest_attempt_number": 1,
+                "latest_attempt_status": "DELIVERED",
+                "last_receipt_at": "2026-07-20T22:14:09Z",
+                "created_at": "2026-07-20T22:12:00Z"
+              }
+            ],
+            "page_size": 20,
+            "next_cursor": null,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_suppressed_sends",
+      "goal": "List every refused send so the course office can see why notices are not going out and then fix the cause (re-consent, new channel, new draft).",
+      "behavior": "Pure read over SuppressedSend rows, newest first. Optional filters: learner_reference, notice_reference, blocking_reason_code and since (ISO 8601 instant; only rows attempted at or after it). Paginated by page_size (default 20, max 100) with next_cursor. Each row returns the suppression reference, the notice reference, the learner, the attempted instant and the blocking reason code with its detail.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by learner.",
+          "nullable": true,
+          "name": "learner_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by notice or draft reference.",
+          "nullable": true,
+          "name": "notice_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter by one blocking reason such as DESTINATION_MISMATCH, NO_CONSENT, DUPLICATE_NOTICE or RESULT_ENTRY_SUPERSEDED.",
+          "nullable": true,
+          "name": "blocking_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only refusals attempted at or after this ISO 8601 instant with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "since",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque next_cursor from a previous call.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "suppression_reference": "SUP-2026-000001",
+                "notice_reference": "NTC-2026-0001",
+                "learner_reference": "NS-2026-00417",
+                "attempted_at": "2026-07-20T22:14:00Z",
+                "blocking_reason_code": "DESTINATION_MISMATCH",
+                "detail": "Consent is bound to maya.chen@northbridge.example.edu but the ACTIVE EMAIL channel now holds m.chen@northbridge.example.edu."
+              }
+            ],
+            "page_size": 20,
+            "next_cursor": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_result_entry",
+      "goal": "Copy one ResultBook gradebook-entry version into NoticeDesk so a notice can cite an exact result version and its standing; read back by get_learner_notice_profile, create_notice_draft and get_notice_delivery_standing.",
+      "behavior": "Stores a read-only mirror keyed by result_entry_reference + version_number. outcome_code is copied verbatim (PASS, FAIL, INCOMPLETE) and is never chosen here. published_at may be in the future (the entry then cannot be notified until the clock passes it). When supersedes_version_number is supplied it must be lower than version_number and that version must already be mirrored for the same result_entry_reference as CURRENT, otherwise the call is refused; on success the named predecessor becomes entry_standing SUPERSEDED and a SUPERSEDED mirror can never be rewritten back to CURRENT. entry_standing VOID records a ResultBook void and is terminal. Re-sending identical facts for a mirrored version is idempotent; contradicting facts are refused. total_points_awarded and max_points are optional and may be null. Appends a RESULT_ENTRY_MIRRORED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ResultBook entry identity, e.g. GB-2026-00417-A3.",
+          "name": "result_entry_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Entry version number, starting at 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner the entry belongs to.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. A3.",
+          "name": "assignment_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published assignment version number, e.g. 1.",
+          "name": "assignment_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment title as recorded by ResultBook.",
+          "name": "assignment_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PASS, FAIL or INCOMPLETE, copied from ResultBook.",
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCOMPLETE"
+          ],
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GradingDesk decision reference cited by ResultBook.",
+          "name": "source_decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 publication instant with UTC offset.",
+          "format": "date-time",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Points awarded when supplied, else omit or null.",
+          "nullable": true,
+          "name": "total_points_awarded",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Maximum points when supplied, else omit or null.",
+          "nullable": true,
+          "name": "max_points",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "CURRENT or VOID as reported by ResultBook; defaults CURRENT.",
+          "enum": [
+            "CURRENT",
+            "VOID"
+          ],
+          "name": "entry_standing",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Earlier version this entry replaces, if any.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result_entry_reference": "GB-2026-00417-A3",
+            "version_number": 1,
+            "learner_reference": "NS-2026-00417",
+            "assignment_reference": "A3",
+            "assignment_version_number": 1,
+            "assignment_title": "Cleaning a Public Dataset",
+            "outcome_code": "PASS",
+            "total_points_awarded": 88,
+            "max_points": 100,
+            "entry_standing": "CURRENT",
+            "supersedes_version_number": null,
+            "source_decision_reference": "GD-2026-00417-A3-01",
+            "published_at": "2026-07-20T21:50:00Z",
+            "mirrored_at": "2026-07-20T22:06:00Z",
+            "superseded_versions": [],
+            "idempotent_replay": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MIRROR_PREDECESSOR_MISSING",
+              "message": "Version 2 supersedes version 1, which is not mirrored as CURRENT for this entry.",
+              "field": "supersedes_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_roster_version",
+      "goal": "Bring one RosterDesk roster version for a learner and term into NoticeDesk so the learner's identity, institutional email and enrollment standing can gate sends; its result is read by get_learner_notice_profile and used by submit_notice and resend_notice.",
+      "behavior": "Stores a read-only mirror of the roster version identified by learner_reference + term_code + roster_version_number. issued_at must not be later than the current clock instant. The version number must be greater than the governing version for that learner and term; an older or equal version is refused. Re-sending the identical facts for an already-mirrored version is idempotent and returns the stored mirror unchanged; contradicting facts for the same version are refused. On success the new mirror is is_governing=true and any earlier mirror for that learner and term keeps its data with is_governing=false. institutional_email is normalized to lowercase. Appends a ROSTER_MIRRORED event. Refusals use the shared error envelope and change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RosterDesk learner reference, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Learner name on the roster version.",
+          "name": "learner_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Institutional addr-spec, stored lowercase.",
+          "name": "institutional_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Term code, e.g. 2026SUMMER.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code, e.g. DATA-110-EN.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code, e.g. 01.",
+          "name": "section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section identifier, e.g. DATA-110-EN-01.",
+          "name": "section_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, COMPLETED or WITHDRAWN.",
+          "enum": [
+            "ACTIVE",
+            "COMPLETED",
+            "WITHDRAWN"
+          ],
+          "name": "enrollment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assigned tutor reference, e.g. TUT-2026-001.",
+          "name": "tutor_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "RosterDesk version number, increasing per learner+term.",
+          "name": "roster_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant RosterDesk issued the version, with UTC offset.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "roster_mirror_reference": "RMR-2026-00417-v4",
+            "learner_reference": "NS-2026-00417",
+            "learner_display_name": "Maya Chen",
+            "institutional_email": "maya.chen@northbridge.example.edu",
+            "term_code": "2026SUMMER",
+            "section_reference": "DATA-110-EN-01",
+            "course_code": "DATA-110-EN",
+            "section_code": "01",
+            "enrollment_status": "ACTIVE",
+            "tutor_reference": "TUT-2026-001",
+            "roster_version_number": 4,
+            "issued_at": "2026-07-06T13:00:00Z",
+            "is_governing": true,
+            "mirrored_at": "2026-07-20T22:04:00Z",
+            "idempotent_replay": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ROSTER_VERSION_STALE",
+              "message": "Roster version 3 is not newer than governing version 4.",
+              "field": "roster_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery_receipt",
+      "goal": "Append the provider's delivery evidence to a submitted attempt — the only route by which a notice becomes SENT, DELIVERED, UNDELIVERED or FAILED, so the course office can distinguish submitted from delivered.",
+      "behavior": "Requires the notice to exist, be SUBMITTED or already advanced (never DRAFT or VOID), and attempt_number to name an existing attempt. occurred_at is the provider occurrence instant and must not be later than the current clock nor earlier than that attempt's submitted_at. Status progression is monotonic: QUEUED may become SENT, DELIVERED, UNDELIVERED or FAILED; SENT may become DELIVERED, UNDELIVERED or FAILED; DELIVERED is terminal and a later non-DELIVERED receipt is refused unless corrects_prior_receipt is true, in which case correction_reason_code is required and the attempt keeps a correction record. UNDELIVERED and FAILED may be re-recorded with a different failure code. attempt_status maps from provider_status_raw: queued/queued→QUEUED, sent/accepted→SENT, delivered→DELIVERED, undelivered→UNDELIVERED, failed/HardBounce/SoftBounce→FAILED. A non-success status requires failure_code from INVALID_DESTINATION, UNKNOWN_DESTINATION, DESTINATION_UNREACHABLE, MESSAGE_BLOCKED, LANDLINE_DESTINATION, MAILBOX_FULL, RECIPIENT_OPTED_OUT, TRANSIENT_PROVIDER_FAILURE, UNKNOWN_ERROR; a DELIVERED/SENT/QUEUED status must not carry a failure_code. The notice's status is re-derived from its highest-numbered non-void attempt. Appends a RECEIPT_RECORDED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Submitted notice, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attempt to update, starting at 1.",
+          "name": "attempt_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Raw provider status, e.g. delivered, undelivered, failed, sent, HardBounce.",
+          "name": "provider_status_raw",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider occurrence instant, ISO 8601 with offset; not later than the current clock and not earlier than the attempt's submission.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PROVIDER_CALLBACK or OPERATOR_RECORDED_READ.",
+          "enum": [
+            "PROVIDER_CALLBACK",
+            "OPERATOR_RECORDED_READ"
+          ],
+          "name": "receipt_source",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for UNDELIVERED or FAILED attempts; one of the normalized failure codes.",
+          "enum": [
+            "INVALID_DESTINATION",
+            "UNKNOWN_DESTINATION",
+            "DESTINATION_UNREACHABLE",
+            "MESSAGE_BLOCKED",
+            "LANDLINE_DESTINATION",
+            "MAILBOX_FULL",
+            "RECIPIENT_OPTED_OUT",
+            "TRANSIENT_PROVIDER_FAILURE",
+            "UNKNOWN_ERROR",
+            null
+          ],
+          "nullable": true,
+          "name": "failure_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provider diagnostic text, e.g. smtp; 550 5.1.1 user unknown.",
+          "nullable": true,
+          "name": "failure_detail",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RFC 5321 enhanced code such as 5.1.1, or provider numeric code such as 21610.",
+          "nullable": true,
+          "name": "enhanced_status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Provider segment count for SMS; omit for EMAIL.",
+          "nullable": true,
+          "name": "segments",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true only to correct a terminal receipt on this attempt.",
+          "name": "corrects_prior_receipt",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason for the correction; required when correcting.",
+          "nullable": true,
+          "name": "correction_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "notice_status": "DELIVERED",
+            "attempt": {
+              "attempt_reference": "ATM-2026-0001-1",
+              "attempt_number": 1,
+              "channel_type": "EMAIL",
+              "destination_used": "maya.chen@northbridge.example.edu",
+              "provider_message_reference": "PM-2026-0001-1-a41f",
+              "provider_status_raw": "delivered",
+              "attempt_status": "DELIVERED",
+              "failure_code": null,
+              "failure_detail": null,
+              "enhanced_status_code": "2.0.0",
+              "segments": null,
+              "submitted_at": "2026-07-20T22:14:00Z",
+              "last_receipt_at": "2026-07-20T22:14:09Z",
+              "receipt_source": "PROVIDER_CALLBACK"
+            },
+            "recorded_at": "2026-07-20T22:16:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECEIPT_PREDATES_ATTEMPT",
+              "message": "Receipt instant 2026-07-20T22:13:00Z is earlier than the attempt submission instant.",
+              "field": "occurred_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_notice_consent",
+      "goal": "Record the learner's consent bound to one exact channel destination, the only evidence that authorises a send; read by get_learner_notice_profile and required by submit_notice and resend_notice.",
+      "behavior": "An ACTIVE channel of channel_type must exist for learner_reference and its destination must equal consented_destination, otherwise the call is refused (consent never travels with a changed destination). Refused if an ACTIVE consent already exists for the same learner, channel_type and destination. consented_at must not be later than the current clock. Otherwise the new consent is ACTIVE, supersedes_consent_reference names the learner's previous ACTIVE consent for that channel_type (if any), and that previous row becomes WITHDRAWN with withdrawn_reason_code PREFERS_OTHER_CHANNEL and withdrawn_at = now. Appends a CONSENT_RECORDED event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner giving consent, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS.",
+          "enum": [
+            "EMAIL",
+            "SMS"
+          ],
+          "name": "channel_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact destination consented to; must equal the learner's ACTIVE channel destination for this channel type.",
+          "name": "consented_destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEARNER_SIGNED_REQUEST, ENROLMENT_FORM or WRITTEN_INSTRUCTION.",
+          "enum": [
+            "LEARNER_SIGNED_REQUEST",
+            "ENROLMENT_FORM",
+            "WRITTEN_INSTRUCTION"
+          ],
+          "name": "consent_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the signed or written consent evidence.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the learner gave consent, with UTC offset; not later than the current clock.",
+          "format": "date-time",
+          "name": "consented_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "consent": {
+              "consent_reference": "CNS-2026-00417-EMAIL-1",
+              "learner_reference": "NS-2026-00417",
+              "channel_type": "EMAIL",
+              "consented_destination": "maya.chen@northbridge.example.edu",
+              "consent_source": "ENROLMENT_FORM",
+              "evidence_reference": "ENR-2026-00417",
+              "consented_at": "2026-07-06T13:05:00Z",
+              "consent_status": "ACTIVE",
+              "withdrawn_at": null,
+              "withdrawn_reason_code": null,
+              "supersedes_consent_reference": null
+            },
+            "superseded_consents": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DESTINATION_MISMATCH",
+              "message": "No ACTIVE EMAIL channel holds this destination; record the channel first.",
+              "field": "consented_destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_notice_channel",
+      "goal": "Record a learner-owned destination (institutional email or SMS number) with its evidence so a notice can be sent to a consented channel; the channel is read by get_learner_notice_profile and used by submit_notice and resend_notice.",
+      "behavior": "Requires a governing roster mirror for learner_reference. EMAIL destinations must be an addr-spec and are stored lowercase; SMS destinations must be E.164 (+ and 8-15 digits). When destination_source is ROSTER_INSTITUTIONAL_EMAIL the destination must equal the governing roster mirror's institutional_email, otherwise the call is refused, so a caller cannot attach a third-party address to the learner. Registering a new destination for a channel_type retires the learner's previous ACTIVE channel of that type (channel_status RETIRED, retirement_reason_code REPLACED_BY_NEW_DESTINATION, retired_at = now) and does not carry its consent forward. Appends CHANNEL_REGISTERED and CHANNEL_RETIRED events.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner who owns the destination, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or SMS.",
+          "enum": [
+            "EMAIL",
+            "SMS"
+          ],
+          "name": "channel_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Addr-spec for EMAIL or E.164 number such as +12035550142 for SMS.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROSTER_INSTITUTIONAL_EMAIL or LEARNER_SUPPLIED.",
+          "enum": [
+            "ROSTER_INSTITUTIONAL_EMAIL",
+            "LEARNER_SUPPLIED"
+          ],
+          "name": "destination_source",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Evidence holding the destination, e.g. ENR-2026-00417.",
+          "name": "evidence_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "channel": {
+              "channel_reference": "CH-2026-00417-EMAIL-1",
+              "learner_reference": "NS-2026-00417",
+              "channel_type": "EMAIL",
+              "destination": "maya.chen@northbridge.example.edu",
+              "destination_source": "ROSTER_INSTITUTIONAL_EMAIL",
+              "channel_status": "ACTIVE",
+              "evidence_reference": "ENR-2026-00417",
+              "recorded_at": "2026-07-20T22:08:00Z",
+              "retired_at": null,
+              "retirement_reason_code": null
+            },
+            "retired_channels": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DESTINATION_CONTRADICTS_ROSTER",
+              "message": "Destination does not match the governing roster institutional email.",
+              "field": "destination"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resend_notice",
+      "goal": "Re-attempt delivery of an existing notice on the same or another consented channel after an UNDELIVERED or FAILED attempt, as a new numbered attempt on the same notice, keeping every earlier attempt inspectable.",
+      "behavior": "Requires the notice to be non-VOID and SUBMITTED or later, with at least one attempt, and its highest-numbered non-void attempt to be UNDELIVERED or FAILED (otherwise RESEND_NOT_PERMITTED, appended as a SuppressedSend and stored unchanged). Applies the same consent and standing checks as submit_notice for the target channel — RESULT_ENTRY_SUPERSEDED, RESULT_ENTRY_VOID, ENROLMENT_NOT_ACTIVE, CHANNEL_RETIRED, NO_CONSENT, CONSENT_WITHDRAWN, DESTINATION_MISMATCH, THIRD_PARTY_DESTINATION — recording a SuppressedSend on the first failure and leaving the notice unchanged. channel_reference may differ from the original; when omitted the original channel is reused. On success a new attempt is appended with the next attempt_number, destination_used from the chosen channel, a newly minted provider message reference, attempt_status QUEUED and submitted_at = now; the notice's chosen_channel_reference, chosen_destination and consent_reference_used are updated to the channel actually used and status becomes SUBMITTED. Frozen subject/body are never re-rendered. Appends NOTICE_RESENT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice whose latest attempt failed, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE learner channel for the retry; omit to reuse the notice's current channel.",
+          "nullable": true,
+          "name": "channel_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "SUBMITTED",
+            "chosen_channel_reference": "CH-2026-00417-SMS-1",
+            "chosen_destination": "+12035550142",
+            "consent_reference_used": "CNS-2026-00417-SMS-1",
+            "new_attempt": {
+              "attempt_reference": "ATM-2026-0001-2",
+              "attempt_number": 2,
+              "channel_type": "SMS",
+              "destination_used": "+12035550142",
+              "provider_message_reference": "PM-2026-0001-2-b72c",
+              "provider_status_raw": "queued",
+              "attempt_status": "QUEUED",
+              "submitted_at": "2026-07-20T22:30:00Z",
+              "last_receipt_at": null,
+              "receipt_source": null
+            },
+            "prior_attempts": [
+              {
+                "attempt_number": 1,
+                "attempt_status": "FAILED",
+                "failure_code": "UNKNOWN_DESTINATION",
+                "destination_used": "maya.chen@northbridge.example.edu"
+              }
+            ]
+          }
+        },
+        {
+          "label": "suppressed",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "FAILED",
+            "suppression": {
+              "suppression_reference": "SUP-2026-000002",
+              "attempted_at": "2026-07-20T22:30:00Z",
+              "blocking_reason_code": "NO_CONSENT",
+              "detail": "No ACTIVE consent exists for the SMS channel of learner NS-2026-00417."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_notice",
+      "goal": "Freeze a draft's content and hand it to the messaging provider as attempt 1, returning the citable notice reference the course office and tutor use to see the result was notified.",
+      "behavior": "Requires a DRAFT notice. Business preconditions are checked in this order and the first failure returns that code, appends a SuppressedSend row and leaves the draft intact and unsent: (1) pinned entry mirrored — RESULT_ENTRY_NOT_MIRRORED; (2) entry_standing CURRENT — RESULT_ENTRY_SUPERSEDED or RESULT_ENTRY_VOID; (3) entry published_at at or before the current clock, no tolerance — RESULT_NOT_YET_PUBLISHED; (4) governing roster enrollment ACTIVE or COMPLETED — ENROLMENT_NOT_ACTIVE; (5) chosen channel ACTIVE — CHANNEL_RETIRED; (6) an ACTIVE consent for the learner and channel_type — NO_CONSENT, or only WITHDRAWN consent — CONSENT_WITHDRAWN; (7) consent destination equals the channel's current destination — DESTINATION_MISMATCH; (8) a channel marked ROSTER_INSTITUTIONAL_EMAIL must still match the governing roster email — THIRD_PARTY_DESTINATION; (9) no other non-void notice of the same type for the same learner, assignment and entry version — DUPLICATE_NOTICE; (10) a CORRECTION draft must cite a lower-version notice of the same learner and assignment — CORRECTION_WITHOUT_PRIOR_VERSION. On success content is frozen, status becomes SUBMITTED, chosen_destination, consent_reference_used, roster_version_cited and submitted_at are recorded, and attempt 1 is created as QUEUED with a minted provider message reference. Appends NOTICE_SUBMITTED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice to submit, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice": {
+              "notice_reference": "NTC-2026-0001",
+              "notice_type": "RESULT",
+              "status": "SUBMITTED",
+              "learner_reference": "NS-2026-00417",
+              "result_entry_reference": "GB-2026-00417-A3",
+              "result_entry_version_number": 1,
+              "outcome_code": "PASS",
+              "chosen_channel_reference": "CH-2026-00417-EMAIL-1",
+              "chosen_destination": "maya.chen@northbridge.example.edu",
+              "consent_reference_used": "CNS-2026-00417-EMAIL-1",
+              "roster_version_cited": 4,
+              "subject": "Your DATA-110-EN result for A3 Cleaning a Public Dataset (A3-v1)",
+              "body": "Dear Maya Chen, your result for A3 Cleaning a Public Dataset (A3-v1) in DATA-110-EN section 01, Summer 2026, is PASS — 88 of 100 points. Published 20 July 2026. Northbridge Evening School.",
+              "personal_note": null,
+              "submitted_at": "2026-07-20T22:14:00Z",
+              "voided_at": null,
+              "void_reason_code": null,
+              "void_note": null
+            },
+            "attempts": [
+              {
+                "attempt_reference": "ATM-2026-0001-1",
+                "attempt_number": 1,
+                "channel_type": "EMAIL",
+                "destination_used": "maya.chen@northbridge.example.edu",
+                "provider_message_reference": "PM-2026-0001-1-a41f",
+                "provider_status_raw": "queued",
+                "attempt_status": "QUEUED",
+                "failure_code": null,
+                "failure_detail": null,
+                "enhanced_status_code": null,
+                "segments": null,
+                "submitted_at": "2026-07-20T22:14:00Z",
+                "last_receipt_at": null,
+                "receipt_source": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "suppressed",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "DRAFT",
+            "suppression": {
+              "suppression_reference": "SUP-2026-000001",
+              "attempted_at": "2026-07-20T22:14:00Z",
+              "blocking_reason_code": "DESTINATION_MISMATCH",
+              "detail": "Consent is bound to maya.chen@northbridge.example.edu but the ACTIVE EMAIL channel now holds m.chen@northbridge.example.edu."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_NOT_DRAFT",
+              "message": "Notice NTC-2026-0001 is already SUBMITTED.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_notice_draft",
+      "goal": "Amend an unsent DRAFT notice — re-pin it to a different mirrored result-entry version, change the channel, note, or subject/body — so a draft on a superseded version or wrong channel can be repaired without sending wrong content.",
+      "behavior": "Requires the notice to exist and be DRAFT; a submitted, sent or void notice is refused and its content is immutable. When result_entry_version_number is supplied the pinned entry must be mirrored and CURRENT (a draft pinned to a SUPERSEDED or VOID version can only be re-pinned or discarded, never submitted); the pinned outcome code, assignment title/version, publication instant and learner are re-copied from the newly pinned version, and subject/body are re-rendered from the template unless the caller supplies them. A supplied subject (max 200) and body (max 2000) are stored verbatim after length validation. channel_reference must be an ACTIVE channel of the notice's learner; chosen_destination is refreshed to that channel's destination. personal_note replaces the previous note (empty string clears it), max 500 characters. Re-checks the duplicate rule for the resulting learner + assignment + entry version + notice type, ignoring VOID notices and this draft. Appends a NOTICE_UPDATED event and returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft notice to amend, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Re-pin to this version of the same entry; must be CURRENT.",
+          "nullable": true,
+          "name": "result_entry_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Switch to this ACTIVE channel of the notice's learner.",
+          "nullable": true,
+          "name": "channel_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement subject line, max 200 characters.",
+          "nullable": true,
+          "name": "subject",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement body, max 2000 characters; never tutor feedback.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note, max 500 characters; an empty string clears it.",
+          "nullable": true,
+          "name": "personal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "DRAFT",
+            "result_entry_reference": "GB-2026-00417-A3",
+            "result_entry_version_number": 2,
+            "outcome_code": "INCOMPLETE",
+            "entry_published_at": "2026-07-22T15:00:00Z",
+            "chosen_channel_reference": "CH-2026-00417-EMAIL-1",
+            "chosen_destination": "maya.chen@northbridge.example.edu",
+            "subject": "Your DATA-110-EN result for A3 Cleaning a Public Dataset (A3-v1)",
+            "body": "Dear Maya Chen, your result for A3 Cleaning a Public Dataset (A3-v1) in DATA-110-EN section 01, Summer 2026, is INCOMPLETE. Published 22 July 2026. Northbridge Evening School.",
+            "personal_note": "Please contact the course office to agree next steps.",
+            "updated_at": "2026-07-22T15:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_CONTENT_FROZEN",
+              "message": "Only DRAFT notices can be amended; NTC-2026-0001 is SUBMITTED.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_notice",
+      "goal": "Retire a notice sent to the wrong learner, on a stale result version, on the wrong channel, in duplicate, misdirected or with a content error, while keeping its content and every receipt readable as disclosure evidence.",
+      "behavior": "Requires the notice to exist and not already be VOID. The notice becomes VOID with voided_at = now, void_reason_code from the caller and void_note (max 300 characters). No attempt, receipt, consent or channel row is deleted or altered; a DELIVERED attempt stays DELIVERED, so a MISDIRECTED_DISCLOSURE void preserves proof the disclosure happened. A VOID notice no longer satisfies 'the result was notified' in get_notice_delivery_standing and no longer blocks a new RESULT notice for the same learner, assignment and entry version. Appends NOTICE_VOIDED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice to void, e.g. NTC-2026-0001.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_LEARNER, WRONG_RESULT_VERSION, WRONG_CHANNEL, DUPLICATE, MISDIRECTED_DISCLOSURE or CONTENT_ERROR.",
+          "enum": [
+            "WRONG_LEARNER",
+            "WRONG_RESULT_VERSION",
+            "WRONG_CHANNEL",
+            "DUPLICATE",
+            "MISDIRECTED_DISCLOSURE",
+            "CONTENT_ERROR"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short operator explanation, max 300 characters.",
+          "name": "void_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_reference": "NTC-2026-0001",
+            "status": "VOID",
+            "voided_at": "2026-07-21T15:00:00Z",
+            "void_reason_code": "MISDIRECTED_DISCLOSURE",
+            "void_note": "Sent to a sibling learner's address recorded before the roster correction; corrected notice issued to NS-2026-00417.",
+            "attempts": [
+              {
+                "attempt_number": 1,
+                "attempt_status": "DELIVERED",
+                "destination_used": "wrong.learner@northbridge.example.edu",
+                "last_receipt_at": "2026-07-20T22:14:09Z"
+              }
+            ],
+            "delivery_evidence_preserved": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOTICE_ALREADY_VOID",
+              "message": "Notice NTC-2026-0001 is already VOID.",
+              "field": "notice_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_notice_consent",
+      "goal": "Withdraw the learner's consent for one channel type or all channel types, blocking new submits and resends on that channel without removing notices already delivered from the learner's read.",
+      "behavior": "Selects every ACTIVE consent row for learner_reference, restricted to channel_type when supplied. Each selected row becomes WITHDRAWN with withdrawn_at = now and withdrawn_reason_code from the caller. If channel_type is supplied, the learner's ACTIVE channel of that type is also retired with retirement_reason_code CONSENT_WITHDRAWN. Existing notices, attempts and receipts are untouched. Refused when no ACTIVE consent matches. Appends CONSENT_WITHDRAWN and CHANNEL_RETIRED events.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Learner whose consent is withdrawn, e.g. NS-2026-00417.",
+          "name": "learner_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEARNER_REQUEST, CHANNEL_CLOSED or PREFERS_OTHER_CHANNEL.",
+          "enum": [
+            "LEARNER_REQUEST",
+            "CHANNEL_CLOSED",
+            "PREFERS_OTHER_CHANNEL"
+          ],
+          "name": "withdrawn_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EMAIL or SMS to withdraw only that channel; omit for all channels.",
+          "enum": [
+            "EMAIL",
+            "SMS",
+            null
+          ],
+          "nullable": true,
+          "name": "channel_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "learner_reference": "NS-2026-00417",
+            "withdrawn_consents": [
+              {
+                "consent_reference": "CNS-2026-00417-EMAIL-1",
+                "channel_type": "EMAIL",
+                "consented_destination": "maya.chen@northbridge.example.edu",
+                "consent_status": "WITHDRAWN",
+                "withdrawn_at": "2026-07-21T14:00:00Z",
+                "withdrawn_reason_code": "LEARNER_REQUEST"
+              }
+            ],
+            "retired_channels": [
+              {
+                "channel_reference": "CH-2026-00417-EMAIL-1",
+                "channel_status": "RETIRED",
+                "retired_at": "2026-07-21T14:00:00Z",
+                "retirement_reason_code": "CONSENT_WITHDRAWN"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ACTIVE_CONSENT",
+              "message": "No ACTIVE consent exists for this learner and channel type.",
+              "field": "channel_type"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

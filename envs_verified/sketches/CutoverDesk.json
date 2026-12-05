@@ -1,0 +1,1861 @@
+{
+  "name": "CutoverDesk",
+  "description": "The migration coordinator's case-and-change log at Blue Heron Web Studio, Bellingham: opens a case per client site with its hostname, source and target hosts, local Pacific cutover window and client go-ahead, pins the Juniper Hosting migration-guide version the plan rests on, records the nameserver delegation actually saved, and closes the case on the mirrored client acceptance.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "MigrationCase",
+      "role": "One client-site migration owned by the studio coordinator: the case reference handed to DomainDesk and cited by AcceptanceDesk, holding the hostname, the source and target hosts, the go-ahead, the fixed evidence kinds and the mirrored standing that closes the case.",
+      "visibility": "direct",
+      "lifecycle": "CutoverDesk ships one opening case, MIG-2026-0001: Copper Kettle Coffee, owner Marisol Reyes, hostname copperkettlecoffee.com, source host the old shared host, target host Juniper Hosting, opened 2026-07-17T18:30:00Z by the migration coordinator with go-ahead {authorised_by Marisol Reyes, channel email, received_at 2026-07-17T18:22:00Z}, the five required evidence kinds, client_acceptance_due_at 2026-07-21T06:59:59Z, status planned, no documentation pin, no performed change and no acceptance mirror. Further cases are created by open_case in status planned; header fields are correctable by amend_case_header only while no standing change and no non-void acceptance mirror exist; status is recomputed after every window, pin, change and mirror write, and ends as migrated_accepted via close_case or voided via void_case.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Stable case key issued by open_case, format MIG-YYYY-NNNN; the handoff reference DomainDesk files registry reads against and AcceptanceDesk cites."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Lowercase FQDN of the client site, e.g. copperkettlecoffee.com; the case's business key, unique among non-void cases."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client business name, e.g. Copper Kettle Coffee."
+        },
+        {
+          "name": "client_owner_name",
+          "type": "string",
+          "description": "The person who gives the go-ahead and may sign the acceptance, e.g. Marisol Reyes; compared against an owner-role mirror signer."
+        },
+        {
+          "name": "source_host",
+          "type": "string",
+          "description": "The host the site is leaving, e.g. the old shared host."
+        },
+        {
+          "name": "target_host",
+          "type": "string",
+          "description": "The managed host the site moves to, e.g. Juniper Hosting."
+        },
+        {
+          "name": "required_evidence_kinds",
+          "type": "array",
+          "description": "The fixed five codes recorded at open: domain-delegation, hosting-documentation, rendered-page, public-record, form-return; read by close_case's completeness check."
+        },
+        {
+          "name": "client_go_ahead",
+          "type": "object",
+          "description": "{authorised_by, received_at (UTC ISO-8601), channel (email|signed_form|letter)} recorded at open; a case cannot be opened without it and the record is echoed on every read."
+        },
+        {
+          "name": "client_acceptance_due_at",
+          "type": "string",
+          "description": "Derived at open as the last instant of the local Pacific day of the window end (2026-07-21T06:59:59Z for a 20 July window); used only to derive a mirror's acceptance_late flag, never as a refusal."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "planned (no active pin), documentation_pinned (active pin, no standing change), change_recorded (standing change under the active window, no non-void mirror), awaiting_acceptance (accepted mirror present, closure pending), revision_requested (mirror standing revision_requested or returned_incomplete), reopened_for_second_window (standing change belongs to a superseded window), migrated_accepted, or voided."
+        },
+        {
+          "name": "opened_by",
+          "type": "string",
+          "description": "The signed-in migration coordinator who opened the case; recorded server-side."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "UTC instant the case was opened, taken from current_time when open_case runs."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "UTC instant close_case closed the case; null until then."
+        },
+        {
+          "name": "close_basis",
+          "type": "object",
+          "description": "{acceptance_reference, change_id, documentation_pin_id} the closure relied on; null until closed."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the case was voided by void_case; null otherwise."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason given when the case was voided; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "CutoverWindow",
+      "role": "The agreed cutover window for a case, stated in local Pacific time and resolved to UTC, kept as history so a corrected or second window supersedes the first without overwriting it.",
+      "visibility": "direct",
+      "lifecycle": "CutoverDesk ships WIN-2026-0001 for MIG-2026-0001: 2026-07-20T13:00:00 to 2026-07-20T15:00:00 America/Los_Angeles, resolved to 2026-07-20T20:00:00Z to 2026-07-20T22:00:00Z, state active, reason_code window_opened. Later windows are created with a case by open_case and replace the active window via amend_cutover_window (reason_code window_corrected or second_window_after_mismatch), which marks the prior window superseded; exactly one window per case is active and a superseded window validates nothing.",
+      "fields": [
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "Identifier of this window version, format WIN-YYYY-NNNN."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the window belongs to."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "Local Pacific wall-clock start without offset, e.g. 2026-07-20T13:00:00."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "Local Pacific wall-clock end without offset, e.g. 2026-07-20T15:00:00."
+        },
+        {
+          "name": "window_timezone",
+          "type": "string",
+          "description": "Always America/Los_Angeles; the only accepted window time zone."
+        },
+        {
+          "name": "window_start_at",
+          "type": "string",
+          "description": "UTC instant derived from the local start using America/Los_Angeles rules (PDT = UTC-7 in July), e.g. 2026-07-20T20:00:00Z."
+        },
+        {
+          "name": "window_end_at",
+          "type": "string",
+          "description": "UTC instant derived from the local end, e.g. 2026-07-20T22:00:00Z; a performed change must fall between start and end inclusive."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active or superseded; a superseded window stays readable but validates nothing."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "window_opened, window_corrected or second_window_after_mismatch."
+        },
+        {
+          "name": "client_agreement_reference",
+          "type": "string",
+          "description": "The client's reference for agreeing the window; for a window created with the case it is derived from the go-ahead channel."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Coordinator who recorded the window, server-side."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the window was recorded."
+        }
+      ]
+    },
+    {
+      "name": "DocumentationPin",
+      "role": "The pinned Juniper Hosting migration-guide version the plan rests on, carrying the requirement lines that version names (target nameserver pair, serving network, TTL, save-ahead wording) so the change record and the acceptance can be tied to a dated source.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_documentation_pin while the case has no active pin and the version's standing is current; replaced by repin_documentation_version, which marks the prior pin superseded and, if a standing change cited it, retires that change as restated with reason plan_repinned_to_newer_version; a superseded pin stays readable but backs no change.",
+      "fields": [
+        {
+          "name": "pin_id",
+          "type": "string",
+          "description": "Identifier of the pinned version record, format PIN-YYYY-NNNN; named by the performed change."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the pin belongs to."
+        },
+        {
+          "name": "doc_source_url",
+          "type": "string",
+          "description": "Source URL of the guide as reported by PlatformDocs, e.g. docs.juniperhost.net/migrate."
+        },
+        {
+          "name": "doc_version_label",
+          "type": "string",
+          "description": "Numbered version label as reported, e.g. 4; version 3 is withdrawn and can never be pinned."
+        },
+        {
+          "name": "doc_published_at",
+          "type": "string",
+          "description": "Publication date of that version, e.g. 2026-06-30; must be on or before current_time at pin time and strictly before any change instant that cites it."
+        },
+        {
+          "name": "doc_standing_at_pin",
+          "type": "string",
+          "description": "Standing of the version as reported by PlatformDocs at pin time: current, withdrawn or superseded; only current may be pinned."
+        },
+        {
+          "name": "target_nameservers",
+          "type": "array",
+          "description": "Exactly two lowercase FQDNs the version names, compared as an unordered set; recorded as received from PlatformDocs."
+        },
+        {
+          "name": "serving_network_cidr",
+          "type": "string",
+          "description": "CIDR the version names as the serving network, e.g. 198.51.100.0/24; recorded as received and passed to DomainDesk, never treated as a verified allocation."
+        },
+        {
+          "name": "delegation_ttl_seconds",
+          "type": "integer",
+          "description": "Positive integer seconds the version names for the delegation TTL, e.g. 3600; drives verification_not_before."
+        },
+        {
+          "name": "save_ahead_requirement",
+          "type": "string",
+          "description": "The version's save-ahead wording, e.g. save the delegation at least one TTL before verification."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "active or superseded; only the active pin backs a standing change."
+        },
+        {
+          "name": "superseded_by_pin_id",
+          "type": "string",
+          "description": "The replacement pin id when this pin was superseded; null otherwise."
+        },
+        {
+          "name": "pinned_by",
+          "type": "string",
+          "description": "Coordinator who recorded the pin, server-side."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "UTC instant the pin was recorded."
+        }
+      ]
+    },
+    {
+      "name": "PerformedChange",
+      "role": "The coordinator's own record of the nameserver delegation actually saved at the registrar: which pinned version the plan rested on, the operator, the instant, the pair as saved, and the derived instant from which a public read can be trusted.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_performed_change inside the active window against the active pin; superseded by restate_performed_change (state restated, a new standing record replaces it) or retired by void_performed_change (state voided); retired automatically as restated when repin_documentation_version supersedes the pin it cited. Only one record per case is standing at a time and only the standing record is citable.",
+      "fields": [
+        {
+          "name": "change_id",
+          "type": "string",
+          "description": "Identifier of the change record, format CHG-YYYY-NNNN; cited by the acceptance mirror."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the change belongs to."
+        },
+        {
+          "name": "hostname",
+          "type": "string",
+          "description": "Hostname copied from the case at recording time."
+        },
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "The CutoverWindow active when the change was recorded or last restated; must equal the case's active window for the case to close."
+        },
+        {
+          "name": "documentation_pin_id",
+          "type": "string",
+          "description": "The pin the plan rested on; must be the case's active pin for the change to stand and be citable."
+        },
+        {
+          "name": "doc_version_label",
+          "type": "string",
+          "description": "Version label copied from that pin, e.g. 4."
+        },
+        {
+          "name": "operator",
+          "type": "string",
+          "description": "The signed-in migration coordinator; recorded server-side, never a caller string."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "UTC instant the delegation was saved; must lie inside the window and not after current_time."
+        },
+        {
+          "name": "saved_nameservers",
+          "type": "array",
+          "description": "The nameserver pair actually saved, normalized to lowercase FQDNs; compared as an unordered set."
+        },
+        {
+          "name": "matches_documented_pair",
+          "type": "boolean",
+          "description": "Derived: whether saved_nameservers equals the pinned version's target_nameservers as a set; false records a mismatch rather than refusing it."
+        },
+        {
+          "name": "delegation_ttl_seconds",
+          "type": "integer",
+          "description": "TTL copied from the pin used for this record; drives verification_not_before."
+        },
+        {
+          "name": "verification_not_before",
+          "type": "string",
+          "description": "Derived changed_at + delegation_ttl_seconds: the earliest instant a post-change public read or client signature may be trusted; recomputed on every restatement."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "recorded (standing), restated or voided; restated and voided records stay readable and are never citable."
+        },
+        {
+          "name": "restatement_reason_code",
+          "type": "string",
+          "description": "nameserver_pair_corrected, change_instant_corrected or plan_repinned_to_newer_version when the record was retired by restatement; null otherwise."
+        },
+        {
+          "name": "supersedes_change_id",
+          "type": "string",
+          "description": "For a restated record, the change it replaces; null for a first record."
+        },
+        {
+          "name": "restated_at",
+          "type": "string",
+          "description": "UTC instant the record was retired by restatement; null otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the record was voided; null otherwise."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason given when the record was voided; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the record was created."
+        }
+      ]
+    },
+    {
+      "name": "AcceptanceMirror",
+      "role": "CutoverDesk's copy of AcceptanceDesk's numbered acceptance record: the standing, the signer, the signing instant and the five cited evidence references, stored as held downstream and used to close the case.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_acceptance_standing; voided by void_acceptance_standing with a mandatory reason, which returns the case to the coordinator's step; at most one non-void mirror per case, and only a non-void mirror standing accepted with all five kinds cited lets close_case succeed.",
+      "fields": [
+        {
+          "name": "mirror_id",
+          "type": "string",
+          "description": "Identifier of the mirrored record, format MIR-YYYY-NNNN."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the standing belongs to."
+        },
+        {
+          "name": "acceptance_reference",
+          "type": "string",
+          "description": "AcceptanceDesk's numbered acceptance record reference, recorded as received and cited by close_basis."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "AcceptanceDesk's vocabulary, stored opaquely: accepted, revision_requested or returned_incomplete."
+        },
+        {
+          "name": "signer_name",
+          "type": "string",
+          "description": "Who signed the client decision; must equal the case owner name for role owner."
+        },
+        {
+          "name": "signer_role",
+          "type": "string",
+          "description": "owner or named_delegate; only the client side may sign."
+        },
+        {
+          "name": "signed_at",
+          "type": "string",
+          "description": "UTC signing instant; must be at or after the standing change's verification_not_before and not after current_time."
+        },
+        {
+          "name": "acceptance_late",
+          "type": "boolean",
+          "description": "Derived: whether signed_at is later than the case's client_acceptance_due_at; informational, never a refusal."
+        },
+        {
+          "name": "cited_change_id",
+          "type": "string",
+          "description": "The change record the acceptance cites; must be the case's standing change."
+        },
+        {
+          "name": "cited_documentation_pin_id",
+          "type": "string",
+          "description": "The documentation pin the acceptance cites; must be the case's active pin."
+        },
+        {
+          "name": "cited_evidence",
+          "type": "object",
+          "description": "Map from evidence-kind code to {reference, instant} as stated by AcceptanceDesk; an accepted standing must carry all five codes."
+        },
+        {
+          "name": "disputed_evidence_kinds",
+          "type": "array",
+          "description": "Evidence-kind codes the client or the acceptance desk disputes or reports missing; empty for an accepted standing, non-empty for revision_requested and returned_incomplete."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "The account-manager-side record keeper at the studio, server-side."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror was recorded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the mirror was voided; null otherwise."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason given when the mirror was voided; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "CaseEvent",
+      "role": "Append-only audit trail of every case, window, pin, change and mirror write, so the coordinator and downstream members can see what was recorded, retired and closed and why.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; never edited or deleted; read through list_case_events filtered by case, subject type or event type.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential identifier, format EVT-YYYY-NNNNNN."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The case the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "case_opened, case_header_amended, window_amended, pin_recorded, pin_superseded, change_recorded, change_restated, change_voided, mirror_recorded, mirror_voided, case_closed, case_voided."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "case, window, pin, change or mirror."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Identifier of the affected record."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in operator, recorded server-side."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the event, taken from current_time."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "The reason code or void reason supplied with the write; null when none applies."
+        },
+        {
+          "name": "previous_status",
+          "type": "string",
+          "description": "Case status before the write; null for the opening event."
+        },
+        {
+          "name": "current_status",
+          "type": "string",
+          "description": "Case status after the write."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_case_header",
+      "goal": "Corrects caller-supplied case facts recorded wrongly at open — hostname, client, owner, source or target host — before any change is recorded, keeping the case reference and every other recorded fact intact.",
+      "behavior": "Requires a non-terminal case; refuses HEADER_LOCKED once a standing performed change or a non-void acceptance mirror exists (use void_performed_change or void_acceptance_standing first). At least one correctable field must be supplied and a reason is mandatory. A corrected hostname is validated as a lowercase FQDN and refused with DUPLICATE_HOSTNAME if another non-void case uses it; the case reference is never reissued or consumed. Rewrites only the supplied fields, keeps opened_at and opened_by, appends a case_header_amended event carrying the reason, and returns the full corrected header.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is being corrected, stored verbatim.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected lowercase FQDN; unchanged when omitted.",
+          "nullable": true,
+          "name": "hostname",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client business name; unchanged when omitted.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected owner name; unchanged when omitted.",
+          "nullable": true,
+          "name": "client_owner_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected host the site is leaving; unchanged when omitted.",
+          "nullable": true,
+          "name": "source_host",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected managed host; unchanged when omitted.",
+          "nullable": true,
+          "name": "target_host",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "MIG-2026-0001",
+              "hostname": "copperkettlecoffee.com",
+              "client_name": "Copper Kettle Coffee LLC",
+              "client_owner_name": "Marisol Reyes",
+              "source_host": "Old Shared Host",
+              "target_host": "Juniper Hosting",
+              "client_go_ahead": {
+                "authorised_by": "Marisol Reyes",
+                "received_at": "2026-07-17T18:22:00Z",
+                "channel": "email"
+              },
+              "client_acceptance_due_at": "2026-07-21T06:59:59Z",
+              "status": "planned",
+              "opened_by": "migration.coordinator",
+              "opened_at": "2026-07-17T18:30:00Z",
+              "closed_at": null,
+              "close_basis": null,
+              "voided_at": null,
+              "void_reason": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HEADER_LOCKED",
+              "message": "The case header cannot change while a standing change or acceptance mirror exists.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "amend_cutover_window",
+      "goal": "Records a corrected or second cutover window with the client's agreement reference, which is the recovery path when the post-change public read still shows the old nameservers and a fresh save is needed.",
+      "behavior": "Requires a non-terminal case; validates window_timezone as America/Los_Angeles, end after start, and resolves both to UTC. reason_code must be window_corrected or second_window_after_mismatch. A window_corrected window must not overlap the standing change's changed_at (WINDOW_OVERLAPS_CHANGE); a second_window_after_mismatch window must start after the previous window's end and after current_time's instant, and requires a non-empty client_agreement_reference. Marks the previous window superseded and creates the new active window. When a standing change belongs to the superseded window it stays readable but is no longer valid for closure, the case moves to reopened_for_second_window, and the coordinator must record a fresh change. Appends a window_amended event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local Pacific start, YYYY-MM-DDTHH:MM:SS.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local Pacific end, YYYY-MM-DDTHH:MM:SS; must be after the start.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Los_Angeles only.",
+          "name": "window_timezone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "window_corrected or second_window_after_mismatch.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The client's reference agreeing the new window; mandatory for second_window_after_mismatch.",
+          "name": "client_agreement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "reopened_for_second_window",
+            "active_window": {
+              "window_id": "WIN-2026-0002",
+              "window_start_local": "2026-07-21T10:00:00",
+              "window_end_local": "2026-07-21T12:00:00",
+              "window_timezone": "America/Los_Angeles",
+              "window_start_at": "2026-07-21T17:00:00Z",
+              "window_end_at": "2026-07-21T19:00:00Z",
+              "state": "active",
+              "reason_code": "second_window_after_mismatch",
+              "client_agreement_reference": "mail-2026-07-20-114",
+              "recorded_at": "2026-07-20T22:40:00Z"
+            },
+            "superseded_window": {
+              "window_id": "WIN-2026-0001",
+              "state": "superseded",
+              "window_start_at": "2026-07-20T20:00:00Z",
+              "window_end_at": "2026-07-20T22:00:00Z"
+            },
+            "standing_change": {
+              "change_id": "CHG-2026-0001",
+              "window_id": "WIN-2026-0001",
+              "state": "recorded",
+              "valid_for_closure": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_OVERLAPS_CHANGE",
+              "message": "The corrected window may not overlap the standing change instant.",
+              "field": "window_start_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_case",
+      "goal": "Closes the migration as migrated and accepted once the mirrored client acceptance stands against the case's own current change record and documentation pin, which is the only way the case becomes terminal as accepted.",
+      "behavior": "Requires a non-terminal case. Refuses NO_PERFORMED_CHANGE without a standing change, CHANGE_NOT_VALID_FOR_WINDOW when the standing change belongs to a superseded window (amend the window and record a fresh change), ACCEPTANCE_NOT_ACCEPTED when the latest non-void mirror is absent or its standing is not accepted, ACCEPTANCE_STALE when the mirror cites a change or pin that is not the case's current ones, and EVIDENCE_KIND_MISSING when any required evidence kind is absent from the mirror's cited evidence. On success it sets status migrated_accepted, closed_at from current_time and close_basis {acceptance_reference, change_id, documentation_pin_id}, appends a case_closed event and returns the closed case with the change and mirror it relied on. CutoverDesk never closes on the strength of its own change record alone.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "MIG-2026-0001",
+              "hostname": "copperkettlecoffee.com",
+              "status": "migrated_accepted",
+              "closed_at": "2026-07-20T21:52:00Z",
+              "close_basis": {
+                "acceptance_reference": "ACC-2026-0042",
+                "change_id": "CHG-2026-0001",
+                "documentation_pin_id": "PIN-2026-0001"
+              }
+            },
+            "standing_change": {
+              "change_id": "CHG-2026-0001",
+              "changed_at": "2026-07-20T20:12:00Z",
+              "saved_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "verification_not_before": "2026-07-20T21:12:00Z"
+            },
+            "accepted_mirror": {
+              "mirror_id": "MIR-2026-0001",
+              "acceptance_reference": "ACC-2026-0042",
+              "standing": "accepted",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "owner",
+              "signed_at": "2026-07-20T21:40:00Z",
+              "acceptance_late": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_KIND_MISSING",
+              "message": "The acceptance does not cite every required evidence kind.",
+              "field": "cited_evidence"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case",
+      "goal": "Full readback of one case — header, active window and window history, active documentation pin with its requirement lines, standing performed change with verification_not_before, and the latest non-void acceptance mirror — used by the coordinator to hand the case reference and hostname downstream and to verify every recorded fact.",
+      "behavior": "Pure read by case_reference; refuses NOT_FOUND for an unknown reference. Returns the case header, the active window plus all superseded windows, the active pin or null, the standing change or null (restated and voided changes are readable only through list_case_events), and the latest non-void mirror or null. Every retained caller-supplied value is returned with its documented normalization: nameservers lowercase, instants UTC, window both local and UTC.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001, from list_cases or an opening readback.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "MIG-2026-0001",
+              "hostname": "copperkettlecoffee.com",
+              "client_name": "Copper Kettle Coffee",
+              "client_owner_name": "Marisol Reyes",
+              "source_host": "Old Shared Host",
+              "target_host": "Juniper Hosting",
+              "required_evidence_kinds": [
+                "domain-delegation",
+                "hosting-documentation",
+                "rendered-page",
+                "public-record",
+                "form-return"
+              ],
+              "client_go_ahead": {
+                "authorised_by": "Marisol Reyes",
+                "received_at": "2026-07-17T18:22:00Z",
+                "channel": "email"
+              },
+              "client_acceptance_due_at": "2026-07-21T06:59:59Z",
+              "status": "change_recorded",
+              "opened_by": "migration.coordinator",
+              "opened_at": "2026-07-17T18:30:00Z",
+              "closed_at": null,
+              "close_basis": null,
+              "voided_at": null,
+              "void_reason": null
+            },
+            "active_window": {
+              "window_id": "WIN-2026-0001",
+              "window_start_local": "2026-07-20T13:00:00",
+              "window_end_local": "2026-07-20T15:00:00",
+              "window_timezone": "America/Los_Angeles",
+              "window_start_at": "2026-07-20T20:00:00Z",
+              "window_end_at": "2026-07-20T22:00:00Z",
+              "state": "active",
+              "reason_code": "window_opened",
+              "client_agreement_reference": "go_ahead:email",
+              "recorded_at": "2026-07-17T18:30:00Z"
+            },
+            "window_history": [],
+            "active_pin": {
+              "pin_id": "PIN-2026-0001",
+              "doc_source_url": "docs.juniperhost.net/migrate",
+              "doc_version_label": "4",
+              "doc_published_at": "2026-06-30",
+              "doc_standing_at_pin": "current",
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network_cidr": "198.51.100.0/24",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_requirement": "Save the delegation at least one TTL before verification.",
+              "state": "active",
+              "superseded_by_pin_id": null,
+              "pinned_by": "migration.coordinator",
+              "pinned_at": "2026-07-20T16:20:00Z"
+            },
+            "standing_change": {
+              "change_id": "CHG-2026-0001",
+              "hostname": "copperkettlecoffee.com",
+              "window_id": "WIN-2026-0001",
+              "documentation_pin_id": "PIN-2026-0001",
+              "doc_version_label": "4",
+              "operator": "migration.coordinator",
+              "changed_at": "2026-07-20T20:12:00Z",
+              "saved_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "matches_documented_pair": true,
+              "delegation_ttl_seconds": 3600,
+              "verification_not_before": "2026-07-20T21:12:00Z",
+              "state": "recorded",
+              "supersedes_change_id": null,
+              "recorded_at": "2026-07-20T20:14:00Z"
+            },
+            "latest_mirror": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No case exists for this reference.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns the closed vocabularies and unit rules the coordinator and downstream members need when reading a case: evidence kinds, case statuses, documentation standings, reason codes and refusal codes.",
+      "behavior": "Pure read of fixed catalogs with no parameters. Returns the five evidence-kind codes, the eight case statuses with their meanings, the documentation standings accepted from PlatformDocs (current, withdrawn, superseded), the restatement reason codes, the window reason codes, the close refusal codes, the acceptance standings stored opaquely, and the unit rules (instants UTC ISO-8601, window America/Los_Angeles, nameservers lowercase FQDN set of two, network CIDR, TTL seconds).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "evidence_kinds": [
+              "domain-delegation",
+              "hosting-documentation",
+              "rendered-page",
+              "public-record",
+              "form-return"
+            ],
+            "case_statuses": {
+              "planned": "no active documentation pin",
+              "documentation_pinned": "active pin, no standing change",
+              "change_recorded": "standing change under the active window, no mirror",
+              "awaiting_acceptance": "accepted mirror present, closure pending",
+              "revision_requested": "mirror standing revision_requested or returned_incomplete",
+              "reopened_for_second_window": "standing change belongs to a superseded window",
+              "migrated_accepted": "closed as migrated and accepted",
+              "voided": "terminal void"
+            },
+            "documentation_standings": [
+              "current",
+              "withdrawn",
+              "superseded"
+            ],
+            "restatement_reason_codes": [
+              "nameserver_pair_corrected",
+              "change_instant_corrected",
+              "plan_repinned_to_newer_version"
+            ],
+            "window_reason_codes": [
+              "window_opened",
+              "window_corrected",
+              "second_window_after_mismatch"
+            ],
+            "close_refusal_codes": [
+              "NO_PERFORMED_CHANGE",
+              "ACCEPTANCE_NOT_ACCEPTED",
+              "EVIDENCE_KIND_MISSING",
+              "ACCEPTANCE_STALE"
+            ],
+            "acceptance_standings": [
+              "accepted",
+              "revision_requested",
+              "returned_incomplete"
+            ],
+            "unit_rules": {
+              "instants": "UTC ISO-8601",
+              "window_timezone": "America/Los_Angeles",
+              "nameservers": "lowercase FQDN set of exactly two",
+              "network": "CIDR",
+              "ttl": "integer seconds"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_events",
+      "goal": "Reads the append-only audit of everything recorded, restated, voided and closed on a case, including retired pins and changes that are no longer visible on the case readback.",
+      "behavior": "Pure paged read by case_reference, newest first, optionally filtered by subject_type (case, window, pin, change, mirror) and event_type (case_opened, case_header_amended, window_amended, pin_recorded, pin_superseded, change_recorded, change_restated, change_voided, mirror_recorded, mirror_voided, case_closed, case_voided); refuses NOT_FOUND for an unknown case. Each row carries the subject id, actor, instant, reason, and the case status before and after the write.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "case, window, pin, change or mirror; all subjects when omitted.",
+          "nullable": true,
+          "name": "subject_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "An event type such as change_restated; all types when omitted.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100, defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 2,
+            "events": [
+              {
+                "event_id": "EVT-2026-000042",
+                "event_type": "change_restated",
+                "subject_type": "change",
+                "subject_id": "CHG-2026-0002",
+                "actor": "migration.coordinator",
+                "at": "2026-07-20T20:37:00Z",
+                "reason": "change_instant_corrected",
+                "previous_status": "change_recorded",
+                "current_status": "change_recorded"
+              },
+              {
+                "event_id": "EVT-2026-000041",
+                "event_type": "change_recorded",
+                "subject_type": "change",
+                "subject_id": "CHG-2026-0001",
+                "actor": "migration.coordinator",
+                "at": "2026-07-20T20:14:00Z",
+                "reason": null,
+                "previous_status": "documentation_pinned",
+                "current_status": "change_recorded"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Locate a case by hostname, client, status or cutover window date so the coordinator can find the reference to hand to DomainDesk and to see which cases still need a change or a closure.",
+      "behavior": "Pure paged read over non-void and void cases in creation order, newest first, filtered by any supplied hostname (exact lowercase FQDN), client_name (case-insensitive substring), status and window_date (the local Pacific calendar date of the case's active window start). Returns one row per case with its active window instants, active pin id, standing change id and latest non-void mirror standing; an empty filter set lists everything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact lowercase FQDN to match, e.g. copperkettlecoffee.com.",
+          "nullable": true,
+          "name": "hostname",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the client business name.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of planned, documentation_pinned, change_recorded, awaiting_acceptance, revision_requested, reopened_for_second_window, migrated_accepted, voided.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local Pacific calendar date (YYYY-MM-DD) of the active window start.",
+          "nullable": true,
+          "name": "window_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-100, defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total_count": 1,
+            "cases": [
+              {
+                "case_reference": "MIG-2026-0001",
+                "hostname": "copperkettlecoffee.com",
+                "client_name": "Copper Kettle Coffee",
+                "status": "change_recorded",
+                "window_start_at": "2026-07-20T20:00:00Z",
+                "window_end_at": "2026-07-20T22:00:00Z",
+                "active_pin_id": "PIN-2026-0001",
+                "standing_change_id": "CHG-2026-0001",
+                "mirror_standing": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Opens a migration case for one client site so the coordinator can hand the case reference and hostname to DomainDesk, pin a documentation version and later record the performed change.",
+      "behavior": "Validates the hostname as a lowercase FQDN of at least two labels (letters, digits, hyphens; no scheme, path or trailing dot) and refuses DUPLICATE_HOSTNAME when a non-void case already uses it. Requires a go-ahead with a non-empty authorised_by, a channel in email|signed_form|letter and a received_at ISO-8601 instant not after current_time; requires window_timezone America/Los_Angeles and local wall-clock window_start_local/window_end_local with end after start; resolves both to UTC with America/Los_Angeles rules. required_evidence_kinds defaults to the five fixed codes and is refused with EVIDENCE_KINDS_FIXED if any other set is supplied. Creates the case in status planned, creates the active CutoverWindow (reason_code window_opened), derives client_acceptance_due_at as the last instant of the window end's local Pacific day, appends a case_opened event, and returns the case header with its active window; nothing about the client's site or registry standing is changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lowercase FQDN of the client site, e.g. copperkettlecoffee.com; unique among non-void cases.",
+          "name": "hostname",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client business name, e.g. Copper Kettle Coffee.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Owner who gave the go-ahead and may sign the acceptance.",
+          "name": "client_owner_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Host the site is leaving.",
+          "name": "source_host",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Managed host the site moves to, e.g. Juniper Hosting.",
+          "name": "target_host",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local Pacific start, YYYY-MM-DDTHH:MM:SS, e.g. 2026-07-20T13:00:00.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local Pacific end, YYYY-MM-DDTHH:MM:SS; must be after the start.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Time zone the window is stated in; America/Los_Angeles only.",
+          "name": "window_timezone",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{authorised_by, received_at (UTC ISO-8601, not after now), channel (email|signed_form|letter)}.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "client_go_ahead",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Fixed five evidence codes; omit to use them.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "required_evidence_kinds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "MIG-2026-0002",
+              "hostname": "example.com",
+              "client_name": "Example Client",
+              "client_owner_name": "Marisol Reyes",
+              "source_host": "Old Shared Host",
+              "target_host": "Juniper Hosting",
+              "required_evidence_kinds": [
+                "domain-delegation",
+                "hosting-documentation",
+                "rendered-page",
+                "public-record",
+                "form-return"
+              ],
+              "client_go_ahead": {
+                "authorised_by": "Marisol Reyes",
+                "received_at": "2026-07-20T15:40:00Z",
+                "channel": "email"
+              },
+              "client_acceptance_due_at": "2026-07-21T06:59:59Z",
+              "status": "planned",
+              "opened_by": "migration.coordinator",
+              "opened_at": "2026-07-20T16:05:00Z",
+              "closed_at": null,
+              "close_basis": null,
+              "voided_at": null,
+              "void_reason": null
+            },
+            "active_window": {
+              "window_id": "WIN-2026-0002",
+              "window_start_local": "2026-07-21T10:00:00",
+              "window_end_local": "2026-07-21T12:00:00",
+              "window_timezone": "America/Los_Angeles",
+              "window_start_at": "2026-07-21T17:00:00Z",
+              "window_end_at": "2026-07-21T19:00:00Z",
+              "state": "active",
+              "reason_code": "window_opened",
+              "client_agreement_reference": "go_ahead:email",
+              "recorded_at": "2026-07-20T16:05:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_HOSTNAME",
+              "message": "A non-void case already exists for this hostname.",
+              "field": "hostname"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_acceptance_standing",
+      "goal": "Mirrors AcceptanceDesk's numbered acceptance record — standing, signer, signing instant and the five cited evidence references — so the coordinator can see the client's decision on the case and close it when it is an acceptance.",
+      "behavior": "Requires a non-terminal case with a standing performed change (NO_PERFORMED_CHANGE otherwise) and no non-void mirror (MIRROR_ALREADY_RECORDED; void the first instead). standing must be accepted, revision_requested or returned_incomplete and is stored opaquely. signer_role must be owner (signer_name equal to the case's client_owner_name) or named_delegate with a non-empty signer_name; a studio-side name is refused with SIGNER_NOT_CLIENT. signed_at must be a UTC instant not after current_time, at or after the standing change's changed_at (SIGNED_BEFORE_CHANGE) and at or after its verification_not_before (SIGNED_BEFORE_VERIFICATION). cited_change_id must equal the standing change and cited_documentation_pin_id the active pin (ACCEPTANCE_STALE otherwise); an accepted standing must cite all five required evidence kinds, each with a non-empty reference and a UTC instant (EVIDENCE_KIND_MISSING otherwise), while a revision_requested or returned_incomplete standing must name at least one disputed kind from the five. Derives acceptance_late from client_acceptance_due_at, sets the case to awaiting_acceptance or revision_requested, and appends a mirror_recorded event.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AcceptanceDesk's numbered record reference, e.g. ACC-2026-0042.",
+          "name": "acceptance_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "accepted, revision_requested or returned_incomplete, stored as received.",
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who signed the client decision; must equal the case owner for role owner.",
+          "name": "signer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "owner or named_delegate; only the client side may sign, and a studio-side signer_name is refused with SIGNER_NOT_CLIENT.",
+          "name": "signer_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC signing instant, not before the change's verification_not_before.",
+          "name": "signed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The performed change the acceptance cites; must be the standing change.",
+          "name": "cited_change_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The documentation pin cited; must be the active pin.",
+          "name": "cited_documentation_pin_id",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{evidence-kind: {reference, instant (UTC ISO-8601)}} as stated downstream.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "cited_evidence",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Evidence codes disputed or missing; required non-empty for revision_requested and returned_incomplete, empty for accepted.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "disputed_evidence_kinds",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "awaiting_acceptance",
+            "mirror": {
+              "mirror_id": "MIR-2026-0001",
+              "acceptance_reference": "ACC-2026-0042",
+              "standing": "accepted",
+              "signer_name": "Marisol Reyes",
+              "signer_role": "owner",
+              "signed_at": "2026-07-20T21:40:00Z",
+              "acceptance_late": false,
+              "cited_change_id": "CHG-2026-0001",
+              "cited_documentation_pin_id": "PIN-2026-0001",
+              "cited_evidence": {
+                "domain-delegation": {
+                  "reference": "DC-2026-0001",
+                  "instant": "2026-07-20T21:25:00Z"
+                },
+                "hosting-documentation": {
+                  "reference": "PIN-2026-0001",
+                  "instant": "2026-06-30T00:00:00Z"
+                },
+                "rendered-page": {
+                  "reference": "RND-2026-0007",
+                  "instant": "2026-07-20T21:30:00Z"
+                },
+                "public-record": {
+                  "reference": "RND-2026-0007/hillside",
+                  "instant": "2026-07-20T21:30:00Z"
+                },
+                "form-return": {
+                  "reference": "FRM-2026-0003",
+                  "instant": "2026-07-20T21:35:00Z"
+                }
+              },
+              "disputed_evidence_kinds": [],
+              "recorded_at": "2026-07-20T21:45:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SIGNED_BEFORE_VERIFICATION",
+              "message": "The signing instant precedes the change record's verification_not_before.",
+              "field": "signed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_documentation_pin",
+      "goal": "Records the Juniper Hosting migration-guide version the coordinator located in PlatformDocs, with its source URL, publication date, standing and the requirement lines that version names, so the performed change can rest on a dated source.",
+      "behavior": "Requires an existing case that is not voided, closed or already holding an active pin; a second active pin is refused with PIN_ALREADY_ACTIVE (use repin_documentation_version). Refuses PIN_VERSION_NOT_CURRENT unless doc_standing_at_pin is current (a withdrawn or superseded version can never back a plan), and PIN_DATE_IN_FUTURE when doc_published_at is later than current_time's date. Validates the requirement lines: target_nameservers must be exactly two lowercase FQDNs and is stored as a set (duplicates refused), serving_network_cidr must be a valid IPv4 CIDR, delegation_ttl_seconds must be a positive integer, and save_ahead_requirement must be non-empty. Creates the pin with state active, records pinned_by from the signed-in operator and pinned_at from current_time, moves the case to documentation_pinned and appends a pin_recorded event. It states what the host requires; it does not verify the network in any registry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source URL of the guide as reported by PlatformDocs.",
+          "name": "doc_source_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Numbered version label as reported, e.g. \"4\".",
+          "name": "doc_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publication date, YYYY-MM-DD, not later than today locally.",
+          "name": "doc_published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current, withdrawn or superseded; only current is accepted.",
+          "name": "doc_standing_at_pin",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly two lowercase FQDNs, compared as an unordered set.",
+          "items": {
+            "type": "string"
+          },
+          "name": "target_nameservers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IPv4 CIDR the version names, e.g. 198.51.100.0/24.",
+          "name": "serving_network_cidr",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer TTL seconds; drives verification_not_before.",
+          "name": "delegation_ttl_seconds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The version's save-ahead wording, stored verbatim.",
+          "name": "save_ahead_requirement",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "documentation_pinned",
+            "pin": {
+              "pin_id": "PIN-2026-0001",
+              "doc_source_url": "docs.juniperhost.net/migrate",
+              "doc_version_label": "4",
+              "doc_published_at": "2026-06-30",
+              "doc_standing_at_pin": "current",
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network_cidr": "198.51.100.0/24",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_requirement": "Save the delegation at least one TTL before verification.",
+              "state": "active",
+              "superseded_by_pin_id": null,
+              "pinned_by": "migration.coordinator",
+              "pinned_at": "2026-07-20T16:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "PIN_VERSION_NOT_CURRENT",
+              "message": "Only a version whose standing is current may be pinned.",
+              "field": "doc_standing_at_pin"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_performed_change",
+      "goal": "Records the nameserver delegation the coordinator actually saved at the registrar, naming the pinned documentation version, the operator, the instant, the pair as saved and the derived instant from which a public read may be trusted.",
+      "behavior": "Requires a non-terminal case with an active pin and no standing change (CHANGE_ALREADY_RECORDED otherwise). changed_at must be a UTC ISO-8601 instant, not later than current_time (INVALID_INSTANT) and inside the active window inclusive (WINDOW_NOT_OPEN when earlier, WINDOW_ELAPSED when later). saved_nameservers must be exactly two lowercase FQDNs (invalid input is refused, not stored). Creates the change with state recorded, operator from the signed-in coordinator, documentation_pin_id and doc_version_label copied from the active pin, window_id from the active window, delegation_ttl_seconds copied from the pin, matches_documented_pair derived by set comparison against the pin's target pair (a mismatch is recorded as false, not refused), and verification_not_before = changed_at + ttl seconds. The case moves to change_recorded and a change_recorded event is appended. This record is not evidence that the public delegation changed; only DomainDesk's post-change read is.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the delegation was saved, ISO-8601, e.g. 2026-07-20T20:12:00Z.",
+          "name": "changed_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "The two nameservers actually saved; normalized to lowercase and compared as an unordered set with the pinned pair.",
+          "items": {
+            "type": "string"
+          },
+          "name": "saved_nameservers",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "change_recorded",
+            "change": {
+              "change_id": "CHG-2026-0001",
+              "hostname": "copperkettlecoffee.com",
+              "window_id": "WIN-2026-0001",
+              "documentation_pin_id": "PIN-2026-0001",
+              "doc_version_label": "4",
+              "operator": "migration.coordinator",
+              "changed_at": "2026-07-20T20:12:00Z",
+              "saved_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "matches_documented_pair": true,
+              "delegation_ttl_seconds": 3600,
+              "verification_not_before": "2026-07-20T21:12:00Z",
+              "state": "recorded",
+              "supersedes_change_id": null,
+              "recorded_at": "2026-07-20T20:14:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "WINDOW_NOT_OPEN",
+              "message": "The change instant is before the active cutover window starts.",
+              "field": "changed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "repin_documentation_version",
+      "goal": "Replaces the case's active documentation pin when PlatformDocs withdraws or supersedes it before the save, keeping the earlier pin readable and retiring any standing change that cited it so the plan and the change record end up naming the newer version.",
+      "behavior": "Requires an existing non-terminal case with an active pin and a current-standing replacement version (same requirement-line validation as record_documentation_pin); a reason is mandatory and must be doc_version_withdrawn or doc_version_superseded. Marks the old pin superseded with superseded_by_pin_id pointing at the new pin, creates the new active pin, and, if a standing change cited the old pin, marks that change restated with restatement_reason_code plan_repinned_to_newer_version and restated_at from current_time, leaving the case with no standing change so a fresh record_performed_change is required. Appends pin_recorded and, when applicable, change_restated events, and recomputes status (documentation_pinned, or reopened_for_second_window if the remaining window situation requires it).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source URL of the replacement version.",
+          "name": "doc_source_url",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version label of the replacement version, e.g. \"5\".",
+          "name": "doc_version_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Publication date of the replacement, YYYY-MM-DD.",
+          "name": "doc_published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Standing of the replacement; only current is accepted.",
+          "name": "doc_standing_at_pin",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exactly two lowercase FQDNs the replacement names.",
+          "items": {
+            "type": "string"
+          },
+          "name": "target_nameservers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "IPv4 CIDR the replacement names.",
+          "name": "serving_network_cidr",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer TTL seconds the replacement names.",
+          "name": "delegation_ttl_seconds",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The replacement version's save-ahead wording.",
+          "name": "save_ahead_requirement",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "doc_version_withdrawn or doc_version_superseded.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "documentation_pinned",
+            "active_pin": {
+              "pin_id": "PIN-2026-0002",
+              "doc_version_label": "5",
+              "doc_published_at": "2026-07-20",
+              "doc_standing_at_pin": "current",
+              "target_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "serving_network_cidr": "198.51.100.0/24",
+              "delegation_ttl_seconds": 3600,
+              "save_ahead_requirement": "Save the delegation at least one TTL before verification.",
+              "state": "active",
+              "superseded_by_pin_id": null,
+              "pinned_at": "2026-07-20T17:05:00Z"
+            },
+            "superseded_pin": {
+              "pin_id": "PIN-2026-0001",
+              "doc_version_label": "4",
+              "state": "superseded",
+              "superseded_by_pin_id": "PIN-2026-0002"
+            },
+            "retired_change": {
+              "change_id": "CHG-2026-0001",
+              "state": "restated",
+              "restatement_reason_code": "plan_repinned_to_newer_version",
+              "restated_at": "2026-07-20T17:05:00Z"
+            },
+            "standing_change": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ACTIVE_PIN",
+              "message": "The case has no active documentation pin to replace.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restate_performed_change",
+      "goal": "Corrects the case's standing change record — a wrong saved pair or a wrong instant — keeping the earlier record readable and retiring it, so the case ends up with one standing record that names the corrected facts.",
+      "behavior": "Requires a non-terminal case with a standing change; refuses NO_STANDING_CHANGE otherwise. reason_code must be nameserver_pair_corrected or change_instant_corrected. The supplied changed_at must be a UTC instant not later than current_time and inside the case's active window (a window that no longer fits must be amended first: WINDOW_NOT_OPEN or WINDOW_ELAPSED). Marks the previous record state restated with restated_at and the reason code, creates a replacement with state recorded, supersedes_change_id pointing at the retired record, operator from the signed-in coordinator, pin and TTL copied from the active pin, matches_documented_pair re-derived and verification_not_before recomputed from the new instant. A non-void acceptance mirror that cited the retired record is itself voided with reason change_restated, returning the case to change_recorded, and a change_restated event is appended.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected UTC instant the delegation was saved, inside the active window.",
+          "name": "changed_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected pair actually saved, two lowercase FQDNs compared as a set.",
+          "items": {
+            "type": "string"
+          },
+          "name": "saved_nameservers",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "nameserver_pair_corrected or change_instant_corrected.",
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "change_recorded",
+            "standing_change": {
+              "change_id": "CHG-2026-0002",
+              "window_id": "WIN-2026-0001",
+              "documentation_pin_id": "PIN-2026-0001",
+              "doc_version_label": "4",
+              "operator": "migration.coordinator",
+              "changed_at": "2026-07-20T20:35:00Z",
+              "saved_nameservers": [
+                "ns1.juniperhost.net",
+                "ns2.juniperhost.net"
+              ],
+              "matches_documented_pair": true,
+              "delegation_ttl_seconds": 3600,
+              "verification_not_before": "2026-07-20T21:35:00Z",
+              "state": "recorded",
+              "supersedes_change_id": "CHG-2026-0001",
+              "recorded_at": "2026-07-20T20:37:00Z"
+            },
+            "retired_change": {
+              "change_id": "CHG-2026-0001",
+              "state": "restated",
+              "restatement_reason_code": "change_instant_corrected",
+              "restated_at": "2026-07-20T20:37:00Z"
+            },
+            "voided_mirror": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_STANDING_CHANGE",
+              "message": "The case has no standing performed change to restate.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_acceptance_standing",
+      "goal": "Retires a mirrored standing recorded against the wrong case or acceptance reference, returning the case to the coordinator so a correct mirror can be recorded.",
+      "behavior": "Requires a non-terminal case with a non-void mirror; refuses NO_ACTIVE_MIRROR otherwise and VOID_REASON_REQUIRED when void_reason is blank. Marks the mirror voided with voided_at from current_time and the reason; the case recomputes to change_recorded when a standing change exists, or reopened_for_second_window when that change belongs to a superseded window. Appends a mirror_voided event. A voided mirror is never citable for close_case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the mirror is retired, stored verbatim and read back.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "change_recorded",
+            "voided_mirror": {
+              "mirror_id": "MIR-2026-0001",
+              "acceptance_reference": "ACC-2026-0042",
+              "standing": "accepted",
+              "voided_at": "2026-07-20T21:50:00Z",
+              "void_reason": "Recorded against the wrong acceptance reference."
+            },
+            "latest_mirror": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_ACTIVE_MIRROR",
+              "message": "The case has no non-void acceptance mirror to void.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_case",
+      "goal": "Abandons a case that will not be migrated, while nothing has actually been changed and no acceptance has been recorded, so the hostname is released for a fresh case.",
+      "behavior": "Requires a non-terminal case; refuses CHANGE_EXISTS while a standing performed change exists (void it first) and MIRROR_EXISTS while a non-void acceptance mirror exists (void it first), and VOID_REASON_REQUIRED when void_reason is blank. Sets status voided with voided_at from current_time and the reason, leaves every pin, window and retired record readable, appends a case_voided event and returns the voided case. A voided case is terminal and never migrated_accepted, and it no longer blocks the hostname for a new open_case.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the case is abandoned, stored verbatim and read back.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "MIG-2026-0002",
+              "hostname": "example.com",
+              "status": "voided",
+              "opened_at": "2026-07-20T16:05:00Z",
+              "closed_at": null,
+              "voided_at": "2026-07-20T17:10:00Z",
+              "void_reason": "Client cancelled the move."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHANGE_EXISTS",
+              "message": "A case with a standing performed change cannot be voided.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_performed_change",
+      "goal": "Retires a change recorded against the wrong case or hostname, or one that was never actually saved, keeping it readable but uncitable so the case can be recorded again.",
+      "behavior": "Requires a non-terminal case with a standing change; refuses NO_STANDING_CHANGE otherwise and VOID_REASON_REQUIRED when void_reason is blank. Marks the record voided with voided_at from current_time and the reason, and voids any non-void acceptance mirror that cited it with reason cited_change_voided. The case returns to documentation_pinned (a fresh record_performed_change is required) or reopened_for_second_window when the active window has already elapsed. Appends a change_voided event. A case whose only change is void can never be closed as migrated_accepted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key such as MIG-2026-0001.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the record is retired, stored verbatim and read back.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "MIG-2026-0001",
+            "case_status": "documentation_pinned",
+            "voided_change": {
+              "change_id": "CHG-2026-0001",
+              "state": "voided",
+              "voided_at": "2026-07-20T20:50:00Z",
+              "void_reason": "Recorded against the wrong hostname."
+            },
+            "voided_mirror": null,
+            "standing_change": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VOID_REASON_REQUIRED",
+              "message": "A void reason is required.",
+              "field": "void_reason"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

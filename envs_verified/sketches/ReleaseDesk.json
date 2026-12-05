@@ -1,0 +1,2380 @@
+{
+  "name": "ReleaseDesk",
+  "description": "The Trellis release coordinator's desk at Arborline Software: records reviewer verdicts and test runs as evidence, assembles candidate 2.4.0 only when an approval and a passing run name the same revision, publishes numbered release notes naming issue #412, and records deferral, supersession, withdrawal or a follow-up 2.4.1 candidate when that evidence stops covering the head revision.",
+  "domain": "code",
+  "entities": [
+    {
+      "name": "ReleasePlan",
+      "role": "Seeded reference data for the target release family the coordinator works on; supplies the version, tag, planned date, branch, previous version and follow-up version that candidates, notes and releases validate against.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at 2026-07-20T14:00:00Z and never written by any tool; read through get_release_reference_data. Its versions are the only values create_release_candidate and create_release_notes_draft accept: 2.4.0 is the primary target, 2.4.1 the follow-up that becomes creatable only after the 2.4.0 candidate is published or withdrawn.",
+      "fields": [
+        {
+          "name": "application",
+          "type": "string",
+          "description": "Always \"Trellis\", the shared volunteer shift-scheduling web app the release ships."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "\"2.4.0\" — primary Semantic Versioning MINOR release off previous_version."
+        },
+        {
+          "name": "tag_name",
+          "type": "string",
+          "description": "\"v2.4.0\" — the tag the primary published release carries."
+        },
+        {
+          "name": "planned_release_date",
+          "type": "string",
+          "description": "\"2026-07-24\" — America/Detroit calendar date the coordinator targets (Friday); descriptive only and does not gate publishing."
+        },
+        {
+          "name": "default_branch",
+          "type": "string",
+          "description": "\"main\" — the branch the fix work merges into."
+        },
+        {
+          "name": "previous_version",
+          "type": "string",
+          "description": "\"2.3.1\" — the released version the reported month-end export defect affects."
+        },
+        {
+          "name": "client_library",
+          "type": "string",
+          "description": "\"trellis-client\" — the versioned client library documented per release."
+        },
+        {
+          "name": "followup_version",
+          "type": "string",
+          "description": "\"2.4.1\" — labelled simulator extension: the next PATCH version, assemblable only after the 2.4.0 candidate is published or withdrawn, so the defer/correct branch stays reachable after 2.4.0 ships."
+        },
+        {
+          "name": "followup_tag_name",
+          "type": "string",
+          "description": "\"v2.4.1\" — tag the follow-up release carries."
+        }
+      ]
+    },
+    {
+      "name": "ReviewVerdictRecord",
+      "role": "The coordinator's immutable-except-retirement readback of one ReviewGate review; only a standing approve naming an exact 40-hex revision authorizes that revision.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_review_verdict; retired automatically as superseded_by_review when a later verdict on the same pull request names another revision, or explicitly by retire_review_verdict (dismissed, or withdrawn_by_operator for a local transcription fix before re-recording); read by list_review_verdicts, check_revision_coverage, get_release_candidate and get_release.",
+      "fields": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Local record id, e.g. \"rv_1\", used by retire_review_verdict and by coverage and release readbacks."
+        },
+        {
+          "name": "pull_request_number",
+          "type": "integer",
+          "description": "The RepoBench pull request the review was submitted on, e.g. 118."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full 40-character lowercase hex commit SHA the review's commit_id named — the only revision identity."
+        },
+        {
+          "name": "verdict",
+          "type": "string",
+          "description": "One of approve, request_changes, comment (GitHub APPROVED / CHANGES_REQUESTED / COMMENTED)."
+        },
+        {
+          "name": "reviewer",
+          "type": "string",
+          "description": "Reviewer login from ReviewGate; refused when it equals pull_request_author on an approve."
+        },
+        {
+          "name": "pull_request_author",
+          "type": "string",
+          "description": "Author login of the pull request, carried so self-approval can be refused."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 instant the reviewer submitted; may not be later than the current time."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Opaque ReviewGate review id; duplicate ids are idempotent when identical and refused when they conflict with a standing record."
+        },
+        {
+          "name": "standing",
+          "type": "boolean",
+          "description": "True while the verdict still covers its revision; false once retired."
+        },
+        {
+          "name": "retired_reason",
+          "type": "string",
+          "description": "superseded_by_review, dismissed or withdrawn_by_operator once standing is false; otherwise null."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "ISO 8601 instant the record stopped standing; null while standing."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 instant the coordinator recorded the readback, taken from the clock."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Login of the signed-in release coordinator."
+        }
+      ]
+    },
+    {
+      "name": "TestRunRecord",
+      "role": "The coordinator's readback of one TestBench run keyed to the revision it exercised; supplies the passing run that must name the same revision as the approval.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_test_run, which also corrects it in place when the same run_id is re-recorded (prior values kept in the ReleaseEvent timeline); read by list_test_runs, check_revision_coverage, get_release_candidate and get_release. Only the latest completed run on a revision governs coverage.",
+      "fields": [
+        {
+          "name": "record_id",
+          "type": "string",
+          "description": "Local record id, e.g. \"tr_1\"; stable across corrections of the same run_id."
+        },
+        {
+          "name": "run_id",
+          "type": "string",
+          "description": "Opaque TestBench run id, e.g. \"run-118-1\"; re-recording the same id replaces the record in place."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full 40-character lowercase hex SHA the run's head_sha named; a run covers exactly this revision."
+        },
+        {
+          "name": "workflow",
+          "type": "string",
+          "description": "Workflow that produced the run, e.g. \"ci\"."
+        },
+        {
+          "name": "exit_status",
+          "type": "integer",
+          "description": "Process exit status; 0 means pass."
+        },
+        {
+          "name": "conclusion",
+          "type": "string",
+          "description": "Check-run conclusion: success, failure, cancelled, timed_out, neutral, skipped, action_required, stale or startup_failure."
+        },
+        {
+          "name": "passed_count",
+          "type": "integer",
+          "description": "Number of tests that passed (JUnit-style tests/failures/skipped adaptation)."
+        },
+        {
+          "name": "failed_count",
+          "type": "integer",
+          "description": "Number of tests that failed; must equal the length of failing_tests and must be 0 on a passing run."
+        },
+        {
+          "name": "skipped_count",
+          "type": "integer",
+          "description": "Number of tests skipped."
+        },
+        {
+          "name": "failing_tests",
+          "type": "array",
+          "description": "Test identifiers of the failing tests, e.g. [\"export.spec.js::month_end_roster\"]; empty on a passing run."
+        },
+        {
+          "name": "output_text",
+          "type": "string",
+          "description": "Full captured stdout/stderr for the run, not a summary; required non-empty for a non-passing run."
+        },
+        {
+          "name": "started_at",
+          "type": "string",
+          "description": "ISO 8601 instant the run started; not later than completed_at or the current time."
+        },
+        {
+          "name": "completed_at",
+          "type": "string",
+          "description": "ISO 8601 instant the run finished; not later than the current time. Latest completed_at on a revision governs coverage."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 instant the coordinator recorded the readback, taken from the clock."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Login of the signed-in release coordinator."
+        }
+      ]
+    },
+    {
+      "name": "RevisionCoverage",
+      "role": "Derived, read-only judgement of whether one revision is covered by a standing approve plus a passing run for a selected plan version, together with the closed blocking reasons; the gate consulted before assembly, at reopen and again at publish.",
+      "visibility": "indirect",
+      "lifecycle": "Never stored. Computed by check_revision_coverage and recomputed inside create_release_candidate, correct_release_candidate, reopen_release_candidate, publish_release and get_release_candidate from the currently standing verdicts, stored runs and the live candidate of the selected version.",
+      "fields": [
+        {
+          "name": "version",
+          "type": "string",
+          "description": "The plan version whose candidate context was judged: \"2.4.0\" by default or \"2.4.1\" once the follow-up candidate exists."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "The 40-hex SHA being judged."
+        },
+        {
+          "name": "head_revision",
+          "type": "string",
+          "description": "Latest head the coordinator recorded for the selected version's candidate, or null when no candidate exists for that version."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "The live candidate id for the selected version, or null when none exists."
+        },
+        {
+          "name": "candidate_state",
+          "type": "string",
+          "description": "State of that candidate (assembled, deferred, superseded, published), or null."
+        },
+        {
+          "name": "approve_verdict",
+          "type": "object",
+          "description": "The governing standing approve on this revision as {record_id, review_id, reviewer, pull_request_number, submitted_at}, or null."
+        },
+        {
+          "name": "passing_run",
+          "type": "object",
+          "description": "The governing run on this revision when it passed, as {record_id, run_id, workflow, exit_status, conclusion, passed_count, failed_count, skipped_count, completed_at}, or null."
+        },
+        {
+          "name": "approve_revision",
+          "type": "string",
+          "description": "Revision named by the most recent standing approve elsewhere, so a mismatched approval shows both SHAs; null when none."
+        },
+        {
+          "name": "passing_run_revision",
+          "type": "string",
+          "description": "Revision named by the most recent passing run elsewhere, so a mismatched run shows both SHAs; null when none."
+        },
+        {
+          "name": "covered",
+          "type": "boolean",
+          "description": "True exactly when blocking_reasons is empty, i.e. this revision may be assembled or published right now."
+        },
+        {
+          "name": "blocking_reasons",
+          "type": "array",
+          "description": "Ordered subset of no_standing_approve, approve_names_other_revision, changes_requested_on_revision, verdict_dismissed, no_passing_run, run_names_other_revision, run_failed, head_moved, candidate_not_assembled. The last two refer to the selected version's candidate and are absent when that version has no candidate."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseCandidate",
+      "role": "The candidate under assembly for one plan version, pinning the approve verdict and the passing run that name its revision and carrying the recorded head revision the evidence is re-checked against.",
+      "visibility": "direct",
+      "lifecycle": "create_release_candidate creates it in assembled state after the evidence gate; correct_release_candidate fixes a mis-keyed revision or planned date and re-runs the gate (deferring it when the new revision is uncovered); record_superseding_revision moves it to superseded when the branch head moves off the pinned revision; defer_release moves assembled to deferred; reopen_release_candidate returns deferred or superseded to assembled with fresh evidence on head_revision and re-pins the revision; publish_release moves assembled to published. Read by list_release_candidates and get_release_candidate. At most one candidate may exist per version.",
+      "fields": [
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Local candidate id, e.g. \"cand_1\", used by every candidate tool."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "\"2.4.0\" or \"2.4.1\" from the release plan; selects the tag and the one-candidate-per-version rule."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "The single 40-hex SHA that the pinned approve verdict and pinned passing run both name; changes only through correction or reopen."
+        },
+        {
+          "name": "head_revision",
+          "type": "string",
+          "description": "Latest head SHA the coordinator has recorded for the branch/PR; equals revision at creation and after reopen, and diverges when record_superseding_revision runs."
+        },
+        {
+          "name": "planned_release_date",
+          "type": "string",
+          "description": "Target calendar date, normally 2026-07-24 for 2.4.0; may be corrected or slipped and never gates publishing."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "assembled, deferred, superseded or published."
+        },
+        {
+          "name": "approve_verdict_record_id",
+          "type": "string",
+          "description": "Pinned ReviewVerdictRecord covering revision; refreshed on correction and reopen."
+        },
+        {
+          "name": "test_run_record_id",
+          "type": "string",
+          "description": "Pinned passing TestRunRecord covering revision; refreshed on correction and reopen."
+        },
+        {
+          "name": "notes_number",
+          "type": "string",
+          "description": "Notes number of the live draft for this candidate's version, or null when none exists."
+        },
+        {
+          "name": "state_reason_code",
+          "type": "string",
+          "description": "Deferral or supersession code that produced the current state, or null while assembled."
+        },
+        {
+          "name": "state_note",
+          "type": "string",
+          "description": "Operator note supplied with the state change; null while assembled."
+        },
+        {
+          "name": "state_changed_at",
+          "type": "string",
+          "description": "ISO 8601 instant the state last changed."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 instant the candidate was assembled."
+        },
+        {
+          "name": "created_by",
+          "type": "string",
+          "description": "Login of the signed-in release coordinator."
+        },
+        {
+          "name": "published_release_id",
+          "type": "string",
+          "description": "Release created from this candidate, or null until publish_release succeeds."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseNotesVersion",
+      "role": "Numbered notes snapshot per version; the draft is invisible to release reads until publish, and the published snapshot is what names issue #412 as fixed in 2.4.0.",
+      "visibility": "direct",
+      "lifecycle": "create_release_notes_draft allocates the next number for the candidate's version and stores a draft whose revision is derived from the candidate; update_release_notes edits a draft freely and a published note only with a reason, keeping prior values in corrections; discard_release_notes_draft removes an unpublished draft from every read without reusing its number; publish_release marks it published and stamps published_at; withdraw_release marks it withdrawn and freezes it. Read through get_release_candidate (draft) and get_release (published or withdrawn).",
+      "fields": [
+        {
+          "name": "notes_number",
+          "type": "integer",
+          "description": "Monotonic per-version number (1, 2, …) that downstream cites and publish_release takes."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "\"2.4.0\" or \"2.4.1\"; notes numbers increase monotonically within each version."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Derived from the candidate revision at creation and refreshed whenever the candidate revision changes (correction, reopen); publish requires it to equal the candidate revision."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Notes title, e.g. \"Trellis 2.4.0\"."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Markdown body using the Added/Changed/Deprecated/Removed/Fixed/Security sections, e.g. \"## Fixed\\n* Month-end shift roster export no longer returns an empty CSV (#412)\"."
+        },
+        {
+          "name": "fixed_issues",
+          "type": "array",
+          "description": "Unique issue references in the shared \"#nnn\" form, e.g. [\"#412\"]; at least one is required before publishing."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "draft, published, withdrawn, or discarded (discarded drafts are readable only through the event timeline)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 instant the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 instant of the last accepted edit."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 instant the notes became public; null while draft and retained after withdrawal."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Ordered prior-value entries {at, reason, previous_title, previous_body, previous_fixed_issues} kept for every accepted edit."
+        }
+      ]
+    },
+    {
+      "name": "Release",
+      "role": "The published record downstream reads: tag, the exact revision, the numbered notes naming #412, and the pinned approve verdict and test run that covered that revision; withdrawal removes the fixed-in-2.4.0 standing while keeping the record readable.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_release from an assembled candidate after coverage is re-checked; the only later mutation is withdraw_release, which sets state withdrawn with a reason and optional replacement version. Read by list_releases and get_release. A published version is never re-published; a replacement requires a new version, normally the plan's follow-up 2.4.1.",
+      "fields": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Local release id, e.g. \"rel_1\", used by withdraw_release and get_release."
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "description": "\"2.4.0\" or \"2.4.1\" from the candidate."
+        },
+        {
+          "name": "tag_name",
+          "type": "string",
+          "description": "\"v2.4.0\" or \"v2.4.1\" from the release plan."
+        },
+        {
+          "name": "revision",
+          "type": "string",
+          "description": "Full 40-hex SHA the release was cut from; equals the candidate revision, the approve verdict revision and the run revision."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Release name from the published notes title, e.g. \"Trellis 2.4.0\"."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Rendered notes body snapshot as published (later published-notes corrections update it and append to the notes corrections list)."
+        },
+        {
+          "name": "notes_number",
+          "type": "integer",
+          "description": "The ReleaseNotesVersion number this release published."
+        },
+        {
+          "name": "fixed_issues",
+          "type": "array",
+          "description": "Derived from the published notes, e.g. [\"#412\"]; cleared when state becomes withdrawn."
+        },
+        {
+          "name": "approve_verdict",
+          "type": "object",
+          "description": "Pinned summary {record_id, review_id, reviewer, pull_request_number, submitted_at} of the approve that covered revision."
+        },
+        {
+          "name": "test_run",
+          "type": "object",
+          "description": "Pinned summary {record_id, run_id, workflow, exit_status, conclusion, passed_count, failed_count, skipped_count, failing_tests, output_text, completed_at} of the run that covered revision."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO 8601 instant the coordinator published; taken from the clock, never back-dated."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "published or withdrawn."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "superseded_by_version, regression_found, evidence_invalid or version_pulled once withdrawn; null while published."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Operator note recorded with the withdrawal; null while published."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO 8601 instant of withdrawal; null while published."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "string",
+          "description": "Replacement version supplied with a superseded_by_version withdrawal, e.g. \"2.4.1\"; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseEvent",
+      "role": "Append-only local timeline over evidence records, candidates, notes versions and releases, keeping prior values of every correction and state change readable for audit.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool; read only through list_release_events filtered by subject_type and subject_id. Never written by callers and never part of any peer payload.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "integer",
+          "description": "Monotonic sequence number, e.g. 1."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "review_verdict, test_run, candidate, notes or release."
+        },
+        {
+          "name": "subject_id",
+          "type": "string",
+          "description": "Local id of the affected record."
+        },
+        {
+          "name": "event",
+          "type": "string",
+          "description": "e.g. recorded, corrected, retired, assembled, superseded, deferred, reopened, published, withdrawn, discarded."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO 8601 instant from the clock."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Login of the signed-in release coordinator."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Operator-supplied reason or the coverage code that drove the change; null when none applies."
+        },
+        {
+          "name": "previous",
+          "type": "object",
+          "description": "Prior field values replaced by this event (e.g. {revision, passed_count, failed_count} for a corrected run), or null."
+        },
+        {
+          "name": "current",
+          "type": "object",
+          "description": "Resulting field values after the event, e.g. {state: \"deferred\"}."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_revision_coverage",
+      "goal": "The discovery read of the release gate: tells the coordinator whether one revision is covered by a standing approve plus a passing run for a selected plan version before assembling, reopening or publishing, and names every blocking reason and the differing SHAs.",
+      "behavior": "Pure read; recomputes RevisionCoverage at call time from standing verdicts, stored runs and the live candidate of the selected version (2.4.0 by default, 2.4.1 once the follow-up candidate exists). A revision is covered only when a standing approve names it and the governing run on it passed (exit_status 0 and conclusion success) and, when a candidate exists for the selected version, the revision equals that candidate's head_revision. Blocking reasons are the ordered subset of no_standing_approve, approve_names_other_revision, changes_requested_on_revision (the latest verdict on this revision is request_changes), verdict_dismissed (the latest verdict here was retired as dismissed), no_passing_run, run_names_other_revision, run_failed (latest run here did not pass), head_moved, candidate_not_assembled (a candidate exists for the selected version but is not assembled); head_moved and candidate_not_assembled are absent when the selected version has no candidate. approve_revision and passing_run_revision echo the most recent approve and passing run naming any other SHA so a mismatch is visible. Never fails on a well-formed SHA and catalog version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Full 40-character lowercase hex commit SHA to judge.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plan version whose candidate context is judged: \"2.4.0\" (default) or \"2.4.1\" once the follow-up candidate exists.",
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coverage": {
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "candidate_id": "cand_1",
+              "candidate_state": "assembled",
+              "approve_verdict": {
+                "record_id": "rv_1",
+                "review_id": "908877",
+                "reviewer": "code-reviewer",
+                "pull_request_number": 118,
+                "submitted_at": "2026-07-20T15:02:00Z"
+              },
+              "passing_run": {
+                "record_id": "tr_1",
+                "run_id": "run-118-1",
+                "workflow": "ci",
+                "exit_status": 0,
+                "conclusion": "success",
+                "passed_count": 412,
+                "failed_count": 0,
+                "skipped_count": 3,
+                "completed_at": "2026-07-20T15:19:47Z"
+              },
+              "approve_revision": null,
+              "passing_run_revision": null,
+              "covered": true,
+              "blocking_reasons": []
+            }
+          }
+        },
+        {
+          "label": "success_uncovered",
+          "return": {
+            "coverage": {
+              "version": "2.4.0",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "candidate_id": "cand_1",
+              "candidate_state": "superseded",
+              "approve_verdict": null,
+              "passing_run": null,
+              "approve_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "passing_run_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "covered": false,
+              "blocking_reasons": [
+                "no_standing_approve",
+                "approve_names_other_revision",
+                "no_passing_run",
+                "run_names_other_revision",
+                "head_moved",
+                "candidate_not_assembled"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_revision",
+              "message": "revision must be a 40-character lowercase hex commit SHA",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_release_candidate",
+      "goal": "Correction path for a mis-keyed candidate: fixes the revision or planned date (or refreshes the pinned evidence) and re-runs the coverage gate, so a wrong SHA is never carried into notes or a release; available on either version's non-published candidate, including a follow-up 2.4.1 opened after 2.4.0 shipped.",
+      "behavior": "Preconditions: candidate exists and is not published (refused already_published — withdraw instead); at least one of revision or planned_release_date differs from the stored value. Effect: applies the change, keeps prior values in a 'corrected' ReleaseEvent, and re-runs RevisionCoverage on the resulting revision and the candidate's version. If covered, the candidate stays or becomes assembled with the pinned approve and run refreshed to the new revision and the live notes draft revision refreshed to match. If the new revision is not covered, the candidate becomes deferred with state_reason_code evidence_not_covering_revision (when the recorded head_revision is uncovered) or evidence_not_covering_head_revision (when head_revision differs from the corrected revision), state_note set to the caller's reason, and the blocking reasons returned. Correction never requires publishing a known-wrong value first.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Candidate to correct, e.g. \"cand_1\".",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is needed; stored as the event reason and in state_note when the correction defers the candidate.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected full 40-character lowercase hex SHA; omit to keep the stored one.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected YYYY-MM-DD calendar date; omit to keep the stored one.",
+          "nullable": true,
+          "name": "planned_release_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "planned_release_date": "2026-07-24",
+              "state": "assembled",
+              "approve_verdict_record_id": "rv_1",
+              "test_run_record_id": "tr_1",
+              "notes_number": 1,
+              "state_reason_code": null,
+              "state_note": null,
+              "state_changed_at": "2026-07-20T16:05:00Z"
+            },
+            "coverage": {
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "covered": true,
+              "blocking_reasons": []
+            },
+            "previous": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-07-24"
+            }
+          }
+        },
+        {
+          "label": "success_deferred",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_2",
+              "version": "2.4.1",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-08-07",
+              "state": "deferred",
+              "approve_verdict_record_id": null,
+              "test_run_record_id": null,
+              "notes_number": null,
+              "state_reason_code": "evidence_not_covering_revision",
+              "state_note": "mis-keyed head SHA from the pull request readback",
+              "state_changed_at": "2026-07-27T14:30:00Z"
+            },
+            "coverage": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "covered": false,
+              "blocking_reasons": [
+                "no_standing_approve",
+                "approve_names_other_revision",
+                "no_passing_run",
+                "run_names_other_revision"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_published",
+              "message": "a published candidate cannot be corrected; withdraw the release instead",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_release_candidate",
+      "goal": "Assembles a version's candidate from one revision only after the evidence gate passes, pinning the standing approve and the passing run that both name that revision; 2.4.0 is the primary target and the plan's follow-up 2.4.1 becomes creatable once the 2.4.0 candidate is published or withdrawn, keeping defer/correct reachable after the publish branch is consumed.",
+      "behavior": "Preconditions checked in order: version is one of the plan versions (unknown_version otherwise); when version is 2.4.1 the 2.4.0 candidate must exist and be published or withdrawn (refused followup_not_open carrying the 2.4.0 candidate state); no candidate for the requested version exists yet in any state (refused candidate_exists); revision is 40 lowercase hex; planned_release_date is an ISO calendar date; RevisionCoverage on revision for that version is covered. Effect: creates the candidate with state assembled, the requested version, revision and head_revision both the input SHA, pins approve_verdict_record_id and test_run_record_id from the coverage result, sets notes_number null, and appends an 'assembled' ReleaseEvent. Refusals leave no state: no_standing_approve, no_passing_run, run_failed, head_moved, unknown_version and invalid_revision are returned as errors carrying the blocking reasons and both differing SHAs where applicable. Publishing before the planned date is allowed; the date is descriptive.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "\"2.4.0\" (primary) or \"2.4.1\" (follow-up, only after 2.4.0 is published or withdrawn).",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full 40-character lowercase hex SHA the approve and the passing run both name.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target YYYY-MM-DD calendar date, normally 2026-07-24.",
+          "name": "planned_release_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "planned_release_date": "2026-07-24",
+              "state": "assembled",
+              "approve_verdict_record_id": "rv_1",
+              "test_run_record_id": "tr_1",
+              "notes_number": null,
+              "state_reason_code": null,
+              "state_note": null,
+              "state_changed_at": "2026-07-20T15:30:00Z",
+              "created_at": "2026-07-20T15:30:00Z",
+              "created_by": "release-coordinator",
+              "published_release_id": null
+            },
+            "coverage": {
+              "covered": true,
+              "blocking_reasons": []
+            }
+          }
+        },
+        {
+          "label": "success_followup",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_2",
+              "version": "2.4.1",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-08-07",
+              "state": "assembled",
+              "approve_verdict_record_id": "rv_2",
+              "test_run_record_id": "tr_3",
+              "notes_number": null,
+              "state_reason_code": null,
+              "state_note": null,
+              "state_changed_at": "2026-07-27T14:10:00Z",
+              "created_at": "2026-07-27T14:10:00Z",
+              "created_by": "release-coordinator",
+              "published_release_id": null
+            },
+            "coverage": {
+              "covered": true,
+              "blocking_reasons": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_passing_run",
+              "message": "no passing run names this revision",
+              "field": "revision",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "passing_run_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "blocking_reasons": [
+                "no_passing_run",
+                "run_names_other_revision"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_release_notes_draft",
+      "goal": "Creates the numbered notes draft for a plan version that names the fixed issue references, so the coordinator can assemble the public text before publishing; the draft stays invisible to every published read until publish_release.",
+      "behavior": "Preconditions: version is one of the release plan versions (2.4.0 or 2.4.1) and a candidate exists for that version (refused no_candidate); the candidate has no live draft (refused live_draft_exists — update or discard notes_number first); title and body are non-empty; body uses only the Added/Changed/Deprecated/Removed/Fixed/Security section headings; every entry of fixed_issues matches '#' followed by decimal digits and is unique within the call. Effect: allocates the next notes_number for that version (1 when none has ever existed, monotonic afterwards even across discarded drafts), sets revision from the candidate revision, state draft, published_at null, corrections empty, and appends a 'created' event; the candidate's notes_number is set to the new number. Refusals store nothing and do not consume a number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "\"2.4.0\" or \"2.4.1\", a plan version that already has a candidate.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Notes title, e.g. \"Trellis 2.4.0\".",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Markdown body using Added, Changed, Deprecated, Removed, Fixed or Security sections, e.g. \"## Fixed * Month-end shift roster export no longer returns an empty CSV (#412)\".",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Issue references in the shared '#nnn' form, e.g. [\"#412\"]; at least one is required before publishing.",
+          "items": {
+            "type": "string"
+          },
+          "name": "fixed_issues",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": {
+              "notes_number": 1,
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "title": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "fixed_issues": [
+                "#412"
+              ],
+              "state": "draft",
+              "created_at": "2026-07-20T15:35:00Z",
+              "updated_at": "2026-07-20T15:35:00Z",
+              "published_at": null,
+              "corrections": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_issue_reference",
+              "message": "issue references must look like #412",
+              "field": "fixed_issues"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "defer_release",
+      "goal": "Records that a version's candidate is being held back so nothing is published while evidence is missing or failing, keeping every recorded verdict, run and the notes draft readable for a later reopen; after 2.4.0 ships this is the reachable branch on the follow-up 2.4.1 candidate.",
+      "behavior": "Preconditions: candidate exists and is assembled or deferred (refused already_published; deferring a superseded candidate is a no-op refusal superseded_candidate). reason_code is one of evidence_not_covering_head_revision, failing_test_run, approval_missing_or_dismissed, approval_superseded, target_date_slipped, scope_change. Effect: sets state deferred, state_reason_code and state_note, state_changed_at from the clock, appends a 'deferred' ReleaseEvent, and publishes nothing — no Release is created, no notes version becomes published. The candidate's pinned revision, approve verdict, run and notes draft stay readable, and current blocking reasons are returned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Candidate to hold back, e.g. \"cand_1\".",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of evidence_not_covering_head_revision, failing_test_run, approval_missing_or_dismissed, approval_superseded, target_date_slipped, scope_change.",
+          "enum": [
+            "evidence_not_covering_head_revision",
+            "failing_test_run",
+            "approval_missing_or_dismissed",
+            "approval_superseded",
+            "target_date_slipped",
+            "scope_change"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short operator note explaining the hold, stored as state_note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_2",
+              "version": "2.4.1",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-08-07",
+              "state": "deferred",
+              "approve_verdict_record_id": "rv_2",
+              "test_run_record_id": "tr_3",
+              "notes_number": 1,
+              "state_reason_code": "failing_test_run",
+              "state_note": "run-118-2 finished exit 1 with 2 failing tests",
+              "state_changed_at": "2026-07-27T15:00:00Z",
+              "published_release_id": null
+            },
+            "coverage": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "covered": false,
+              "blocking_reasons": [
+                "run_failed"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_published",
+              "message": "a published release cannot be deferred; withdraw it instead",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_release_notes_draft",
+      "goal": "Abandons an unpublished notes draft so a wrong draft never reaches the release record, without touching any published note or reusing a number.",
+      "behavior": "Preconditions: notes_number names an existing draft (refused not_a_draft for a published or withdrawn version; refused unknown_notes). Effect: sets state discarded, removes it from the candidate's live notes_number (set to null when it was the live draft), and appends a 'discarded' event with the caller's reason. The number is not reused — the next create_release_notes_draft for that version allocates the following number — and nothing becomes public. Re-discarding a discarded draft is an idempotent no-op.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Draft notes number to abandon, e.g. 1.",
+          "name": "notes_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned; stored as the event reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": {
+              "notes_number": 1,
+              "version": "2.4.0",
+              "state": "discarded",
+              "discarded_at": "2026-07-20T15:50:00Z",
+              "reason": "wrong issue reference and wrong revision"
+            },
+            "candidate_notes_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_a_draft",
+              "message": "only a draft notes version can be discarded",
+              "field": "notes_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_release",
+      "goal": "The readback the completed workflow needs: returns a published release record with its numbered notes naming #412, the exact revision, and the pinned approve verdict and passing run with counts and output, plus withdrawal state when withdrawn.",
+      "behavior": "Pure read. Resolves by release_id or by version (exactly one of the two; version is 2.4.0 or 2.4.1). Returns the full Release object: tag, revision, name, body, notes_number, fixed_issues derived from the published notes (empty once withdrawn), pinned approve_verdict and test_run summaries including output_text, published_at, state, and withdrawal fields; also returns the notes corrections list and, for a withdrawn release, the notes remain readable in state withdrawn. Unknown id or version is refused unknown_release. An unwithdrawn published release is readable indefinitely.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Release id, e.g. \"rel_1\"; supply instead of version.",
+          "nullable": true,
+          "name": "release_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Release version, e.g. \"2.4.0\"; supply instead of release_id.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release": {
+              "release_id": "rel_1",
+              "version": "2.4.0",
+              "tag_name": "v2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "name": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "notes_number": 1,
+              "fixed_issues": [
+                "#412"
+              ],
+              "approve_verdict": {
+                "record_id": "rv_1",
+                "review_id": "908877",
+                "reviewer": "code-reviewer",
+                "pull_request_number": 118,
+                "submitted_at": "2026-07-20T15:02:00Z"
+              },
+              "test_run": {
+                "record_id": "tr_1",
+                "run_id": "run-118-1",
+                "workflow": "ci",
+                "exit_status": 0,
+                "conclusion": "success",
+                "passed_count": 412,
+                "failed_count": 0,
+                "skipped_count": 3,
+                "failing_tests": [],
+                "output_text": "412 passed, 3 skipped",
+                "completed_at": "2026-07-20T15:19:47Z"
+              },
+              "published_at": "2026-07-20T17:02:11Z",
+              "state": "published",
+              "withdrawal_reason_code": null,
+              "withdrawal_note": null,
+              "withdrawn_at": null,
+              "superseded_by_version": null
+            },
+            "notes": {
+              "notes_number": 1,
+              "state": "published",
+              "title": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "fixed_issues": [
+                "#412"
+              ],
+              "published_at": "2026-07-20T17:02:11Z",
+              "corrections": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_release",
+              "message": "no release matches that id or version",
+              "field": "release_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_release_candidate",
+      "goal": "Full readback of one candidate so the coordinator can confirm the pinned evidence, its revisions, the live notes draft, the recorded head revision and freshly recomputed coverage before deciding to publish, defer or reopen.",
+      "behavior": "Pure read. Returns the candidate with its pinned approve verdict and pinned run expanded (reviewer, review_id, submitted_at; run id, conclusion, counts, failing tests, output_text), the live notes draft (null when none or when discarded), the current RevisionCoverage recomputed for candidate.revision and candidate.version, and the candidate's ReleaseEvent timeline oldest first. Unknown candidate_id is refused unknown_candidate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Candidate id, e.g. \"cand_1\", from create_release_candidate or list_release_candidates.",
+          "name": "candidate_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "planned_release_date": "2026-07-24",
+              "state": "assembled",
+              "approve_verdict_record_id": "rv_1",
+              "test_run_record_id": "tr_1",
+              "notes_number": 1,
+              "state_reason_code": null,
+              "state_note": null,
+              "state_changed_at": "2026-07-20T15:30:00Z",
+              "created_at": "2026-07-20T15:30:00Z",
+              "created_by": "release-coordinator",
+              "published_release_id": null
+            },
+            "approve_verdict": {
+              "record_id": "rv_1",
+              "pull_request_number": 118,
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "verdict": "approve",
+              "reviewer": "code-reviewer",
+              "review_id": "908877",
+              "submitted_at": "2026-07-20T15:02:00Z",
+              "standing": true
+            },
+            "test_run": {
+              "record_id": "tr_1",
+              "run_id": "run-118-1",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "workflow": "ci",
+              "exit_status": 0,
+              "conclusion": "success",
+              "passed_count": 412,
+              "failed_count": 0,
+              "skipped_count": 3,
+              "failing_tests": [],
+              "output_text": "412 passed, 3 skipped",
+              "completed_at": "2026-07-20T15:19:47Z"
+            },
+            "notes_draft": {
+              "notes_number": 1,
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "title": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "fixed_issues": [
+                "#412"
+              ],
+              "state": "draft",
+              "published_at": null
+            },
+            "coverage": {
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "covered": true,
+              "blocking_reasons": []
+            },
+            "events": [
+              {
+                "event_id": 5,
+                "event": "assembled",
+                "at": "2026-07-20T15:30:00Z",
+                "actor": "release-coordinator",
+                "reason": null,
+                "previous": null,
+                "current": {
+                  "state": "assembled"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_candidate",
+              "message": "no release candidate with that id",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_release_reference_data",
+      "goal": "Discovery read for the coordinator: supplies the Trellis release plan including the follow-up version, every closed catalog a write validates against, the signed-in operator and the current America/Detroit clock, so version, date, verdict, conclusion, reason-code and issue-reference values can be chosen before any write.",
+      "behavior": "Pure read, no state change. Returns the seeded ReleasePlan row (with followup_version and followup_tag_name), the closed catalogs (versions 2.4.0 and 2.4.1; verdicts approve/request_changes/comment; run conclusions success/failure/cancelled/timed_out/neutral/skipped/action_required/stale/startup_failure; coverage blocking reasons; deferral codes; withdrawal codes; Keep-a-Changelog note sections Added/Changed/Deprecated/Removed/Fixed/Security; issue reference pattern '#' followed by decimal digits), the operator login, and the current instant rendered in America/Detroit (UTC-4 on 2026-07-20, e.g. 2026-07-20T10:00:00-04:00). Never fails.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_plan": {
+              "application": "Trellis",
+              "version": "2.4.0",
+              "tag_name": "v2.4.0",
+              "planned_release_date": "2026-07-24",
+              "default_branch": "main",
+              "previous_version": "2.3.1",
+              "client_library": "trellis-client",
+              "followup_version": "2.4.1",
+              "followup_tag_name": "v2.4.1"
+            },
+            "catalogs": {
+              "versions": [
+                "2.4.0",
+                "2.4.1"
+              ],
+              "verdicts": [
+                "approve",
+                "request_changes",
+                "comment"
+              ],
+              "run_conclusions": [
+                "success",
+                "failure",
+                "cancelled",
+                "timed_out",
+                "neutral",
+                "skipped",
+                "action_required",
+                "stale",
+                "startup_failure"
+              ],
+              "coverage_blocking_reasons": [
+                "no_standing_approve",
+                "approve_names_other_revision",
+                "changes_requested_on_revision",
+                "verdict_dismissed",
+                "no_passing_run",
+                "run_names_other_revision",
+                "run_failed",
+                "head_moved",
+                "candidate_not_assembled"
+              ],
+              "deferral_reason_codes": [
+                "evidence_not_covering_head_revision",
+                "failing_test_run",
+                "approval_missing_or_dismissed",
+                "approval_superseded",
+                "target_date_slipped",
+                "scope_change"
+              ],
+              "withdrawal_reason_codes": [
+                "superseded_by_version",
+                "regression_found",
+                "evidence_invalid",
+                "version_pulled"
+              ],
+              "notes_sections": [
+                "Added",
+                "Changed",
+                "Deprecated",
+                "Removed",
+                "Fixed",
+                "Security"
+              ],
+              "issue_reference_pattern": "^#[0-9]+$"
+            },
+            "operator": {
+              "login": "release-coordinator",
+              "name": "Arborline release coordinator"
+            },
+            "current_time": "2026-07-20T14:00:00Z",
+            "current_time_local": "2026-07-20T10:00:00-04:00",
+            "time_zone": "America/Detroit"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_release_candidates",
+      "goal": "Discovery read of candidates across both plan versions so the coordinator can find the candidate id and current state before correcting, superseding, deferring, reopening or publishing.",
+      "behavior": "Pure read over ReleaseCandidate, newest created_at first. Optional filters state (assembled, deferred, superseded, published) and version (2.4.0 or 2.4.1). Returns each candidate with its version, revision, head_revision, pinned evidence record ids, notes_number and state fields; an empty list when none exist (the opening world has none).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only candidates in this state: assembled, deferred, superseded or published.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only candidates for this plan version: \"2.4.0\" or \"2.4.1\".",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidates": [
+              {
+                "candidate_id": "cand_1",
+                "version": "2.4.0",
+                "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+                "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+                "planned_release_date": "2026-07-24",
+                "state": "superseded",
+                "approve_verdict_record_id": "rv_1",
+                "test_run_record_id": "tr_1",
+                "notes_number": 1,
+                "state_reason_code": "followup_commit",
+                "state_note": "follow-up for #418 pushed",
+                "state_changed_at": "2026-07-21T13:40:00Z",
+                "created_at": "2026-07-20T15:30:00Z",
+                "created_by": "release-coordinator",
+                "published_release_id": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_release_events",
+      "goal": "Audit read of the append-only timeline for one evidence record, candidate, notes version or release, so the coordinator can see prior values after a correction and how a state change was reached.",
+      "behavior": "Pure read over ReleaseEvent filtered by subject_type and subject_id, oldest first. subject_type is one of review_verdict, test_run, candidate, notes, release. Returns each event's id, event name, at, actor, reason, previous and current values. An unknown subject id returns an empty list rather than an error; an invalid subject_type is refused invalid_subject_type.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "One of review_verdict, test_run, candidate, notes, release.",
+          "name": "subject_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local id of the subject, e.g. \"cand_1\", \"tr_1\", \"1\" for notes number 1 or \"rel_1\".",
+          "name": "subject_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": 4,
+                "subject_type": "test_run",
+                "subject_id": "tr_1",
+                "event": "corrected",
+                "at": "2026-07-20T16:10:00Z",
+                "actor": "release-coordinator",
+                "reason": "pass and fail counts were swapped in the readback",
+                "previous": {
+                  "passed_count": 2,
+                  "failed_count": 412,
+                  "conclusion": "failure"
+                },
+                "current": {
+                  "passed_count": 412,
+                  "failed_count": 2,
+                  "conclusion": "failure"
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_subject_type",
+              "message": "subject_type must be one of review_verdict, test_run, candidate, notes, release",
+              "field": "subject_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_releases",
+      "goal": "Discovery read of releases so the coordinator can find a release id, check whether a version was ever published, and locate a release that names a given fixed issue reference.",
+      "behavior": "Pure read over Release, newest published_at first. Optional filters state (published or withdrawn), fixed_issue (a single '#nnn' reference matched against the published notes' fixed issues; a withdrawn release matches nothing because its fixed issues are cleared) and version (2.4.0 or 2.4.1). Returns each release's id, version, tag, revision, notes_number, fixed_issues, published_at and state; an empty list when nothing matches (the opening world has none). A malformed fixed_issue is refused invalid_issue_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only releases in this state: published or withdrawn.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only releases whose published notes list this issue reference, e.g. \"#412\".",
+          "nullable": true,
+          "name": "fixed_issue",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only releases for this plan version: \"2.4.0\" or \"2.4.1\".",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "releases": [
+              {
+                "release_id": "rel_1",
+                "version": "2.4.0",
+                "tag_name": "v2.4.0",
+                "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+                "notes_number": 1,
+                "fixed_issues": [
+                  "#412"
+                ],
+                "published_at": "2026-07-20T17:02:11Z",
+                "state": "published"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_issue_reference",
+              "message": "issue references must look like #412",
+              "field": "fixed_issue"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_review_verdicts",
+      "goal": "Discovery read of the recorded ReviewGate verdicts so the coordinator can find the record id, revision and standing flag of the approve a candidate must pin, and see what a retirement did.",
+      "behavior": "Pure read over ReviewVerdictRecord, newest submitted_at first. Optional filters pull_request_number, revision (exact 40-hex) and standing. Returns every matching record with its retirement fields; an empty list when nothing matches. A malformed revision filter is refused with invalid_revision.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Only verdicts submitted on this pull request, e.g. 118.",
+          "nullable": true,
+          "name": "pull_request_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only verdicts naming exactly this 40-character lowercase hex commit SHA.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True for verdicts that still cover their revision, False for retired ones.",
+          "nullable": true,
+          "name": "standing",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdicts": [
+              {
+                "record_id": "rv_1",
+                "pull_request_number": 118,
+                "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+                "verdict": "approve",
+                "reviewer": "code-reviewer",
+                "pull_request_author": "app-maintainer",
+                "submitted_at": "2026-07-20T15:02:00Z",
+                "review_id": "908877",
+                "standing": true,
+                "retired_reason": null,
+                "retired_at": null,
+                "recorded_at": "2026-07-20T15:04:10Z",
+                "recorded_by": "release-coordinator"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_revision",
+              "message": "revision must be a 40-character lowercase hex commit SHA",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_test_runs",
+      "goal": "Discovery read of the recorded TestBench runs so the coordinator can find the run id, revision, counts and conclusion of the passing run a candidate must pin, and see which runs exist for a revision.",
+      "behavior": "Pure read over TestRunRecord, latest completed_at first. Optional filters revision (exact 40-hex) and conclusion (any catalog value). Returns every matching record including counts, failing tests, output_text and timestamps; an empty list when nothing matches. A malformed revision filter is refused with invalid_revision.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only runs naming exactly this 40-character lowercase hex commit SHA.",
+          "nullable": true,
+          "name": "revision",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only runs with this conclusion: success, failure, cancelled, timed_out, neutral, skipped, action_required, stale or startup_failure.",
+          "nullable": true,
+          "name": "conclusion",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "runs": [
+              {
+                "record_id": "tr_1",
+                "run_id": "run-118-1",
+                "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+                "workflow": "ci",
+                "exit_status": 0,
+                "conclusion": "success",
+                "passed_count": 412,
+                "failed_count": 0,
+                "skipped_count": 3,
+                "failing_tests": [],
+                "output_text": "PASS export.spec.js::month_end_roster ...\n412 passed, 3 skipped",
+                "started_at": "2026-07-20T15:10:04Z",
+                "completed_at": "2026-07-20T15:19:47Z",
+                "recorded_at": "2026-07-20T15:22:30Z",
+                "recorded_by": "release-coordinator"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_revision",
+              "message": "revision must be a 40-character lowercase hex commit SHA",
+              "field": "revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_release",
+      "goal": "Makes a version public: re-checks that the approval and passing run still cover the candidate revision and that the revision is still the head, then creates the release record with its numbered notes naming #412 so the published release can be read downstream.",
+      "behavior": "Preconditions re-evaluated at call time, never trusted from assembly: candidate exists and is assembled (refused candidate_not_assembled, carrying the state); candidate revision equals head_revision (refused head_moved with both SHAs); RevisionCoverage on the candidate revision and version is covered (refused with no_standing_approve, approve_names_other_revision, changes_requested_on_revision, no_passing_run, run_failed or run_names_other_revision as applicable, carrying blocking_reasons); notes_number names a draft for the candidate's version with at least one fixed_issues entry (refused notes_missing, notes_naming_no_issue, notes_not_draft) whose revision equals the candidate revision (refused notes_revision_mismatch with both SHAs); that version is not already published (refused version_already_published). Effect: creates the Release with the plan tag for the candidate's version, the candidate revision, the notes title and body, derived fixed_issues, pinned approve and run summaries, state published and published_at from the clock; marks the notes published with published_at; sets the candidate published with published_release_id; appends 'published' events. Publishing is atomic — any refusal leaves candidate, notes and releases unchanged and public nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assembled candidate to publish, e.g. \"cand_1\".",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft notes number to publish, e.g. 1; its revision must equal the candidate revision and it must name at least one fixed issue.",
+          "name": "notes_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release": {
+              "release_id": "rel_1",
+              "version": "2.4.0",
+              "tag_name": "v2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "name": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "notes_number": 1,
+              "fixed_issues": [
+                "#412"
+              ],
+              "approve_verdict": {
+                "record_id": "rv_1",
+                "review_id": "908877",
+                "reviewer": "code-reviewer",
+                "pull_request_number": 118,
+                "submitted_at": "2026-07-20T15:02:00Z"
+              },
+              "test_run": {
+                "record_id": "tr_1",
+                "run_id": "run-118-1",
+                "workflow": "ci",
+                "exit_status": 0,
+                "conclusion": "success",
+                "passed_count": 412,
+                "failed_count": 0,
+                "skipped_count": 3,
+                "failing_tests": [],
+                "output_text": "412 passed, 3 skipped",
+                "completed_at": "2026-07-20T15:19:47Z"
+              },
+              "published_at": "2026-07-20T17:02:11Z",
+              "state": "published",
+              "withdrawal_reason_code": null,
+              "withdrawal_note": null,
+              "withdrawn_at": null,
+              "superseded_by_version": null
+            },
+            "candidate": {
+              "candidate_id": "cand_1",
+              "state": "published",
+              "published_release_id": "rel_1"
+            },
+            "notes": {
+              "notes_number": 1,
+              "state": "published",
+              "published_at": "2026-07-20T17:02:11Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "head_moved",
+              "message": "candidate revision no longer matches the recorded head revision",
+              "field": "candidate_id",
+              "candidate_revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "blocking_reasons": [
+                "head_moved",
+                "no_standing_approve",
+                "no_passing_run"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_review_verdict",
+      "goal": "Intake of one ReviewGate verdict so that a standing approve naming an exact revision exists for a candidate to pin; the coordinator records what the reviewer reported, ReleaseDesk does not submit reviews.",
+      "behavior": "Preconditions: revision is 40 lowercase hex characters; verdict is one of approve, request_changes, comment; submitted_at is not later than current_time; reviewer differs from pull_request_author when verdict is approve (refused self_approval). Effect: appends a standing ReviewVerdictRecord for the pull request and revision, retires any earlier standing verdict on the same pull_request_number whose revision differs as superseded_by_review, and appends a 'recorded' ReleaseEvent. Re-posting the same review_id with identical values is an idempotent no-op returning the stored record; the same review_id with any different value is refused review_id_conflict (retire the standing record and record the corrected review instead). Later verdicts on the same revision govern by submitted_at then recorded_at, so a request_changes submitted after an approve blocks that revision until a newer approve is recorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "RepoBench pull request the review was submitted on, e.g. 118.",
+          "name": "pull_request_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full 40-character lowercase hex commit SHA the review's commit_id named.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of approve, request_changes, comment.",
+          "enum": [
+            "approve",
+            "request_changes",
+            "comment"
+          ],
+          "name": "verdict",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reviewer login; must differ from pull_request_author for an approve.",
+          "name": "reviewer",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Author login of the pull request.",
+          "name": "pull_request_author",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant, e.g. 2026-07-20T15:02:00Z; not later than now.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque ReviewGate review id; re-recording it identically is a no-op.",
+          "name": "review_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict": {
+              "record_id": "rv_1",
+              "pull_request_number": 118,
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "verdict": "approve",
+              "reviewer": "code-reviewer",
+              "pull_request_author": "app-maintainer",
+              "submitted_at": "2026-07-20T15:02:00Z",
+              "review_id": "908877",
+              "standing": true,
+              "retired_reason": null,
+              "retired_at": null,
+              "recorded_at": "2026-07-20T15:04:10Z",
+              "recorded_by": "release-coordinator"
+            },
+            "retired": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "self_approval",
+              "message": "reviewer cannot approve their own pull request",
+              "field": "reviewer"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_superseding_revision",
+      "goal": "Records that the fix branch head moved past the approved revision (a follow-up commit, second-report fix, rebase or force push) so a candidate becomes superseded and cannot be published on evidence that no longer covers the head.",
+      "behavior": "Preconditions: candidate exists and is assembled, deferred or superseded (refused already_published); new_revision is 40 lowercase hex and differs from the candidate's recorded head_revision (an identical SHA is refused revision_unchanged); reason_code is one of followup_commit, second_report_fix, rebase, force_push. Effect: sets head_revision to new_revision, sets state superseded with state_reason_code and state_note from the clock, and appends a 'superseded' ReleaseEvent keeping the pinned revision, approve and run readable as history. When the candidate was assembled, its pinned evidence is retained but no longer covers the head. A later publish is refused with head_moved until fresh evidence on the new head is recorded and reopen_release_candidate succeeds.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Candidate whose branch head moved, e.g. \"cand_1\".",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New branch or pull request head as a full 40-character lowercase hex SHA.",
+          "name": "new_revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of followup_commit, second_report_fix, rebase, force_push.",
+          "enum": [
+            "followup_commit",
+            "second_report_fix",
+            "rebase",
+            "force_push"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short operator note stored as state_note and event reason.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-07-24",
+              "state": "superseded",
+              "approve_verdict_record_id": "rv_1",
+              "test_run_record_id": "tr_1",
+              "notes_number": 1,
+              "state_reason_code": "followup_commit",
+              "state_note": "follow-up commit for #418 pushed",
+              "state_changed_at": "2026-07-21T13:40:00Z"
+            },
+            "coverage": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "covered": false,
+              "blocking_reasons": [
+                "no_standing_approve",
+                "approve_names_other_revision",
+                "no_passing_run",
+                "run_names_other_revision",
+                "head_moved"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "revision_unchanged",
+              "message": "new_revision equals the recorded head revision",
+              "field": "new_revision"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_test_run",
+      "goal": "Intake of one TestBench run so a passing run keyed to an exact revision exists for a candidate to pin, and correction path when the readback was mis-keyed or its counts were swapped.",
+      "behavior": "Preconditions: revision is 40 lowercase hex characters; conclusion is a catalog value; counts are non-negative integers; started_at is not after completed_at and completed_at is not later than current_time; failed_count equals the length of failing_tests; a passing run (exit_status 0 and conclusion success) has failed_count 0 and no failing_tests; any non-passing run has non-empty output_text and non-empty output_text is always required. Effect: stores the run keyed to that revision and appends a 'recorded' ReleaseEvent. Re-recording the same run_id replaces the standing record in place — corrected revision, counts, failing tests, conclusion or output — with the prior values kept in a 'corrected' ReleaseEvent, so a mis-keyed run is fixed without inventing a second run. Only the run on a revision with the latest completed_at governs that revision's coverage; a run never contributes to another commit.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque TestBench run id, e.g. \"run-118-1\"; re-recording it corrects the record.",
+          "name": "run_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full 40-character lowercase hex commit SHA the run's head_sha named.",
+          "name": "revision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workflow that produced the run, e.g. \"ci\".",
+          "name": "workflow",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Process exit status; 0 means pass.",
+          "name": "exit_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "success, failure, cancelled, timed_out, neutral, skipped, action_required, stale or startup_failure.",
+          "enum": [
+            "success",
+            "failure",
+            "cancelled",
+            "timed_out",
+            "neutral",
+            "skipped",
+            "action_required",
+            "stale",
+            "startup_failure"
+          ],
+          "name": "conclusion",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tests that passed, e.g. 412.",
+          "name": "passed_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tests that failed; must equal the length of failing_tests and be 0 when exit_status is 0.",
+          "name": "failed_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Tests skipped, e.g. 3.",
+          "name": "skipped_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Test identifiers that failed; empty on a passing run.",
+          "items": {
+            "type": "string"
+          },
+          "name": "failing_tests",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Full captured stdout/stderr, not a summary; must be non-empty.",
+          "name": "output_text",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the run started, not later than completed_at.",
+          "name": "started_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant the run finished, not later than the current time.",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "record_id": "tr_1",
+              "run_id": "run-118-1",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "workflow": "ci",
+              "exit_status": 0,
+              "conclusion": "success",
+              "passed_count": 412,
+              "failed_count": 0,
+              "skipped_count": 3,
+              "failing_tests": [],
+              "output_text": "412 passed, 3 skipped",
+              "started_at": "2026-07-20T15:10:04Z",
+              "completed_at": "2026-07-20T15:19:47Z",
+              "recorded_at": "2026-07-20T15:22:30Z",
+              "recorded_by": "release-coordinator"
+            },
+            "corrected": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "counts_inconsistent",
+              "message": "a passing run must report failed_count 0 and no failing tests",
+              "field": "failed_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reopen_release_candidate",
+      "goal": "The recovery path that returns a deferred or superseded candidate to assembled once fresh evidence covers its current head revision, re-pinning that approve and passing run so the version can be published.",
+      "behavior": "Preconditions: candidate exists and is deferred or superseded (refused not_reopenable when already assembled; refused already_published). Effect: recomputes RevisionCoverage on the candidate's current head_revision and version. If covered, sets state assembled, revision equal to head_revision, re-pins approve_verdict_record_id and test_run_record_id from that coverage, refreshes the live notes draft revision to match, clears state_reason_code/state_note and appends a 'reopened' event. If not covered, the candidate stays deferred (a superseded candidate becomes deferred) with state_reason_code evidence_not_covering_head_revision and the blocking reasons are returned in the successful response — the gate is re-evaluated, never assumed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Deferred or superseded candidate to reopen, e.g. \"cand_1\".",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the candidate is being reopened; stored as the event reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-07-24",
+              "state": "assembled",
+              "approve_verdict_record_id": "rv_2",
+              "test_run_record_id": "tr_3",
+              "notes_number": 1,
+              "state_reason_code": null,
+              "state_note": null,
+              "state_changed_at": "2026-07-21T15:10:00Z"
+            },
+            "coverage": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "covered": true,
+              "blocking_reasons": []
+            },
+            "reopened": true
+          }
+        },
+        {
+          "label": "success_still_blocked",
+          "return": {
+            "candidate": {
+              "candidate_id": "cand_1",
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "head_revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "planned_release_date": "2026-07-24",
+              "state": "deferred",
+              "approve_verdict_record_id": "rv_1",
+              "test_run_record_id": "tr_1",
+              "notes_number": 1,
+              "state_reason_code": "evidence_not_covering_head_revision",
+              "state_note": "fresh approve and passing run on the new head",
+              "state_changed_at": "2026-07-21T15:10:00Z"
+            },
+            "coverage": {
+              "revision": "b71d0a44e6f9c2b5d8a1e4f7c0b3d6a9e2f5c8b1",
+              "covered": false,
+              "blocking_reasons": [
+                "no_standing_approve",
+                "no_passing_run",
+                "head_moved"
+              ]
+            },
+            "reopened": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_reopenable",
+              "message": "candidate is already assembled",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_review_verdict",
+      "goal": "Correction and dismissal path for a recorded verdict: retires a mis-keyed or upstream-dismissed verdict so it stops authorizing its revision and a corrected review can be recorded without forging a peer review id.",
+      "behavior": "Preconditions: record_id names an existing standing ReviewVerdictRecord; reason_code is dismissed (the reviewer/upstream dismissed the approval) or withdrawn_by_operator (the coordinator mis-keyed the readback). Effect: standing becomes false, retired_reason and retired_at are set from the clock, and a 'retired' ReleaseEvent is appended with the reason. The record and its revision stay readable through list_review_verdicts and any release that pinned it. Retiring an already retired record is an idempotent no-op returning it unchanged; an unknown record_id is refused unknown_verdict.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Review verdict record id, e.g. \"rv_1\", from list_review_verdicts.",
+          "name": "record_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of dismissed, withdrawn_by_operator.",
+          "enum": [
+            "dismissed",
+            "withdrawn_by_operator"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short operator note stored as the event reason.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "verdict": {
+              "record_id": "rv_1",
+              "pull_request_number": 118,
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "verdict": "approve",
+              "reviewer": "code-reviewer",
+              "standing": false,
+              "retired_reason": "withdrawn_by_operator",
+              "retired_at": "2026-07-20T15:20:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_verdict",
+              "message": "no review verdict record with that id",
+              "field": "record_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_release_notes",
+      "goal": "Correction path for notes: fixes a wrong issue reference or wording in a draft freely, and corrects a published note body or title only with a reason while keeping the prior text, so #412 is named correctly before and after publication.",
+      "behavior": "Preconditions: notes_number names an existing, non-discarded notes version (refused unknown_notes); at least one of title, body, fixed_issues is supplied and differs; fixed_issues entries match '#nnn' and are unique; reason is required when the notes version is published (refused reason_required) and ignored as a label for drafts. Effect: replaces the supplied fields, sets updated_at from the clock, and appends the previous title, body and fixed_issues to corrections as {at, reason, previous_title, previous_body, previous_fixed_issues}. When the notes are published, the linked Release's name, body and fixed_issues are refreshed from the corrected notes and a 'corrected' event is appended to the release; revision and published_at are unchanged. A draft revision always tracks its candidate revision and cannot be set here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Notes version number, e.g. 1, from create_release_notes_draft or get_release.",
+          "name": "notes_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the notes change, e.g. \"#412 was mistyped as #421\"; required for published notes.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected title; omit to keep the current one.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Markdown body using the Added/Changed/Deprecated/Removed/Fixed/Security sections; omit to keep the current one.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected list of unique '#nnn' issue references; omit to keep the current one.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "fixed_issues",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": {
+              "notes_number": 1,
+              "version": "2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "title": "Trellis 2.4.0",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "fixed_issues": [
+                "#412"
+              ],
+              "state": "published",
+              "published_at": "2026-07-20T17:02:11Z",
+              "updated_at": "2026-07-20T17:20:00Z",
+              "corrections": [
+                {
+                  "at": "2026-07-20T17:20:00Z",
+                  "reason": "#412 was mistyped as #421",
+                  "previous_title": "Trellis 2.4.0",
+                  "previous_body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#421)",
+                  "previous_fixed_issues": [
+                    "#421"
+                  ]
+                }
+              ],
+              "release_id": "rel_1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reason_required",
+              "message": "correcting published notes requires a reason",
+              "field": "reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_release",
+      "goal": "Terminal path for a shipped release whose evidence fails after publication: keeps the record and notes readable for audit while removing the fixed-in-version standing for #412 and blocking any re-publication of that version.",
+      "behavior": "Preconditions: release exists and is published (refused already_withdrawn; unknown_release for an unknown id); reason_code is one of superseded_by_version, regression_found, evidence_invalid, version_pulled; replacement_version is required when reason_code is superseded_by_version and must differ from the release's version (refused replacement_version_required). Effect: sets state withdrawn, withdrawal_reason_code, withdrawal_note, withdrawn_at from the clock and superseded_by_version when supplied; clears the release's fixed_issues so #412 no longer stands as fixed in that version; sets the linked notes to withdrawn (published_at and body retained and still readable through get_release); appends a 'withdrawn' event on the release and the notes. The candidate stays published and the version cannot be published again — a replacement requires a new version, normally the plan's follow-up 2.4.1. Withdrawal is terminal and the record is never deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published release to withdraw, e.g. \"rel_1\".",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of superseded_by_version, regression_found, evidence_invalid, version_pulled.",
+          "enum": [
+            "superseded_by_version",
+            "regression_found",
+            "evidence_invalid",
+            "version_pulled"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short operator note recorded with the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Version that replaces this one, e.g. \"2.4.1\"; required when reason_code is superseded_by_version.",
+          "nullable": true,
+          "name": "replacement_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release": {
+              "release_id": "rel_1",
+              "version": "2.4.0",
+              "tag_name": "v2.4.0",
+              "revision": "9f2c1e4b7a0d5c8e1f3b6a9d2c4e7f0a1b3c5d6e",
+              "notes_number": 1,
+              "fixed_issues": [],
+              "published_at": "2026-07-20T17:02:11Z",
+              "state": "withdrawn",
+              "withdrawal_reason_code": "superseded_by_version",
+              "withdrawal_note": "replaced by 2.4.1",
+              "withdrawn_at": "2026-07-28T13:15:00Z",
+              "superseded_by_version": "2.4.1"
+            },
+            "notes": {
+              "notes_number": 1,
+              "state": "withdrawn",
+              "body": "## Fixed\n* Month-end shift roster export no longer returns an empty CSV (#412)",
+              "published_at": "2026-07-20T17:02:11Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "replacement_version_required",
+              "message": "superseded_by_version requires a replacement_version different from the release version",
+              "field": "replacement_version"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

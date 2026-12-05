@@ -1,0 +1,2314 @@
+{
+  "name": "ElmStreetCannabis",
+  "description": "Elm Street Cannabis's retail inventory desk for adult-use license RET-0311 in Northampton, Massachusetts. The operator imports versioned delivery confirmations and recall notices, records receipt acceptance and package inventory, sells, quarantines, resolves dispositions, and exports versioned monthly sales reports to the Commonwealth.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LicenseReference",
+      "role": "Read-only shared license and facility lookup used to validate the dispensary destination, transporter, and active license dates.",
+      "visibility": "direct",
+      "lifecycle": "Created only as opening reference data; list_licenses reads it. import_delivery_confirmation checks transporter validity, and create_receipt_acceptance checks the retail license against these rows.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Massachusetts Cannabis Control Commission license ID, exact value."
+        },
+        {
+          "name": "legal_name",
+          "type": "string",
+          "description": "Exact legal name of the licensed business."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Exact facility identifier associated with the license."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "Closed values: cultivation, testing, transporter, retail."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "License status; the opening rows are ACTIVE."
+        },
+        {
+          "name": "valid_until",
+          "type": "string",
+          "description": "Calendar date, evaluated in America/New_York, through which the license is valid."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryConfirmation",
+      "role": "Distributor's received evidence of physical delivery, seal condition, and package/weight counts; every version is retained.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_delivery_confirmation, read by list_delivery_confirmations, and consumed by create_receipt_acceptance or correct_receipt_acceptance. It never creates inventory or custody by itself.",
+      "fields": [
+        {
+          "name": "delivery_confirmation_id",
+          "type": "string",
+          "description": "Exact wire business identifier."
+        },
+        {
+          "name": "delivery_confirmation_version",
+          "type": "integer",
+          "description": "Wire version number; highest version for the ID is current."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Exact transfer-manifest business identifier cited by the distributor."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Wire manifest version cited by the distributor."
+        },
+        {
+          "name": "transporter_license_id",
+          "type": "string",
+          "description": "Exact transporter license ID; checked against active reference data at delivered_at."
+        },
+        {
+          "name": "destination_license_id",
+          "type": "string",
+          "description": "Exact destination license ID; only RET-0311 is locally acceptable for receipt."
+        },
+        {
+          "name": "vehicle_id",
+          "type": "string",
+          "description": "Exact distributor vehicle identifier."
+        },
+        {
+          "name": "driver_id",
+          "type": "string",
+          "description": "Exact distributor driver identifier."
+        },
+        {
+          "name": "seal_number",
+          "type": "string",
+          "description": "Exact seal identifier observed by the distributor."
+        },
+        {
+          "name": "pickup_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the distributor recorded pickup."
+        },
+        {
+          "name": "delivered_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the distributor recorded delivery."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Integer package count recorded by the distributor."
+        },
+        {
+          "name": "net_weight_grams",
+          "type": "number",
+          "description": "Decimal grams recorded by the distributor."
+        },
+        {
+          "name": "condition",
+          "type": "string",
+          "description": "Closed values: ACCEPTABLE, EXCEPTION."
+        },
+        {
+          "name": "exception_code",
+          "type": "string",
+          "description": "Null when condition is ACCEPTABLE; otherwise SEAL_BROKEN, WEIGHT_VARIANCE, or PACKAGE_DAMAGE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed wire values: DELIVERED, CORRECTED, VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior integer version of the same ID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when Elm Street imported this version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest imported version of this business ID."
+        },
+        {
+          "name": "destination_license_matched",
+          "type": "boolean",
+          "description": "True when destination_license_id is exactly RET-0311."
+        },
+        {
+          "name": "transporter_active_at_delivery",
+          "type": "boolean",
+          "description": "True when TRA-0214 reference data is ACTIVE and valid on the delivered_at date in America/New_York."
+        },
+        {
+          "name": "current_receipt_acceptance_id",
+          "type": "string",
+          "description": "Nullable local acceptance ID currently citing this delivery-confirmation version; cleared by a void acceptance."
+        },
+        {
+          "name": "current_receipt_acceptance_version",
+          "type": "integer",
+          "description": "Nullable acceptance version currently citing this delivery-confirmation version."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptAcceptance",
+      "role": "Elm Street's own custody event and the only local fact that creates package inventory from a delivery confirmation.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_receipt_acceptance, corrected by correct_receipt_acceptance, voided by void_receipt_acceptance, and read by list_receipt_acceptances.",
+      "fields": [
+        {
+          "name": "receipt_acceptance_id",
+          "type": "string",
+          "description": "Local business identifier for the acceptance."
+        },
+        {
+          "name": "acceptance_version",
+          "type": "integer",
+          "description": "Integer version; highest version for the ID is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior acceptance version."
+        },
+        {
+          "name": "delivery_confirmation_id",
+          "type": "string",
+          "description": "Delivery-confirmation business ID relied on by the acceptance."
+        },
+        {
+          "name": "delivery_confirmation_version",
+          "type": "integer",
+          "description": "Exact delivery-confirmation version relied on."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Manifest ID copied from the relied-on delivery confirmation."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Manifest version copied from the relied-on delivery confirmation."
+        },
+        {
+          "name": "package_lot_id",
+          "type": "string",
+          "description": "Package-lot identifier recorded off the physical package tags at receipt."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest-batch identifier recorded off the physical package tags at receipt."
+        },
+        {
+          "name": "received_package_count",
+          "type": "integer",
+          "description": "Integer package count physically accepted by Elm Street."
+        },
+        {
+          "name": "received_net_weight_grams",
+          "type": "number",
+          "description": "Decimal grams physically accepted by Elm Street."
+        },
+        {
+          "name": "observed_condition",
+          "type": "string",
+          "description": "Closed values: ACCEPTABLE, EXCEPTION."
+        },
+        {
+          "name": "observed_exception_code",
+          "type": "string",
+          "description": "Null when observed_condition is ACCEPTABLE; otherwise SEAL_BROKEN, WEIGHT_VARIANCE, or PACKAGE_DAMAGE."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed values: ACCEPTED, ACCEPTED_WITH_EXCEPTION, VOID."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the original custody event; preserved across corrections."
+        },
+        {
+          "name": "agent_id",
+          "type": "string",
+          "description": "Identifier of the Elm Street agent recording the acceptance or correction."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Nullable reason retained when the current acceptance version is VOID."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this acceptance ID."
+        }
+      ]
+    },
+    {
+      "name": "PackageInventory",
+      "role": "Per-received-lot inventory position that conserves package counts across sellable, quarantined, wasted, and sold units.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_receipt_acceptance; updated by acceptance correction or void, record_sales, void_sales_entry, apply_recall_notice, and resolve_quarantine; read by list_inventory_lots.",
+      "fields": [
+        {
+          "name": "inventory_lot_id",
+          "type": "string",
+          "description": "Local inventory lot identifier."
+        },
+        {
+          "name": "delivery_confirmation_id",
+          "type": "string",
+          "description": "Source delivery-confirmation business ID."
+        },
+        {
+          "name": "delivery_confirmation_version",
+          "type": "integer",
+          "description": "Source delivery-confirmation version currently cited."
+        },
+        {
+          "name": "manifest_id",
+          "type": "string",
+          "description": "Manifest ID from the current acceptance."
+        },
+        {
+          "name": "manifest_version",
+          "type": "integer",
+          "description": "Manifest version from the current acceptance."
+        },
+        {
+          "name": "receipt_acceptance_id",
+          "type": "string",
+          "description": "Current acceptance business ID."
+        },
+        {
+          "name": "receipt_acceptance_version",
+          "type": "integer",
+          "description": "Current acceptance version."
+        },
+        {
+          "name": "package_lot_id",
+          "type": "string",
+          "description": "Package-lot identifier recorded at receipt."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest-batch identifier recorded at receipt."
+        },
+        {
+          "name": "package_count",
+          "type": "integer",
+          "description": "Current total package count after the current acceptance version; equals sellable plus quarantined plus wasted plus sold units."
+        },
+        {
+          "name": "net_weight_grams",
+          "type": "number",
+          "description": "Current decimal grams accepted for the lot."
+        },
+        {
+          "name": "sellable_units",
+          "type": "integer",
+          "description": "Integer packages available for sale; zero while blocked by an active quarantine."
+        },
+        {
+          "name": "quarantined_units",
+          "type": "integer",
+          "description": "Integer packages blocked by the current active quarantine."
+        },
+        {
+          "name": "wasted_units",
+          "type": "integer",
+          "description": "Integer packages wasted, returned, or otherwise never sellable."
+        },
+        {
+          "name": "sold_units",
+          "type": "integer",
+          "description": "Integer packages sold and not voided."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Closed values: SELLABLE when sellable_units is positive, QUARANTINED when quarantined_units is positive and sellable_units is zero, DEPLETED when sellable and quarantined are both zero."
+        }
+      ]
+    },
+    {
+      "name": "SalesEntry",
+      "role": "Recorded aggregate retail sale against a named inventory lot; the ledger source for monthly report totals.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_sales as ACTIVE, changed to VOID by void_sales_entry, and read by list_sales_entries.",
+      "fields": [
+        {
+          "name": "sales_entry_id",
+          "type": "string",
+          "description": "Local sales-entry identifier."
+        },
+        {
+          "name": "inventory_lot_id",
+          "type": "string",
+          "description": "Inventory lot drawn down by the sale."
+        },
+        {
+          "name": "business_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York for which the aggregate sale is recorded."
+        },
+        {
+          "name": "units_sold",
+          "type": "integer",
+          "description": "Positive integer package count sold."
+        },
+        {
+          "name": "gross_sales_usd",
+          "type": "number",
+          "description": "Nonnegative USD amount with at most two decimal places."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed values: ACTIVE, VOID."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the entry was recorded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Nullable timezone-aware instant when the entry was voided."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Nullable reason retained after a void."
+        },
+        {
+          "name": "reconciled_within_24h",
+          "type": "boolean",
+          "description": "Null until voided; then true when voided_at is within 24 hours of recorded_at, otherwise false and visibly late."
+        }
+      ]
+    },
+    {
+      "name": "RecallNotice",
+      "role": "Received Commonwealth regulatory direction; every version is retained and local application is separate.",
+      "visibility": "direct",
+      "lifecycle": "Created by import_recall_notice, read by list_recall_notices, and consumed by apply_recall_notice. A VOID version ends the direction but never restocks inventory by itself.",
+      "fields": [
+        {
+          "name": "recall_notice_id",
+          "type": "string",
+          "description": "Exact wire business identifier."
+        },
+        {
+          "name": "recall_notice_version",
+          "type": "integer",
+          "description": "Wire version number; highest version for the ID is current."
+        },
+        {
+          "name": "issuing_agency",
+          "type": "string",
+          "description": "Exact issuing agency name from the wire."
+        },
+        {
+          "name": "affected_license_ids",
+          "type": "array",
+          "description": "Array of exact license IDs in sent order; RET-0311 must be present for local applicability."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Exact affected harvest-batch identifier used for local inventory matching."
+        },
+        {
+          "name": "coa_id",
+          "type": "string",
+          "description": "Exact cited COA identifier retained from the wire."
+        },
+        {
+          "name": "coa_version",
+          "type": "integer",
+          "description": "Exact cited COA version retained from the wire."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed values: LABELING_ERROR, CONTAMINATION, LICENSE_ACTION."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "Closed values: QUARANTINE_AND_RETURN, QUARANTINE_ONLY."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the notice was issued."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the direction becomes effective."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed wire values: FINAL, CORRECTED, VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior integer version of the same ID."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when Elm Street imported this version."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest imported version of this business ID."
+        },
+        {
+          "name": "applies_to_this_license",
+          "type": "boolean",
+          "description": "True when affected_license_ids contains exact RET-0311."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "Nullable local instant when a current applicable version was first executed against inventory."
+        },
+        {
+          "name": "applied_version",
+          "type": "integer",
+          "description": "Nullable recall-notice version most recently executed against inventory."
+        }
+      ]
+    },
+    {
+      "name": "Quarantine",
+      "role": "Local execution of a recall direction or receipt exception against one inventory lot; the active quarantine blocks sales.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_receipt_acceptance for observed exceptions or by apply_recall_notice for recalls; updated by resolve_quarantine; read by list_quarantines. At most one quarantine is ACTIVE per inventory lot.",
+      "fields": [
+        {
+          "name": "quarantine_id",
+          "type": "string",
+          "description": "Local quarantine identifier."
+        },
+        {
+          "name": "source_type",
+          "type": "string",
+          "description": "Closed values: RECALL, RECEIPT_EXCEPTION."
+        },
+        {
+          "name": "recall_notice_id",
+          "type": "string",
+          "description": "Nullable recall-notice ID when source_type is RECALL."
+        },
+        {
+          "name": "recall_notice_version",
+          "type": "integer",
+          "description": "Nullable applied notice version when source_type is RECALL."
+        },
+        {
+          "name": "receipt_acceptance_id",
+          "type": "string",
+          "description": "Nullable acceptance ID when source_type is RECEIPT_EXCEPTION."
+        },
+        {
+          "name": "receipt_acceptance_version",
+          "type": "integer",
+          "description": "Nullable acceptance version when source_type is RECEIPT_EXCEPTION."
+        },
+        {
+          "name": "inventory_lot_id",
+          "type": "string",
+          "description": "Inventory lot whose units are blocked."
+        },
+        {
+          "name": "harvest_batch_id",
+          "type": "string",
+          "description": "Harvest batch of the blocked lot."
+        },
+        {
+          "name": "units_quarantined",
+          "type": "integer",
+          "description": "Integer package count blocked by this quarantine."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "For RECALL, copied from the applied notice; for RECEIPT_EXCEPTION, the acceptance instant."
+        },
+        {
+          "name": "applied_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the quarantine became active."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed values: ACTIVE, RELEASED, WASTED, RETURNED."
+        },
+        {
+          "name": "resolution_reference",
+          "type": "string",
+          "description": "Nullable evidence reference recorded when a quarantine is released, wasted, or returned."
+        },
+        {
+          "name": "resolved_at",
+          "type": "string",
+          "description": "Nullable timezone-aware instant when the quarantine left ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "SalesReport",
+      "role": "Versioned outbound monthly sales report whose totals are derived from active sales entries and non-released recall quarantines.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_sales_report; list_sales_reports reads every version and computes currentness and staleness. Later versions are corrections or withdrawals of the same business ID.",
+      "fields": [
+        {
+          "name": "sales_report_id",
+          "type": "string",
+          "description": "Business identifier supplied for the report series."
+        },
+        {
+          "name": "sales_report_version",
+          "type": "integer",
+          "description": "Integer version; highest version for the ID is current."
+        },
+        {
+          "name": "retail_license_id",
+          "type": "string",
+          "description": "Fixed RET-0311 for this console."
+        },
+        {
+          "name": "reporting_period",
+          "type": "string",
+          "description": "Calendar month in YYYY-MM, evaluated in America/New_York."
+        },
+        {
+          "name": "gross_sales_usd",
+          "type": "number",
+          "description": "Sum of ACTIVE sales entries in the period, rounded half-up to two USD decimals at export."
+        },
+        {
+          "name": "units_sold",
+          "type": "integer",
+          "description": "Sum of ACTIVE sales-entry package counts in the period."
+        },
+        {
+          "name": "recalled_units_quarantined",
+          "type": "integer",
+          "description": "Sum of units in recall quarantines effective in the period and still ACTIVE, WASTED, or RETURNED; released quarantines are excluded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed wire values: FINAL, CORRECTED, VOID."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Null on version 1; otherwise the immediately prior report version."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Local timezone-aware instant when this version was exported."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the highest version of this report ID."
+        },
+        {
+          "name": "is_stale",
+          "type": "boolean",
+          "description": "True for a current FINAL or CORRECTED version when current ledger-derived totals differ from the stored totals, or a current in-period recall is unapplied."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_recall_notice",
+      "goal": "Execute the current applicable recall version against local inventory by opening or refreshing recall quarantines.",
+      "behavior": "Requires the imported recall version to be current, FINAL or CORRECTED, applicable to RET-0311, and effective at or before current_time; a VOID version is refused. Matches local inventory by exact harvest_batch_id. Re-applying the already-applied version is a successful no-op returning its quarantines. A higher current CORRECTED version refreshes existing recall quarantines for the same notice and lot without adding units. For a lot without an active recall quarantine, all remaining non-sold and non-wasted units become quarantined; an active receipt-exception quarantine is released as superseded. Refused when no matching inventory exists or another recall quarantine already blocks the lot. Updates the notice's applied_at and applied_version and returns the notice plus quarantines.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported recall-notice ID from list_recall_notices.",
+          "name": "recall_notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version that must be current, FINAL or CORRECTED, and effective by now.",
+          "name": "recall_notice_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notice": {
+              "recall_notice_id": "RC-2026-0007",
+              "recall_notice_version": 1,
+              "affected_license_ids": [
+                "CUL-0142",
+                "RET-0311"
+              ],
+              "harvest_batch_id": "HB-2026-0142",
+              "coa_id": "COA-2026-0142",
+              "coa_version": 1,
+              "reason_code": "LABELING_ERROR",
+              "instructions": "QUARANTINE_AND_RETURN",
+              "issued_at": "2026-10-02T15:00:00Z",
+              "effective_at": "2026-10-02T15:00:00Z",
+              "status": "FINAL",
+              "supersedes_version": null,
+              "received_at": "2026-10-02T15:05:00Z",
+              "is_current": true,
+              "applies_to_this_license": true,
+              "applied_at": "2026-10-02T15:10:00Z",
+              "applied_version": 1
+            },
+            "quarantines": [
+              {
+                "quarantine_id": "Q-2026-0001",
+                "source_type": "RECALL",
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "receipt_acceptance_id": null,
+                "receipt_acceptance_version": null,
+                "inventory_lot_id": "INV-2026-0001",
+                "harvest_batch_id": "HB-2026-0142",
+                "units_quarantined": 45,
+                "effective_at": "2026-10-02T15:00:00Z",
+                "applied_at": "2026-10-02T15:10:00Z",
+                "status": "ACTIVE",
+                "resolution_reference": null,
+                "resolved_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "recall_not_effective",
+              "message": "The recall version is VOID, not current, not applicable, not yet effective, or has no matching inventory.",
+              "field": "recall_notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_receipt_acceptance",
+      "goal": "Correct a current acceptance version and adjust remaining inventory without rewriting sold or wasted units.",
+      "behavior": "Creates a new acceptance version of the same receipt_acceptance_id and sets supersedes_version to the previous version. The new delivery confirmation must be current, acceptable, and not accepted elsewhere, and its delivered_at must not postdate the original accepted_at or any sale business date. The corrected package count must be at least sold_units plus wasted_units. The tool updates the inventory source reference, manifest, package lot, harvest batch, total count and weight, recalculates remaining units as count minus sold minus wasted, releases an active receipt-exception quarantine as superseded, and creates a new receipt-exception quarantine when the corrected observed condition is EXCEPTION and remaining units are positive. Correction is refused while a recall quarantine is active. Sales entries remain unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current acceptance ID from list_receipt_acceptances.",
+          "name": "receipt_acceptance_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected delivery-confirmation ID.",
+          "name": "delivery_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected delivery-confirmation version, which must be current.",
+          "name": "delivery_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected package-lot identifier.",
+          "name": "package_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected harvest-batch identifier.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected positive package count; at least sold plus wasted units.",
+          "name": "received_package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected nonnegative decimal grams.",
+          "name": "received_net_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE or EXCEPTION.",
+          "enum": [
+            "ACCEPTABLE",
+            "EXCEPTION"
+          ],
+          "name": "observed_condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when ACCEPTABLE, otherwise SEAL_BROKEN, WEIGHT_VARIANCE or PACKAGE_DAMAGE.",
+          "enum": [
+            "SEAL_BROKEN",
+            "WEIGHT_VARIANCE",
+            "PACKAGE_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "observed_exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elm Street agent recording the correction.",
+          "name": "agent_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_acceptance": "The new current ReceiptAcceptance object with acceptance_version incremented and supersedes_version set to the previous version.",
+            "inventory_lot": "The updated PackageInventory object conserving sold, wasted, quarantined, and sellable units.",
+            "quarantine": "Nullable ACTIVE RECEIPT_EXCEPTION quarantine object for remaining units when corrected observed_condition is EXCEPTION."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "correction_below_consumption",
+              "message": "Corrected package count would be lower than sold plus wasted units, or another precondition failed.",
+              "field": "received_package_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_receipt_acceptance",
+      "goal": "Record Elm Street's custody acceptance of a current destination-matched delivery and open the only inventory lot for that receipt.",
+      "behavior": "Requires a current imported delivery confirmation whose destination_license_id is RET-0311, whose transporter was active on delivered_at in America/New_York, whose status is DELIVERED or CORRECTED, whose delivered_at is not after current_time, and which has no current acceptance. RET-0311 must be active on current_time's America/New_York date. Validates positive package count, nonnegative grams, and observed condition/exception consistency. Creates a version-1 acceptance, sets accepted_at to current_time, creates inventory with sellable and quarantined units conserving received_package_count, creates an ACTIVE RECEIPT_EXCEPTION quarantine when observed_condition is EXCEPTION, and sets the delivery confirmation's current acceptance reference. If an effective current applicable recall notice matches harvest_batch_id, the new lot opens under a RECALL quarantine instead of sellable and the notice's applied state is updated.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Imported delivery-confirmation ID from list_delivery_confirmations.",
+          "name": "delivery_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version that must be current at acceptance.",
+          "name": "delivery_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Package-lot identifier read from the physical package tags.",
+          "name": "package_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Harvest-batch identifier read from the physical package tags.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer package count physically accepted.",
+          "name": "received_package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Nonnegative decimal grams physically accepted.",
+          "name": "received_net_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE or EXCEPTION.",
+          "enum": [
+            "ACCEPTABLE",
+            "EXCEPTION"
+          ],
+          "name": "observed_condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when ACCEPTABLE, otherwise SEAL_BROKEN, WEIGHT_VARIANCE or PACKAGE_DAMAGE.",
+          "enum": [
+            "SEAL_BROKEN",
+            "WEIGHT_VARIANCE",
+            "PACKAGE_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "observed_exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Elm Street agent recording the acceptance.",
+          "name": "agent_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_acceptance": {
+              "receipt_acceptance_id": "RA-2026-0001",
+              "acceptance_version": 1,
+              "supersedes_version": null,
+              "delivery_confirmation_id": "DC-2026-0214",
+              "delivery_confirmation_version": 1,
+              "manifest_id": "TM-2026-0088",
+              "manifest_version": 1,
+              "package_lot_id": "LOT-2026-0142",
+              "harvest_batch_id": "HB-2026-0142",
+              "received_package_count": 48,
+              "received_net_weight_grams": 168.0,
+              "observed_condition": "ACCEPTABLE",
+              "observed_exception_code": null,
+              "status": "ACCEPTED",
+              "accepted_at": "2026-09-22T16:20:00Z",
+              "agent_id": "AGENT-0311-07",
+              "void_reason": null,
+              "is_current": true
+            },
+            "inventory_lot": {
+              "inventory_lot_id": "INV-2026-0001",
+              "delivery_confirmation_id": "DC-2026-0214",
+              "delivery_confirmation_version": 1,
+              "manifest_id": "TM-2026-0088",
+              "manifest_version": 1,
+              "receipt_acceptance_id": "RA-2026-0001",
+              "receipt_acceptance_version": 1,
+              "package_lot_id": "LOT-2026-0142",
+              "harvest_batch_id": "HB-2026-0142",
+              "package_count": 48,
+              "net_weight_grams": 168.0,
+              "sellable_units": 48,
+              "quarantined_units": 0,
+              "wasted_units": 0,
+              "sold_units": 0,
+              "state": "SELLABLE"
+            },
+            "quarantine": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "delivery_not_acceptable",
+              "message": "The delivery confirmation is not current, not destined for RET-0311, has an inactive transporter, is VOID, is already accepted, or is otherwise not acceptable.",
+              "field": "delivery_confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_sales_report",
+      "goal": "Derive and export one version of the monthly sales report to Commonwealth Cannabis Control through the declared sales-report handoff.",
+      "behavior": "There is no persisted draft; totals are computed at call time. reporting_period is a YYYY-MM America/New_York calendar month and must have ended before current_time. For a new sales_report_id, status must be FINAL and version is 1 with supersedes_version null. For an existing sales_report_id, status must be CORRECTED or VOID, reporting_period must equal the existing period, version is highest plus one, and supersedes_version is that highest version; a second FINAL, a first CORRECTED or VOID, or any version after a VOID is refused. Refused if a current in-period recall notice matching local inventory with remaining units has not been executed. gross_sales_usd is the sum of ACTIVE entries in the period rounded half-up to two USD decimals; units_sold is the sum of their integer units; recalled_units_quarantined is the sum of recall-quarantine units effective in the period whose status is ACTIVE, WASTED, or RETURNED, excluding RELEASED. The success body is exactly the declared wire object with no local fields.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the report series, for example SR-2026-09-0311.",
+          "name": "sales_report_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar month YYYY-MM that must already have ended.",
+          "name": "reporting_period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL for the first version, CORRECTED or VOID for later versions of the same ID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success (illustrative after 2026-10-01T04:00:00Z)",
+          "return": {
+            "sales_report_id": "SR-2026-09-0311",
+            "sales_report_version": 1,
+            "retail_license_id": "RET-0311",
+            "reporting_period": "2026-09",
+            "gross_sales_usd": 184250.75,
+            "units_sold": 2140,
+            "recalled_units_quarantined": 0,
+            "status": "FINAL",
+            "supersedes_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "report_period_not_closed",
+              "message": "A FINAL sales report cannot be exported before its America/New_York reporting period ends.",
+              "field": "reporting_period"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_delivery_confirmation",
+      "goal": "Receive one distributor delivery-confirmation version verbatim through the declared flat handoff and preserve it for later receipt review.",
+      "behavior": "Requires all wire keys as top-level parameters. Validates version consistency, pickup_at <= delivered_at <= current_time, condition/exception consistency, and closed values. An exact duplicate delivery_confirmation_id plus version is refused without any write. Stores the wire values unchanged, sets received_at to current_time, makes the highest version current, computes destination_license_matched and transporter_active_at_delivery, and never creates inventory or custody. A legal non-matching destination or inactive transporter is stored but cannot be accepted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact wire business identifier.",
+          "name": "delivery_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive wire version; 1 requires supersedes_version null.",
+          "name": "delivery_confirmation_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact transfer-manifest business identifier.",
+          "name": "manifest_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact manifest version cited by the distributor.",
+          "name": "manifest_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact transporter license ID named on the wire.",
+          "name": "transporter_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact destination license ID; only RET-0311 can later be accepted.",
+          "name": "destination_license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact distributor vehicle identifier.",
+          "name": "vehicle_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact distributor driver identifier.",
+          "name": "driver_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact seal identifier.",
+          "name": "seal_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware pickup instant, at or before delivered_at.",
+          "format": "date-time",
+          "name": "pickup_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware delivery instant, at or before current_time.",
+          "format": "date-time",
+          "name": "delivered_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer package count from the wire.",
+          "name": "package_count",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal grams from the wire.",
+          "name": "net_weight_grams",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTABLE or EXCEPTION.",
+          "enum": [
+            "ACCEPTABLE",
+            "EXCEPTION"
+          ],
+          "name": "condition",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when condition is ACCEPTABLE, otherwise SEAL_BROKEN, WEIGHT_VARIANCE or PACKAGE_DAMAGE.",
+          "enum": [
+            "SEAL_BROKEN",
+            "WEIGHT_VARIANCE",
+            "PACKAGE_DAMAGE"
+          ],
+          "nullable": true,
+          "name": "exception_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERED, CORRECTED or VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_confirmation_id": "DC-2026-0214",
+            "delivery_confirmation_version": 1,
+            "manifest_id": "TM-2026-0088",
+            "manifest_version": 1,
+            "transporter_license_id": "TRA-0214",
+            "destination_license_id": "RET-0311",
+            "vehicle_id": "VEH-0214",
+            "driver_id": "DRV-0088",
+            "seal_number": "SEAL-4417",
+            "pickup_at": "2026-09-22T14:18:00Z",
+            "delivered_at": "2026-09-22T16:05:00Z",
+            "package_count": 48,
+            "net_weight_grams": 168.0,
+            "condition": "ACCEPTABLE",
+            "exception_code": null,
+            "status": "DELIVERED",
+            "supersedes_version": null,
+            "received_at": "2026-09-22T16:20:00Z",
+            "is_current": true,
+            "destination_license_matched": true,
+            "transporter_active_at_delivery": true,
+            "current_receipt_acceptance_id": null,
+            "current_receipt_acceptance_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Delivery confirmation version already imported.",
+              "field": "delivery_confirmation_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_recall_notice",
+      "goal": "Receive one Commonwealth recall-notice version verbatim through the declared flat handoff and preserve it for local compliance execution.",
+      "behavior": "Requires all wire keys as top-level parameters. Validates version consistency, issued_at <= current_time, effective_at >= issued_at, and closed values. An exact duplicate recall_notice_id plus version is refused without any write. Stores the wire values unchanged, preserves affected_license_ids order, sets received_at to current_time, makes the highest version current, and computes applies_to_this_license from exact RET-0311 membership. A future effective_at is accepted but cannot be applied before it becomes effective. Importing does not quarantine or move inventory.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact wire business identifier.",
+          "name": "recall_notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive wire version; 1 requires supersedes_version null.",
+          "name": "recall_notice_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact issuing-agency string.",
+          "name": "issuing_agency",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Exact license IDs in sent order; RET-0311 present marks it applicable.",
+          "items": {
+            "type": "string"
+          },
+          "name": "affected_license_ids",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact affected harvest-batch identifier.",
+          "name": "harvest_batch_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact cited COA identifier.",
+          "name": "coa_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact cited COA version.",
+          "name": "coa_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LABELING_ERROR, CONTAMINATION or LICENSE_ACTION.",
+          "enum": [
+            "LABELING_ERROR",
+            "CONTAMINATION",
+            "LICENSE_ACTION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "QUARANTINE_AND_RETURN or QUARANTINE_ONLY.",
+          "enum": [
+            "QUARANTINE_AND_RETURN",
+            "QUARANTINE_ONLY"
+          ],
+          "name": "instructions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware issue instant, at or before current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware effective instant, at or after issued_at; may be in the future.",
+          "format": "date-time",
+          "name": "effective_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Null on version 1, otherwise the immediately prior integer version.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "recall_notice_id": "RC-2026-0007",
+            "recall_notice_version": 1,
+            "issuing_agency": "CommonwealthCannabisControl",
+            "affected_license_ids": [
+              "CUL-0142",
+              "RET-0311"
+            ],
+            "harvest_batch_id": "HB-2026-0142",
+            "coa_id": "COA-2026-0142",
+            "coa_version": 1,
+            "reason_code": "LABELING_ERROR",
+            "instructions": "QUARANTINE_AND_RETURN",
+            "issued_at": "2026-10-02T15:00:00Z",
+            "effective_at": "2026-10-02T15:00:00Z",
+            "status": "FINAL",
+            "supersedes_version": null,
+            "received_at": "2026-10-02T15:05:00Z",
+            "is_current": true,
+            "applies_to_this_license": true,
+            "applied_at": null,
+            "applied_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Recall notice version already imported.",
+              "field": "recall_notice_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_delivery_confirmations",
+      "goal": "Discover and read every imported delivery-confirmation version, retaining all wire fields for receipt acceptance and audit.",
+      "behavior": "Returns versions matching any supplied filters, ordered by received_at then delivery_confirmation_id and version. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID filter.",
+          "nullable": true,
+          "name": "delivery_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter; omit for all versions of the ID.",
+          "nullable": true,
+          "name": "delivery_confirmation_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact manifest ID filter.",
+          "nullable": true,
+          "name": "manifest_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of DELIVERED, CORRECTED, VOID.",
+          "enum": [
+            "DELIVERED",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest version per business ID, False only superseded ones.",
+          "nullable": true,
+          "name": "is_current",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "delivery_confirmation_id": "DC-2026-0214",
+                "delivery_confirmation_version": 1,
+                "manifest_id": "TM-2026-0088",
+                "manifest_version": 1,
+                "transporter_license_id": "TRA-0214",
+                "destination_license_id": "RET-0311",
+                "vehicle_id": "VEH-0214",
+                "driver_id": "DRV-0088",
+                "seal_number": "SEAL-4417",
+                "pickup_at": "2026-09-22T14:18:00Z",
+                "delivered_at": "2026-09-22T16:05:00Z",
+                "package_count": 48,
+                "net_weight_grams": 168.0,
+                "condition": "ACCEPTABLE",
+                "exception_code": null,
+                "status": "DELIVERED",
+                "supersedes_version": null,
+                "received_at": "2026-09-22T16:20:00Z",
+                "is_current": true,
+                "destination_license_matched": true,
+                "transporter_active_at_delivery": true,
+                "current_receipt_acceptance_id": null,
+                "current_receipt_acceptance_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid closed-set value or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_inventory_lots",
+      "goal": "Read package inventory positions and discover the lot IDs used by sales, quarantine application, and resolution.",
+      "behavior": "Returns inventory lots matching any supplied filters, ordered by inventory_lot_id. Every row conserves package_count as sellable_units plus quarantined_units plus wasted_units plus sold_units. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact inventory lot ID filter.",
+          "nullable": true,
+          "name": "inventory_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact harvest-batch ID filter.",
+          "nullable": true,
+          "name": "harvest_batch_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact package-lot ID filter.",
+          "nullable": true,
+          "name": "package_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact source delivery-confirmation ID filter.",
+          "nullable": true,
+          "name": "delivery_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of SELLABLE, QUARANTINED, DEPLETED.",
+          "enum": [
+            "SELLABLE",
+            "QUARANTINED",
+            "DEPLETED"
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "inventory_lot_id": "INV-2026-0001",
+                "delivery_confirmation_id": "DC-2026-0214",
+                "delivery_confirmation_version": 1,
+                "manifest_id": "TM-2026-0088",
+                "manifest_version": 1,
+                "receipt_acceptance_id": "RA-2026-0001",
+                "receipt_acceptance_version": 1,
+                "package_lot_id": "LOT-2026-0142",
+                "harvest_batch_id": "HB-2026-0142",
+                "package_count": 48,
+                "net_weight_grams": 168.0,
+                "sellable_units": 48,
+                "quarantined_units": 0,
+                "wasted_units": 0,
+                "sold_units": 0,
+                "state": "SELLABLE"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid state value or pagination value.",
+              "field": "state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_licenses",
+      "goal": "Read the shared license and facility reference rows used to validate transporter, destination, and license dates.",
+      "behavior": "Returns reference rows filtered by exact license_id and/or license_type; no writes. license_type values are cultivation, testing, transporter, retail.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact license ID filter such as RET-0311.",
+          "nullable": true,
+          "name": "license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of cultivation, testing, transporter, retail.",
+          "enum": [
+            "cultivation",
+            "testing",
+            "transporter",
+            "retail"
+          ],
+          "nullable": true,
+          "name": "license_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "license_id": "TRA-0214",
+                "legal_name": "Valley Cannabis Distribution, LLC",
+                "facility_id": "FAC-TRA-0214",
+                "license_type": "transporter",
+                "status": "ACTIVE",
+                "valid_until": "2027-02-28"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_license_type",
+              "message": "license_type is not a supported closed value.",
+              "field": "license_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_quarantines",
+      "goal": "Read active and resolved quarantines and discover quarantine IDs for release, waste, or return.",
+      "behavior": "Returns quarantine rows matching any supplied filters, ordered by applied_at then quarantine_id. For recall-source rows includes current_recall_notice_status and current_recall_notice_applies derived from the highest imported notice version. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact quarantine ID filter.",
+          "nullable": true,
+          "name": "quarantine_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact recall-notice ID filter.",
+          "nullable": true,
+          "name": "recall_notice_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact applied recall-notice version filter.",
+          "nullable": true,
+          "name": "recall_notice_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact inventory lot ID filter.",
+          "nullable": true,
+          "name": "inventory_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of RECALL, RECEIPT_EXCEPTION.",
+          "enum": [
+            "RECALL",
+            "RECEIPT_EXCEPTION"
+          ],
+          "nullable": true,
+          "name": "source_type",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of ACTIVE, RELEASED, WASTED, RETURNED.",
+          "enum": [
+            "ACTIVE",
+            "RELEASED",
+            "WASTED",
+            "RETURNED"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "quarantine_id": "Q-2026-0001",
+                "source_type": "RECALL",
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "receipt_acceptance_id": null,
+                "receipt_acceptance_version": null,
+                "inventory_lot_id": "INV-2026-0001",
+                "harvest_batch_id": "HB-2026-0142",
+                "units_quarantined": 45,
+                "effective_at": "2026-10-02T15:00:00Z",
+                "applied_at": "2026-10-02T15:10:00Z",
+                "status": "ACTIVE",
+                "resolution_reference": null,
+                "resolved_at": null,
+                "current_recall_notice_status": "FINAL",
+                "current_recall_notice_applies": true
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid closed-set value or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_recall_notices",
+      "goal": "Discover and read every imported recall-notice version, retaining all wire fields and local application state.",
+      "behavior": "Returns versions matching any supplied filters, ordered by received_at then recall_notice_id and version. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID filter.",
+          "nullable": true,
+          "name": "recall_notice_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact version filter; omit for all versions of the ID.",
+          "nullable": true,
+          "name": "recall_notice_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of FINAL, CORRECTED, VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest version per business ID, False only superseded ones.",
+          "nullable": true,
+          "name": "is_current",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only notices whose affected_license_ids contains RET-0311.",
+          "nullable": true,
+          "name": "applies_to_this_license",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "recall_notice_id": "RC-2026-0007",
+                "recall_notice_version": 1,
+                "issuing_agency": "CommonwealthCannabisControl",
+                "affected_license_ids": [
+                  "CUL-0142",
+                  "RET-0311"
+                ],
+                "harvest_batch_id": "HB-2026-0142",
+                "coa_id": "COA-2026-0142",
+                "coa_version": 1,
+                "reason_code": "LABELING_ERROR",
+                "instructions": "QUARANTINE_AND_RETURN",
+                "issued_at": "2026-10-02T15:00:00Z",
+                "effective_at": "2026-10-02T15:00:00Z",
+                "status": "FINAL",
+                "supersedes_version": null,
+                "received_at": "2026-10-02T15:05:00Z",
+                "is_current": true,
+                "applies_to_this_license": true,
+                "applied_at": null,
+                "applied_version": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid closed-set value or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_acceptances",
+      "goal": "Read every acceptance version and see whether its cited delivery-confirmation version is still current.",
+      "behavior": "Returns acceptance rows matching any supplied filters, ordered by accepted_at then acceptance ID and version. Includes a derived source_delivery_confirmation_is_current flag and derived inventory_lot_id. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact acceptance business ID filter.",
+          "nullable": true,
+          "name": "receipt_acceptance_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact source delivery-confirmation ID filter.",
+          "nullable": true,
+          "name": "delivery_confirmation_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact source delivery-confirmation version filter.",
+          "nullable": true,
+          "name": "delivery_confirmation_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of ACCEPTED, ACCEPTED_WITH_EXCEPTION, VOID.",
+          "enum": [
+            "ACCEPTED",
+            "ACCEPTED_WITH_EXCEPTION",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest acceptance version per business ID.",
+          "nullable": true,
+          "name": "is_current",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "receipt_acceptance_id": "RA-2026-0001",
+                "acceptance_version": 1,
+                "supersedes_version": null,
+                "delivery_confirmation_id": "DC-2026-0214",
+                "delivery_confirmation_version": 1,
+                "manifest_id": "TM-2026-0088",
+                "manifest_version": 1,
+                "package_lot_id": "LOT-2026-0142",
+                "harvest_batch_id": "HB-2026-0142",
+                "received_package_count": 48,
+                "received_net_weight_grams": 168.0,
+                "observed_condition": "ACCEPTABLE",
+                "observed_exception_code": null,
+                "status": "ACCEPTED",
+                "accepted_at": "2026-09-22T16:20:00Z",
+                "agent_id": "AGENT-0311-07",
+                "void_reason": null,
+                "is_current": true,
+                "source_delivery_confirmation_is_current": true,
+                "inventory_lot_id": "INV-2026-0001"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid closed-set value or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sales_entries",
+      "goal": "Read sales entries used by report aggregation and discover entries for voiding.",
+      "behavior": "Returns sales entries matching any supplied filters, ordered by business_date then recorded_at then sales_entry_id. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact sales-entry ID filter.",
+          "nullable": true,
+          "name": "sales_entry_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact inventory lot ID filter.",
+          "nullable": true,
+          "name": "inventory_lot_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Exact America/New_York business date, YYYY-MM-DD.",
+          "nullable": true,
+          "format": "date",
+          "name": "business_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM filter derived from the entry's business date.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of ACTIVE, VOID.",
+          "enum": [
+            "ACTIVE",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "sales_entry_id": "SE-2026-0001",
+                "inventory_lot_id": "INV-2026-0001",
+                "business_date": "2026-09-23",
+                "units_sold": 3,
+                "gross_sales_usd": 120.0,
+                "status": "ACTIVE",
+                "recorded_at": "2026-09-23T20:00:00Z",
+                "voided_at": null,
+                "void_reason": null,
+                "reconciled_within_24h": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid status, date, or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sales_reports",
+      "goal": "Read every exported sales-report version, its currentness, and whether its stored totals are stale against the current ledger.",
+      "behavior": "Returns report versions matching any supplied filters, ordered by exported_at then sales_report_id and version. Includes all wire fields plus exported_at, is_current, and is_stale. is_stale is true for a current FINAL or CORRECTED version when recomputed period totals differ from stored totals or an in-period applicable recall remains unexecuted; VOID reports are not stale. Paginates with limit and offset. No writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact report business ID filter.",
+          "nullable": true,
+          "name": "sales_report_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM reporting-period filter.",
+          "nullable": true,
+          "name": "reporting_period",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Closed filter; one of FINAL, CORRECTED, VOID.",
+          "enum": [
+            "FINAL",
+            "CORRECTED",
+            "VOID"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True returns only the highest version per report ID.",
+          "nullable": true,
+          "name": "is_current",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-500; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "sales_report_id": "SR-2026-09-0311",
+                "sales_report_version": 1,
+                "retail_license_id": "RET-0311",
+                "reporting_period": "2026-09",
+                "gross_sales_usd": 184250.75,
+                "units_sold": 2140,
+                "recalled_units_quarantined": 0,
+                "status": "FINAL",
+                "supersedes_version": null,
+                "exported_at": "2026-10-05T14:00:00Z",
+                "is_current": true,
+                "is_stale": false
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "The request contains an invalid status, reporting period, or pagination value.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_sales",
+      "goal": "Record an aggregate daily retail sale against sellable inventory and reduce the lot's sellable package count.",
+      "behavior": "Requires an existing inventory lot with positive sellable_units and no active quarantine. Refused if units_sold exceeds sellable_units, if business_date is after current_time's America/New_York date or before the acceptance date, or if a current FINAL or CORRECTED recall notice applying to RET-0311 is effective by current_time and matches the lot's harvest_batch_id but has not been executed as a quarantine. gross_sales_usd must be nonnegative with at most two decimal places. Creates an ACTIVE SalesEntry, sets recorded_at to current_time, decrements sellable_units, increments sold_units, and sets the lot to DEPLETED when no sellable units remain. No per-consumer limit is enforced; entries are aggregate.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Inventory lot ID from list_inventory_lots.",
+          "name": "inventory_lot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date of the aggregate sale, YYYY-MM-DD; not after current_time and not before the lot's acceptance date.",
+          "format": "date",
+          "name": "business_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer packages sold, at most the lot's sellable_units.",
+          "name": "units_sold",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Nonnegative USD amount with at most two decimal places.",
+          "name": "gross_sales_usd",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sales_entry": {
+              "sales_entry_id": "SE-2026-0001",
+              "inventory_lot_id": "INV-2026-0001",
+              "business_date": "2026-09-23",
+              "units_sold": 3,
+              "gross_sales_usd": 120.0,
+              "status": "ACTIVE",
+              "recorded_at": "2026-09-23T20:00:00Z",
+              "voided_at": null,
+              "void_reason": null,
+              "reconciled_within_24h": null
+            },
+            "inventory_lot": "The updated PackageInventory row with sellable_units reduced, sold_units increased, and state recalculated."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "insufficient_sellable_units",
+              "message": "The requested units exceed the lot's sellable units or the lot is quarantined.",
+              "field": "units_sold"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_quarantine",
+      "goal": "Release, waste, or return an active quarantine after the governing recall direction ends or a receipt exception is resolved.",
+      "behavior": "Requires an ACTIVE quarantine. RELEASE is allowed for RECEIPT_EXCEPTION or when the current recall version is VOID or no longer names RET-0311 or the lot's harvest_batch_id, and returns units to sellable. WASTE is allowed for RECEIPT_EXCEPTION or a current QUARANTINE_ONLY recall and moves units to wasted. RETURN is allowed only for a current QUARANTINE_AND_RETURN recall and moves units to wasted because returned product is never resold. A VOID recall, a no-longer-applicable recall, or a changed instruction is read from the current notice version; the recall notice itself is never rewritten. All actions require resolution_reference and set status, resolved_at, and inventory state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE quarantine ID from list_quarantines.",
+          "name": "quarantine_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RELEASE returns units to sellable; WASTE and RETURN move units to wasted.",
+          "enum": [
+            "RELEASE",
+            "WASTE",
+            "RETURN"
+          ],
+          "name": "resolution",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required evidence reference such as a void notice version, disposal record or return receipt.",
+          "name": "resolution_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "quarantine": {
+              "quarantine_id": "Q-2026-0001",
+              "source_type": "RECALL",
+              "recall_notice_id": "RC-2026-0007",
+              "recall_notice_version": 1,
+              "receipt_acceptance_id": null,
+              "receipt_acceptance_version": null,
+              "inventory_lot_id": "INV-2026-0001",
+              "harvest_batch_id": "HB-2026-0142",
+              "units_quarantined": 45,
+              "effective_at": "2026-10-02T15:00:00Z",
+              "applied_at": "2026-10-02T15:10:00Z",
+              "status": "RETURNED",
+              "resolution_reference": "Return receipt RR-2026-0042",
+              "resolved_at": "2026-10-05T16:00:00Z"
+            },
+            "inventory_lot": "The updated PackageInventory row with quarantined units removed and wasted_units increased for WASTE or RETURN, or sellable_units increased for RELEASE."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "release_blocked",
+              "message": "The current recall direction still applies, the requested disposition contradicts the current instructions, or the quarantine is not active.",
+              "field": "resolution"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt_acceptance",
+      "goal": "Void an acceptance that has not yet been drawn on by any sale, retiring its remaining inventory and releasing the delivery reference.",
+      "behavior": "Creates a new VOID acceptance version, sets supersedes_version to the previous version, preserves accepted_at, and records the required void_reason. Refused when sold_units is positive or a recall quarantine is active. On success clears the delivery confirmation's current acceptance reference, sets all remaining receipt-exception quarantined units to WASTED, moves all remaining sellable or quarantined units to wasted_units, and sets the inventory state to DEPLETED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current acceptance ID from list_receipt_acceptances.",
+          "name": "receipt_acceptance_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason retained on the VOID acceptance version.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_acceptance": "The new current ReceiptAcceptance object with status VOID and supersedes_version set.",
+            "inventory_lot": "The updated PackageInventory object with zero sellable and zero quarantined units and state DEPLETED."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "acceptance_has_sales",
+              "message": "A sold inventory lot cannot be voided; correct the acceptance with an upward-compatible adjustment instead.",
+              "field": "receipt_acceptance_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_sales_entry",
+      "goal": "Void an active sales entry, restore the packages to sellable or active quarantine, and expose late reconciliation.",
+      "behavior": "Requires an ACTIVE sales entry. Sets status VOID, voided_at to current_time, and retained void_reason. If no quarantine is active on the inventory lot, increments sellable_units by the voided units; if a quarantine is active, increments quarantined_units and the active quarantine's units_quarantined instead. Decrements sold_units and recalculates state. reconciled_within_24h is true only when voided_at is within 24 hours of recorded_at; later voids are recorded and visibly flagged. A later report for the period becomes stale until corrected or voided through export_sales_report.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active sales entry ID from list_sales_entries.",
+          "name": "sales_entry_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required reason retained on the voided entry.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sales_entry": {
+              "sales_entry_id": "SE-2026-0001",
+              "inventory_lot_id": "INV-2026-0001",
+              "business_date": "2026-09-23",
+              "units_sold": 3,
+              "gross_sales_usd": 120.0,
+              "status": "VOID",
+              "recorded_at": "2026-09-23T20:00:00Z",
+              "voided_at": "2026-09-23T21:15:00Z",
+              "void_reason": "POS correction",
+              "reconciled_within_24h": true
+            },
+            "inventory_lot": "The updated PackageInventory row with units returned to sellable or active quarantine."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "sales_entry_not_active",
+              "message": "Only an ACTIVE sales entry can be voided.",
+              "field": "sales_entry_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

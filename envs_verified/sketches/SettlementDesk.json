@@ -1,0 +1,2317 @@
+{
+  "name": "SettlementDesk",
+  "description": "Post-trade settlement desk of the Tidewater Investment Club's simulated market desk. The signed-in settlement clerk records TradingDesk executions and FundDesk fund transactions, confirms trade and settlement dates, books USD cash, quantities and fees, and issues the settlement_ref that PortfolioBook applies to cash and positions.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ExecutionHandoff",
+      "role": "The clerk's local, versioned copy of one TradingDesk execution; the sole authority for a market settlement's quantity, price, fee and trade date.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_execution_handoff from TradingDesk's execution (get_execution). Later TradingDesk versions and voids arrive through record_execution_update, which replaces values under the same execution_ref with a higher version and flags any live SettlementRecord as execution_corrected or execution_voided. Read by preview_settlement, settle_execution, get_order_settlement_summary and list_settlement_queue. A cancelled order remainder never produces an execution and therefore never appears here.",
+      "fields": [
+        {
+          "name": "execution_ref",
+          "type": "string",
+          "description": "TradingDesk execution identifier; the handoff identity, supplied by TradingDesk."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "TradingDesk order the execution belongs to; used for order-level coverage readback."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "PortfolioBook approved instruction reference the order was placed against; carried onto the settlement."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Instrument symbol as executed, e.g. BTC-USD or TWTR; copied unchanged onto the settlement."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "Quote currency of the instrument, from MarketFeed-derived data on the execution; not decided by this desk."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "One of equity, currency_pair, digital_asset; selects the settlement cycle (T1, T1/T2, T0)."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "buy or sell; buy settles as a USD debit, sell as a USD credit."
+        },
+        {
+          "name": "filled_quantity",
+          "type": "number",
+          "description": "Filled quantity in instrument units, in the instrument's own precision; the most that may ever be settled for this execution."
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "description": "Execution price per unit in the instrument's quote currency."
+        },
+        {
+          "name": "fee_usd",
+          "type": "number",
+          "description": "Venue fee in USD (2 minor units), never negative; reported separately from gross consideration."
+        },
+        {
+          "name": "trade_date",
+          "type": "string",
+          "description": "Trade date (date, America/New_York); must equal the New York calendar date of executed_at."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "Execution instant (ISO-8601 UTC); may not be later than the current instant."
+        },
+        {
+          "name": "venue_trade_ref",
+          "type": "string",
+          "description": "Simulated venue trade reference carried through for audit."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or voided; voided executions can never be settled and a settlement built on one must be voided."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "TradingDesk execution version, 1 on first receipt and strictly increasing on each correction."
+        },
+        {
+          "name": "prior_versions",
+          "type": "array",
+          "description": "Superseded value sets [{version, filled_quantity, price, fee_usd, executed_at, trade_date, superseded_at}], oldest first; the prior values stay readable after a correction."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Reason recorded when TradingDesk voids the execution; null while active."
+        },
+        {
+          "name": "settlement_ref",
+          "type": "string",
+          "description": "The single live (pending_settlement or settled) settlement recorded against this execution; null when none is live."
+        },
+        {
+          "name": "settled_quantity",
+          "type": "number",
+          "description": "Derived: settled quantity of the live settlement, 0 when none."
+        },
+        {
+          "name": "unsettled_quantity",
+          "type": "number",
+          "description": "Derived: filled_quantity minus settled_quantity."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this desk first recorded the execution."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the latest handoff update."
+        }
+      ]
+    },
+    {
+      "name": "FundTransactionHandoff",
+      "role": "The clerk's local copy of one FundDesk subscription or redemption, carrying the dated published NAV that fund settlement must use and the club instruction it belongs to.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_fund_transaction with nav_status published. NAV restatements and withdrawals arrive through record_fund_nav_update, which flags any live SettlementRecord as nav_restated or nav_withdrawn. Read by preview_settlement, settle_fund_transaction and list_settlement_queue. No market order or execution exists for these transactions.",
+      "fields": [
+        {
+          "name": "fund_transaction_ref",
+          "type": "string",
+          "description": "FundDesk fund transaction reference; the handoff identity."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "subscription or redemption; fixes the cash direction (subscription debit, redemption credit)."
+        },
+        {
+          "name": "fund_symbol",
+          "type": "string",
+          "description": "Balanced fund symbol from FundDesk, e.g. TICBAL; copied onto the settlement."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "Always USD; the desk records no other settlement cash currency."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "PortfolioBook approved instruction reference for the fund decision when FundDesk's transaction carries one; null otherwise, and copied onto the settlement."
+        },
+        {
+          "name": "units",
+          "type": "number",
+          "description": "Fund units subscribed or redeemed; the only quantity that may be settled."
+        },
+        {
+          "name": "nav_per_unit",
+          "type": "number",
+          "description": "Published dated NAV per unit in USD; replaced by a restatement."
+        },
+        {
+          "name": "nav_date",
+          "type": "string",
+          "description": "Valuation date of the published NAV, which is also the order's pricing date; may not be after trade_date."
+        },
+        {
+          "name": "nav_status",
+          "type": "string",
+          "description": "published, restated or withdrawn; only published or restated transactions can be settled."
+        },
+        {
+          "name": "nav_history",
+          "type": "array",
+          "description": "[{nav_per_unit, nav_status, note, received_at}] in receipt order so a superseded NAV stays readable after a restatement."
+        },
+        {
+          "name": "order_received_at",
+          "type": "string",
+          "description": "Instant FundDesk received the order; may not be later than the current instant."
+        },
+        {
+          "name": "trade_date",
+          "type": "string",
+          "description": "Fund order trade date (America/New_York); must equal the New York date of order_received_at and drives the T1 cash settlement date."
+        },
+        {
+          "name": "fee_usd",
+          "type": "number",
+          "description": "Fund fee in USD (0 when none); for a redemption it may not exceed gross proceeds."
+        },
+        {
+          "name": "settlement_ref",
+          "type": "string",
+          "description": "The single live settlement recorded against this transaction; null when none is live."
+        },
+        {
+          "name": "settled_units",
+          "type": "number",
+          "description": "Derived: units settled by the live settlement, 0 when none."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant this desk recorded the fund transaction."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the latest NAV update."
+        }
+      ]
+    },
+    {
+      "name": "SettlementRecord",
+      "role": "The dated USD settlement the clerk issues and PortfolioBook reads by settlement_ref; it states trade date, settlement date, settled quantity, gross cash, fee and net cash effect.",
+      "visibility": "direct",
+      "lifecycle": "Created by settle_execution (kind market_execution) or settle_fund_transaction (kind fund_subscription or fund_redemption). Status starts settled when settlement_date is on or before the New York date of current_time, otherwise pending_settlement, which confirm_settlement moves to settled once that date arrives. correct_settlement supersedes the version under the same settlement_ref and keeps the prior version readable; void_settlement retires it, releases the handoff and keeps the reference resolvable. Read by get_settlement and list_settlements.",
+      "fields": [
+        {
+          "name": "settlement_ref",
+          "type": "string",
+          "description": "Desk-assigned STL-<year>-<6-digit sequence>; assigned once, never reused for a different source fact, and preserved across correction and void so PortfolioBook's link resolves."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "market_execution, fund_subscription or fund_redemption."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "pending_settlement, settled or voided."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Instrument or fund symbol from the handoff."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "Instrument quote currency from the handoff; settlement cash is always USD."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "equity, currency_pair or digital_asset for market settlements; fund for fund settlements."
+        },
+        {
+          "name": "execution_ref",
+          "type": "string",
+          "description": "Source TradingDesk execution for a market settlement; null for fund settlements."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "Source TradingDesk order for a market settlement; null for fund settlements."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "PortfolioBook approved instruction reference carried from the handoff; null when the fund transaction carried none."
+        },
+        {
+          "name": "fund_transaction_ref",
+          "type": "string",
+          "description": "Source FundDesk transaction for a fund settlement; null for market settlements."
+        },
+        {
+          "name": "side",
+          "type": "string",
+          "description": "buy or sell for market settlements; null for fund settlements, whose kind fixes the direction."
+        },
+        {
+          "name": "price_per_unit",
+          "type": "number",
+          "description": "Execution price per unit for a market settlement; must equal the current handoff price."
+        },
+        {
+          "name": "nav_per_unit",
+          "type": "number",
+          "description": "Dated NAV per unit for a fund settlement; must equal the published NAV on the handoff."
+        },
+        {
+          "name": "nav_date",
+          "type": "string",
+          "description": "Valuation date of the NAV used for a fund settlement; null for market settlements."
+        },
+        {
+          "name": "executed_at",
+          "type": "string",
+          "description": "Execution instant copied from the handoff for a market settlement."
+        },
+        {
+          "name": "trade_date",
+          "type": "string",
+          "description": "Trade date confirmed from the handoff; the base for the standard settlement date."
+        },
+        {
+          "name": "settlement_cycle_code",
+          "type": "string",
+          "description": "T0, T1 or T2 derived from asset class and, for currency pairs, whether the pair is USD/CAD."
+        },
+        {
+          "name": "standard_settlement_date",
+          "type": "string",
+          "description": "Derived regular-way date: trade_date advanced by the cycle's business days, skipping 2026 US market holidays."
+        },
+        {
+          "name": "settlement_date",
+          "type": "string",
+          "description": "Confirmed settlement date: the standard date, or a later business day agreed by the clerk; never earlier than the standard date."
+        },
+        {
+          "name": "settled_quantity",
+          "type": "number",
+          "description": "Instrument units settled for a market settlement, or fund units for a fund settlement; only filled or ordered quantity is ever settled."
+        },
+        {
+          "name": "gross_cash_usd",
+          "type": "number",
+          "description": "Derived gross consideration: settled_quantity times price_per_unit, or units times nav_per_unit, rounded half-up to 2 decimals."
+        },
+        {
+          "name": "fee_usd",
+          "type": "number",
+          "description": "USD fee copied from the handoff, reported separately from gross."
+        },
+        {
+          "name": "cash_amount_usd",
+          "type": "number",
+          "description": "The gross consideration published to PortfolioBook; equal to gross_cash_usd, with fee_usd stated separately."
+        },
+        {
+          "name": "cash_direction",
+          "type": "string",
+          "description": "debit when USD leaves the club (buy or subscription), credit when USD arrives (sell or redemption)."
+        },
+        {
+          "name": "net_cash_effect_usd",
+          "type": "number",
+          "description": "Derived magnitude: gross_cash_usd plus fee_usd for a debit, gross_cash_usd minus fee_usd for a credit; cash_direction gives the sign."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 and increases by one on each correct_settlement."
+        },
+        {
+          "name": "prior_versions",
+          "type": "array",
+          "description": "Superseded versions [{version, status, trade_date, settlement_date, settled_quantity, price_per_unit, nav_per_unit, fee_usd, cash_amount_usd, net_cash_effect_usd, upstream_standing, correction_reason, superseded_at}], oldest first."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "wrong_settlement_date, execution_corrected or nav_restated on the current version; null before any correction."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "wrong_execution, wrong_fund_transaction, execution_voided, nav_withdrawn or duplicate_settlement once voided; null otherwise."
+        },
+        {
+          "name": "upstream_standing",
+          "type": "string",
+          "description": "standing, execution_corrected, execution_voided, nav_restated or nav_withdrawn; set by handoff updates and returned to standing only by a correction that matches the current handoff."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the settlement was recorded."
+        },
+        {
+          "name": "recorded_by",
+          "type": "string",
+          "description": "Always settlement_clerk; the signed-in operator this desk serves."
+        },
+        {
+          "name": "settled_at",
+          "type": "string",
+          "description": "Instant the record reached settled; null while pending_settlement or voided."
+        }
+      ]
+    },
+    {
+      "name": "SettlementEvent",
+      "role": "Append-only audit trail recording every handoff receipt, upstream notice, settlement issue, confirmation, correction and void, readable per subject.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_execution_handoff, record_execution_update, record_fund_transaction, record_fund_transaction_update, settle_execution, settle_fund_transaction, confirm_settlement, correct_settlement and void_settlement. Never updated or deleted; read through get_settlement (for its subject) and list_settlement_events.",
+      "fields": [
+        {
+          "name": "event_ref",
+          "type": "string",
+          "description": "SEV-<year>-<6-digit sequence>, assigned in append order."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "settlement, execution_handoff or fund_transaction_handoff."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "settlement_ref, execution_ref or fund_transaction_ref the event belongs to."
+        },
+        {
+          "name": "event_code",
+          "type": "string",
+          "description": "handoff_recorded, handoff_corrected, handoff_voided, nav_restated, nav_withdrawn, upstream_flagged, settlement_recorded, settlement_confirmed, settlement_corrected or settlement_voided."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "Instant of the event, taken from current_time."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Always settlement_clerk."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "The recorded correction or void reason, or a short statement of the upstream change; null when none applies."
+        },
+        {
+          "name": "version_after",
+          "type": "integer",
+          "description": "Version of the subject after the event, so the trail orders corrections."
+        }
+      ]
+    },
+    {
+      "name": "SettlementCalendarEntry",
+      "role": "Internal reference table of 2026 US market business days and holidays used only to derive standard and confirmed settlement dates.",
+      "visibility": "internal",
+      "lifecycle": "Static, shipped with the environment; never written by a tool. Consumed by the business-day arithmetic in preview_settlement, settle_execution, settle_fund_transaction, confirm_settlement and correct_settlement, and surfaced as the holiday list in get_reference_data.",
+      "fields": [
+        {
+          "name": "date",
+          "type": "string",
+          "description": "Calendar date (date) in 2026."
+        },
+        {
+          "name": "day_type",
+          "type": "string",
+          "description": "business_day, weekend or holiday."
+        },
+        {
+          "name": "holiday_name",
+          "type": "string",
+          "description": "Name of the observed US market holiday; null on business days and weekends."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "confirm_settlement",
+      "goal": "Moves a pending_settlement record to settled once its confirmed settlement date has arrived, so a Monday trade settling Tuesday can complete without rewriting the record.",
+      "behavior": "Precondition: the record exists and is pending_settlement, and its settlement_date is on or before the New York date of current_time; no early processing and no tolerance. Refuses a future settlement_date, an already settled record, and a voided record. Sets status settled, settled_at to current_time, and appends a settlement_confirmed event. Returns the updated record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement reference to confirm, e.g. STL-2026-000021.",
+          "name": "settlement_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000021",
+            "kind": "market_execution",
+            "status": "settled",
+            "symbol": "VTI",
+            "settlement_date": "2026-07-21",
+            "settled_quantity": 12,
+            "cash_amount_usd": 3821.04,
+            "fee_usd": 1.0,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 3822.04,
+            "version": 1,
+            "upstream_standing": "standing",
+            "settled_at": "2026-07-21T13:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "settlement_date_not_reached",
+              "message": "settlement_date 2026-07-21 has not arrived; today in America/New_York is 2026-07-20.",
+              "field": "settlement_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_settlement",
+      "goal": "Supersedes a settlement version with corrected dates, quantity, price or NAV while keeping the same settlement_ref so PortfolioBook's link still resolves and the prior version stays readable.",
+      "behavior": "Preconditions: the record exists, is not voided, and its upstream_standing is standing, execution_corrected or nav_restated — a record whose execution was voided or whose NAV was withdrawn is not correctable and must be voided instead. The supplied trade_date, settled_quantity, price_per_unit or nav_per_unit and fee_usd must agree with the current handoff values (a correction cannot contradict a standing upstream fact; to change a handoff fact, record the upstream correction first and then correct the settlement). settlement_date must be a business day on or after the derived standard date. cash_amount_usd and cash_direction are not caller-supplied: gross, net, direction and status are recomputed from the corrected inputs and current_time. Pushes the prior version onto prior_versions, increments version, sets correction_reason, resets upstream_standing to standing when the corrected values now match the current handoff, and appends a settlement_corrected event. Returns the record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement reference to supersede, e.g. STL-2026-000021.",
+          "name": "settlement_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_settlement_date, execution_corrected or nav_restated; must match the record's current upstream flag.",
+          "enum": [
+            "wrong_settlement_date",
+            "execution_corrected",
+            "nav_restated"
+          ],
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected settlement date YYYY-MM-DD; a business day on or after the derived standard date.",
+          "name": "settlement_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected settled quantity or fund units; must agree with the current handoff.",
+          "name": "settled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected USD fee; must agree with the current handoff.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected trade date YYYY-MM-DD; must agree with the current handoff.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected execution price; required for a market settlement.",
+          "nullable": true,
+          "name": "price_per_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected NAV per unit; required for a fund settlement.",
+          "nullable": true,
+          "name": "nav_per_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected NAV valuation date YYYY-MM-DD; required for a fund settlement.",
+          "nullable": true,
+          "name": "nav_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note stored on the settlement_corrected event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000021",
+            "kind": "market_execution",
+            "status": "settled",
+            "symbol": "VTI",
+            "trade_date": "2026-07-20",
+            "settlement_date": "2026-07-21",
+            "settled_quantity": 10,
+            "price_per_unit": 318.42,
+            "gross_cash_usd": 3184.2,
+            "fee_usd": 1.0,
+            "cash_amount_usd": 3184.2,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 3185.2,
+            "version": 2,
+            "correction_reason": "execution_corrected",
+            "upstream_standing": "standing",
+            "prior_versions": [
+              {
+                "version": 1,
+                "status": "settled",
+                "settled_quantity": 12,
+                "price_per_unit": 318.42,
+                "gross_cash_usd": 3821.04,
+                "fee_usd": 1.0,
+                "cash_amount_usd": 3821.04,
+                "net_cash_effect_usd": 3822.04,
+                "settlement_date": "2026-07-21",
+                "upstream_standing": "execution_corrected",
+                "correction_reason": null,
+                "superseded_at": "2026-07-20T15:00:00Z"
+              }
+            ],
+            "void_reason": null,
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "settled_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_correctable",
+              "message": "Settlement STL-2026-000021 is flagged execution_voided and must be voided rather than corrected.",
+              "field": "settlement_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_order_settlement_summary",
+      "goal": "Coverage readback for one TradingDesk order so the clerk can show that every filled execution was settled and that a cancelled remainder produced no settlement.",
+      "behavior": "Pure read. Returns every execution handoff recorded for the order with its current version, filled quantity, live settlement reference and status, settled and unsettled quantities, and whether it is flagged by an upstream correction or void; plus the order's total filled quantity, total settled quantity and unsettled remainder. cancelled_quantity is null because this desk holds no order record and cannot know the cancelled remainder — the operator reads it in TradingDesk, and the absence of any execution or settlement for the remainder is the local evidence. Refuses an unknown order_ref.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "TradingDesk order reference carried on the execution handoffs, e.g. ORD-2026-0031.",
+          "name": "order_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "order_ref": "ORD-2026-0031",
+            "symbol": "VTI",
+            "approval_ref": "APR-2026-0012",
+            "total_filled_quantity": 12,
+            "total_settled_quantity": 12,
+            "unsettled_quantity": 0,
+            "cancelled_quantity": null,
+            "executions": [
+              {
+                "execution_ref": "EXE-2026-0007",
+                "version": 1,
+                "status": "active",
+                "filled_quantity": 12,
+                "price": 318.42,
+                "fee_usd": 1.0,
+                "trade_date": "2026-07-20",
+                "standard_settlement_date": "2026-07-21",
+                "settlement_ref": "STL-2026-000021",
+                "settlement_status": "pending_settlement",
+                "upstream_standing": "standing",
+                "settled_quantity": 12,
+                "unsettled_quantity": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_order",
+              "message": "No execution handoff exists for order reference ORD-2026-9999.",
+              "field": "order_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the clerk the closed catalogues this desk validates against and the current business date, before recording a handoff or choosing a settlement date.",
+      "behavior": "Pure read. Returns the settlement cycle per asset class, the accepted kinds, statuses, upstream standings, cash directions, correction and void reason codes, the single settlement currency, and the 2026 US market holidays used in business-day arithmetic. Also renders current_time in America/New_York so the clerk knows which date 'today' is for status assignment and for confirm_settlement. Nothing is written.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_time_utc": "2026-07-20T14:00:00Z",
+            "current_time_local": "2026-07-20T10:00:00-04:00",
+            "current_date_local": "2026-07-20",
+            "time_zone": "America/New_York",
+            "settlement_cycles": [
+              {
+                "asset_class": "equity",
+                "condition": "all",
+                "cycle_code": "T1",
+                "business_days": 1,
+                "basis": "SEC Rule 15c6-1 regular way"
+              },
+              {
+                "asset_class": "currency_pair",
+                "condition": "symbol USD/CAD or USDCAD",
+                "cycle_code": "T1",
+                "business_days": 1,
+                "basis": "North American spot convention"
+              },
+              {
+                "asset_class": "currency_pair",
+                "condition": "all other pairs",
+                "cycle_code": "T2",
+                "business_days": 2,
+                "basis": "spot FX convention"
+              },
+              {
+                "asset_class": "digital_asset",
+                "condition": "all",
+                "cycle_code": "T0",
+                "business_days": 0,
+                "basis": "atomic same-day convention"
+              },
+              {
+                "asset_class": "fund",
+                "condition": "subscription or redemption",
+                "cycle_code": "T1",
+                "business_days": 1,
+                "basis": "fund cash convention"
+              }
+            ],
+            "kinds": [
+              "market_execution",
+              "fund_subscription",
+              "fund_redemption"
+            ],
+            "statuses": [
+              "pending_settlement",
+              "settled",
+              "voided"
+            ],
+            "upstream_standings": [
+              "standing",
+              "execution_corrected",
+              "execution_voided",
+              "nav_restated",
+              "nav_withdrawn"
+            ],
+            "cash_directions": [
+              "debit",
+              "credit"
+            ],
+            "correction_reasons": [
+              "wrong_settlement_date",
+              "execution_corrected",
+              "nav_restated"
+            ],
+            "void_reasons": [
+              "wrong_execution",
+              "wrong_fund_transaction",
+              "execution_voided",
+              "nav_withdrawn",
+              "duplicate_settlement"
+            ],
+            "settlement_currencies": [
+              {
+                "code": "USD",
+                "minor_units": 2
+              }
+            ],
+            "holidays_2026": [
+              {
+                "date": "2026-01-01",
+                "name": "New Year's Day"
+              },
+              {
+                "date": "2026-01-19",
+                "name": "Martin Luther King Jr. Day"
+              },
+              {
+                "date": "2026-02-16",
+                "name": "Washington's Birthday"
+              },
+              {
+                "date": "2026-05-25",
+                "name": "Memorial Day"
+              },
+              {
+                "date": "2026-06-19",
+                "name": "Juneteenth"
+              },
+              {
+                "date": "2026-07-03",
+                "name": "Independence Day (observed)"
+              },
+              {
+                "date": "2026-09-07",
+                "name": "Labor Day"
+              },
+              {
+                "date": "2026-10-12",
+                "name": "Columbus Day"
+              },
+              {
+                "date": "2026-11-11",
+                "name": "Veterans Day"
+              },
+              {
+                "date": "2026-11-26",
+                "name": "Thanksgiving Day"
+              },
+              {
+                "date": "2026-12-25",
+                "name": "Christmas Day"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reference_data_unavailable",
+              "message": "Reference catalogues could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_settlement",
+      "goal": "Full readback of one settlement by its reference, so the clerk can confirm the settled fact, the version lineage, any upstream flag and the event trail before handing the reference to PortfolioBook.",
+      "behavior": "Pure read. Returns the current version with all dates, quantities, gross and fee amounts, cash direction, net cash effect, upstream standing, void or correction reason and prior versions, plus the append-only event trail for that settlement_ref. Refuses an unknown reference. A voided record remains readable with its void_reason and full history.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement reference issued by settle_execution or settle_fund_transaction, e.g. STL-2026-000021.",
+          "name": "settlement_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000021",
+            "kind": "market_execution",
+            "status": "settled",
+            "symbol": "VTI",
+            "quote_currency": "USD",
+            "asset_class": "equity",
+            "execution_ref": "EXE-2026-0007",
+            "order_ref": "ORD-2026-0031",
+            "approval_ref": "APR-2026-0012",
+            "fund_transaction_ref": null,
+            "side": "buy",
+            "price_per_unit": 318.42,
+            "nav_per_unit": null,
+            "nav_date": null,
+            "executed_at": "2026-07-20T13:52:00Z",
+            "trade_date": "2026-07-20",
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-21",
+            "settlement_date": "2026-07-21",
+            "settled_quantity": 12,
+            "gross_cash_usd": 3821.04,
+            "fee_usd": 1.0,
+            "cash_amount_usd": 3821.04,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 3822.04,
+            "cash_amount_interpretation": "gross consideration; fee_usd is stated separately and net_cash_effect_usd is the net magnitude",
+            "version": 1,
+            "prior_versions": [],
+            "correction_reason": null,
+            "void_reason": null,
+            "upstream_standing": "standing",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "settlement_clerk",
+            "settled_at": "2026-07-20T14:00:00Z",
+            "events": [
+              {
+                "event_ref": "SEV-2026-000041",
+                "event_code": "settlement_recorded",
+                "at": "2026-07-20T14:00:00Z",
+                "actor": "settlement_clerk",
+                "note": null,
+                "version_after": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_settlement",
+              "message": "No settlement exists for reference STL-2026-999999.",
+              "field": "settlement_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_handoffs",
+      "goal": "Lets the clerk find any execution or fund transaction already recorded locally, including ones already settled or voided, by its upstream reference or order, so a reference can be looked up for settlement, correction or void.",
+      "behavior": "Pure read over the two handoff tables. subject_type selects executions or fund transactions. Filters are conjunctive and match exact references or symbols; rows include the handoff's current version, its status, its live settlement_ref and its settled/unsettled quantities so a fully settled execution is visibly distinguished from one with an unsettled remainder. Ordered by recorded_at descending.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Required: execution or fund_transaction.",
+          "enum": [
+            "execution",
+            "fund_transaction"
+          ],
+          "name": "subject_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact instrument symbol (executions) or fund symbol (fund transactions).",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional TradingDesk order reference; valid only for executions.",
+          "nullable": true,
+          "name": "order_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact execution_ref or fund_transaction_ref to look up.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional upstream status: active or voided for executions; published, restated or withdrawn for fund transactions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_type": "execution",
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "handoffs": [
+              {
+                "execution_ref": "EXE-2026-0007",
+                "order_ref": "ORD-2026-0031",
+                "approval_ref": "APR-2026-0012",
+                "symbol": "VTI",
+                "quote_currency": "USD",
+                "asset_class": "equity",
+                "side": "buy",
+                "filled_quantity": 12,
+                "price": 318.42,
+                "fee_usd": 1.0,
+                "trade_date": "2026-07-20",
+                "executed_at": "2026-07-20T13:52:00Z",
+                "venue_trade_ref": "VNU-88213",
+                "version": 1,
+                "status": "active",
+                "void_reason": null,
+                "settlement_ref": null,
+                "settled_quantity": 0,
+                "unsettled_quantity": 12,
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "updated_at": "2026-07-20T14:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_subject_type",
+              "message": "subject_type must be execution or fund_transaction.",
+              "field": "subject_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_events",
+      "goal": "Reads the append-only trail across settlements and handoffs so the clerk can show when a handoff was corrected, a NAV restated, or a settlement voided.",
+      "behavior": "Pure read over SettlementEvent, ordered by event_ref ascending. subject_type plus subject_ref scope the trail to one settlement, execution handoff or fund transaction handoff; event_code filters by kind of event. Omitting filters returns the most recent events across all subjects. Refuses a subject_ref that does not exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional settlement, execution_handoff or fund_transaction_handoff.",
+          "nullable": true,
+          "name": "subject_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional settlement_ref, execution_ref or fund_transaction_ref.",
+          "nullable": true,
+          "name": "subject_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional handoff_recorded, handoff_corrected, handoff_voided, nav_restated, nav_withdrawn, upstream_flagged, settlement_recorded, settlement_confirmed, settlement_corrected or settlement_voided.",
+          "nullable": true,
+          "name": "event_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "limit": 50,
+            "offset": 0,
+            "events": [
+              {
+                "event_ref": "SEV-2026-000038",
+                "subject_type": "execution_handoff",
+                "subject_ref": "EXE-2026-0007",
+                "event_code": "handoff_recorded",
+                "at": "2026-07-20T14:00:00Z",
+                "actor": "settlement_clerk",
+                "note": null,
+                "version_after": 1
+              },
+              {
+                "event_ref": "SEV-2026-000041",
+                "subject_type": "settlement",
+                "subject_ref": "STL-2026-000021",
+                "event_code": "settlement_recorded",
+                "at": "2026-07-20T14:00:00Z",
+                "actor": "settlement_clerk",
+                "note": null,
+                "version_after": 1
+              },
+              {
+                "event_ref": "SEV-2026-000047",
+                "subject_type": "execution_handoff",
+                "subject_ref": "EXE-2026-0007",
+                "event_code": "handoff_corrected",
+                "at": "2026-07-20T15:00:00Z",
+                "actor": "settlement_clerk",
+                "note": "TradingDesk version 2 reduced filled quantity to 10",
+                "version_after": 2
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_subject",
+              "message": "No subject exists for settlement STL-2026-999999.",
+              "field": "subject_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_queue",
+      "goal": "The clerk's work queue: executions and fund transactions received with no live settlement, plus live settlements still pending, so the operator can pick the next item to settle or confirm.",
+      "behavior": "Pure read over local handoffs and settlements. Returns rows of queue_type execution_awaiting_settlement (active handoff, no live settlement), fund_transaction_awaiting_settlement (published-NAV handoff, no live settlement), pending_settlement_due (settlement_date on or before the New York date of current_time) and pending_settlement_not_due (settlement_date still ahead). Each row carries the subject reference, its derived standard_settlement_date, its due_on date and any blockers from preview_settlement, so an item can be handed straight to settle_execution, settle_fund_transaction or confirm_settlement. Filters are conjunctive; results are ordered by due_on then subject_ref, offset by limit/offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of execution_awaiting_settlement, fund_transaction_awaiting_settlement, pending_settlement_due, pending_settlement_not_due; omit for all four.",
+          "enum": [
+            "execution_awaiting_settlement",
+            "fund_transaction_awaiting_settlement",
+            "pending_settlement_due",
+            "pending_settlement_not_due",
+            null
+          ],
+          "nullable": true,
+          "name": "queue_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact instrument or fund symbol, e.g. BTC-USD or TICBAL.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound YYYY-MM-DD on the row's due_on date.",
+          "nullable": true,
+          "name": "due_on_or_before",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "rows": [
+              {
+                "queue_type": "execution_awaiting_settlement",
+                "subject_ref": "EXE-2026-0007",
+                "due_on": "2026-07-21",
+                "blockers": [],
+                "execution": {
+                  "execution_ref": "EXE-2026-0007",
+                  "order_ref": "ORD-2026-0031",
+                  "approval_ref": "APR-2026-0012",
+                  "symbol": "VTI",
+                  "quote_currency": "USD",
+                  "asset_class": "equity",
+                  "side": "buy",
+                  "filled_quantity": 12,
+                  "price": 318.42,
+                  "fee_usd": 1.0,
+                  "trade_date": "2026-07-20",
+                  "executed_at": "2026-07-20T13:52:00Z",
+                  "version": 1,
+                  "status": "active",
+                  "standard_settlement_date": "2026-07-21"
+                }
+              },
+              {
+                "queue_type": "fund_transaction_awaiting_settlement",
+                "subject_ref": "FND-2026-0044",
+                "due_on": "2026-07-20",
+                "blockers": [],
+                "fund_transaction": {
+                  "fund_transaction_ref": "FND-2026-0044",
+                  "kind": "subscription",
+                  "fund_symbol": "TICBAL",
+                  "units": 210.5,
+                  "nav_per_unit": 23.72,
+                  "nav_date": "2026-07-17",
+                  "nav_status": "published",
+                  "trade_date": "2026-07-17",
+                  "order_received_at": "2026-07-17T18:10:00Z",
+                  "fee_usd": 0,
+                  "standard_settlement_date": "2026-07-20"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "queue_type is not one of the documented values.",
+              "field": "queue_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlements",
+      "goal": "Recovery and reconciliation search across settlements so the clerk can find the live or voided settlement for an execution, order or fund transaction, or everything due in a date window.",
+      "behavior": "Pure read over SettlementRecord. Filters are conjunctive; a window matches settlement_date inclusive on both bounds. Rows are the current version of each record, including voided ones, ordered by recorded_at descending, with the gross amount, fee, direction, status and upstream standing visible. limit/offset paginate the result set.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional pending_settlement, settled or voided.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional market_execution, fund_subscription or fund_redemption.",
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact instrument or fund symbol.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional source execution reference.",
+          "nullable": true,
+          "name": "execution_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional source order reference.",
+          "nullable": true,
+          "name": "order_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional source fund transaction reference.",
+          "nullable": true,
+          "name": "fund_transaction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound YYYY-MM-DD on settlement_date.",
+          "nullable": true,
+          "name": "settlement_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound YYYY-MM-DD on settlement_date.",
+          "nullable": true,
+          "name": "settlement_date_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "settlements": [
+              {
+                "settlement_ref": "STL-2026-000021",
+                "kind": "market_execution",
+                "status": "settled",
+                "symbol": "VTI",
+                "quote_currency": "USD",
+                "asset_class": "equity",
+                "execution_ref": "EXE-2026-0007",
+                "order_ref": "ORD-2026-0031",
+                "approval_ref": "APR-2026-0012",
+                "fund_transaction_ref": null,
+                "trade_date": "2026-07-20",
+                "standard_settlement_date": "2026-07-21",
+                "settlement_date": "2026-07-21",
+                "settled_quantity": 12,
+                "cash_amount_usd": 3821.04,
+                "fee_usd": 1.0,
+                "cash_direction": "debit",
+                "net_cash_effect_usd": 3822.04,
+                "version": 1,
+                "upstream_standing": "standing",
+                "void_reason": null,
+                "recorded_at": "2026-07-20T14:00:00Z",
+                "settled_at": "2026-07-20T14:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "settlement_date_from is later than settlement_date_to.",
+              "field": "settlement_date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_settlement",
+      "goal": "Input-discovery and dry run for one execution or fund transaction: shows the derived cycle, standard settlement date, cash amounts, direction and any blocker before the clerk commits a settlement.",
+      "behavior": "Pure read; writes nothing. Accepts exactly one of execution_ref or fund_transaction_ref, plus an optional proposed settlement_date. Derives the cycle code from asset class (equity T1; currency_pair T1 when the symbol is USD/CAD or USDCAD otherwise T2; digital_asset T0; fund T1), computes standard_settlement_date by advancing trade_date that many US business days skipping weekends and the 2026 holidays, and computes settled_quantity, gross_cash_usd, fee_usd, cash_direction and net_cash_effect_usd from the handoff. Validates a proposed settlement_date: it must be a business day, not earlier than trade_date, and not earlier than standard_settlement_date; an invalid proposal returns the row with that blocker listed rather than refusing. Blockers also cover: unknown reference, voided execution, withdrawn NAV, no live handoff, an execution already holding a live settlement, and (when reporting) a settlement_date still ahead of today. Returns would_be_status, which is settled when settlement_date is on or before the New York date of current_time and pending_settlement otherwise.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Execution handoff to preview; mutually exclusive with fund_transaction_ref.",
+          "nullable": true,
+          "name": "execution_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fund transaction handoff to preview; mutually exclusive with execution_ref.",
+          "nullable": true,
+          "name": "fund_transaction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional proposed settlement date YYYY-MM-DD to validate; it must be a US business day on or after the standard date. Omit to see the standard date only.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_type": "execution",
+            "subject_ref": "EXE-2026-0007",
+            "kind": "market_execution",
+            "symbol": "VTI",
+            "quote_currency": "USD",
+            "asset_class": "equity",
+            "trade_date": "2026-07-20",
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-21",
+            "proposed_settlement_date": "2026-07-21",
+            "settlement_date": "2026-07-21",
+            "would_be_status": "pending_settlement",
+            "settled_quantity": 12,
+            "price_per_unit": 318.42,
+            "nav_per_unit": null,
+            "nav_date": null,
+            "gross_cash_usd": 3821.04,
+            "fee_usd": 1.0,
+            "cash_amount_usd": 3821.04,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 3822.04,
+            "blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_subject",
+              "message": "Provide exactly one of execution_ref or fund_transaction_ref.",
+              "field": "fund_transaction_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_execution_correction",
+      "goal": "Mirrors TradingDesk's correct_execution so the clerk's copy carries the venue's corrected quantity, price, fee or instant, and any settlement already built on the old values is flagged for correction.",
+      "behavior": "Accepts a strictly higher version than the handoff currently holds, replacing filled_quantity, price, fee_usd, executed_at and trade_date under the same execution_ref while pushing the previous value set onto prior_versions. Validations match record_execution_handoff plus version ordering. Refuses a version equal to or lower than the current one, a handoff that is voided (a voided execution is terminal here; TradingDesk's replacement facts arrive as a new execution_ref), and values that would lower filled_quantity below an already settled quantity. A live settlement (pending_settlement or settled) on this execution is set upstream_standing execution_corrected and an upstream_flagged event is appended; the settlement's stored amounts are untouched until correct_settlement runs. Returns the updated handoff with its new standard_settlement_date and the affected settlement_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Handoff identity previously recorded.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "TradingDesk's new version, strictly greater than the stored version.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected filled quantity, greater than 0.",
+          "name": "filled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected price per unit, greater than 0.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected fee in USD, 0 or more.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected trade date YYYY-MM-DD in America/New_York.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected execution instant, ISO-8601, not later than current_time.",
+          "name": "executed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected venue trade reference; omit to keep the stored one.",
+          "nullable": true,
+          "name": "venue_trade_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution_ref": "EXE-2026-0007",
+            "version": 2,
+            "status": "active",
+            "filled_quantity": 10,
+            "price": 318.42,
+            "fee_usd": 1.0,
+            "trade_date": "2026-07-20",
+            "executed_at": "2026-07-20T13:52:00Z",
+            "prior_versions": [
+              {
+                "version": 1,
+                "filled_quantity": 12,
+                "price": 318.42,
+                "fee_usd": 1.0,
+                "trade_date": "2026-07-20",
+                "executed_at": "2026-07-20T13:52:00Z",
+                "superseded_at": "2026-07-20T14:40:00Z"
+              }
+            ],
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-21",
+            "settlement_ref": "STL-2026-000021",
+            "settlement_upstream_standing": "execution_corrected",
+            "updated_at": "2026-07-20T14:40:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_increasing",
+              "message": "version 1 is not greater than the stored version 1.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_execution_handoff",
+      "goal": "Records TradingDesk's execution as this desk's local copy so it can be previewed and settled; the clerk transcribes the venue's facts and cannot alter them.",
+      "behavior": "Creates an ExecutionHandoff at version 1 with status active and appends a handoff_recorded event. Validates: execution_ref and order_ref and approval_ref non-empty and not already recorded at this version; filled_quantity greater than 0; price greater than 0; fee_usd 0 or more (USD is the only fee currency); asset_class one of equity, currency_pair or digital_asset; executed_at not later than current_time; trade_date equal to the America/New_York calendar date of executed_at. Refusals leave all state unchanged. Returns the stored handoff plus its derived standard_settlement_date and cycle code from the asset-class cycle table, so the clerk knows what settle_execution will accept. A cancelled order remainder never reaches this tool because TradingDesk creates no execution for it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Execution reference from TradingDesk, e.g. EXE-2026-0007.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TradingDesk order reference, e.g. ORD-2026-0031.",
+          "name": "order_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PortfolioBook approved instruction reference, e.g. APR-2026-0012.",
+          "name": "approval_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Executed instrument symbol, e.g. BTC-USD, VTI or USD/CAD.",
+          "name": "symbol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Quote currency of the instrument, e.g. USD or CAD.",
+          "name": "quote_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "equity, currency_pair or digital_asset; selects T1, T1/T2 or T0.",
+          "enum": [
+            "equity",
+            "currency_pair",
+            "digital_asset"
+          ],
+          "name": "asset_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "buy (USD debit) or sell (USD credit).",
+          "enum": [
+            "buy",
+            "sell"
+          ],
+          "name": "side",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Filled quantity in instrument units, greater than 0.",
+          "name": "filled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Execution price per unit in the quote currency, greater than 0.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Venue fee in USD, 0 or more.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trade date YYYY-MM-DD in America/New_York.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Execution instant, ISO-8601 with offset or Z.",
+          "name": "executed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Simulated venue trade reference kept for audit.",
+          "name": "venue_trade_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution_ref": "EXE-2026-0007",
+            "order_ref": "ORD-2026-0031",
+            "approval_ref": "APR-2026-0012",
+            "symbol": "VTI",
+            "quote_currency": "USD",
+            "asset_class": "equity",
+            "side": "buy",
+            "filled_quantity": 12,
+            "price": 318.42,
+            "fee_usd": 1.0,
+            "trade_date": "2026-07-20",
+            "executed_at": "2026-07-20T13:52:00Z",
+            "venue_trade_ref": "VNU-88213",
+            "version": 1,
+            "status": "active",
+            "void_reason": null,
+            "settlement_ref": null,
+            "settled_quantity": 0,
+            "unsettled_quantity": 12,
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-21",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "trade_date_mismatch",
+              "message": "trade_date 2026-07-19 is not the America/New_York date of executed_at 2026-07-20T13:52:00Z.",
+              "field": "trade_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_execution_void",
+      "goal": "Mirrors TradingDesk's void_execution so the clerk stops treating the execution as settleable and sees that any settlement built on it must be voided.",
+      "behavior": "Sets the handoff status voided with the supplied void_reason and appends a handoff_voided event. A live settlement on the execution is set upstream_standing execution_voided and flagged with an upstream_flagged event; the settlement itself is not changed and must be retired with void_settlement, after which the execution_ref is terminal and cannot be settled or corrected. Refuses an already voided handoff and an unknown execution_ref. Returns the voided handoff with its affected settlement_ref and that settlement's current status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Handoff identity previously recorded.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TradingDesk's void reason, e.g. erroneous_execution, busted_trade or duplicate_execution.",
+          "name": "void_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "execution_ref": "EXE-2026-0007",
+            "version": 2,
+            "status": "voided",
+            "void_reason": "busted_trade",
+            "settlement_ref": "STL-2026-000021",
+            "settlement_status": "settled",
+            "settlement_upstream_standing": "execution_voided",
+            "unsettled_quantity": 12,
+            "updated_at": "2026-07-20T15:10:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_voided",
+              "message": "Execution EXE-2026-0007 is already voided.",
+              "field": "execution_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fund_nav_update",
+      "goal": "Mirrors FundDesk restating or withdrawing the NAV so a settlement priced on the old NAV is flagged for correction, or flagged for void when the NAV is withdrawn.",
+      "behavior": "Replaces nav_per_unit and nav_date with the newly published values and sets nav_status to restated (a new NAV superseding the earlier one), withdrawn (no valid NAV for the transaction) or published (restoring a withdrawn transaction once FundDesk publishes a NAV again); pushes the previous NAV onto nav_history and appends a nav_restated, nav_withdrawn or handoff_corrected event. A live settlement on the transaction is set upstream_standing nav_restated or nav_withdrawn with an upstream_flagged event; its stored amounts are untouched until correct_settlement (restated) or void_settlement (withdrawn) runs. Refuses an unknown transaction, a nav_date later than trade_date, a nav_per_unit or nav_date missing while nav_status is restated or published, and a withdrawal that omits a note. Returns the transaction and its affected settlement_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Handoff identity previously recorded.",
+          "name": "fund_transaction_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "restated, withdrawn, or published to restore a withdrawn transaction.",
+          "enum": [
+            "published",
+            "restated",
+            "withdrawn"
+          ],
+          "name": "nav_status",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement NAV per unit in USD; required unless nav_status is withdrawn.",
+          "nullable": true,
+          "name": "nav_per_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Valuation date YYYY-MM-DD of the replacement NAV; required unless withdrawn and never later than trade_date.",
+          "nullable": true,
+          "name": "nav_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "FundDesk's stated reason; required when nav_status is withdrawn.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fund_transaction_ref": "FND-2026-0044",
+            "kind": "subscription",
+            "fund_symbol": "TICBAL",
+            "units": 210.5,
+            "nav_per_unit": 23.78,
+            "nav_date": "2026-07-17",
+            "nav_status": "restated",
+            "nav_history": [
+              {
+                "nav_per_unit": 23.72,
+                "nav_status": "published",
+                "note": null,
+                "received_at": "2026-07-20T14:00:00Z"
+              },
+              {
+                "nav_per_unit": 23.78,
+                "nav_status": "restated",
+                "note": "FundDesk corrected the 2026-07-17 NAV",
+                "received_at": "2026-07-20T15:20:00Z"
+              }
+            ],
+            "settlement_ref": "STL-2026-000022",
+            "settlement_upstream_standing": "nav_restated",
+            "updated_at": "2026-07-20T15:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nav_date_after_trade_date",
+              "message": "nav_date 2026-07-18 is later than trade_date 2026-07-17.",
+              "field": "nav_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_fund_transaction",
+      "goal": "Records FundDesk's subscription or redemption with its dated published NAV so the clerk can settle USD cash at that NAV, with no market order or execution involved.",
+      "behavior": "Creates a FundTransactionHandoff with nav_status published and appends a handoff_recorded event. Validates: fund_transaction_ref not already recorded; kind subscription or redemption; quote_currency USD; units greater than 0; nav_per_unit greater than 0 with a nav_date (an unpublished or missing NAV is refused so the case stays in the queue rather than being settled on an estimate); nav_date not later than trade_date; trade_date equal to the New York date of order_received_at; order_received_at not later than current_time; fee_usd 0 or more, and for a redemption not exceeding units times nav_per_unit. approval_ref is stored when supplied so the settlement can be linked back to the club instruction. Returns the stored transaction with its derived standard_settlement_date and cash_direction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "FundDesk fund transaction reference, e.g. FND-2026-0044.",
+          "name": "fund_transaction_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "subscription or redemption; fixes the cash direction.",
+          "enum": [
+            "subscription",
+            "redemption"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Balanced fund symbol from FundDesk, e.g. TICBAL.",
+          "name": "fund_symbol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be USD; this desk settles no other cash currency.",
+          "name": "quote_currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Fund units subscribed or redeemed, greater than 0.",
+          "name": "units",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Published dated NAV per unit in USD, greater than 0.",
+          "name": "nav_per_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Valuation date YYYY-MM-DD of that NAV; not later than trade_date.",
+          "name": "nav_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Instant FundDesk received the order, ISO-8601.",
+          "name": "order_received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fund order trade date YYYY-MM-DD in America/New_York.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Fund fee in USD, 0 or more; for a redemption no more than gross proceeds.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional PortfolioBook approved instruction reference for the fund decision.",
+          "nullable": true,
+          "name": "approval_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fund_transaction_ref": "FND-2026-0044",
+            "kind": "subscription",
+            "fund_symbol": "TICBAL",
+            "quote_currency": "USD",
+            "approval_ref": "APR-2026-0013",
+            "units": 210.5,
+            "nav_per_unit": 23.72,
+            "nav_date": "2026-07-17",
+            "nav_status": "published",
+            "order_received_at": "2026-07-17T18:10:00Z",
+            "trade_date": "2026-07-17",
+            "fee_usd": 0,
+            "settlement_ref": null,
+            "settled_units": 0,
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-20",
+            "cash_direction": "debit",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nav_not_published",
+              "message": "nav_per_unit and nav_date are required: a fund settlement must name a published dated NAV.",
+              "field": "nav_per_unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_execution",
+      "goal": "Records the dated USD settlement for one TradingDesk execution and issues the settlement_ref PortfolioBook consumes; the clerk confirms dates and quantities but cannot overwrite the venue's facts.",
+      "behavior": "Preconditions: an active execution handoff exists, is not voided, has no live settlement, and its executed_at is not later than current_time. settled_quantity must equal the handoff filled_quantity, price_per_unit the handoff price, fee_usd the handoff fee_usd and trade_date the handoff trade_date; any mismatch is refused rather than stored. settlement_date is optional: omitted, it is the derived standard date; supplied, it must be a business day on or after the standard date (a longer agreed date is allowed, a shorter one is refused). Assigns the next settlement_ref, computes gross_cash_usd, cash_amount_usd, net_cash_effect_usd and cash_direction (buy debit, sell credit), sets status settled when settlement_date is on or before the New York date of current_time and pending_settlement otherwise, links settlement_ref onto the handoff, and appends a settlement_recorded event. Returns the complete record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Execution handoff reference, e.g. EXE-2026-0007.",
+          "name": "execution_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Quantity settled; must equal the handoff filled_quantity.",
+          "name": "settled_quantity",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Price per unit; must equal the handoff price.",
+          "name": "price_per_unit",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD fee; must equal the handoff fee_usd.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Trade date YYYY-MM-DD; must equal the handoff trade_date.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional confirmed settlement date YYYY-MM-DD; a business day on or after the standard date. Defaults to the standard date.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note stored on the settlement_recorded event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000021",
+            "kind": "market_execution",
+            "status": "pending_settlement",
+            "symbol": "VTI",
+            "quote_currency": "USD",
+            "asset_class": "equity",
+            "execution_ref": "EXE-2026-0007",
+            "order_ref": "ORD-2026-0031",
+            "approval_ref": "APR-2026-0012",
+            "fund_transaction_ref": null,
+            "side": "buy",
+            "price_per_unit": 318.42,
+            "nav_per_unit": null,
+            "nav_date": null,
+            "executed_at": "2026-07-20T13:52:00Z",
+            "trade_date": "2026-07-20",
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-21",
+            "settlement_date": "2026-07-21",
+            "settled_quantity": 12,
+            "gross_cash_usd": 3821.04,
+            "fee_usd": 1.0,
+            "cash_amount_usd": 3821.04,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 3822.04,
+            "version": 1,
+            "prior_versions": [],
+            "correction_reason": null,
+            "void_reason": null,
+            "upstream_standing": "standing",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "settlement_clerk",
+            "settled_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "handoff_fact_mismatch",
+              "message": "settled_quantity 11 does not equal the execution filled_quantity 12.",
+              "field": "settled_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "settle_fund_transaction",
+      "goal": "Records the dated USD settlement for a FundDesk subscription or redemption at its published NAV and issues the settlement_ref PortfolioBook consumes; no market order or execution is involved.",
+      "behavior": "Preconditions: a fund transaction handoff exists with nav_status published or restated, no live settlement, and order_received_at not later than current_time. settled_units must equal the handoff units, nav_per_unit and nav_date must equal the currently published NAV on the handoff, trade_date must equal the handoff trade_date, and fee_usd must equal the handoff fee_usd; a redemption fee above gross proceeds is refused. settlement_date is optional: omitted, it is the derived standard date (trade_date plus one US business day); supplied, it must be a business day on or after that standard date. cash_direction is derived from kind (subscription debit, redemption credit) and is not caller-supplied. Computes gross_cash_usd, cash_amount_usd and net_cash_effect_usd, sets status settled when settlement_date is on or before the New York date of current_time and pending_settlement otherwise, links settlement_ref onto the handoff, and appends a settlement_recorded event. Returns the complete record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Fund transaction handoff reference, e.g. FND-2026-0044.",
+          "name": "fund_transaction_ref",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Fund units settled; must equal the handoff units.",
+          "name": "settled_units",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "NAV per unit used; must equal the published NAV on the handoff.",
+          "name": "nav_per_unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Valuation date YYYY-MM-DD of that NAV; must equal the handoff nav_date.",
+          "name": "nav_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD fee; must equal the handoff fee_usd.",
+          "name": "fee_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fund trade date YYYY-MM-DD; must equal the handoff trade_date.",
+          "name": "trade_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional confirmed settlement date YYYY-MM-DD; a business day on or after the standard date. Defaults to the standard date.",
+          "nullable": true,
+          "name": "settlement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note stored on the settlement_recorded event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000022",
+            "kind": "fund_subscription",
+            "status": "settled",
+            "symbol": "TICBAL",
+            "quote_currency": "USD",
+            "asset_class": "fund",
+            "execution_ref": null,
+            "order_ref": null,
+            "approval_ref": "APR-2026-0013",
+            "fund_transaction_ref": "FND-2026-0044",
+            "side": null,
+            "price_per_unit": null,
+            "nav_per_unit": 23.72,
+            "nav_date": "2026-07-17",
+            "executed_at": null,
+            "trade_date": "2026-07-17",
+            "settlement_cycle_code": "T1",
+            "standard_settlement_date": "2026-07-20",
+            "settlement_date": "2026-07-20",
+            "settled_quantity": 210.5,
+            "gross_cash_usd": 4993.06,
+            "fee_usd": 0,
+            "cash_amount_usd": 4993.06,
+            "cash_direction": "debit",
+            "net_cash_effect_usd": 4993.06,
+            "version": 1,
+            "prior_versions": [],
+            "correction_reason": null,
+            "void_reason": null,
+            "upstream_standing": "standing",
+            "recorded_at": "2026-07-20T14:00:00Z",
+            "recorded_by": "settlement_clerk",
+            "settled_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nav_mismatch",
+              "message": "nav_per_unit 23.50 does not equal the published NAV 23.72 dated 2026-07-17.",
+              "field": "nav_per_unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_settlement",
+      "goal": "Retires a settlement recorded against the wrong execution or fund transaction, a duplicate, or one whose execution was voided or NAV withdrawn, keeping the reference resolvable and releasing the handoff for a correct settlement.",
+      "behavior": "Preconditions: the record exists and is not already voided. Sets status voided, records void_reason, clears the live settlement link on the source handoff so it can be settled afresh with a new settlement_ref, and appends a settlement_voided event. The record and all its prior versions remain readable through get_settlement and list_settlements; the settlement_ref is never reassigned. A voided settlement cannot be confirmed or corrected. Returns the voided record plus the released handoff reference and its resulting settled_quantity.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Settlement reference to retire, e.g. STL-2026-000021.",
+          "name": "settlement_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_execution, wrong_fund_transaction, execution_voided, nav_withdrawn or duplicate_settlement.",
+          "enum": [
+            "wrong_execution",
+            "wrong_fund_transaction",
+            "execution_voided",
+            "nav_withdrawn",
+            "duplicate_settlement"
+          ],
+          "name": "void_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk note stored on the settlement_voided event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_ref": "STL-2026-000021",
+            "kind": "market_execution",
+            "status": "voided",
+            "void_reason": "execution_voided",
+            "version": 1,
+            "upstream_standing": "execution_voided",
+            "symbol": "VTI",
+            "trade_date": "2026-07-20",
+            "settlement_date": "2026-07-21",
+            "settled_quantity": 12,
+            "cash_amount_usd": 3821.04,
+            "fee_usd": 1.0,
+            "cash_direction": "debit",
+            "released_handoff": {
+              "subject_type": "execution",
+              "subject_ref": "EXE-2026-0007",
+              "status": "voided",
+              "settlement_ref": null,
+              "settled_quantity": 0,
+              "unsettled_quantity": 12
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_voided",
+              "message": "Settlement STL-2026-000021 is already voided.",
+              "field": "settlement_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

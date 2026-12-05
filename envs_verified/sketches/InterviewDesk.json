@@ -1,0 +1,2451 @@
+{
+  "name": "InterviewDesk",
+  "description": "The Cedar Bench Kitchen hiring panel's interview console in Boise, Idaho: the panel coordinator receives shortlisted applications, proposes and confirms interview slots, records attendance and cancels or reschedules bookings, then records an advance-to-offer or decline decision returned to the recruiter by application reference.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ShortlistHandoff",
+      "role": "Intake record of the shortlist ApplicationDesk released to the employer panel; it carries the submitted resume and preference versions plus the public-safe candidate contact facts the panel is allowed to see, and it anchors the interview case.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_shortlist_handoff (received_at = current_time), listed by list_shortlist_handoffs, shown inside get_interview, set closed by record_application_withdrawal when its case closes on a notice, and retired by void_shortlist_handoff. Only a handoff that is closed or voided frees the application for a new handoff, and a withdrawn notice blocks a new handoff for that application permanently.",
+      "fields": [
+        {
+          "name": "shortlist_reference",
+          "type": "string",
+          "description": "ApplicationDesk's released shortlist identifier, e.g. SHORT-118; the handoff identity and the reference the recruiter quotes back."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Candidate-facing application identifier, e.g. APP-3107; keys the case, the appointments and the decision returned downstream."
+        },
+        {
+          "name": "candidate_reference",
+          "type": "string",
+          "description": "OpeningBoard candidate identifier supplied by ApplicationDesk, e.g. CAND-2214."
+        },
+        {
+          "name": "requisition_reference",
+          "type": "string",
+          "description": "RequisitionDesk requisition the application was screened against, e.g. REQ-26-0142."
+        },
+        {
+          "name": "requisition_version",
+          "type": "integer",
+          "description": "Requisition version the shortlist was screened against; recorded, never edited here."
+        },
+        {
+          "name": "submitted_resume_version",
+          "type": "integer",
+          "description": "OpeningBoard resume version the application was submitted with."
+        },
+        {
+          "name": "submitted_preference_version",
+          "type": "integer",
+          "description": "OpeningBoard preference version the application was submitted with; later preference changes stay in OpeningBoard."
+        },
+        {
+          "name": "candidate_full_name",
+          "type": "string",
+          "description": "Candidate name as submitted, shown to the panel."
+        },
+        {
+          "name": "candidate_phone",
+          "type": "string",
+          "description": "Submitted phone number, shown to the panel."
+        },
+        {
+          "name": "candidate_email",
+          "type": "string",
+          "description": "Submitted email address, shown to the panel."
+        },
+        {
+          "name": "candidate_location",
+          "type": "string",
+          "description": "Submitted location, e.g. Boise, ID."
+        },
+        {
+          "name": "desired_shift",
+          "type": "string",
+          "description": "Submitted shift preference, e.g. evening; a submitted value only, not the candidate's later preference history."
+        },
+        {
+          "name": "max_commute_minutes",
+          "type": "integer",
+          "description": "Submitted maximum commute in minutes."
+        },
+        {
+          "name": "min_hourly_rate",
+          "type": "number",
+          "description": "Submitted pay floor in USD per hour, carried for reporting only; it never becomes offer terms."
+        },
+        {
+          "name": "contact_method",
+          "type": "string",
+          "description": "Submitted contact channel: email, phone or text."
+        },
+        {
+          "name": "panel_note",
+          "type": "string",
+          "description": "The one specific note the recruiter included with the shortlist, or null; the panel never receives the recruiter's private note history."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "When ApplicationDesk released the shortlist, ISO 8601 UTC; must not be later than current_time."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When this desk recorded the handoff, ISO 8601 UTC; set to current_time."
+        },
+        {
+          "name": "case_status",
+          "type": "string",
+          "description": "active while its case is live, closed when the case closed on a withdrawal or re-screen notice, voided after void_shortlist_handoff; the record is retained in every state."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Mandatory reason recorded when the handoff is voided; null otherwise."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "When the handoff was voided, ISO 8601 UTC; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "InterviewCase",
+      "role": "The panel's working case for one application: it links the handoff, the proposed slots, the current appointment, attendance and the decision, and is the object get_interview and list_interviews expose.",
+      "visibility": "direct",
+      "lifecycle": "Opened by record_shortlist_handoff in status open; scheduled by confirm_interview; awaiting_decision once a decisive attendance is recorded; decision_recorded by record_panel_decision or supersede_panel_decision (still open to supersession); closed by record_application_withdrawal or void_shortlist_handoff. cancel_interview and a not_held or panel no-show attendance return it to open so fresh slots can be proposed.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Local case identifier generated at handoff intake, e.g. CASE-2001."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "The application this case serves; at most one non-closed case exists per application_reference."
+        },
+        {
+          "name": "shortlist_reference",
+          "type": "string",
+          "description": "The handoff that opened the case."
+        },
+        {
+          "name": "requisition_reference",
+          "type": "string",
+          "description": "Requisition the case is screened against, copied from the handoff for readback."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open, scheduled, awaiting_decision, decision_recorded or closed; only closed is read-only apart from readback."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the handoff was received."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the case closed; null while live."
+        },
+        {
+          "name": "close_reason_code",
+          "type": "string",
+          "description": "application_withdrawn, returned_for_rescreen or handoff_voided; null while live."
+        },
+        {
+          "name": "current_appointment_reference",
+          "type": "string",
+          "description": "The single live appointment, or null when none is confirmed; cleared by cancel_interview, by a not_held attendance and by a withdrawal notice."
+        },
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "The current panel decision, or null before one is recorded."
+        },
+        {
+          "name": "withdrawal_notice",
+          "type": "object",
+          "description": "Notice recorded by record_application_withdrawal: notice_type (withdrawn or returned_for_rescreen), notified_at, reason, peer_reference; null when none arrived."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the last state change on the case."
+        }
+      ]
+    },
+    {
+      "name": "InterviewSlot",
+      "role": "A proposed interview time offered against a case; confirming exactly one produces the appointment, and unused proposals expire at their start.",
+      "visibility": "direct",
+      "lifecycle": "Created proposed by request_interview; set confirmed by confirm_interview; withdrawn on selection of another slot, on reschedule, on cancel, on withdrawal notice or on handoff void; a still-proposed slot whose starts_at has passed is rendered expired by reads and can no longer be confirmed.",
+      "fields": [
+        {
+          "name": "slot_reference",
+          "type": "string",
+          "description": "Local proposal identifier, e.g. SLOT-5001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the proposal belongs to."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Application the proposal serves, for filtering."
+        },
+        {
+          "name": "interview_stage_code",
+          "type": "string",
+          "description": "practical_assessment, panel_interview or follow_up; copied onto the appointment when confirmed."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Proposed start, ISO 8601 UTC; must be in the future and inside business hours when created."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "Proposed end, ISO 8601 UTC; starts_at plus duration_minutes."
+        },
+        {
+          "name": "local_starts_at",
+          "type": "string",
+          "description": "starts_at rendered in America/Boise, derived on output and never stored as an independent fact."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Interview length in minutes; 15 to 240."
+        },
+        {
+          "name": "location_type",
+          "type": "string",
+          "description": "physical, phone, video_conference or custom."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Venue for physical, join URL or phone bridge otherwise, e.g. Cedar Bench Kitchen, Boise, ID."
+        },
+        {
+          "name": "panel_members",
+          "type": "array",
+          "description": "Panelists carried by the proposal, each {name, role}; at least one, and overlap is checked against these names."
+        },
+        {
+          "name": "slot_status",
+          "type": "string",
+          "description": "proposed, confirmed or withdrawn as stored; reads render expired for a still-proposed slot whose starts_at has passed."
+        },
+        {
+          "name": "confirmed_appointment_reference",
+          "type": "string",
+          "description": "Appointment produced when this slot was confirmed; null otherwise."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "slot_not_selected, appointment_cancelled, interview_rescheduled, application_withdrawn, handoff_voided or slot_expired; null while live."
+        },
+        {
+          "name": "proposed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the proposal was recorded."
+        }
+      ]
+    },
+    {
+      "name": "InterviewAppointment",
+      "role": "The confirmed interview booking with its supersede chain, cancellation and attendance; the panel's evidence base for the decision and the object the recruiter and PlacementDesk can read.",
+      "visibility": "direct",
+      "lifecycle": "Created confirmed by confirm_interview or reschedule_interview; superseded by a later reschedule; corrected in place by correct_interview (audited); cancelled by cancel_interview or by a withdrawal notice; attendance recorded by record_interview_attendance, which moves it to completed, no_show or not_held. Cancelled, superseded and not_held appointments remain readable and never accept a second attendance or a new decision.",
+      "fields": [
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Local booking identifier, e.g. APPT-7001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the appointment belongs to."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Application the interview serves; the key the decision is returned under."
+        },
+        {
+          "name": "interview_stage_code",
+          "type": "string",
+          "description": "practical_assessment, panel_interview or follow_up, copied from the confirmed slot."
+        },
+        {
+          "name": "panel_members",
+          "type": "array",
+          "description": "Panelists committed to this booking, each {name, role}; at least one; no member may hold two overlapping live appointments."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Always America/Boise for this desk; local renderings derive from it."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Start instant, ISO 8601 UTC."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "End instant, ISO 8601 UTC; starts_at plus duration_minutes."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Interview length in minutes."
+        },
+        {
+          "name": "location_type",
+          "type": "string",
+          "description": "physical, phone, video_conference or custom."
+        },
+        {
+          "name": "location_detail",
+          "type": "string",
+          "description": "Venue address or join URL."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, completed, no_show, not_held, cancelled or superseded."
+        },
+        {
+          "name": "confirmed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the booking was confirmed."
+        },
+        {
+          "name": "supersedes_appointment_reference",
+          "type": "string",
+          "description": "The appointment this booking replaced; null for a first booking."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "The replacement appointment reference; null while current."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null, or {canceler_type (host|candidate|agency), reason, cancelled_at (UTC)}; a cancellation never deletes the booking or its attendance."
+        },
+        {
+          "name": "attendance",
+          "type": "object",
+          "description": "Null, or {attendance_code (attended|no_show_candidate|no_show_panel|not_held), note, recorded_at, recorded_by}; one record per appointment."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Ordered correction entries {corrected_at, reason, changed_fields, previous_values}, oldest first; empty until correct_interview runs."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the booking was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the last change."
+        }
+      ]
+    },
+    {
+      "name": "PanelDecision",
+      "role": "The panel's recorded outcome for an application — advance_to_offer or decline — which is the fact returned to the recruiter and PlacementDesk by application reference.",
+      "visibility": "direct",
+      "lifecycle": "Created current by record_panel_decision after the appointment ended with decisive attendance recorded; replaced by supersede_panel_decision, which sets the earlier decision superseded with a forward link; marked withdrawn only when void_shortlist_handoff retires a mis-keyed handoff. A withdrawal notice or re-screen notice arriving later leaves the decision unchanged and readable as the panel's historical record. Superseded and withdrawn decisions stay readable in the chain.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Local decision identifier, e.g. DEC-3001."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Application the decision answers; the recruiter and PlacementDesk read it by this key."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the decision was recorded on."
+        },
+        {
+          "name": "shortlist_reference",
+          "type": "string",
+          "description": "Handoff the case came from, returned with the decision."
+        },
+        {
+          "name": "requisition_reference",
+          "type": "string",
+          "description": "Requisition the decision relates to, for the recruiter's downstream offer."
+        },
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "The appointment whose interview the decision follows."
+        },
+        {
+          "name": "decision_code",
+          "type": "string",
+          "description": "advance_to_offer or decline only; advance_to_offer means the panel recommends the recruiter proceed, not an offer."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Closed catalog, each code bound to one decision_code and to the attendance it requires: strong_match (advance_to_offer, attended), insufficient_line_cook_experience, food_handler_certification_missing, availability_mismatch, failed_practical, communication_concerns (all decline, attended), candidate_no_show (decline, no_show_candidate), panel_no_show (decline, no_show_panel)."
+        },
+        {
+          "name": "decision_note",
+          "type": "string",
+          "description": "Panel's free-text basis, e.g. the evening shift being the only available schedule."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "When the panel decided, ISO 8601 UTC; not earlier than the appointment's ends_at and not later than current_time."
+        },
+        {
+          "name": "decided_on_local",
+          "type": "string",
+          "description": "decided_at rendered as an America/Boise calendar date, derived on output."
+        },
+        {
+          "name": "panel_members",
+          "type": "array",
+          "description": "Panelists whose decision this is, each {name, role}."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the decision was stored."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded or withdrawn."
+        },
+        {
+          "name": "supersedes_decision_reference",
+          "type": "string",
+          "description": "The decision this one replaced; null for the first decision on a case."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "The replacement decision reference; null while current."
+        },
+        {
+          "name": "supersede_reason",
+          "type": "string",
+          "description": "Mandatory reason on a replacement: panel_member_correction, decision_code_corrected, note_corrected, wrong_appointment_referenced."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "handoff_voided when the decision was retired with its mis-keyed handoff; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "InterviewEvent",
+      "role": "Append-only trail of every case, appointment and decision change, so a superseded or voided record stays accountable and the recruiter can see what changed and why.",
+      "visibility": "indirect",
+      "lifecycle": "Written by every mutating tool; read by list_interview_events and summarised in get_interview. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Local event identifier, e.g. EVT-9001."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Case the event belongs to."
+        },
+        {
+          "name": "application_reference",
+          "type": "string",
+          "description": "Application the event belongs to, for filtering by the recruiter's key."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "handoff_recorded, handoff_voided, slots_proposed, slot_confirmed, appointment_rescheduled, appointment_corrected, appointment_cancelled, attendance_recorded, decision_recorded, decision_superseded, withdrawal_recorded, case_closed."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the event."
+        },
+        {
+          "name": "local_time",
+          "type": "string",
+          "description": "at rendered in America/Boise, derived on output."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Who acted: panel_coordinator, interview_scheduler, agency_recruiter or candidate_notice."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Caller-supplied reason for the change when one was required; null otherwise."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names the event altered, e.g. [starts_at, ends_at]."
+        },
+        {
+          "name": "peer_reference",
+          "type": "string",
+          "description": "The record the event concerns, e.g. SLOT-5001, APPT-7001, DEC-3001, or a peer system reference on a notice."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_interview",
+      "goal": "Cancel a booked interview while keeping the booking, its canceler and reason on record, so the panel and the recruiter can see who ended the appointment.",
+      "behavior": "Preconditions: the appointment exists, is current and in status confirmed, and its starts_at is after current_time (an interview already under way is closed out through record_interview_attendance). On success it sets status cancelled with cancellation {canceler_type, reason, cancelled_at = current_time}, clears the case's current_appointment_reference, returns the case to open, and appends an appointment_cancelled event; any attendance already stored is never erased and the case is not closed. Refuses appointment_not_found, appointment_already_cancelled, appointment_superseded, appointment_already_started and case_closed; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking to cancel, e.g. APPT-7001.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who cancelled: host (the panel), candidate or agency.",
+          "enum": [
+            "host",
+            "candidate",
+            "agency"
+          ],
+          "name": "canceler_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the interview was cancelled, recorded on the booking and the event trail.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APPT-7001",
+              "status": "cancelled",
+              "cancellation": {
+                "canceler_type": "host",
+                "reason": "Panel conflict; rebooking for the following day.",
+                "cancelled_at": "2026-07-21T15:30:00Z"
+              },
+              "attendance": null
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "status": "open",
+              "current_appointment_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_already_started",
+              "message": "The interview has started; record attendance instead of cancelling.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_interview",
+      "goal": "Confirm exactly one proposed slot so the panel has a real booking; the resulting appointment is what attendance and the decision attach to.",
+      "behavior": "Preconditions: the case is live, the slot belongs to the case and is still proposed with starts_at after current_time, no current appointment exists on the case, and no withdrawal notice blocks the application. On success it sets that slot confirmed, withdraws every other proposed slot on the case with reason slot_not_selected, creates an InterviewAppointment in status confirmed with starts/ends/location/panel frozen and confirmed_at = current_time, sets case status scheduled and current_appointment_reference, and appends a slot_confirmed event. Refuses slot_not_found, slot_expired (propose a new slot instead), slot_already_withdrawn, appointment_exists (use reschedule_interview), application_withdrawn and panel_double_booked; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The single proposal to confirm, e.g. SLOT-5001, from request_interview or get_interview.",
+          "name": "slot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APPT-7001",
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "interview_stage_code": "panel_interview",
+              "panel_members": [
+                {
+                  "name": "Dana Ruiz",
+                  "role": "head_chef"
+                }
+              ],
+              "timezone": "America/Boise",
+              "starts_at": "2026-07-23T20:00:00Z",
+              "ends_at": "2026-07-23T21:00:00Z",
+              "duration_minutes": 60,
+              "location_type": "physical",
+              "location_detail": "Cedar Bench Kitchen, Boise, ID",
+              "status": "confirmed",
+              "confirmed_at": "2026-07-20T14:05:00Z",
+              "supersedes_appointment_reference": null,
+              "superseded_by": null,
+              "cancellation": null,
+              "attendance": null,
+              "corrections": []
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "status": "scheduled",
+              "current_appointment_reference": "APPT-7001"
+            },
+            "withdrawn_slots": [
+              "SLOT-5002"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_expired",
+              "message": "This proposal has passed and can no longer be confirmed.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_interview",
+      "goal": "Fix a mis-keyed time, timezone, location or panel list on a current booking with a mandatory reason, so a wrong value never has to be carried into attendance or a decision.",
+      "behavior": "Preconditions: the appointment is current and confirmed, starts_at is after current_time, and no attendance is recorded. On success it applies only the supplied fields, keeps prior values in the appointment's corrections list {corrected_at, reason, changed_fields, previous_values}, re-checks business hours and panel overlap on the resulting record, and appends an appointment_corrected event. This repairs local keying; a genuine move of the interview time is reschedule_interview. Refuses nothing_to_correct when no correctable field is supplied, appointment_already_started, attendance_already_recorded, slot_outside_business_hours and panel_double_booked; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current booking to correct, e.g. APPT-7001.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the value was wrong and what it should be; stored on the correction entry.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected start instant, ISO 8601 date-time with offset; ends_at is recomputed.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected length in minutes, 15 to 240.",
+          "nullable": true,
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected location type: physical, phone, video_conference or custom.",
+          "enum": [
+            "physical",
+            "phone",
+            "video_conference",
+            "custom",
+            null
+          ],
+          "nullable": true,
+          "name": "location_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected venue address or join URL.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected panel list, each {name, role}; replaces the stored list when supplied.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "panel_members",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APPT-7001",
+              "status": "confirmed",
+              "starts_at": "2026-07-23T20:00:00Z",
+              "ends_at": "2026-07-23T21:00:00Z",
+              "local_starts_at": "2026-07-23T14:00:00-06:00",
+              "location_type": "physical",
+              "location_detail": "Cedar Bench Kitchen, Boise, ID",
+              "corrections": [
+                {
+                  "corrected_at": "2026-07-20T16:20:00Z",
+                  "reason": "Entered 13:00 local by mistake; the panel meets at 14:00.",
+                  "changed_fields": [
+                    "starts_at",
+                    "ends_at"
+                  ],
+                  "previous_values": {
+                    "starts_at": "2026-07-23T19:00:00Z",
+                    "ends_at": "2026-07-23T20:00:00Z"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "nothing_to_correct",
+              "message": "Supply at least one field to correct.",
+              "field": "starts_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_interview",
+      "goal": "Read one case in full — handoff, proposals, current and superseded appointments, cancellation, attendance, decision link and next permitted actions — so the coordinator knows exactly what can happen next.",
+      "behavior": "Pure read by application_reference, shortlist_reference, case_reference or appointment_reference (exactly one required). Returns the case, its handoff, every slot with slot_status rendered expired where a still-proposed slot's start has passed, the appointment chain newest first with corrections and attendance, the current decision plus superseded predecessors, and next_permitted_actions derived from stored state and current_time. Refuses unknown_reference (404-style) when nothing matches and invalid_filter when zero or several keys are supplied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application to read, e.g. APP-3107.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shortlist reference whose case should be read, e.g. SHORT-118.",
+          "nullable": true,
+          "name": "shortlist_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local case identifier, e.g. CASE-2001.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Appointment reference whose case should be read, e.g. APPT-7001.",
+          "nullable": true,
+          "name": "appointment_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "shortlist_reference": "SHORT-118",
+              "requisition_reference": "REQ-26-0142",
+              "status": "scheduled",
+              "opened_at": "2026-07-20T14:00:00Z",
+              "closed_at": null,
+              "close_reason_code": null,
+              "current_appointment_reference": "APPT-7001",
+              "decision_reference": null,
+              "withdrawal_notice": null,
+              "updated_at": "2026-07-20T14:05:00Z"
+            },
+            "handoff": {
+              "shortlist_reference": "SHORT-118",
+              "candidate_full_name": "Maya Chen",
+              "candidate_phone": "+1-208-555-0143",
+              "submitted_resume_version": 3,
+              "submitted_preference_version": 2,
+              "desired_shift": "evening",
+              "panel_note": "Available evenings only after 15:00.",
+              "case_status": "active"
+            },
+            "slots": [
+              {
+                "slot_reference": "SLOT-5001",
+                "starts_at": "2026-07-23T20:00:00Z",
+                "local_starts_at": "2026-07-23T14:00:00-06:00",
+                "slot_status": "confirmed",
+                "confirmed_appointment_reference": "APPT-7001"
+              },
+              {
+                "slot_reference": "SLOT-5002",
+                "starts_at": "2026-07-24T20:00:00Z",
+                "local_starts_at": "2026-07-24T14:00:00-06:00",
+                "slot_status": "withdrawn",
+                "withdrawn_reason": "slot_not_selected"
+              }
+            ],
+            "appointments": [
+              {
+                "appointment_reference": "APPT-7001",
+                "status": "confirmed",
+                "starts_at": "2026-07-23T20:00:00Z",
+                "ends_at": "2026-07-23T21:00:00Z",
+                "location_type": "physical",
+                "location_detail": "Cedar Bench Kitchen, Boise, ID",
+                "panel_members": [
+                  {
+                    "name": "Dana Ruiz",
+                    "role": "head_chef"
+                  }
+                ],
+                "cancellation": null,
+                "attendance": null,
+                "corrections": [],
+                "supersedes_appointment_reference": null,
+                "superseded_by": null
+              }
+            ],
+            "decision": null,
+            "superseded_decisions": [],
+            "next_permitted_actions": [
+              "correct_interview",
+              "reschedule_interview",
+              "cancel_interview",
+              "record_interview_attendance"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_reference",
+              "message": "No interview case matches the supplied reference.",
+              "field": "application_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_panel_decision",
+      "goal": "Return the panel's decision to the recruiter and PlacementDesk by application reference — exactly how the downstream offer workflow consumes this desk's outcome.",
+      "behavior": "Pure read by application_reference (or decision_reference). By default it returns the current decision with its case, shortlist and requisition references; include_history true also returns every superseded and withdrawn predecessor with its supersession links. When the case exists but no decision is recorded it returns decision null with the case status, so 'not yet decided' is distinguishable from 'unknown application'. Refuses unknown_application (404-style) when no case or handoff exists for the application.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application whose decision should be returned, e.g. APP-3107.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Alternative key: a specific decision reference, e.g. DEC-3001.",
+          "nullable": true,
+          "name": "decision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, also return superseded and withdrawn predecessors in the chain; defaults false.",
+          "nullable": true,
+          "name": "include_history",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_reference": "APP-3107",
+            "case_reference": "CASE-2001",
+            "case_status": "decision_recorded",
+            "decision": {
+              "decision_reference": "DEC-3001",
+              "shortlist_reference": "SHORT-118",
+              "requisition_reference": "REQ-26-0142",
+              "appointment_reference": "APPT-7001",
+              "decision_code": "advance_to_offer",
+              "reason_code": "strong_match",
+              "decision_note": "Strong evening availability; food-handler card current.",
+              "decided_at": "2026-07-23T21:10:00Z",
+              "decided_on_local": "2026-07-23",
+              "panel_members": [
+                {
+                  "name": "Dana Ruiz",
+                  "role": "head_chef"
+                }
+              ],
+              "status": "current",
+              "supersedes_decision_reference": null,
+              "superseded_by": null
+            },
+            "history": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_application",
+              "message": "No case exists for this application reference.",
+              "field": "application_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the coordinator the closed vocabularies and desk rules needed before any write, so statuses, attendance codes, decision and reason codes, canceler types, location types and stage codes are chosen from fixed catalogs rather than free text.",
+      "behavior": "Pure read, no preconditions. Returns every closed set used by the other tools, each decision reason code with the decision_code and attendance_code it requires, plus the desk's business-hours rule, timezone and page limits. Safe to call at any time and never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_codes": [
+              "advance_to_offer",
+              "decline"
+            ],
+            "reason_codes": [
+              {
+                "code": "strong_match",
+                "decision_code": "advance_to_offer",
+                "attendance_code": "attended"
+              },
+              {
+                "code": "availability_mismatch",
+                "decision_code": "decline",
+                "attendance_code": "attended"
+              },
+              {
+                "code": "candidate_no_show",
+                "decision_code": "decline",
+                "attendance_code": "no_show_candidate"
+              }
+            ],
+            "attendance_codes": [
+              "attended",
+              "no_show_candidate",
+              "no_show_panel",
+              "not_held"
+            ],
+            "appointment_statuses": [
+              "confirmed",
+              "completed",
+              "no_show",
+              "not_held",
+              "cancelled",
+              "superseded"
+            ],
+            "case_statuses": [
+              "open",
+              "scheduled",
+              "awaiting_decision",
+              "decision_recorded",
+              "closed"
+            ],
+            "slot_statuses": [
+              "proposed",
+              "confirmed",
+              "withdrawn",
+              "expired"
+            ],
+            "canceler_types": [
+              "host",
+              "candidate",
+              "agency"
+            ],
+            "location_types": [
+              "physical",
+              "phone",
+              "video_conference",
+              "custom"
+            ],
+            "interview_stage_codes": [
+              "practical_assessment",
+              "panel_interview",
+              "follow_up"
+            ],
+            "panel_roles": [
+              "hiring_manager",
+              "head_chef",
+              "kitchen_lead",
+              "hr_representative"
+            ],
+            "supersede_reasons": [
+              "panel_member_correction",
+              "decision_code_corrected",
+              "note_corrected",
+              "wrong_appointment_referenced"
+            ],
+            "withdrawal_notice_types": [
+              "withdrawn",
+              "returned_for_rescreen"
+            ],
+            "case_close_reason_codes": [
+              "application_withdrawn",
+              "returned_for_rescreen",
+              "handoff_voided"
+            ],
+            "timezone": "America/Boise",
+            "business_hours": {
+              "open": "08:00",
+              "close": "17:00",
+              "weekdays": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ]
+            },
+            "max_page_size": 100
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shortlist_handoff",
+      "goal": "Read one recorded handoff in full — the submitted contact facts, versions, panel note and the case it opened — so the coordinator can brief the panel without the recruiter's private notes.",
+      "behavior": "Pure read by shortlist_reference or application_reference (exactly one required); for an application it returns the latest handoff. Refuses unknown_reference (404-style) when no handoff matches and invalid_filter when both or neither identifier is supplied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Shortlist reference to read, e.g. SHORT-118.",
+          "nullable": true,
+          "name": "shortlist_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application reference whose latest handoff should be read, e.g. APP-3107.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "handoff": {
+              "shortlist_reference": "SHORT-118",
+              "application_reference": "APP-3107",
+              "candidate_reference": "CAND-2214",
+              "requisition_reference": "REQ-26-0142",
+              "requisition_version": 1,
+              "submitted_resume_version": 3,
+              "submitted_preference_version": 2,
+              "candidate_full_name": "Maya Chen",
+              "candidate_phone": "+1-208-555-0143",
+              "candidate_email": "maya.chen@example.com",
+              "candidate_location": "Boise, ID",
+              "desired_shift": "evening",
+              "max_commute_minutes": 30,
+              "min_hourly_rate": 22.0,
+              "contact_method": "text",
+              "panel_note": "Available evenings only after 15:00.",
+              "released_at": "2026-07-20T15:10:00Z",
+              "received_at": "2026-07-20T14:00:00Z",
+              "case_status": "active",
+              "void_reason": null,
+              "voided_at": null
+            },
+            "case_reference": "CASE-2001",
+            "case_status": "open"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_reference",
+              "message": "No handoff matches the supplied reference.",
+              "field": "shortlist_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_interview_events",
+      "goal": "Read the append-only trail for a case or application so the coordinator can show what changed, when, by whom and why after a correction, reschedule, cancellation or supersession.",
+      "behavior": "Pure read over recorded events, oldest first. At least one of case_reference or application_reference is required; event_type and from/to narrow the result. Each event carries its America/Boise local rendering derived from at. Refuses invalid_filter when neither key is supplied.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose trail should be read, e.g. CASE-2001.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application whose trail should be read, e.g. APP-3107.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one event type, e.g. decision_superseded or appointment_cancelled.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest event time to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest event time to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "event_reference": "EVT-9001",
+                "case_reference": "CASE-2001",
+                "application_reference": "APP-3107",
+                "event_type": "handoff_recorded",
+                "at": "2026-07-20T14:00:00Z",
+                "local_time": "2026-07-20T08:00:00-06:00",
+                "actor": "panel_coordinator",
+                "reason": null,
+                "changed_fields": [],
+                "peer_reference": "SHORT-118"
+              }
+            ],
+            "pagination": {
+              "count": 1,
+              "page": 1,
+              "per_page": 20,
+              "total_count": 1,
+              "next_page_token": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Supply case_reference or application_reference.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_interviews",
+      "goal": "Discover cases and appointments across applications so the coordinator can find what is awaiting a slot, an attendance record or a decision.",
+      "behavior": "Pure read over cases, newest first, one row per case with its current appointment and decision summary. Filters combine with AND; from/to compare against the current appointment's starts_at (or the case's opened_at when no appointment exists). An empty result returns an empty collection.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to this application.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to this shortlist reference.",
+          "nullable": true,
+          "name": "shortlist_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "open, scheduled, awaiting_decision, decision_recorded or closed.",
+          "enum": [
+            "open",
+            "scheduled",
+            "awaiting_decision",
+            "decision_recorded",
+            "closed",
+            null
+          ],
+          "nullable": true,
+          "name": "case_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to cases whose current or latest appointment carries this attendance code.",
+          "enum": [
+            "attended",
+            "no_show_candidate",
+            "no_show_panel",
+            "not_held",
+            null
+          ],
+          "nullable": true,
+          "name": "attendance_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to cases whose current decision is advance_to_offer or decline.",
+          "enum": [
+            "advance_to_offer",
+            "decline",
+            null
+          ],
+          "nullable": true,
+          "name": "decision_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to cases with an appointment in this stage.",
+          "enum": [
+            "practical_assessment",
+            "panel_interview",
+            "follow_up",
+            null
+          ],
+          "nullable": true,
+          "name": "interview_stage_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest appointment start (or case opened_at) to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest appointment start (or case opened_at) to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "case_reference": "CASE-2001",
+                "application_reference": "APP-3107",
+                "shortlist_reference": "SHORT-118",
+                "case_status": "scheduled",
+                "current_appointment_reference": "APPT-7001",
+                "appointment_starts_at": "2026-07-23T20:00:00Z",
+                "local_starts_at": "2026-07-23T14:00:00-06:00",
+                "interview_stage_code": "panel_interview",
+                "attendance_code": null,
+                "decision_code": null,
+                "decision_reference": null
+              }
+            ],
+            "pagination": {
+              "count": 1,
+              "page": 1,
+              "per_page": 20,
+              "total_count": 1,
+              "next_page_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shortlist_handoffs",
+      "goal": "Discover which shortlists the panel has received and resolve a shortlist or application reference to its case before proposing or reading an interview.",
+      "behavior": "Pure read over recorded handoffs, newest first. Filters combine with AND; from/to compare against received_at. Returns one row per handoff including its case reference and case status. An empty result returns an empty collection, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to handoffs for this application reference.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to handoffs for this requisition reference.",
+          "nullable": true,
+          "name": "requisition_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to active, closed or voided handoffs.",
+          "enum": [
+            "active",
+            "closed",
+            "voided",
+            null
+          ],
+          "nullable": true,
+          "name": "case_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest received_at to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest received_at to include, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1 to 100; defaults to 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "collection": [
+              {
+                "shortlist_reference": "SHORT-118",
+                "application_reference": "APP-3107",
+                "candidate_reference": "CAND-2214",
+                "requisition_reference": "REQ-26-0142",
+                "case_reference": "CASE-2001",
+                "case_status": "active",
+                "received_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "pagination": {
+              "count": 1,
+              "page": 1,
+              "per_page": 20,
+              "total_count": 1,
+              "next_page_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_application_withdrawal",
+      "goal": "Record the OpeningBoard or ApplicationDesk notice that the application was withdrawn or returned for re-screening, so the case stops accepting confirmations and decisions and the trail shows who ended it.",
+      "behavior": "Preconditions: the case exists, is not already closed, and notified_at is not after current_time. On success it stores the notice {notice_type, notified_at, reason, peer_reference} on the case, withdraws still-proposed slots with reason application_withdrawn, cancels a live confirmed appointment whose starts_at is after current_time as canceler_type candidate citing the notice, closes the case with close_reason_code equal to the notice_type, sets the handoff case_status to closed, and appends withdrawal_recorded and case_closed events. A current panel decision is left untouched and stays readable as the panel's historical record. Refuses case_not_found, case_already_closed and notice_in_future; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application the notice concerns, e.g. APP-3107.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "withdrawn (candidate withdrew) or returned_for_rescreen (recruiter returns the case).",
+          "enum": [
+            "withdrawn",
+            "returned_for_rescreen"
+          ],
+          "name": "notice_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When the notice was issued, ISO 8601 date-time with offset; not after current_time.",
+          "format": "date-time",
+          "name": "notified_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The notice's stated reason, e.g. availability changed to day shifts only.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The peer notice identifier, e.g. an OpeningBoard withdrawal reference.",
+          "name": "peer_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "status": "closed",
+              "closed_at": "2026-07-27T16:40:00Z",
+              "close_reason_code": "withdrawn",
+              "withdrawal_notice": {
+                "notice_type": "withdrawn",
+                "notified_at": "2026-07-27T16:30:00Z",
+                "reason": "Candidate accepted another position.",
+                "peer_reference": "WD-APP-3107-1"
+              },
+              "current_appointment_reference": null,
+              "decision_reference": null
+            },
+            "cancelled_appointment": {
+              "appointment_reference": "APPT-7001",
+              "status": "cancelled",
+              "cancellation": {
+                "canceler_type": "candidate",
+                "reason": "Candidate accepted another position.",
+                "cancelled_at": "2026-07-27T16:40:00Z"
+              }
+            },
+            "withdrawn_slots": [
+              "SLOT-5002"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_already_closed",
+              "message": "This case is already closed.",
+              "field": "application_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_interview_attendance",
+      "goal": "Record what actually happened at the interview — attended, candidate or panel no-show, or not held — so the panel decision rests on observed evidence.",
+      "behavior": "Preconditions: the appointment exists and is current in status confirmed, current_time is at or after its starts_at, and it carries no attendance yet. On success it stores attendance {attendance_code, note, recorded_at = current_time, recorded_by} once and sets the appointment status to completed for attended, no_show for either no-show code and not_held for not_held. A completed or no-show appointment moves the case to awaiting_decision; a not_held attendance clears the case's current_appointment_reference and returns the case to open so fresh slots can be proposed. An attendance_recorded event is appended. Refuses attendance_before_start, appointment_cancelled, appointment_superseded, attendance_already_recorded and case_closed; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The booking the attendance refers to, e.g. APPT-7001.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "attended, no_show_candidate, no_show_panel or not_held.",
+          "enum": [
+            "attended",
+            "no_show_candidate",
+            "no_show_panel",
+            "not_held"
+          ],
+          "name": "attendance_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short factual note on what happened; omit when there is nothing to add.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APPT-7001",
+              "status": "completed",
+              "starts_at": "2026-07-23T20:00:00Z",
+              "ends_at": "2026-07-23T21:00:00Z",
+              "attendance": {
+                "attendance_code": "attended",
+                "note": "Arrived 13:55 local; practical walkthrough completed.",
+                "recorded_at": "2026-07-23T21:10:00Z",
+                "recorded_by": "panel_coordinator"
+              }
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "status": "awaiting_decision",
+              "current_appointment_reference": "APPT-7001"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attendance_before_start",
+              "message": "Attendance cannot be recorded before the interview starts.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_panel_decision",
+      "goal": "Record the panel's advance_to_offer or decline outcome against an application so the recruiter and PlacementDesk can act on it by application reference.",
+      "behavior": "Preconditions: a current appointment exists on the live case whose ends_at is at or before current_time, attendance is recorded with a decisive code (attended, no_show_candidate or no_show_panel), the case is not closed, and no current decision exists (a change goes through supersede_panel_decision). reason_code must match the stored evidence: strong_match and the qualification reasons require attended, candidate_no_show requires no_show_candidate, panel_no_show requires no_show_panel, and strong_match is valid only with advance_to_offer. On success it creates PanelDecision in status current with decided_at (between the appointment's ends_at and current_time) and decided_on_local derived in America/Boise, links it to the case, sets case status decision_recorded, and appends a decision_recorded event. Refuses appointment_not_ended, attendance_missing, attendance_not_decisive, reason_code_mismatch, decision_already_recorded (naming the existing decision), case_closed and application_withdrawn; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application the decision answers, e.g. APP-3107; the key the decision is read by.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The completed interview this decision follows, e.g. APPT-7001.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "advance_to_offer or decline.",
+          "enum": [
+            "advance_to_offer",
+            "decline"
+          ],
+          "name": "decision_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "strong_match, insufficient_line_cook_experience, food_handler_certification_missing, availability_mismatch, failed_practical, communication_concerns, candidate_no_show or panel_no_show.",
+          "enum": [
+            "strong_match",
+            "insufficient_line_cook_experience",
+            "food_handler_certification_missing",
+            "availability_mismatch",
+            "failed_practical",
+            "communication_concerns",
+            "candidate_no_show",
+            "panel_no_show"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The panel's basis, e.g. that the evening shift is the only schedule available.",
+          "name": "decision_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When the panel decided, ISO 8601 date-time with offset; must fall between the appointment's ends_at and current_time, and defaults to current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decided_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Panelists whose decision this is, each {name, role}; keeps the appointment panel when omitted.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "panel_members",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision": {
+              "decision_reference": "DEC-3001",
+              "application_reference": "APP-3107",
+              "case_reference": "CASE-2001",
+              "shortlist_reference": "SHORT-118",
+              "requisition_reference": "REQ-26-0142",
+              "appointment_reference": "APPT-7001",
+              "decision_code": "advance_to_offer",
+              "reason_code": "strong_match",
+              "decision_note": "Strong evening availability; food-handler card current. Evening shift is the only schedule available.",
+              "decided_at": "2026-07-23T21:10:00Z",
+              "decided_on_local": "2026-07-23",
+              "panel_members": [
+                {
+                  "name": "Dana Ruiz",
+                  "role": "head_chef"
+                }
+              ],
+              "recorded_at": "2026-07-23T21:12:00Z",
+              "status": "current",
+              "supersedes_decision_reference": null,
+              "superseded_by": null,
+              "supersede_reason": null,
+              "withdrawal_reason": null
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "status": "decision_recorded",
+              "decision_reference": "DEC-3001"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "decision_already_recorded",
+              "message": "A current decision already exists for this application; use supersede_panel_decision.",
+              "field": "application_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_shortlist_handoff",
+      "goal": "Record the selected shortlist that ApplicationDesk released, opening the panel's case for that application; it is the only way a case, appointment or decision can come into existence here.",
+      "behavior": "Preconditions: every identifier and the submitted versions are present; released_at is not later than current_time; no live handoff already exists for application_reference and the application carries no recorded withdrawal notice. On success it stores the handoff with received_at = current_time, opens one InterviewCase in status open, and appends a handoff_recorded event. A re-release is accepted once the earlier handoff for that application is closed (returned for re-screening) or voided. Refuses duplicate_active_handoff (naming the existing shortlist_reference), application_withdrawn and released_at_in_future; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ApplicationDesk's released shortlist id, e.g. SHORT-118.",
+          "name": "shortlist_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OpeningBoard application id, e.g. APP-3107; keys the case and decision.",
+          "name": "application_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OpeningBoard candidate id, e.g. CAND-2214.",
+          "name": "candidate_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requisition the application was screened against, e.g. REQ-26-0142.",
+          "name": "requisition_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Requisition version the shortlist was screened against.",
+          "name": "requisition_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Resume version the application was submitted with.",
+          "name": "submitted_resume_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Preference version the application was submitted with.",
+          "name": "submitted_preference_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate name as submitted, shown to the panel.",
+          "name": "candidate_full_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted phone number, shown to the panel.",
+          "name": "candidate_phone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted email address, shown to the panel.",
+          "name": "candidate_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted location, e.g. Boise, ID.",
+          "name": "candidate_location",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted shift preference as recorded on the application, e.g. evening.",
+          "name": "desired_shift",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Submitted maximum commute in minutes.",
+          "name": "max_commute_minutes",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Submitted pay floor in USD per hour; reporting only, never offer terms.",
+          "name": "min_hourly_rate",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitted contact channel: email, phone or text.",
+          "enum": [
+            "email",
+            "phone",
+            "text"
+          ],
+          "name": "contact_method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When ApplicationDesk released the shortlist, ISO 8601 date-time with offset; must not be after current_time.",
+          "format": "date-time",
+          "name": "released_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The one specific note the recruiter included; omit when none was included.",
+          "nullable": true,
+          "name": "panel_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "handoff": {
+              "shortlist_reference": "SHORT-118",
+              "application_reference": "APP-3107",
+              "candidate_reference": "CAND-2214",
+              "requisition_reference": "REQ-26-0142",
+              "requisition_version": 1,
+              "submitted_resume_version": 3,
+              "submitted_preference_version": 2,
+              "candidate_full_name": "Maya Chen",
+              "desired_shift": "evening",
+              "min_hourly_rate": 22.0,
+              "contact_method": "text",
+              "panel_note": "Available evenings only after 15:00.",
+              "released_at": "2026-07-20T15:10:00Z",
+              "received_at": "2026-07-20T14:00:00Z",
+              "case_status": "active",
+              "void_reason": null,
+              "voided_at": null
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "shortlist_reference": "SHORT-118",
+              "requisition_reference": "REQ-26-0142",
+              "status": "open",
+              "opened_at": "2026-07-20T14:00:00Z",
+              "closed_at": null,
+              "close_reason_code": null,
+              "current_appointment_reference": null,
+              "decision_reference": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_active_handoff",
+              "message": "An active handoff already exists for this application.",
+              "field": "application_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_interview",
+      "goal": "Offer one or more interview slots for a received shortlist so the panel coordinator can confirm one; it is how the case moves from open to a concrete proposal.",
+      "behavior": "Preconditions: the case exists, is not closed, is in status open and has no current appointment (a booked case changes through reschedule_interview). Each proposed slot must start after current_time, fall wholly inside 08:00-17:00 America/Boise Monday-Friday, and not overlap an existing live appointment for any supplied panel member. On success it appends proposed InterviewSlots in status proposed (instants stored in UTC, ends_at = starts_at + duration_minutes, local rendering derived), attaches stage, location and panel to each, leaves the case open, and appends a slots_proposed event. Refuses case_not_found, case_closed, case_already_scheduled, appointment_exists, slot_in_past, slot_outside_business_hours and panel_double_booked (naming the conflicting appointment and member); a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Venue address for physical, or join URL / phone bridge otherwise.",
+          "name": "location_detail",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "At least one panelist, each {name, role}; role is hiring_manager, head_chef, kitchen_lead or hr_representative.",
+          "items": {
+            "type": "object"
+          },
+          "name": "panel_members",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more proposals, each {starts_at (ISO 8601 date-time with offset)} or {local_starts_at (America/Boise local date-time)}.",
+          "items": {
+            "type": "object"
+          },
+          "name": "proposed_slots",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application to schedule, e.g. APP-3107; resolves the case.",
+          "nullable": true,
+          "name": "application_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Alternative key: the shortlist that opened the case, e.g. SHORT-118.",
+          "nullable": true,
+          "name": "shortlist_reference",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "practical_assessment, panel_interview or follow_up; defaults to panel_interview.",
+          "enum": [
+            "practical_assessment",
+            "panel_interview",
+            "follow_up"
+          ],
+          "name": "interview_stage_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Interview length in minutes, 15 to 240; defaults to 60.",
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "physical, phone, video_conference or custom; defaults to physical.",
+          "enum": [
+            "physical",
+            "phone",
+            "video_conference",
+            "custom"
+          ],
+          "name": "location_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "status": "open",
+              "current_appointment_reference": null
+            },
+            "slots": [
+              {
+                "slot_reference": "SLOT-5001",
+                "case_reference": "CASE-2001",
+                "interview_stage_code": "panel_interview",
+                "starts_at": "2026-07-23T20:00:00Z",
+                "ends_at": "2026-07-23T21:00:00Z",
+                "local_starts_at": "2026-07-23T14:00:00-06:00",
+                "duration_minutes": 60,
+                "location_type": "physical",
+                "location_detail": "Cedar Bench Kitchen, Boise, ID",
+                "panel_members": [
+                  {
+                    "name": "Dana Ruiz",
+                    "role": "head_chef"
+                  }
+                ],
+                "slot_status": "proposed",
+                "confirmed_appointment_reference": null,
+                "withdrawn_reason": null,
+                "proposed_at": "2026-07-20T14:00:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_outside_business_hours",
+              "message": "Proposed slot 2026-07-26T09:00:00-06:00 falls outside 08:00-17:00 America/Boise Monday-Friday.",
+              "field": "proposed_slots"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_interview",
+      "goal": "Move a booked interview to a new time, location or panel by creating a linked replacement appointment, keeping the original readable as superseded.",
+      "behavior": "Preconditions: the case has a current appointment in status confirmed, its starts_at is after current_time, and no attendance has been recorded on it. On success it marks the old appointment superseded with superseded_by set to the new reference, withdraws still-proposed slots with reason interview_rescheduled, and creates a new confirmed InterviewAppointment copying stage and duration unless overridden and recording supersedes_appointment_reference. New values must satisfy the same future, business-hours and panel-overlap checks as request_interview. Refuses no_current_appointment, appointment_already_started, attendance_already_recorded, slot_outside_business_hours and panel_double_booked; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current appointment being replaced, e.g. APPT-7001.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the interview moved, recorded on the event trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New start instant, ISO 8601 date-time with offset, stored in UTC.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New start as America/Boise local date-time; used when starts_at is omitted.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "local_starts_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New length in minutes, 15 to 240; keeps the original length when omitted.",
+          "nullable": true,
+          "name": "duration_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "physical, phone, video_conference or custom; keeps the original when omitted.",
+          "enum": [
+            "physical",
+            "phone",
+            "video_conference",
+            "custom",
+            null
+          ],
+          "nullable": true,
+          "name": "location_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New venue address or join URL; keeps the original when omitted.",
+          "nullable": true,
+          "name": "location_detail",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement panel, each {name, role}; keeps the original panel when omitted.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "panel_members",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APPT-7002",
+              "case_reference": "CASE-2001",
+              "application_reference": "APP-3107",
+              "interview_stage_code": "panel_interview",
+              "starts_at": "2026-07-24T20:00:00Z",
+              "ends_at": "2026-07-24T21:00:00Z",
+              "status": "confirmed",
+              "supersedes_appointment_reference": "APPT-7001",
+              "superseded_by": null,
+              "confirmed_at": "2026-07-21T16:00:00Z"
+            },
+            "superseded_appointment": {
+              "appointment_reference": "APPT-7001",
+              "status": "superseded",
+              "superseded_by": "APPT-7002"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "attendance_already_recorded",
+              "message": "Attendance is already recorded on this appointment; it cannot be rescheduled.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_panel_decision",
+      "goal": "Replace a current panel decision with a corrected one while keeping the earlier decision and the reason for the change readable, so a wrong or revised outcome never overwrites history.",
+      "behavior": "Preconditions: the referenced decision exists and is current, its case is in status decision_recorded (not closed), and reason_code is compatible with decision_code and with the attendance stored on the decision's appointment. On success the old decision becomes superseded with superseded_by and supersede_reason, a new PanelDecision is stored current with supersedes_decision_reference pointing at the old one and decided_at defaulting to current_time (never earlier than the interview's ends_at), the case's decision_reference moves to the new decision, and a decision_superseded event is appended. Refuses decision_not_current, case_closed, reason_code_mismatch and decided_at_before_interview; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current decision being replaced, e.g. DEC-3001.",
+          "name": "decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected outcome: advance_to_offer or decline.",
+          "enum": [
+            "advance_to_offer",
+            "decline"
+          ],
+          "name": "decision_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected reason code, bound to decision_code and to the recorded attendance.",
+          "enum": [
+            "strong_match",
+            "insufficient_line_cook_experience",
+            "food_handler_certification_missing",
+            "availability_mismatch",
+            "failed_practical",
+            "communication_concerns",
+            "candidate_no_show",
+            "panel_no_show"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The panel's corrected basis for the outcome.",
+          "name": "decision_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "panel_member_correction, decision_code_corrected, note_corrected or wrong_appointment_referenced.",
+          "enum": [
+            "panel_member_correction",
+            "decision_code_corrected",
+            "note_corrected",
+            "wrong_appointment_referenced"
+          ],
+          "name": "supersede_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "When the replacement was decided, ISO 8601 date-time with offset; defaults to current_time and must not precede the interview end.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decided_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Panelists whose replacement decision this is, each {name, role}; keeps the earlier panel when omitted.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "panel_members",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision": {
+              "decision_reference": "DEC-3002",
+              "application_reference": "APP-3107",
+              "case_reference": "CASE-2001",
+              "appointment_reference": "APPT-7001",
+              "decision_code": "decline",
+              "reason_code": "availability_mismatch",
+              "decision_note": "Candidate confirmed day shifts only; the evening shift cannot be covered.",
+              "decided_at": "2026-07-30T17:05:00Z",
+              "decided_on_local": "2026-07-30",
+              "status": "current",
+              "supersedes_decision_reference": "DEC-3001",
+              "superseded_by": null,
+              "supersede_reason": "decision_code_corrected",
+              "withdrawal_reason": null
+            },
+            "superseded_decision": {
+              "decision_reference": "DEC-3001",
+              "status": "superseded",
+              "superseded_by": "DEC-3002",
+              "supersede_reason": "decision_code_corrected"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "decision_not_current",
+              "message": "Only the current decision can be superseded.",
+              "field": "decision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_shortlist_handoff",
+      "goal": "Retire a handoff keyed to the wrong shortlist or application reference, clearing the way for a correctly keyed handoff while keeping the mistaken record and its downstream effects accountable.",
+      "behavior": "Preconditions: the handoff exists and is not already voided. On success it sets case_status voided with void_reason and voided_at = current_time, closes the case with close_reason_code handoff_voided, withdraws proposed slots with reason handoff_voided, cancels a live confirmed appointment as canceler_type agency citing the reason, marks a current panel decision withdrawn with withdrawal_reason handoff_voided, and appends handoff_voided and case_closed events. Nothing is deleted, and record_shortlist_handoff then accepts a new handoff for the same application_reference. Refuses handoff_not_found and handoff_already_voided; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The handoff to void, e.g. SHORT-118.",
+          "name": "shortlist_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was mis-keyed and which reference should have been used; stored on the handoff and the trail.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "handoff": {
+              "shortlist_reference": "SHORT-118",
+              "application_reference": "APP-3107",
+              "case_status": "voided",
+              "void_reason": "Application reference mistyped; this release belongs to APP-3110.",
+              "voided_at": "2026-07-20T15:30:00Z"
+            },
+            "case": {
+              "case_reference": "CASE-2001",
+              "status": "closed",
+              "closed_at": "2026-07-20T15:30:00Z",
+              "close_reason_code": "handoff_voided"
+            },
+            "withdrawn_decision": null,
+            "cancelled_appointment": null,
+            "withdrawn_slots": [
+              "SLOT-5001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "handoff_already_voided",
+              "message": "This handoff has already been voided.",
+              "field": "shortlist_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

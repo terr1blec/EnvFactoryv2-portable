@@ -1,0 +1,2241 @@
+{
+  "name": "SiteIndex",
+  "description": "Versioned site reference table for Tilden Survey's data steward: twelve shared site codes S01-S12 mapped to zone codes Z1-Z3 with site type, boarding band and status, a documented column manifest for discovery and filtering, and numbered checksummed versions that analysts pin for the site-code join.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "BriefScope",
+      "role": "Mirror of the engagement manager's committed brief scope for study case CVT-2026-07; every reference-table publication cites one mirrored brief version and revision, and readiness reads its site scope, so SiteIndex never reissues the brief itself.",
+      "visibility": "direct",
+      "lifecycle": "record_brief_scope creates revision 1 as CURRENT; correct_brief_scope appends revision n+1, marks the prior revision SUPERSEDED and keeps it readable through list_brief_scopes. check_publication_readiness and publish_reference_table_version read the CURRENT revision of the cited brief_version; correcting the mirror never rewrites a published version.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the brief covers; fixed CVT-2026-07."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client organization named on the brief; Crescent Valley Transit at opening."
+        },
+        {
+          "name": "study_title",
+          "type": "string",
+          "description": "Study title as issued on the brief; Summer 2026 Rider Survey at opening."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version number issued by the engagement manager; 2 at opening."
+        },
+        {
+          "name": "brief_issued_on",
+          "type": "string",
+          "description": "Calendar date the brief version was issued (YYYY-MM-DD, no time component); 2026-07-02 at opening."
+        },
+        {
+          "name": "fieldwork_window_start",
+          "type": "string",
+          "description": "First fieldwork date in the brief (YYYY-MM-DD); 2026-07-06 at opening."
+        },
+        {
+          "name": "fieldwork_window_end",
+          "type": "string",
+          "description": "Last fieldwork date in the brief (YYYY-MM-DD); 2026-07-17 at opening."
+        },
+        {
+          "name": "site_scope",
+          "type": "array",
+          "description": "Ordered site codes in scope, each from the shared S01-S12 catalog; publication requires a draft row for every code here."
+        },
+        {
+          "name": "zone_scope",
+          "type": "array",
+          "description": "Ordered zone codes in scope, each Z1, Z2 or Z3; Z1, Z2, Z3 at opening."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based mirror revision within one (case_reference, brief_version); a correction creates the next revision."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED; exactly one CURRENT revision exists per (case_reference, brief_version)."
+        },
+        {
+          "name": "superseded_by_revision",
+          "type": "integer",
+          "description": "Revision number that replaced this mirror row; null while CURRENT."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Correction reason on revisions 2 and later, from brief_correction_reason_codes (WINDOW_CORRECTED, SITE_SCOPE_CORRECTED, ZONE_SCOPE_CORRECTED, CLIENT_DETAIL_CORRECTED); null on revision 1."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short free text recorded with the correction; null on revision 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant this revision was recorded."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant this revision was last touched; equals recorded_at for a mirror row."
+        }
+      ]
+    },
+    {
+      "name": "Site",
+      "role": "One draft reference-table row keyed by the shared site code: the working copy of the site attributes that the next publication freezes.",
+      "visibility": "direct",
+      "lifecycle": "register_site adds a row, correct_site edits named attributes, retire_site sets RETIRED; the whole draft is read through get_table_draft. Once published, the values live on in frozen VersionRow copies and draft edits never change them.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Primary key and sole join key; exactly one of the shared codes S01-S12, pattern ^S[0-9]{2}$."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Display name of the stop or station; display only, never a join or grouping key."
+        },
+        {
+          "name": "zone_code",
+          "type": "string",
+          "description": "Zone the site belongs to: Z1, Z2 or Z3; the only grouping label used downstream."
+        },
+        {
+          "name": "site_type_code",
+          "type": "string",
+          "description": "Site type from the closed catalog: TRANSIT_CENTER, INTERMODAL_HUB, PARK_AND_RIDE, SHELTERED_STOP, CURBSIDE_STOP."
+        },
+        {
+          "name": "boarding_band_code",
+          "type": "string",
+          "description": "Weekday boarding band from the closed catalog: HIGH (>=1000), MEDIUM (400-999), LOW (<400); an attribute, not a count."
+        },
+        {
+          "name": "site_status",
+          "type": "string",
+          "description": "ACTIVE, TEMPORARILY_CLOSED or RETIRED; RETIRED in-scope blocks publication, TEMPORARILY_CLOSED may be published."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional short steward note shown on row reads and included in the frozen checksum; null when absent."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft row was registered."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant the draft row last changed by register_site, correct_site or retire_site."
+        }
+      ]
+    },
+    {
+      "name": "ColumnDefinition",
+      "role": "One documented column of the draft reference table, in documented order; this manifest is the discovery contract analysts read to build filters and know the allowed values.",
+      "visibility": "direct",
+      "lifecycle": "save_table_columns replaces the whole ordered manifest and validates names, catalogs and the join-key role; the manifest is read back through get_table_draft and, once frozen, through describe_reference_table and get_reference_table_version. Readiness blocks publication while a table column is undocumented.",
+      "fields": [
+        {
+          "name": "column_name",
+          "type": "string",
+          "description": "One of the six table columns: site_code, site_name, zone_code, site_type_code, boarding_band_code, site_status."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based position in the manifest, derived from the array order supplied to save_table_columns."
+        },
+        {
+          "name": "data_type",
+          "type": "string",
+          "description": "Declared data type: string, integer, boolean or date."
+        },
+        {
+          "name": "semantic_role",
+          "type": "string",
+          "description": "JOIN_KEY (only on site_code), GROUPING_LABEL (zone_code), ATTRIBUTE or DISPLAY."
+        },
+        {
+          "name": "allowed_values",
+          "type": "array",
+          "description": "Closed value list for an enumerated column (e.g. [Z1,Z2,Z3]); null for a free-valued column. Readiness blocks publication when a draft row holds a value outside it."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Whether the column must be non-null on every row."
+        },
+        {
+          "name": "unique",
+          "type": "boolean",
+          "description": "Whether values must be unique across rows; true for site_code."
+        },
+        {
+          "name": "filterable",
+          "type": "boolean",
+          "description": "Whether list_sites exposes this column as a filter; true for the coded attribute columns."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short English description of the column shown to analysts on discovery."
+        }
+      ]
+    },
+    {
+      "name": "TableDraft",
+      "role": "The steward's mutable working header for the next publication: which column is the primary key and when the rows and manifest were last saved.",
+      "visibility": "direct",
+      "lifecycle": "Seeded equal to published version 3 content at opening; save_table_columns updates primary_key and columns_saved_at, register_site/correct_site/retire_site update rows_saved_at. get_table_draft reads it together with the rows and manifest; publish_reference_table_version freezes it into a new version.",
+      "fields": [
+        {
+          "name": "primary_key",
+          "type": "string",
+          "description": "Declared primary key of the draft table; always site_code, enforced by save_table_columns."
+        },
+        {
+          "name": "columns_saved_at",
+          "type": "string",
+          "description": "UTC instant save_table_columns last replaced the manifest; null before the first save."
+        },
+        {
+          "name": "rows_saved_at",
+          "type": "string",
+          "description": "UTC instant a draft site row last changed."
+        }
+      ]
+    },
+    {
+      "name": "ReferenceTableVersion",
+      "role": "The citable, immutable, numbered publication of the site reference table for study case CVT-2026-07; analysts pin a version_number plus content_sha256 so every join and zone grouping cites exactly one table.",
+      "visibility": "direct",
+      "lifecycle": "publish_reference_table_version creates the next version_number as PUBLISHED and marks the named predecessor SUPERSEDED; withdraw_reference_table_version turns the current PUBLISHED version into WITHDRAWN with a reason. Published versions never change; reads by version_number keep superseded and withdrawn versions readable. Opening state: versions 1 and 2 SUPERSEDED, version 3 PUBLISHED 2026-07-15 citing brief version 2.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic per-case version number; ordering and current-version resolution use this, never published_at."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the version belongs to; CVT-2026-07."
+        },
+        {
+          "name": "cited_brief_version",
+          "type": "integer",
+          "description": "Brief version the publication cites; 2 at opening. A published version never re-cites."
+        },
+        {
+          "name": "cited_brief_revision",
+          "type": "integer",
+          "description": "Mirror revision of that brief version that the readiness check and publication used."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PUBLISHED, SUPERSEDED or WITHDRAWN; exactly one PUBLISHED version per case, and SUPERSEDED/WITHDRAWN are terminal."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant of publication; current_time for new versions, fixed past instants for versions 1-3."
+        },
+        {
+          "name": "published_at_local",
+          "type": "string",
+          "description": "Same instant rendered in America/Los_Angeles (PDT, UTC-7), e.g. 2026-07-15T11:20:00-07:00."
+        },
+        {
+          "name": "site_count",
+          "type": "integer",
+          "description": "Number of frozen site rows in the version; 12 at versions 1-3."
+        },
+        {
+          "name": "column_count",
+          "type": "integer",
+          "description": "Number of frozen documented columns; 6 at versions 1-3."
+        },
+        {
+          "name": "zone_count",
+          "type": "integer",
+          "description": "Number of distinct zone codes present in the frozen rows; 3 at versions 1-3."
+        },
+        {
+          "name": "content_sha256",
+          "type": "string",
+          "description": "Lowercase hex SHA-256 of the frozen manifest plus rows in site_code order; changes if any documented value or column changes."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always sha256."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaced; null for the first publication of a chain."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this one; null while PUBLISHED or when WITHDRAWN without a successor."
+        },
+        {
+          "name": "supersession_reason_code",
+          "type": "string",
+          "description": "Reason this version replaced its predecessor: SITE_ATTRIBUTE_CORRECTED, SITE_ADDED, SITE_RETIRED, COLUMN_DOCUMENTATION_CORRECTED or BRIEF_SCOPE_CHANGED; null on version 1."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Required note describing what changed relative to the predecessor."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "PUBLISHED_IN_ERROR, WRONG_BRIEF_SCOPE, DUPLICATE_VERSION or SUPERSEDED_BY_CORRECT_CASE; null unless WITHDRAWN."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Required note recorded with the withdrawal; null unless WITHDRAWN."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdrawal; null unless WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "VersionRow",
+      "role": "Frozen per-version copy of one site row exactly as published, so a pinned read can never be confused with the live draft.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by publish_reference_table_version from the draft rows; never edited afterwards. Read through list_sites, read_site_in_version and get_reference_table_version for a named version_number.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Frozen site code, unique within the version."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Frozen display name."
+        },
+        {
+          "name": "zone_code",
+          "type": "string",
+          "description": "Frozen zone code Z1, Z2 or Z3 as published; never remapped on read."
+        },
+        {
+          "name": "site_type_code",
+          "type": "string",
+          "description": "Frozen site type code."
+        },
+        {
+          "name": "boarding_band_code",
+          "type": "string",
+          "description": "Frozen boarding band code."
+        },
+        {
+          "name": "site_status",
+          "type": "string",
+          "description": "Frozen site status; ACTIVE, TEMPORARILY_CLOSED or RETIRED as published."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Frozen steward note or null; part of the checksummed content."
+        }
+      ]
+    },
+    {
+      "name": "VersionColumn",
+      "role": "Frozen per-version copy of one documented column, so the discovery manifest an analyst read is reproducible from the version it read.",
+      "visibility": "indirect",
+      "lifecycle": "Created only by publish_reference_table_version from the draft manifest; read through describe_reference_table and get_reference_table_version and included ahead of the rows in the checksum.",
+      "fields": [
+        {
+          "name": "column_name",
+          "type": "string",
+          "description": "Frozen column name."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Frozen 1-based documented position."
+        },
+        {
+          "name": "data_type",
+          "type": "string",
+          "description": "Frozen data type: string, integer, boolean or date."
+        },
+        {
+          "name": "semantic_role",
+          "type": "string",
+          "description": "Frozen role: JOIN_KEY, GROUPING_LABEL, ATTRIBUTE or DISPLAY."
+        },
+        {
+          "name": "allowed_values",
+          "type": "array",
+          "description": "Frozen closed value list or null."
+        },
+        {
+          "name": "required",
+          "type": "boolean",
+          "description": "Frozen required flag."
+        },
+        {
+          "name": "unique",
+          "type": "boolean",
+          "description": "Frozen unique flag."
+        },
+        {
+          "name": "filterable",
+          "type": "boolean",
+          "description": "Frozen filterable flag."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Frozen column description shown to analysts."
+        }
+      ]
+    },
+    {
+      "name": "VersionEvent",
+      "role": "Append-only audit of every steward act on the reference data, so a corrected attribute, a supersession and a withdrawal can be evidenced against the same case reference.",
+      "visibility": "direct",
+      "lifecycle": "Appended by record_brief_scope, correct_brief_scope, register_site, correct_site, retire_site, save_table_columns, publish_reference_table_version (one VERSION_PUBLISHED plus one VERSION_SUPERSEDED for the predecessor) and withdraw_reference_table_version; read through list_version_events and never edited.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Opaque monotonic event identifier, e.g. EV-000017."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "BRIEF_SCOPE_RECORDED, BRIEF_SCOPE_CORRECTED, SITE_REGISTERED, SITE_CORRECTED, SITE_RETIRED, COLUMNS_SAVED, VERSION_PUBLISHED, VERSION_SUPERSEDED or VERSION_WITHDRAWN."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Study case the event belongs to; CVT-2026-07."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Reference-table version involved, or null for draft-only acts."
+        },
+        {
+          "name": "brief_version",
+          "type": "integer",
+          "description": "Brief version involved for mirror events; null otherwise."
+        },
+        {
+          "name": "brief_revision",
+          "type": "integer",
+          "description": "Mirror revision involved for mirror events; null otherwise."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site code involved for site events; null otherwise."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the event."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Reason code recorded with the act, when one was supplied; null otherwise."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of the fields whose value changed, with previous and new values rendered as strings; empty for creations and publications."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short note recorded with the act, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_publication_readiness",
+      "goal": "Dry run of the publication rules, so the steward repairs the draft before minting a version instead of discovering a coded finding after publication is refused.",
+      "behavior": "Pure read, no state change. Resolves the CURRENT BriefScope revision of cited_brief_version for the case and runs every publication check, returning ready=true with an empty findings list only when all pass. Findings carry check, code, message and the offending site_code or column_name: brief_scope_missing, draft_empty, site_missing_from_draft, site_not_in_brief_scope, retired_in_scope_site, duplicate_site_code, zone_code_out_of_catalog, site_attribute_out_of_catalog, undocumented_column, primary_key_not_site_code, column_values_outside_allowed, predecessor_not_published. When supersedes_version_number is supplied it also checks that the predecessor is PUBLISHED and belongs to the case. Also reports the mirrored brief revision it evaluated so the caller knows which scope will be cited.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case to check; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version the prospective publication would cite; its CURRENT mirror revision supplies the site scope.",
+          "name": "cited_brief_version",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version the prospective publication would supersede; omit for a first publication.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "cited_brief_version": 2,
+            "cited_brief_revision": 1,
+            "supersedes_version_number": 3,
+            "ready": false,
+            "findings": [
+              {
+                "check": "retired_in_scope_site",
+                "code": "retired_in_scope_site",
+                "message": "Site S07 is RETIRED but still in the cited brief site scope.",
+                "site_code": "S07"
+              },
+              {
+                "check": "site_missing_from_draft",
+                "code": "site_missing_from_draft",
+                "message": "Site S12 is in the cited brief site scope but has no draft row.",
+                "site_code": "S12"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "brief_scope_not_found",
+              "message": "No mirror exists for brief version 5 of case CVT-2026-07; record it with record_brief_scope.",
+              "field": "cited_brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_brief_scope",
+      "goal": "Fixes a mistyped fieldwork window, site scope, zone scope or client detail on an already mirrored brief version without rewriting history; publications that cited the earlier revision stay readable and keep their original citation.",
+      "behavior": "Appends BriefScope revision n+1 for (case_reference, brief_version) with the merged result of the supplied fields, marks the prior revision SUPERSEDED and sets its superseded_by_revision, and appends a BRIEF_SCOPE_CORRECTED event listing the changed fields with old and new values. Refuses when no mirror exists for that pair (use record_brief_scope), when no field is supplied, when the resulting window is inverted, or when a supplied site/zone code is outside the shared catalogs. Readiness and publication then use the CURRENT revision; published versions are untouched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case of the mirror to correct; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Mirrored brief version being corrected; 2 at opening.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WINDOW_CORRECTED, SITE_SCOPE_CORRECTED, ZONE_SCOPE_CORRECTED or CLIENT_DETAIL_CORRECTED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation stored on the new revision and its audit event.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement first fieldwork date, YYYY-MM-DD; omit to keep.",
+          "nullable": true,
+          "name": "fieldwork_window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement last fieldwork date, YYYY-MM-DD; omit to keep.",
+          "nullable": true,
+          "name": "fieldwork_window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordered site codes S01-S12; omit to keep. Replaces the whole list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordered zone codes Z1-Z3; omit to keep. Replaces the whole list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "zone_scope",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement client organization name; omit to keep.",
+          "nullable": true,
+          "name": "client_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement study title; omit to keep.",
+          "nullable": true,
+          "name": "study_title",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "revision_number": 2,
+            "status": "CURRENT",
+            "supersedes_revision_number": 1,
+            "fieldwork_window_start": "2026-07-06",
+            "fieldwork_window_end": "2026-07-17",
+            "site_scope": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "zone_scope": [
+              "Z1",
+              "Z2",
+              "Z3"
+            ],
+            "reason_code": "WINDOW_CORRECTED",
+            "note": "Window end re-keyed from the brief PDF.",
+            "recorded_at": "2026-07-20T16:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "brief_scope_not_found",
+              "message": "No mirror exists for brief version 3 of case CVT-2026-07; record it with record_brief_scope.",
+              "field": "brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_site",
+      "goal": "Fixes attributes of an existing draft site row (wrong zone, band, type, name, status or note) before publication; after publication the same fix is made in the draft and published as a superseding version.",
+      "behavior": "Merges the supplied fields onto the existing draft row, sets updated_at to current_time and appends a SITE_CORRECTED event naming each changed field with its old and new value. Refuses when the site_code is absent from the draft, when no field is supplied, or when a supplied code is outside its catalog. Only the draft changes; frozen VersionRow copies in published versions keep their original values and checksums.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft row is corrected; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code of the draft row to correct, from S01-S12.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short reason code recorded on the audit event, e.g. SITE_ATTRIBUTE_CORRECTED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement display name; omit to keep the current value.",
+          "nullable": true,
+          "name": "site_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement zone code Z1, Z2 or Z3; omit to keep the current value.",
+          "nullable": true,
+          "name": "zone_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement site type code from the closed catalog; omit to keep.",
+          "nullable": true,
+          "name": "site_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement band HIGH, MEDIUM or LOW; omit to keep.",
+          "nullable": true,
+          "name": "boarding_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement status ACTIVE, TEMPORARILY_CLOSED or RETIRED; omit to keep.",
+          "nullable": true,
+          "name": "site_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement steward note; omit to keep the current value.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "site_code": "S04",
+            "site_name": "Valley Junction Station",
+            "zone_code": "Z2",
+            "site_type_code": "INTERMODAL_HUB",
+            "boarding_band_code": "HIGH",
+            "site_status": "ACTIVE",
+            "note": null,
+            "updated_at": "2026-07-20T16:15:00Z",
+            "changed_fields": [
+              {
+                "field": "boarding_band_code",
+                "previous": "MEDIUM",
+                "new": "HIGH"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_not_in_draft",
+              "message": "Site code S15 is not in the draft; register it with register_site first.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "describe_reference_table",
+      "goal": "Discovery read for analysts: the ordered column manifest, allowed values, filterable flags and pinning identity of the current version or a named version, so a join can be built and cited against exactly one table.",
+      "behavior": "Pure read. Resolves version_number when omitted to the case's PUBLISHED version and refuses with no_current_version when the case has none. Returns case_reference, version_number, status, published_at, site_count, column_count, zone_count, content_sha256, checksum_algorithm, primary_key and the frozen ordered columns. A named version returns its own frozen manifest with its own status, so a superseded or withdrawn manifest stays reproducible.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose table is described; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Specific version to describe; omit to describe the current PUBLISHED version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "version_number": 3,
+            "status": "PUBLISHED",
+            "published_at": "2026-07-15T18:20:00Z",
+            "published_at_local": "2026-07-15T11:20:00-07:00",
+            "site_count": 12,
+            "column_count": 6,
+            "zone_count": 3,
+            "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+            "checksum_algorithm": "sha256",
+            "primary_key": "site_code",
+            "columns": [
+              {
+                "column_name": "site_code",
+                "position": 1,
+                "data_type": "string",
+                "semantic_role": "JOIN_KEY",
+                "allowed_values": null,
+                "required": true,
+                "unique": true,
+                "filterable": true,
+                "description": "Shared site code S01-S12; the only join key."
+              },
+              {
+                "column_name": "zone_code",
+                "position": 3,
+                "data_type": "string",
+                "semantic_role": "GROUPING_LABEL",
+                "allowed_values": [
+                  "Z1",
+                  "Z2",
+                  "Z3"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Zone code; the only downstream grouping label."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_current_version",
+              "message": "Case CVT-2026-07 has no PUBLISHED version; name a version_number explicitly.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Single discovery read of every closed catalog this member accepts, so the steward and downstream analysts use only valid codes before any write or pin.",
+      "behavior": "Pure read, no parameters, no state change. Returns the site-code catalog S01-S12, zone codes with display names, site type codes, boarding band codes with their stated weekday-boarding ranges, site status codes, the six documented table columns, allowed data_type and semantic_role values, version statuses, supersession and withdrawal reason codes, brief correction reason codes, the checksum algorithm and the display time zone. Every write and every enumerated parameter is validated against this catalog.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference_default": "CVT-2026-07",
+            "time_zone": "America/Los_Angeles",
+            "checksum_algorithm": "sha256",
+            "site_code_catalog": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "zone_codes": [
+              {
+                "zone_code": "Z1",
+                "zone_name": "North"
+              },
+              {
+                "zone_code": "Z2",
+                "zone_name": "Central"
+              },
+              {
+                "zone_code": "Z3",
+                "zone_name": "South"
+              }
+            ],
+            "site_type_codes": [
+              "TRANSIT_CENTER",
+              "INTERMODAL_HUB",
+              "PARK_AND_RIDE",
+              "SHELTERED_STOP",
+              "CURBSIDE_STOP"
+            ],
+            "boarding_band_codes": [
+              {
+                "boarding_band_code": "HIGH",
+                "range": "weekday boardings >= 1000"
+              },
+              {
+                "boarding_band_code": "MEDIUM",
+                "range": "weekday boardings 400-999"
+              },
+              {
+                "boarding_band_code": "LOW",
+                "range": "weekday boardings < 400"
+              }
+            ],
+            "site_status_codes": [
+              "ACTIVE",
+              "TEMPORARILY_CLOSED",
+              "RETIRED"
+            ],
+            "table_columns": [
+              "site_code",
+              "site_name",
+              "zone_code",
+              "site_type_code",
+              "boarding_band_code",
+              "site_status"
+            ],
+            "data_types": [
+              "string",
+              "integer",
+              "boolean",
+              "date"
+            ],
+            "semantic_roles": [
+              "JOIN_KEY",
+              "GROUPING_LABEL",
+              "ATTRIBUTE",
+              "DISPLAY"
+            ],
+            "version_statuses": [
+              "PUBLISHED",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "supersession_reason_codes": [
+              "SITE_ATTRIBUTE_CORRECTED",
+              "SITE_ADDED",
+              "SITE_RETIRED",
+              "COLUMN_DOCUMENTATION_CORRECTED",
+              "BRIEF_SCOPE_CHANGED"
+            ],
+            "withdrawal_reason_codes": [
+              "PUBLISHED_IN_ERROR",
+              "WRONG_BRIEF_SCOPE",
+              "DUPLICATE_VERSION",
+              "SUPERSEDED_BY_CORRECT_CASE"
+            ],
+            "brief_correction_reason_codes": [
+              "WINDOW_CORRECTED",
+              "SITE_SCOPE_CORRECTED",
+              "ZONE_SCOPE_CORRECTED",
+              "CLIENT_DETAIL_CORRECTED"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "internal_error",
+              "message": "The reference catalogs could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_table_version",
+      "goal": "Full citable read of one version, including superseded and withdrawn ones, so a peer can verify the exact table a result set or workbook pinned and see its predecessor/successor chain.",
+      "behavior": "Pure read. Returns the version header (version_number, status, cited brief version and mirror revision, published_at with published_at_local, counts, checksum, predecessor/successor links, supersession and withdrawal codes and notes, change_note) together with the frozen rows in site_code order and the frozen column manifest. Never refuses for a superseded or withdrawn version; refuses only when the version number does not exist for the case.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case owning the version; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to read in full, current or historical.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 3,
+            "case_reference": "CVT-2026-07",
+            "cited_brief_version": 2,
+            "cited_brief_revision": 1,
+            "status": "PUBLISHED",
+            "published_at": "2026-07-15T18:20:00Z",
+            "published_at_local": "2026-07-15T11:20:00-07:00",
+            "site_count": 12,
+            "column_count": 6,
+            "zone_count": 3,
+            "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+            "checksum_algorithm": "sha256",
+            "supersedes_version_number": 2,
+            "superseded_by_version_number": null,
+            "supersession_reason_code": "SITE_ATTRIBUTE_CORRECTED",
+            "change_note": "S05 boarding band corrected to MEDIUM; column manifest unchanged.",
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "withdrawn_at": null,
+            "rows": [
+              {
+                "site_code": "S01",
+                "site_name": "Riverside Transit Center",
+                "zone_code": "Z1",
+                "site_type_code": "TRANSIT_CENTER",
+                "boarding_band_code": "HIGH",
+                "site_status": "ACTIVE",
+                "note": null
+              }
+            ],
+            "columns": [
+              {
+                "column_name": "site_code",
+                "position": 1,
+                "data_type": "string",
+                "semantic_role": "JOIN_KEY",
+                "allowed_values": null,
+                "required": true,
+                "unique": true,
+                "filterable": true,
+                "description": "Shared site code S01-S12; the only join key."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "Case CVT-2026-07 has no reference-table version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_table_draft",
+      "goal": "Reads the steward's mutable working draft — ordered site rows, ordered column manifest and declared primary key — so the steward can see exactly what the next publication would freeze.",
+      "behavior": "Pure read of the draft. Returns case_reference, primary_key, the ordered site rows (site_code order) and the ordered column manifest, plus which brief version the draft currently targets (the newest mirrored brief version, reported so the steward knows the citation), rows_saved_at, columns_saved_at, and the current published version_number as reference. Refuses only when case_reference is not a known study case of this member.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft is read; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "primary_key": "site_code",
+            "current_published_version_number": 3,
+            "site_count": 12,
+            "zone_count": 3,
+            "rows_saved_at": "2026-07-20T16:00:00Z",
+            "columns_saved_at": "2026-07-20T16:00:00Z",
+            "rows": [
+              {
+                "site_code": "S01",
+                "site_name": "Riverside Transit Center",
+                "zone_code": "Z1",
+                "site_type_code": "TRANSIT_CENTER",
+                "boarding_band_code": "HIGH",
+                "site_status": "ACTIVE",
+                "note": null
+              }
+            ],
+            "columns": [
+              {
+                "column_name": "site_code",
+                "position": 1,
+                "data_type": "string",
+                "semantic_role": "JOIN_KEY",
+                "allowed_values": null,
+                "required": true,
+                "unique": true,
+                "filterable": true,
+                "description": "Shared site code S01-S12; the only join key."
+              },
+              {
+                "column_name": "zone_code",
+                "position": 3,
+                "data_type": "string",
+                "semantic_role": "GROUPING_LABEL",
+                "allowed_values": [
+                  "Z1",
+                  "Z2",
+                  "Z3"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Zone code; the only downstream grouping label."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case_reference",
+              "message": "Case XYZ-0000-00 is not held by this reference-table registry.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_brief_scopes",
+      "goal": "Shows which brief version and mirror revision a publication implements, including superseded revisions, so a citation can be traced back to the scope the steward actually used.",
+      "behavior": "Pure read. Returns mirror revisions for the case, newest brief version first and newest revision first within a version, each with its status, superseded_by_revision and correction reason. Optional brief_version narrows to one brief version; include_superseded=false hides SUPERSEDED revisions. Returns an empty items array with total 0 when nothing is mirrored.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case to list mirrors for; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to one brief version number; omit for every mirrored version.",
+          "nullable": true,
+          "name": "brief_version",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Include SUPERSEDED revisions; defaults to true.",
+          "nullable": true,
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "case_reference": "CVT-2026-07",
+                "brief_version": 2,
+                "revision_number": 2,
+                "status": "CURRENT",
+                "fieldwork_window_start": "2026-07-06",
+                "fieldwork_window_end": "2026-07-17",
+                "site_scope_count": 12,
+                "zone_scope": [
+                  "Z1",
+                  "Z2",
+                  "Z3"
+                ],
+                "reason_code": "WINDOW_CORRECTED",
+                "superseded_by_revision": null,
+                "recorded_at": "2026-07-20T16:05:00Z"
+              },
+              {
+                "case_reference": "CVT-2026-07",
+                "brief_version": 2,
+                "revision_number": 1,
+                "status": "SUPERSEDED",
+                "fieldwork_window_start": "2026-07-06",
+                "fieldwork_window_end": "2026-07-17",
+                "site_scope_count": 12,
+                "zone_scope": [
+                  "Z1",
+                  "Z2",
+                  "Z3"
+                ],
+                "reason_code": null,
+                "superseded_by_revision": 2,
+                "recorded_at": "2026-07-02T17:10:00Z"
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_case_reference",
+              "message": "case_reference is required and must name a study case.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_table_versions",
+      "goal": "Version history per case, newest first, so an operator can find the current version to pin or spot a stale citation by comparing status and checksum.",
+      "behavior": "Pure read. Returns current_version_number (the PUBLISHED version, or null when the case has none) and versions newest first by version_number, each with status, published_at, counts, content_sha256, predecessor/successor links, supersession or withdrawal reason and change_note. Optional status filters to one of PUBLISHED, SUPERSEDED or WITHDRAWN. Ordering is by version_number, never by published_at.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose versions are listed; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to PUBLISHED, SUPERSEDED or WITHDRAWN; omit to list all.",
+          "enum": [
+            "PUBLISHED",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "current_version_number": 3,
+            "items": [
+              {
+                "version_number": 3,
+                "status": "PUBLISHED",
+                "published_at": "2026-07-15T18:20:00Z",
+                "site_count": 12,
+                "column_count": 6,
+                "zone_count": 3,
+                "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+                "supersedes_version_number": 2,
+                "superseded_by_version_number": null,
+                "supersession_reason_code": "SITE_ATTRIBUTE_CORRECTED",
+                "change_note": "S05 boarding band corrected to MEDIUM; column manifest unchanged."
+              },
+              {
+                "version_number": 2,
+                "status": "SUPERSEDED",
+                "published_at": "2026-07-11T17:05:00Z",
+                "site_count": 12,
+                "column_count": 6,
+                "zone_count": 3,
+                "content_sha256": "1c07b9e4d2a6f83b5e0d47c9a1f26b83e5d0a7c49f1b38e6d2a05c7b91e3f48d",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": 3,
+                "supersession_reason_code": "SITE_ATTRIBUTE_CORRECTED",
+                "change_note": "S05 boarding band re-keyed."
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_status",
+              "message": "status must be PUBLISHED, SUPERSEDED or WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "goal": "Filtered discovery read of site rows from the draft or a pinned version, so the analyst can select the active sites and see the documented columns before joining responses.",
+      "behavior": "Pure read. scope selects the draft or a specific published, superseded or withdrawn version_number (a named version that does not exist is refused). Filters combine with AND: zone_code, site_type_code, boarding_band_code and site_status must be catalog values; site_codes restricts to the listed shared codes. Returns rows in site_code order with the six documented columns plus note, together with scope identity (scope, version_number when applicable, version status, content_sha256, published_at) and total. Zone values are returned exactly as stored and never remapped; an unknown filter value is refused rather than returning an empty page.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose sites are listed; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "draft, or version to read a specific version's frozen rows.",
+          "enum": [
+            "draft",
+            "version"
+          ],
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version number to read when scope is version; required then.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one zone code: Z1, Z2 or Z3.",
+          "nullable": true,
+          "name": "zone_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one site type code from the closed catalog.",
+          "nullable": true,
+          "name": "site_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one boarding band code: HIGH, MEDIUM or LOW.",
+          "nullable": true,
+          "name": "boarding_band_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one site status: ACTIVE, TEMPORARILY_CLOSED or RETIRED.",
+          "nullable": true,
+          "name": "site_status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Restrict to these shared site codes, e.g. [\"S04\",\"S09\"]; omit for all.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "site_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "scope": "version",
+            "version_number": 3,
+            "version_status": "PUBLISHED",
+            "published_at": "2026-07-15T18:20:00Z",
+            "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+            "columns": [
+              "site_code",
+              "site_name",
+              "zone_code",
+              "site_type_code",
+              "boarding_band_code",
+              "site_status"
+            ],
+            "rows": [
+              {
+                "site_code": "S01",
+                "site_name": "Riverside Transit Center",
+                "zone_code": "Z1",
+                "site_type_code": "TRANSIT_CENTER",
+                "boarding_band_code": "HIGH",
+                "site_status": "ACTIVE",
+                "note": null
+              },
+              {
+                "site_code": "S04",
+                "site_name": "Valley Junction Station",
+                "zone_code": "Z2",
+                "site_type_code": "INTERMODAL_HUB",
+                "boarding_band_code": "HIGH",
+                "site_status": "ACTIVE",
+                "note": null
+              }
+            ],
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "Case CVT-2026-07 has no reference-table version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_version_events",
+      "goal": "Append-only audit read, so a corrected attribute, a supersession or a withdrawal can be evidenced against the same case reference when a peer questions a pin.",
+      "behavior": "Pure read. Returns events for the case newest first, optionally filtered by version_number, site_code, event_type and an inclusive at_from/at_to instant window. Each event carries event_id, event_type, case_reference, version_number, brief_version, brief_revision, site_code, at, reason_code, changed_fields (field, previous, new) and note. Events are never edited or deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose audit trail is read; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict to events touching one reference-table version number.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events touching one site code, e.g. S04.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one event type such as SITE_CORRECTED or VERSION_PUBLISHED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the event instant, ISO-8601 with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "at_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the event instant, ISO-8601 with offset.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "at_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "items": [
+              {
+                "event_id": "EV-000021",
+                "event_type": "SITE_CORRECTED",
+                "case_reference": "CVT-2026-07",
+                "version_number": null,
+                "brief_version": null,
+                "brief_revision": null,
+                "site_code": "S04",
+                "at": "2026-07-20T16:15:00Z",
+                "reason_code": "SITE_ATTRIBUTE_CORRECTED",
+                "changed_fields": [
+                  {
+                    "field": "boarding_band_code",
+                    "previous": "MEDIUM",
+                    "new": "HIGH"
+                  }
+                ],
+                "note": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_time_window",
+              "message": "at_from must not be later than at_to.",
+              "field": "at_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_reference_table_version",
+      "goal": "Freezes the draft into the next numbered, checksummed reference-table version and optionally supersedes a named predecessor, producing the exact version_number and content_sha256 downstream analysts pin.",
+      "behavior": "Runs the same checks as check_publication_readiness against the CURRENT mirror revision of cited_brief_version and refuses with the first finding when any fails. Otherwise freezes the draft rows and column manifest as VersionRow/VersionColumn copies, sets version_number = max existing + 1, status PUBLISHED, published_at = current_time with published_at_local in America/Los_Angeles, site_count, column_count, zone_count, checksum_algorithm sha256 and content_sha256 over the frozen manifest plus rows in site_code order. When supersedes_version_number is supplied, that version must be PUBLISHED and of the same case: it becomes SUPERSEDED with superseded_by_version_number, supersession_reason_code and change_note, while the new version records supersedes_version_number. Appends VERSION_PUBLISHED (and VERSION_SUPERSEDED for the predecessor). The draft is left unchanged so the steward can keep editing for a later version. Refuses a WITHDRAWN or SUPERSEDED predecessor, a brief version with no mirror, and an empty draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case being published; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Brief version the publication cites; its CURRENT mirror revision supplies the site scope that readiness checks.",
+          "name": "cited_brief_version",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The PUBLISHED version this one replaces; required whenever the case already has a PUBLISHED version so exactly one stays citable.",
+          "nullable": true,
+          "name": "supersedes_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when superseding: SITE_ATTRIBUTE_CORRECTED, SITE_ADDED, SITE_RETIRED, COLUMN_DOCUMENTATION_CORRECTED or BRIEF_SCOPE_CHANGED.",
+          "nullable": true,
+          "name": "supersession_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when superseding: what changed relative to the predecessor.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 4,
+            "case_reference": "CVT-2026-07",
+            "cited_brief_version": 2,
+            "cited_brief_revision": 1,
+            "status": "PUBLISHED",
+            "published_at": "2026-07-20T16:30:00Z",
+            "published_at_local": "2026-07-20T09:30:00-07:00",
+            "site_count": 12,
+            "column_count": 6,
+            "zone_count": 3,
+            "content_sha256": "9f2c41d0b7a8e5c3f6a1d8b40e7c29a5f3b6d1e8c04a7f29b5d3e6c18a2f4b70",
+            "checksum_algorithm": "sha256",
+            "supersedes_version_number": 3,
+            "supersession_reason_code": "SITE_ATTRIBUTE_CORRECTED",
+            "change_note": "S04 boarding band corrected to HIGH."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "readiness_findings_unresolved",
+              "message": "Publication refused: 1 readiness finding remains (retired_in_scope_site on S07).",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_site_in_version",
+      "goal": "Pinned lookup of one site code inside one version, the honest answer an analyst needs when a response's site code must be resolved or reported as unmatched.",
+      "behavior": "Pure read. Returns the frozen VersionRow for that site_code inside that version_number with the version's pinning identity (version_number, status, content_sha256). When the code is not present in that version, it does not refuse and does not guess: it returns found=false, finding=\"not_in_version\", the requested site_code and version_number, and the version's catalog of present site codes so the caller can report the response as unmatched without inventing a zone.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case owning the version; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Pinned version number to look the site code up in.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact site code to resolve, matched case-sensitively against the frozen rows.",
+          "name": "site_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "version_number": 3,
+            "version_status": "PUBLISHED",
+            "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+            "site_code": "S09",
+            "found": true,
+            "finding": null,
+            "row": {
+              "site_code": "S09",
+              "site_name": "Willow Creek Stop",
+              "zone_code": "Z3",
+              "site_type_code": "CURBSIDE_STOP",
+              "boarding_band_code": "LOW",
+              "site_status": "ACTIVE",
+              "note": null
+            }
+          }
+        },
+        {
+          "label": "not_in_version",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "version_number": 3,
+            "version_status": "PUBLISHED",
+            "content_sha256": "4b81e0c9a7d3f52c6b0e9d18a4f72c53e6d0b8a19c4f27e3d5b6a0c82f19e4d3",
+            "site_code": "S14",
+            "found": false,
+            "finding": "not_in_version",
+            "row": null,
+            "sites_present": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ]
+          },
+          "writes": false
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "Case CVT-2026-07 has no reference-table version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_brief_scope",
+      "goal": "Mirrors the engagement manager's issued brief version (fieldwork window, site scope, zone scope) so every publication cites a concrete scope instead of a caller's assertion; the scope is then read by check_publication_readiness and publish_reference_table_version.",
+      "behavior": "Creates BriefScope revision 1 with status CURRENT for (case_reference, brief_version) and appends a BRIEF_SCOPE_RECORDED event. Refuses when a mirror already exists for that pair (use correct_brief_scope), when brief_version is not a positive integer, when brief_issued_on is after fieldwork_window_start or the window end precedes its start, when site_scope is empty, holds a duplicate, or names a code outside the S01-S12 catalog, or when zone_scope is empty, holds a duplicate, or names a zone outside Z1-Z3. Returns the stored mirror row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case the brief covers; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive brief version number issued by the engagement manager; 2 at opening.",
+          "name": "brief_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client organization named on the brief.",
+          "name": "client_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Study title as issued on the brief.",
+          "name": "study_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issue date, YYYY-MM-DD.",
+          "name": "brief_issued_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First fieldwork date, YYYY-MM-DD.",
+          "name": "fieldwork_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last fieldwork date, YYYY-MM-DD.",
+          "name": "fieldwork_window_end",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered site codes in scope, each S01-S12, no repeats.",
+          "items": {
+            "type": "string"
+          },
+          "name": "site_scope",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered zone codes in scope, each Z1-Z3, no repeats.",
+          "items": {
+            "type": "string"
+          },
+          "name": "zone_scope",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note stored on the mirror and its audit event.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "brief_version": 2,
+            "revision_number": 1,
+            "status": "CURRENT",
+            "client_name": "Crescent Valley Transit",
+            "study_title": "Summer 2026 Rider Survey",
+            "brief_issued_on": "2026-07-02",
+            "fieldwork_window_start": "2026-07-06",
+            "fieldwork_window_end": "2026-07-17",
+            "site_scope": [
+              "S01",
+              "S02",
+              "S03",
+              "S04",
+              "S05",
+              "S06",
+              "S07",
+              "S08",
+              "S09",
+              "S10",
+              "S11",
+              "S12"
+            ],
+            "zone_scope": [
+              "Z1",
+              "Z2",
+              "Z3"
+            ],
+            "recorded_at": "2026-07-20T16:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "brief_scope_exists",
+              "message": "Brief version 2 is already mirrored for case CVT-2026-07; use correct_brief_scope to record a correction.",
+              "field": "brief_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_site",
+      "goal": "Adds one site row to the draft for a shared site code, so the next publication can freeze a complete S01-S12 lookup.",
+      "behavior": "Validates site_code against ^S[0-9]{2}$ and the shared S01-S12 catalog, zone_code against Z1-Z3, site_type_code, boarding_band_code and site_status against their closed catalogs. Adds the row to the draft, sets created_at and updated_at to current_time and appends a SITE_REGISTERED event. Refuses when the code already exists in the draft, or when any code is outside its catalog. A row added to the draft does not change any published version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft receives the row; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site code from S01-S12 (pattern ^S[0-9]{2}$); the primary and join key.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name of the stop or station.",
+          "name": "site_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Z1 (North), Z2 (Central) or Z3 (South).",
+          "name": "zone_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TRANSIT_CENTER, INTERMODAL_HUB, PARK_AND_RIDE, SHELTERED_STOP or CURBSIDE_STOP.",
+          "name": "site_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HIGH (>=1000), MEDIUM (400-999) or LOW (<400) weekday boardings.",
+          "name": "boarding_band_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE, TEMPORARILY_CLOSED or RETIRED; RETIRED in the cited brief scope blocks publication.",
+          "name": "site_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short steward note included in the checksummed content.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "site_code": "S13",
+            "site_name": "Willamette Loop Stop",
+            "zone_code": "Z1",
+            "site_type_code": "CURBSIDE_STOP",
+            "boarding_band_code": "LOW",
+            "site_status": "ACTIVE",
+            "note": null,
+            "created_at": "2026-07-20T16:10:00Z",
+            "updated_at": "2026-07-20T16:10:00Z",
+            "draft_site_count": 13
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_already_in_draft",
+              "message": "Site code S04 already exists in the draft; use correct_site to change its attributes.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_site",
+      "goal": "Marks a draft site as RETIRED with a stated reason when the location no longer exists, so it can be dropped from the lookup without deleting its history.",
+      "behavior": "Sets site_status to RETIRED on the draft row, records the supplied reason code and note on a SITE_RETIRED event, and sets updated_at to current_time. Refuses when the site_code is absent from the draft or is already RETIRED. The row stays readable in the draft and in every published version that contains it; publication is refused while a RETIRED code is still in the CURRENT revision of the cited brief's site scope, so the steward must first narrow the brief scope with correct_brief_scope or reactivate the site with correct_site.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft row is retired; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site code of the draft row to retire, from S01-S12.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason for retirement recorded on the audit event, e.g. STOP_DECOMMISSIONED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation stored on the audit event and shown with the row history.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "site_code": "S07",
+            "site_status": "RETIRED",
+            "reason_code": "STOP_DECOMMISSIONED",
+            "note": "North Ridge Loop stop removed in the July service change.",
+            "updated_at": "2026-07-20T16:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_not_in_draft",
+              "message": "Site code S15 is not in the draft; nothing to retire.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_table_columns",
+      "goal": "Replaces the draft's ordered column manifest and declared primary key, which is the discovery contract analysts read to learn column types, allowed values and which attributes they can filter on.",
+      "behavior": "Validates that the supplied columns cover every table column site_code, site_name, zone_code, site_type_code, boarding_band_code, site_status exactly once; that names are unique; that data_type and semantic_role are catalog values; that exactly one column holds JOIN_KEY and it is site_code; that site_code is declared unique and required; that an enumerated column carries allowed_values and a non-enumerated one carries null; and that every value present in the current draft rows falls inside its column's allowed_values. Positions are taken from array order. Replaces the manifest, sets primary_key (which must be site_code), columns_saved_at to current_time and appends a COLUMNS_SAVED event. Refuses with a coded error naming the offending column otherwise.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case whose draft manifest is replaced; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared primary key of the table; must be site_code.",
+          "name": "primary_key",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered manifest. Each item needs column_name, data_type (string|integer|boolean|date), semantic_role (JOIN_KEY|GROUPING_LABEL|ATTRIBUTE|DISPLAY), allowed_values (list of strings or null), required, unique, filterable and description.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "columns",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CVT-2026-07",
+            "primary_key": "site_code",
+            "column_count": 6,
+            "columns_saved_at": "2026-07-20T16:25:00Z",
+            "columns": [
+              {
+                "column_name": "site_code",
+                "position": 1,
+                "data_type": "string",
+                "semantic_role": "JOIN_KEY",
+                "allowed_values": null,
+                "required": true,
+                "unique": true,
+                "filterable": true,
+                "description": "Shared site code S01-S12; the only join key."
+              },
+              {
+                "column_name": "site_name",
+                "position": 2,
+                "data_type": "string",
+                "semantic_role": "DISPLAY",
+                "allowed_values": null,
+                "required": true,
+                "unique": false,
+                "filterable": false,
+                "description": "Display name of the stop or station."
+              },
+              {
+                "column_name": "zone_code",
+                "position": 3,
+                "data_type": "string",
+                "semantic_role": "GROUPING_LABEL",
+                "allowed_values": [
+                  "Z1",
+                  "Z2",
+                  "Z3"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Zone code; the only downstream grouping label."
+              },
+              {
+                "column_name": "site_type_code",
+                "position": 4,
+                "data_type": "string",
+                "semantic_role": "ATTRIBUTE",
+                "allowed_values": [
+                  "TRANSIT_CENTER",
+                  "INTERMODAL_HUB",
+                  "PARK_AND_RIDE",
+                  "SHELTERED_STOP",
+                  "CURBSIDE_STOP"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Site type code."
+              },
+              {
+                "column_name": "boarding_band_code",
+                "position": 5,
+                "data_type": "string",
+                "semantic_role": "ATTRIBUTE",
+                "allowed_values": [
+                  "HIGH",
+                  "MEDIUM",
+                  "LOW"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Weekday boarding band code."
+              },
+              {
+                "column_name": "site_status",
+                "position": 6,
+                "data_type": "string",
+                "semantic_role": "ATTRIBUTE",
+                "allowed_values": [
+                  "ACTIVE",
+                  "TEMPORARILY_CLOSED",
+                  "RETIRED"
+                ],
+                "required": true,
+                "unique": false,
+                "filterable": true,
+                "description": "Site status code."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "column_values_outside_allowed",
+              "message": "Draft rows hold zone_code value Z4, which is not in that column's allowed_values.",
+              "field": "columns"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_reference_table_version",
+      "goal": "Retires a version that must never be cited (wrong scope, published in error, duplicate) without naming a replacement, while keeping it readable and non-current.",
+      "behavior": "Transitions a PUBLISHED version to WITHDRAWN with the supplied reason code and note, sets withdrawn_at to current_time and appends a VERSION_WITHDRAWN event. Refuses when the version_number does not exist for the case, is already SUPERSEDED or WITHDRAWN, or when no reason code/note is supplied. Withdrawing the only PUBLISHED version is allowed and leaves the case with no current version: list_reference_table_versions then reports current_version_number null rather than returning a withdrawn or superseded version as current. The frozen rows, manifest, counts and checksum stay readable through get_reference_table_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Study case owning the version; CVT-2026-07.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "PUBLISHED version number to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "PUBLISHED_IN_ERROR, WRONG_BRIEF_SCOPE, DUPLICATE_VERSION or SUPERSEDED_BY_CORRECT_CASE.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation of why the version must not be cited.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 4,
+            "case_reference": "CVT-2026-07",
+            "status": "WITHDRAWN",
+            "withdrawal_reason_code": "WRONG_BRIEF_SCOPE",
+            "withdrawal_note": "Published against brief version 1 scope; superseded work is republished as version 5.",
+            "withdrawn_at": "2026-07-20T16:35:00Z",
+            "current_version_number": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_published",
+              "message": "Version 3 is SUPERSEDED and cannot be withdrawn.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

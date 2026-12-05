@@ -1,0 +1,1910 @@
+{
+  "name": "ViewingDesk",
+  "description": "Kestrel Property Management's viewing coordinator console for Madison, Wisconsin rental showings. The coordinator mirrors numbered listing versions, publishes 30-minute viewing slots, and books, reschedules, cancels, declines and records attended or no-show outcomes for the relocation adviser's requests.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ListingCitation",
+      "role": "Mirror of the listing agent's public-safe listing at one numbered version, so every slot and viewing stays pinned to the exact reference and version the relocation adviser read. ViewingDesk owns no listing and edits no terms.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_listing_citation (one record per listing_reference + version_number); standing is appended by report_citation_standing; read by list_listing_citations, publish_viewing_slot, request_viewing, confirm_viewing and get_viewing. A `superseded` or `withdrawn` standing is terminal for that version: its open slots are closed, new slots, requests and confirmations for it are refused, and restoration arrives only as a fresh citation of a new listing version.",
+      "fields": [
+        {
+          "name": "citation_reference",
+          "type": "string",
+          "description": "Identity minted here in the form LC-2026-0001; used in citation readback."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Opaque listing identifier owned by the listing agent, e.g. L-2026-0142 or L-2026-0149, cited exactly as the adviser read it."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Published listing version, a positive integer starting at 1; citation identity is listing_reference + version_number."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Published building name as read from the listing, e.g. Marquette Lofts."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Published unit label as read from the listing, e.g. 4C."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Neighborhood exactly as the listing agent spells it (Marquette, Wingra); stored verbatim, never normalized or validated against a local catalogue."
+        },
+        {
+          "name": "available_date",
+          "type": "date",
+          "description": "Date the cited version says the unit is available, YYYY-MM-DD."
+        },
+        {
+          "name": "citation_status",
+          "type": "string",
+          "description": "Latest reported standing: current, superseded or withdrawn. Gates slot publication, viewing requests and confirmations for the version."
+        },
+        {
+          "name": "reported_at",
+          "type": "string",
+          "description": "Timestamp of the most recent standing report that set citation_status."
+        },
+        {
+          "name": "standing_reports",
+          "type": "array",
+          "description": "Append-only history, oldest first, of objects {citation_status, note, reported_at}; a later standing adds an entry and never rewrites an earlier one."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp the citation was recorded on this desk."
+        }
+      ]
+    },
+    {
+      "name": "ViewingSlot",
+      "role": "The coordinator's own bookable inventory: one 30-minute showing window on one listing version, with capacity exactly one viewing.",
+      "visibility": "direct",
+      "lifecycle": "Created `open` by publish_viewing_slot; set `booked` with the occupying viewing_reference by confirm_viewing or reschedule_viewing; released to `open` (or `closed` when the coordinator states so) by reschedule_viewing and cancel_viewing; set `closed` when report_citation_standing records a superseded/withdrawn version; set `withdrawn` by withdraw_viewing_slot, which is refused while a viewing occupies it. Read by list_viewing_slots, confirm_viewing, reschedule_viewing, cancel_viewing and get_viewing snapshots.",
+      "fields": [
+        {
+          "name": "slot_reference",
+          "type": "string",
+          "description": "Identity minted here in the form VS-2026-0001."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Listing the slot belongs to; copied from the citation."
+        },
+        {
+          "name": "listing_version_number",
+          "type": "integer",
+          "description": "Listing version the slot is pinned to; a slot only ever fills a viewing naming the same reference and version."
+        },
+        {
+          "name": "slot_date_local",
+          "type": "date",
+          "description": "Local America/Chicago date of the window, YYYY-MM-DD."
+        },
+        {
+          "name": "start_time_local",
+          "type": "string",
+          "description": "Local start time, 24-hour HH:MM, America/Chicago."
+        },
+        {
+          "name": "end_time_local",
+          "type": "string",
+          "description": "Local end time, 24-hour HH:MM; always start_time_local plus 30 minutes."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Slot length in whole minutes, fixed at 30."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Always America/Chicago; July-August 2026 is CDT (UTC-5)."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "Derived UTC instant of the local start, used for future/past checks and outcome gating."
+        },
+        {
+          "name": "ends_at_utc",
+          "type": "string",
+          "description": "Derived UTC instant of the local end; an attended/no-show outcome may only be recorded after this instant."
+        },
+        {
+          "name": "slot_status",
+          "type": "string",
+          "description": "open, booked, closed or withdrawn."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Short building or lockbox instruction supplied at publication, readable by the coordinator and the adviser; correctable through correct_viewing_details while a viewing holds the slot."
+        },
+        {
+          "name": "viewing_reference",
+          "type": "string",
+          "description": "The viewing currently occupying the slot, or null when the slot is not booked."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Coded reason set when slot_status becomes withdrawn, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Timestamp the slot was withdrawn, otherwise null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp the slot was published."
+        }
+      ]
+    },
+    {
+      "name": "Viewing",
+      "role": "The appointment record the adviser and the letting negotiator cite: what was requested, which slot is current, whether it was declined, cancelled or completed, and at which numbered version.",
+      "visibility": "direct",
+      "lifecycle": "Created `requested` at version 1 by request_viewing; confirm_viewing attaches the slot snapshot and sets `booked`; decline_viewing sets `declined`; cancel_viewing sets `cancelled`; reschedule_viewing increments viewing_version_number and appends a ViewingVersion; record_viewing_outcome sets `completed` and appends a ViewingOutcome. declined, cancelled and completed are terminal and stay listable with their reasons. Read by get_viewing and list_viewings.",
+      "fields": [
+        {
+          "name": "viewing_reference",
+          "type": "string",
+          "description": "Stable identity minted here in the form VW-2026-0001, unchanged across reschedules."
+        },
+        {
+          "name": "viewing_version_number",
+          "type": "integer",
+          "description": "Starts at 1 and increases by one on each reschedule; outcomes and detail corrections do not change it."
+        },
+        {
+          "name": "viewing_status",
+          "type": "string",
+          "description": "requested, booked, declined, cancelled or completed."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Listing cited at request; never changed afterwards - a mistaken listing is recovered by cancelling and requesting again."
+        },
+        {
+          "name": "listing_version_number",
+          "type": "integer",
+          "description": "Listing version cited at request; never changed afterwards."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Building name copied from the citation at request for readback."
+        },
+        {
+          "name": "unit_code",
+          "type": "string",
+          "description": "Unit label copied from the citation at request for readback."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Neighborhood copied from the citation at request, spelled exactly as the listing agent spells it."
+        },
+        {
+          "name": "requester_role",
+          "type": "string",
+          "description": "Who relayed the request: household, adviser or coordinator."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Optional opaque adviser client-file reference supplied at request, echoed on every read."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Name the coordinator may use for access coordination; correctable through correct_viewing_details while the viewing is not terminal."
+        },
+        {
+          "name": "contact_channel",
+          "type": "string",
+          "description": "Optional phone or email value for access coordination, otherwise null; correctable through correct_viewing_details."
+        },
+        {
+          "name": "attendee_count",
+          "type": "integer",
+          "description": "Number of people attending, integer >= 1, default 1; correctable through correct_viewing_details."
+        },
+        {
+          "name": "preferred_window",
+          "type": "object",
+          "description": "The window the requester asked for: {start_local: \"YYYY-MM-DDTHH:MM\", end_local: \"YYYY-MM-DDTHH:MM\"} in America/Chicago local time."
+        },
+        {
+          "name": "cancellation",
+          "type": "object",
+          "description": "Null until cancelled, then {cancelled_by, cancellation_reason_code, note, cancelled_at}; retained permanently so a dropped listing stays readable."
+        },
+        {
+          "name": "decline",
+          "type": "object",
+          "description": "Null unless declined, then {decline_reason_code, note, declined_at}."
+        },
+        {
+          "name": "review_reason_code",
+          "type": "string",
+          "description": "Null normally; set to listing_superseded or listing_withdrawn by report_citation_standing when the cited version loses current standing while the viewing is requested or booked, and retained as history after the viewing becomes terminal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Timestamp the request was recorded."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Timestamp of the latest change to the viewing."
+        }
+      ]
+    },
+    {
+      "name": "ViewingVersion",
+      "role": "Append-only snapshot of what each numbered version of a viewing scheduled, so earlier versions stay readable after a reschedule.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by request_viewing (version 1, slot fields null), filled in place by confirm_viewing, and appended again by reschedule_viewing with the new slot snapshot and its reason code. Read only inside get_viewing.",
+      "fields": [
+        {
+          "name": "viewing_reference",
+          "type": "string",
+          "description": "The viewing this snapshot belongs to."
+        },
+        {
+          "name": "viewing_version_number",
+          "type": "integer",
+          "description": "Version number this snapshot records, 1, 2, 3 ..."
+        },
+        {
+          "name": "slot_reference",
+          "type": "string",
+          "description": "Slot named by this version, or null while the viewing is still an unconfirmed request."
+        },
+        {
+          "name": "slot_date_local",
+          "type": "date",
+          "description": "Local date snapshotted from the slot at confirmation or reschedule, otherwise null."
+        },
+        {
+          "name": "start_time_local",
+          "type": "string",
+          "description": "Local HH:MM start snapshotted from the slot, otherwise null."
+        },
+        {
+          "name": "end_time_local",
+          "type": "string",
+          "description": "Local HH:MM end snapshotted from the slot, otherwise null."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "UTC start instant snapshotted from the slot, otherwise null."
+        },
+        {
+          "name": "ends_at_utc",
+          "type": "string",
+          "description": "UTC end instant snapshotted from the slot, otherwise null."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Null for version 1; for later versions the reschedule_reason_code that produced the new slot."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timestamp the version was created or its slot snapshot written."
+        }
+      ]
+    },
+    {
+      "name": "ViewingOutcome",
+      "role": "Append-only attendance evidence telling the adviser and the letting negotiator whether the showing actually happened; the current outcome is the latest record.",
+      "visibility": "indirect",
+      "lifecycle": "Created by record_viewing_outcome on a booked viewing whose slot end has passed; a correction is appended by correct_viewing_outcome as a replacement naming the superseded record, flipping the earlier record's is_current to false while it stays readable. Read inside get_viewing and filtered by outcome_code in list_viewings.",
+      "fields": [
+        {
+          "name": "outcome_reference",
+          "type": "string",
+          "description": "Identity minted here in the form VO-2026-0001."
+        },
+        {
+          "name": "viewing_reference",
+          "type": "string",
+          "description": "The viewing this outcome belongs to."
+        },
+        {
+          "name": "outcome_code",
+          "type": "string",
+          "description": "attended or no_show."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional short note supplied with the record, otherwise null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timestamp the outcome was recorded."
+        },
+        {
+          "name": "supersedes_outcome_reference",
+          "type": "string",
+          "description": "The earlier outcome this record replaces, or null for a first record."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the latest outcome of the viewing; earlier records keep their content with false."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_viewing",
+      "goal": "Cancel a requested or booked viewing with a coded reason and actor, releasing or closing its slot, while keeping the cancelled appointment and its reason readable.",
+      "behavior": "Preconditions: the viewing is requested or booked and its slot start instant has not passed (a request with no slot has no start gate). Effect: viewing_status cancelled, a cancellation sub-record {cancelled_by, cancellation_reason_code, note, cancelled_at} is stored, updated_at advances, and the full viewing is returned; a booked slot is released to open, except that cancellation_reason_code listing_withdrawn or listing_terms_changed closes the slot instead so the window is not offered again. The cancelled viewing remains readable through get_viewing and list_viewings. Refuses a declined or completed viewing (viewing_terminal), a booked viewing whose slot start has already passed (slot_already_started - record the outcome instead), a code outside cancellation_reason_code (invalid_field), a cancelled_by outside household/adviser/coordinator (invalid_field) and an unknown viewing (viewing_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requested or booked viewing identity, e.g. VW-2026-0002.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who cancelled: household, adviser or coordinator.",
+          "name": "cancelled_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "household_withdrew, listing_withdrawn, listing_terms_changed, schedule_conflict, access_unavailable or duplicate_request.",
+          "name": "cancellation_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note retained with the cancellation.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0002",
+            "viewing_version_number": 1,
+            "viewing_status": "cancelled",
+            "listing_reference": "L-2026-0149",
+            "listing_version_number": 1,
+            "property_name": "Wingra Terrace",
+            "unit_code": "2A",
+            "neighborhood_name": "Wingra",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": null,
+            "attendee_count": 1,
+            "preferred_window": {
+              "start_local": "2026-07-21T13:00",
+              "end_local": "2026-07-21T17:00"
+            },
+            "current_slot": {
+              "slot_reference": "VS-2026-0002",
+              "slot_date_local": "2026-07-22",
+              "start_time_local": "14:00",
+              "end_time_local": "14:30",
+              "starts_at_utc": "2026-07-22T19:00:00+00:00",
+              "ends_at_utc": "2026-07-22T19:30:00+00:00",
+              "slot_status": "open",
+              "access_note": "Lockbox 2214 at the Wingra Terrace entry."
+            },
+            "cancellation": {
+              "cancelled_by": "household",
+              "cancellation_reason_code": "household_withdrew",
+              "note": "Household chose Marquette Lofts.",
+              "cancelled_at": "2026-07-21T15:30:00+00:00"
+            },
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": null,
+            "created_at": "2026-07-20T15:50:00+00:00",
+            "updated_at": "2026-07-21T15:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_already_started",
+              "message": "The booked window of VW-2026-0001 started at 2026-07-23T15:00:00+00:00; record the outcome instead of cancelling.",
+              "field": "viewing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_viewing",
+      "goal": "Fill a requested viewing with a published slot, which books that slot and writes the slot snapshot the adviser reads as the confirmed appointment.",
+      "behavior": "Preconditions: the viewing is requested and its citation is still current; the slot is open, sits on the same listing_reference and listing_version_number as the viewing, and its start instant is in the future. Effect: the slot becomes booked with this viewing_reference, the viewing becomes booked, version 1 records the slot snapshot (slot_date_local, start and end times, UTC instants), updated_at advances, and the full viewing is returned. Refuses a viewing already booked (already_scheduled - use reschedule_viewing), a declined, cancelled or completed viewing (viewing_terminal), a slot on a different listing or version (version_mismatch), a slot that is not open (slot_unavailable), a slot in the past (slot_in_past), a citation reported superseded or withdrawn since the request (citation_not_bookable), and unknown references (viewing_not_found, slot_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Viewing identity from request_viewing or list_viewings, e.g. VW-2026-0001.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open slot on the same listing reference and version, e.g. VS-2026-0001.",
+          "name": "slot_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "booked",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "marisol.alvarado@example.com",
+            "attendee_count": 2,
+            "preferred_window": {
+              "start_local": "2026-07-23T09:00",
+              "end_local": "2026-07-24T17:00"
+            },
+            "current_slot": {
+              "slot_reference": "VS-2026-0001",
+              "slot_date_local": "2026-07-23",
+              "start_time_local": "10:00",
+              "end_time_local": "10:30",
+              "starts_at_utc": "2026-07-23T15:00:00+00:00",
+              "ends_at_utc": "2026-07-23T15:30:00+00:00",
+              "slot_status": "booked",
+              "access_note": "Meet at the lobby buzzer, unit 4C."
+            },
+            "cancellation": null,
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": null,
+            "created_at": "2026-07-20T15:20:00+00:00",
+            "updated_at": "2026-07-20T15:35:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_mismatch",
+              "message": "Slot VS-2026-0005 is on L-2026-0149 version 1, not the version this viewing cites.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_listing_citation",
+      "goal": "Repair a citation the coordinator transcribed wrongly (wrong unit, building name, neighborhood spelling or available date) before any slot or viewing depends on it.",
+      "behavior": "Preconditions: the citation exists and no slot and no viewing cites its listing_reference + version_number. Applies only the supplied fields, keeps citation_reference, listing_reference, version_number, citation_status and standing_reports unchanged, and returns the corrected citation. At least one of the four fields must be supplied (no_change_supplied). Refuses once any slot or viewing exists on that version (citation_in_use) - from then on the listing agent's own next version, recorded with record_listing_citation, is the only recovery. Refuses an unknown citation_reference (citation_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Citation identity, e.g. LC-2026-0001.",
+          "name": "citation_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected building name; omit when unchanged.",
+          "nullable": true,
+          "name": "property_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected unit label; omit when unchanged.",
+          "nullable": true,
+          "name": "unit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected neighborhood spelling; omit when unchanged.",
+          "nullable": true,
+          "name": "neighborhood_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected available date YYYY-MM-DD; omit when unchanged.",
+          "nullable": true,
+          "name": "available_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "LC-2026-0003",
+            "listing_reference": "L-2026-0142",
+            "version_number": 2,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "available_date": "2026-08-15",
+            "citation_status": "current",
+            "reported_at": "2026-07-20T14:00:00+00:00",
+            "standing_reports": [
+              {
+                "citation_status": "current",
+                "note": "read from the published listing",
+                "reported_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_in_use",
+              "message": "Slots or viewings already cite L-2026-0142 version 2; record the listing agent's next version instead.",
+              "field": "citation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_viewing_details",
+      "goal": "Repair the coordinator's own transcription of a viewing's contact details, attendee count or the access note of the window it holds, without touching the cited listing, version or schedule.",
+      "behavior": "Preconditions: the viewing is requested or booked (not declined, cancelled or completed), and at least one of the four fields is supplied. Effect: supplied contact_name, contact_channel and attendee_count are written on the current viewing, an supplied access_note is written on the slot the viewing currently holds (unchanged when the viewing holds no slot, in which case access_note is refused), updated_at advances, and the full viewing is returned. listing_reference, listing_version_number, slot dates and times are never changed here - a different time is reschedule_viewing and a mistaken listing is cancel plus request_viewing. Refuses an empty correction (no_change_supplied), an attendee_count below 1 (invalid_field), a terminal viewing (viewing_terminal), access_note on a viewing holding no slot (no_current_slot) and an unknown viewing (viewing_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Requested or booked viewing being corrected.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected name for access coordination; omit when unchanged.",
+          "nullable": true,
+          "name": "contact_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected phone or email for access coordination; omit when unchanged.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected number of attendees, integer of at least 1; omit when unchanged.",
+          "nullable": true,
+          "name": "attendee_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected building or lockbox instruction for the window the viewing holds.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "booked",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "+1-608-555-0148",
+            "attendee_count": 3,
+            "current_slot": {
+              "slot_reference": "VS-2026-0001",
+              "slot_date_local": "2026-07-23",
+              "start_time_local": "10:00",
+              "end_time_local": "10:30",
+              "slot_status": "booked",
+              "access_note": "Ring buzzer 4C; lockbox code at the front desk."
+            },
+            "updated_at": "2026-07-21T13:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_current_slot",
+              "message": "Viewing VW-2026-0003 holds no slot yet; the access note belongs to a confirmed window.",
+              "field": "access_note"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_viewing_outcome",
+      "goal": "Replace a mis-recorded attended/no_show result with a corrected one while keeping the original evidence readable.",
+      "behavior": "Preconditions: the viewing is completed and has a current outcome. Effect: the earlier ViewingOutcome keeps its content but gets is_current false, a replacement record is appended with supersedes_outcome_reference naming it and is_current true, the viewing status stays completed at the same viewing_version_number, updated_at advances, and the full viewing with current_outcome and outcome_history is returned. Refuses a viewing with no recorded outcome (outcome_not_recorded), an outcome_code other than attended or no_show (invalid_field), and an unknown viewing (viewing_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Completed viewing whose outcome is being corrected.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected result: attended or no_show.",
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short explanation of the correction, retained with the replacement record.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "completed",
+            "current_slot": {
+              "slot_reference": "VS-2026-0001",
+              "slot_date_local": "2026-07-23",
+              "start_time_local": "10:00",
+              "end_time_local": "10:30",
+              "slot_status": "booked"
+            },
+            "current_outcome": {
+              "outcome_reference": "VO-2026-0002",
+              "outcome_code": "no_show",
+              "note": "Household did not attend; adviser confirmed.",
+              "recorded_at": "2026-07-23T18:00:00+00:00",
+              "supersedes_outcome_reference": "VO-2026-0001",
+              "is_current": true
+            },
+            "outcome_history": [
+              {
+                "outcome_reference": "VO-2026-0001",
+                "outcome_code": "attended",
+                "note": "Household attended with the adviser.",
+                "recorded_at": "2026-07-23T15:45:00+00:00",
+                "supersedes_outcome_reference": null,
+                "is_current": false
+              },
+              {
+                "outcome_reference": "VO-2026-0002",
+                "outcome_code": "no_show",
+                "note": "Household did not attend; adviser confirmed.",
+                "recorded_at": "2026-07-23T18:00:00+00:00",
+                "supersedes_outcome_reference": "VO-2026-0001",
+                "is_current": true
+              }
+            ],
+            "updated_at": "2026-07-23T18:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outcome_not_recorded",
+              "message": "Viewing VW-2026-0002 has no recorded outcome to correct.",
+              "field": "viewing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_viewing",
+      "goal": "Close a request the desk cannot serve with a coded reason, so the adviser sees the showing was refused rather than silently dropped.",
+      "behavior": "Preconditions: the viewing is requested and no slot is attached. Effect: viewing_status declined, a decline sub-record {decline_reason_code, note, declined_at} is stored, updated_at advances, no slot changes state, and the full viewing is returned. The declined viewing stays readable through get_viewing and list_viewings. Refuses a booked viewing (already_scheduled - cancel or reschedule instead), a terminal viewing (viewing_terminal), a code outside decline_reason_code (invalid_field) and an unknown viewing (viewing_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Viewing identity from request_viewing or list_viewings.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "no_matching_slot, listing_not_available, access_restricted or duplicate_request.",
+          "name": "decline_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note explaining the decline.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0002",
+            "viewing_version_number": 1,
+            "viewing_status": "declined",
+            "listing_reference": "L-2026-0149",
+            "listing_version_number": 1,
+            "property_name": "Wingra Terrace",
+            "unit_code": "2A",
+            "neighborhood_name": "Wingra",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": null,
+            "attendee_count": 1,
+            "preferred_window": {
+              "start_local": "2026-07-21T13:00",
+              "end_local": "2026-07-21T17:00"
+            },
+            "current_slot": null,
+            "cancellation": null,
+            "decline": {
+              "decline_reason_code": "no_matching_slot",
+              "note": "No window inside the requested afternoon.",
+              "declined_at": "2026-07-20T16:10:00+00:00"
+            },
+            "review_reason_code": null,
+            "current_outcome": null,
+            "created_at": "2026-07-20T15:50:00+00:00",
+            "updated_at": "2026-07-20T16:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_scheduled",
+              "message": "Viewing VW-2026-0001 is booked; cancel or reschedule it instead of declining.",
+              "field": "viewing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read the desk's closed catalogues and fixed scheduling rules so every later write uses an allowed status, reason code or actor role.",
+      "behavior": "Pure read with no parameters. Returns the timezone, slot duration, weekday desk hours, slot capacity and every closed catalogue. outcome_code lists the full shared viewing-outcome vocabulary, but record_viewing_outcome and correct_viewing_outcome accept only attended and no_show; cancelled and declined are derived from cancel_viewing and decline_viewing. Never fails.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timezone": "America/Chicago",
+            "slot_duration_minutes": 30,
+            "desk_hours_local": {
+              "opens": "08:30",
+              "closes": "17:30",
+              "weekdays": [
+                "mon",
+                "tue",
+                "wed",
+                "thu",
+                "fri"
+              ]
+            },
+            "slot_capacity": 1,
+            "catalogs": {
+              "slot_status": [
+                "open",
+                "booked",
+                "closed",
+                "withdrawn"
+              ],
+              "outcome_code": [
+                "attended",
+                "no_show",
+                "cancelled",
+                "declined"
+              ],
+              "cancellation_reason_code": [
+                "household_withdrew",
+                "listing_withdrawn",
+                "listing_terms_changed",
+                "schedule_conflict",
+                "access_unavailable",
+                "duplicate_request"
+              ],
+              "decline_reason_code": [
+                "no_matching_slot",
+                "listing_not_available",
+                "access_restricted",
+                "duplicate_request"
+              ],
+              "reschedule_reason_code": [
+                "requester_unavailable",
+                "listing_terms_changed",
+                "access_unavailable",
+                "coordinator_conflict"
+              ],
+              "slot_withdrawal_reason_code": [
+                "slot_no_longer_offered",
+                "unit_unavailable",
+                "access_unavailable",
+                "coordinator_unavailable"
+              ],
+              "actor_role": [
+                "household",
+                "adviser",
+                "coordinator"
+              ],
+              "citation_status": [
+                "current",
+                "superseded",
+                "withdrawn"
+              ],
+              "viewing_status": [
+                "requested",
+                "booked",
+                "declined",
+                "cancelled",
+                "completed"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_viewing",
+      "goal": "Full readback of one viewing by its reference - current status and version, slot snapshot, cancellation or decline sub-record, current outcome and the version history - so the adviser and the letting negotiator can confirm what happened.",
+      "behavior": "Pure read. Returns the viewing, its current slot snapshot, its cancellation and decline sub-records, its current outcome, the full version_history and the outcome_history. Never changes state; expiry and lateness are computed from current_time on read, not stored. Refuses an unknown viewing_reference (viewing_not_found).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Viewing identity from request_viewing or list_viewings, e.g. VW-2026-0001.",
+          "name": "viewing_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "completed",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "marisol.alvarado@example.com",
+            "attendee_count": 2,
+            "preferred_window": {
+              "start_local": "2026-07-23T09:00",
+              "end_local": "2026-07-24T17:00"
+            },
+            "current_slot": {
+              "slot_reference": "VS-2026-0001",
+              "slot_date_local": "2026-07-23",
+              "start_time_local": "10:00",
+              "end_time_local": "10:30",
+              "starts_at_utc": "2026-07-23T15:00:00+00:00",
+              "ends_at_utc": "2026-07-23T15:30:00+00:00",
+              "slot_status": "booked",
+              "access_note": "Meet at the lobby buzzer, unit 4C."
+            },
+            "cancellation": null,
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": {
+              "outcome_reference": "VO-2026-0001",
+              "outcome_code": "attended",
+              "note": "Household attended with the adviser.",
+              "recorded_at": "2026-07-23T15:45:00+00:00",
+              "supersedes_outcome_reference": null,
+              "is_current": true
+            },
+            "version_history": [
+              {
+                "viewing_version_number": 1,
+                "slot_reference": "VS-2026-0001",
+                "slot_date_local": "2026-07-23",
+                "start_time_local": "10:00",
+                "end_time_local": "10:30",
+                "starts_at_utc": "2026-07-23T15:00:00+00:00",
+                "ends_at_utc": "2026-07-23T15:30:00+00:00",
+                "change_reason_code": null,
+                "recorded_at": "2026-07-20T15:35:00+00:00"
+              }
+            ],
+            "outcome_history": [
+              {
+                "outcome_reference": "VO-2026-0001",
+                "outcome_code": "attended",
+                "note": "Household attended with the adviser.",
+                "recorded_at": "2026-07-23T15:45:00+00:00",
+                "supersedes_outcome_reference": null,
+                "is_current": true
+              }
+            ],
+            "created_at": "2026-07-20T15:20:00+00:00",
+            "updated_at": "2026-07-23T15:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "viewing_not_found",
+              "message": "No viewing with reference VW-2026-0099 exists.",
+              "field": "viewing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_listing_citations",
+      "goal": "Discover which listing references and versions this desk holds, and their reported standing, before publishing slots or checking which versions are still bookable.",
+      "behavior": "Pure read. Optional filters on listing_reference, version_number and citation_status; unfiltered returns every citation, newest first. Never fails; an unmatched filter returns an empty data array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only citations for this listing reference, e.g. L-2026-0149.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only citations at this published listing version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only citations at this standing: current, superseded or withdrawn.",
+          "nullable": true,
+          "name": "citation_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "citation_reference": "LC-2026-0001",
+                "listing_reference": "L-2026-0142",
+                "version_number": 1,
+                "property_name": "Marquette Lofts",
+                "unit_code": "4C",
+                "neighborhood_name": "Marquette",
+                "available_date": "2026-08-15",
+                "citation_status": "current",
+                "reported_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "pagination": {
+              "count": 1,
+              "total": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_viewing_slots",
+      "goal": "Discovery of bookable and past windows by listing reference, version and status, so the coordinator can confirm or reschedule against a slot_reference.",
+      "behavior": "Pure read, newest slot date first. Filters combine with AND; from_date_local and to_date_local are inclusive local dates. Each row carries the slot's own fields plus the citation's property_name and unit_code for readability. Never fails; an unmatched filter returns an empty data array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only slots for this listing reference, e.g. L-2026-0142.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only slots pinned to this listing version.",
+          "nullable": true,
+          "name": "listing_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only slots at this status: open, booked, closed or withdrawn.",
+          "nullable": true,
+          "name": "slot_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local slot date to return, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local slot date to return, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_date_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "slot_reference": "VS-2026-0001",
+                "listing_reference": "L-2026-0142",
+                "listing_version_number": 1,
+                "property_name": "Marquette Lofts",
+                "unit_code": "4C",
+                "slot_date_local": "2026-07-23",
+                "start_time_local": "10:00",
+                "end_time_local": "10:30",
+                "starts_at_utc": "2026-07-23T15:00:00+00:00",
+                "ends_at_utc": "2026-07-23T15:30:00+00:00",
+                "slot_status": "open",
+                "viewing_reference": null,
+                "access_note": "Meet at the lobby buzzer, unit 4C."
+              }
+            ],
+            "pagination": {
+              "count": 1,
+              "total": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_viewings",
+      "goal": "Discovery of viewings by listing, version, status, outcome or client file, so the adviser can find the appointment for a saved listing and the letting negotiator can confirm a showing was attended.",
+      "behavior": "Pure read, newest scheduled window first, cancelled and declined viewings included. Filters combine with AND; from_date_local and to_date_local bound the current slot's local date inclusively, and a viewing with no slot (still requested) is excluded when either date bound is supplied. outcome_code accepts the shared vocabulary: attended and no_show match the current outcome, cancelled and declined match the corresponding viewing status. Each row carries viewing_reference, viewing_version_number, viewing_status, listing_reference, listing_version_number, property_name, unit_code, neighborhood_name, client_reference, the current slot summary (or null), cancellation or decline reason code, review_reason_code and the current outcome code. Never fails; an unmatched filter returns an empty data array with count 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only viewings on this listing reference.",
+          "nullable": true,
+          "name": "listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only viewings pinned to this listing version.",
+          "nullable": true,
+          "name": "listing_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "requested, booked, declined, cancelled or completed.",
+          "nullable": true,
+          "name": "viewing_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "attended or no_show (current outcome), or cancelled or declined (status).",
+          "nullable": true,
+          "name": "outcome_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return only viewings recorded against this adviser client-file reference.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest current slot local date to return, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_date_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest current slot local date to return, inclusive, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_date_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "data": [
+              {
+                "viewing_reference": "VW-2026-0001",
+                "viewing_version_number": 1,
+                "viewing_status": "completed",
+                "listing_reference": "L-2026-0142",
+                "listing_version_number": 1,
+                "property_name": "Marquette Lofts",
+                "unit_code": "4C",
+                "neighborhood_name": "Marquette",
+                "client_reference": "MD-ALV-2026",
+                "current_slot": {
+                  "slot_reference": "VS-2026-0001",
+                  "slot_date_local": "2026-07-23",
+                  "start_time_local": "10:00",
+                  "end_time_local": "10:30",
+                  "slot_status": "booked"
+                },
+                "cancellation_reason_code": null,
+                "decline_reason_code": null,
+                "review_reason_code": null,
+                "outcome_code": "attended",
+                "updated_at": "2026-07-23T15:45:00+00:00"
+              },
+              {
+                "viewing_reference": "VW-2026-0002",
+                "viewing_version_number": 1,
+                "viewing_status": "cancelled",
+                "listing_reference": "L-2026-0149",
+                "listing_version_number": 1,
+                "property_name": "Wingra Terrace",
+                "unit_code": "2A",
+                "neighborhood_name": "Wingra",
+                "client_reference": "MD-ALV-2026",
+                "current_slot": {
+                  "slot_reference": "VS-2026-0002",
+                  "slot_date_local": "2026-07-22",
+                  "start_time_local": "14:00",
+                  "end_time_local": "14:30",
+                  "slot_status": "open"
+                },
+                "cancellation_reason_code": "household_withdrew",
+                "decline_reason_code": null,
+                "review_reason_code": null,
+                "outcome_code": "cancelled",
+                "updated_at": "2026-07-21T15:30:00+00:00"
+              }
+            ],
+            "pagination": {
+              "count": 2,
+              "total": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_viewing_slot",
+      "goal": "Open a bookable 30-minute showing window on a current listing version so the adviser's preferred window can be filled by confirm_viewing.",
+      "behavior": "Preconditions: a citation exists for listing_reference + listing_version_number with citation_status current; slot_date_local is a Monday-Friday on or after the desk's current local date; start_time_local and end_time_local lie inside 08:30-17:30 local; the start instant is in the future relative to current_time. Creates the slot with slot_status open, duration_minutes 30, timezone America/Chicago and derived starts_at_utc/ends_at_utc, and returns it. Overlap means two slots on the same listing_reference + version whose half-open local windows intersect on the same date; touching endpoints do not overlap. Refuses a superseded or withdrawn citation (citation_not_bookable), a past start instant (slot_in_past), a date outside Monday-Friday or times outside desk hours (outside_desk_hours), an end_time_local not exactly 30 minutes after the start (invalid_duration), an overlapping slot (slot_overlap) and an unknown citation (citation_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Listing the window belongs to, e.g. L-2026-0142.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Listing version the slot is pinned to; must match the citation.",
+          "name": "listing_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local date of the window, YYYY-MM-DD, a weekday.",
+          "name": "slot_date_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour start HH:MM inside desk hours.",
+          "name": "start_time_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local 24-hour end HH:MM, exactly 30 minutes after the start.",
+          "name": "end_time_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short building or lockbox instruction for the window.",
+          "name": "access_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_reference": "VS-2026-0001",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "slot_date_local": "2026-07-23",
+            "start_time_local": "10:00",
+            "end_time_local": "10:30",
+            "duration_minutes": 30,
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-07-23T15:00:00+00:00",
+            "ends_at_utc": "2026-07-23T15:30:00+00:00",
+            "slot_status": "open",
+            "access_note": "Meet at the lobby buzzer, unit 4C.",
+            "viewing_reference": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "created_at": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_desk_hours",
+              "message": "Slot times must lie within 08:30-17:30 local on a Monday-Friday.",
+              "field": "start_time_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_listing_citation",
+      "goal": "Mirror one numbered version of a Kestrel listing on this desk so slots and viewings can be pinned to the exact reference and version the relocation adviser read; the coordinator records citations for later versions and for listings not already on file.",
+      "behavior": "Preconditions: listing_reference and version_number are not already on file. The opening book already holds two citations recorded from the listing agent's public read, both current: L-2026-0142 v1 Marquette Lofts unit 4C, neighborhood Marquette, available 2026-08-15, and L-2026-0149 v1 Wingra Terrace unit 2A, neighborhood Wingra, available 2026-08-01. Creates the citation with citation_status current and a first standing report at current_time, mints citation_reference, and returns the citation. neighborhood_name is stored verbatim with no validation against any local catalogue. Refuses a duplicate listing_reference + version_number (duplicate_citation), an empty listing_reference, version_number below 1, or a missing name, unit or date field (invalid_field).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque listing identifier as the listing agent publishes it, e.g. L-2026-0142.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published listing version, a positive integer.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published building name, e.g. Marquette Lofts.",
+          "name": "property_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published unit label, e.g. 4C.",
+          "name": "unit_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Neighborhood spelled exactly as the listing agent spells it.",
+          "name": "neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Available date the cited version states, YYYY-MM-DD.",
+          "name": "available_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "LC-2026-0003",
+            "listing_reference": "L-2026-0142",
+            "version_number": 2,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "available_date": "2026-08-15",
+            "citation_status": "current",
+            "reported_at": "2026-07-20T14:00:00+00:00",
+            "standing_reports": [
+              {
+                "citation_status": "current",
+                "note": "read from the published listing",
+                "reported_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_citation",
+              "message": "A citation for listing L-2026-0142 version 1 is already on file.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_viewing_outcome",
+      "goal": "Record whether the showing actually happened (attended or no_show) once the booked window has ended, which is the attendance evidence the adviser and the letting negotiator read.",
+      "behavior": "Preconditions: the viewing is booked and its current slot's ends_at_utc is at or before current_time. Effect: viewing_status completed, a ViewingOutcome is appended with outcome_code, note, recorded_at and is_current true, the slot stays booked (consumed), updated_at advances, and the full viewing with current_outcome is returned. An outcome is never back-dated and never applied to a future or past-cancelled appointment. Refuses a requested, cancelled or declined viewing (viewing_terminal or not_scheduled), a booked viewing whose slot end instant has not passed (outcome_too_early), an outcome_code other than attended or no_show (invalid_field), and an unknown viewing (viewing_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booked viewing identity whose window has ended, e.g. VW-2026-0001.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What happened: attended or no_show.",
+          "name": "outcome_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note retained with the outcome.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "completed",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "marisol.alvarado@example.com",
+            "attendee_count": 2,
+            "preferred_window": {
+              "start_local": "2026-07-23T09:00",
+              "end_local": "2026-07-24T17:00"
+            },
+            "current_slot": {
+              "slot_reference": "VS-2026-0001",
+              "slot_date_local": "2026-07-23",
+              "start_time_local": "10:00",
+              "end_time_local": "10:30",
+              "starts_at_utc": "2026-07-23T15:00:00+00:00",
+              "ends_at_utc": "2026-07-23T15:30:00+00:00",
+              "slot_status": "booked",
+              "access_note": "Meet at the lobby buzzer, unit 4C."
+            },
+            "cancellation": null,
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": {
+              "outcome_reference": "VO-2026-0001",
+              "outcome_code": "attended",
+              "note": "Household attended with the adviser.",
+              "recorded_at": "2026-07-23T15:45:00+00:00",
+              "supersedes_outcome_reference": null,
+              "is_current": true
+            },
+            "created_at": "2026-07-20T15:20:00+00:00",
+            "updated_at": "2026-07-23T15:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outcome_too_early",
+              "message": "The window of VW-2026-0001 ends at 2026-07-23T15:30:00+00:00; an outcome can only be recorded after it has passed.",
+              "field": "viewing_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "report_citation_standing",
+      "goal": "Record the standing the listing agent reports for a cited version, so slots on a superseded or withdrawn version stop being bookable and live viewings are flagged for reschedule or cancellation.",
+      "behavior": "Preconditions: the citation exists and citation_status is current. Appends {citation_status, note, reported_at} to standing_reports, sets citation_status and reported_at, and returns the citation. When the reported status is superseded or withdrawn, every open or closed slot on that listing_reference + version_number is set to slot_status closed so it cannot be booked again, and every requested or booked viewing on that version gets review_reason_code listing_superseded or listing_withdrawn; a booked slot stays booked with its viewing, and every affected viewing stays readable. Returns the affected slot_references and viewing_references. Refuses current after superseded or withdrawn was already recorded (standing_regression), a repeat of the status already held (duplicate_standing), an unknown citation (citation_not_found), and a status outside current/superseded/withdrawn (invalid_field).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Citation identity, e.g. LC-2026-0001.",
+          "name": "citation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reported standing: current, superseded or withdrawn.",
+          "name": "citation_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note that came with the report.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "citation_reference": "LC-2026-0001",
+            "listing_reference": "L-2026-0142",
+            "version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "available_date": "2026-08-15",
+            "citation_status": "superseded",
+            "reported_at": "2026-07-23T15:10:00+00:00",
+            "standing_reports": [
+              {
+                "citation_status": "current",
+                "note": "read from the published listing",
+                "reported_at": "2026-07-20T14:00:00+00:00"
+              },
+              {
+                "citation_status": "superseded",
+                "note": "Listing agent published version 2.",
+                "reported_at": "2026-07-23T15:10:00+00:00"
+              }
+            ],
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "affected": {
+              "slots_closed": [
+                "VS-2026-0003"
+              ],
+              "viewings_flagged": [
+                "VW-2026-0001"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "standing_regression",
+              "message": "L-2026-0142 version 1 was already reported superseded and cannot return to current.",
+              "field": "citation_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_viewing",
+      "goal": "Record the relocation adviser's showing request for a cited listing version and preferred window; the request is what confirm_viewing later fills with a published slot.",
+      "behavior": "Preconditions: a citation exists for listing_reference + listing_version_number with citation_status current, and preferred_window.start_local is not before the desk's current local time. Creates a viewing at version 1 with viewing_status requested, copies property_name, unit_code and neighborhood_name from the citation, occupies no slot, and returns the viewing. attendee_count defaults to 1. Refuses a withdrawn or superseded citation (citation_not_bookable), an unknown citation (citation_not_found), a window starting before the current local time (window_in_past), an end_local not after start_local (invalid_field) and attendee_count below 1 (invalid_field).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Listing the adviser cites, e.g. L-2026-0142; a current citation is required.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact listing version the adviser read; the request stays pinned to it.",
+          "name": "listing_version_number",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Dict with keys start_local and end_local, each \"YYYY-MM-DDTHH:MM\" in America/Chicago local time, end after start.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "preferred_window",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Who relayed the request: household, adviser or coordinator.",
+          "name": "requester_role",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name the coordinator may use for access coordination.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque adviser client-file reference used to match the case, e.g. MD-ALV-2026.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional phone or email for access coordination.",
+          "nullable": true,
+          "name": "contact_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of people attending, integer of at least 1; defaults to 1.",
+          "nullable": true,
+          "name": "attendee_count",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 1,
+            "viewing_status": "requested",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "marisol.alvarado@example.com",
+            "attendee_count": 2,
+            "preferred_window": {
+              "start_local": "2026-07-23T09:00",
+              "end_local": "2026-07-24T17:00"
+            },
+            "current_slot": null,
+            "cancellation": null,
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": null,
+            "created_at": "2026-07-20T15:20:00+00:00",
+            "updated_at": "2026-07-20T15:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "citation_not_bookable",
+              "message": "L-2026-0142 version 1 is reported withdrawn and cannot take new viewings.",
+              "field": "listing_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_viewing",
+      "goal": "Move a booked viewing to another open slot on the same listing version, releasing the old window and recording the new one at the next viewing version.",
+      "behavior": "Preconditions: the viewing is booked, its citation is still current, and the new slot is open, on the same listing_reference and listing_version_number, with a start instant in the future. Effect: the old slot becomes open (or closed when release_slot_as_closed is true), the new slot becomes booked with this viewing_reference, viewing_version_number increases by one, a new ViewingVersion snapshot carries the new slot and the reschedule_reason_code, current_slot reports the new window, updated_at advances, and the full viewing with version_history is returned. Earlier versions stay readable and unchanged. Refuses a viewing that is not booked (not_scheduled - confirm it first, or cancel and re-request), a terminal viewing (viewing_terminal), a slot on another listing or version (version_mismatch), a slot not open (slot_unavailable), a slot in the past (slot_in_past), a citation reported superseded or withdrawn since booking (citation_not_bookable - cancel with listing_terms_changed or listing_withdrawn instead), and unknown references (viewing_not_found, slot_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Booked viewing identity, e.g. VW-2026-0001.",
+          "name": "viewing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open replacement slot on the same listing reference and version.",
+          "name": "slot_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "requester_unavailable, listing_terms_changed, access_unavailable or coordinator_conflict.",
+          "name": "reschedule_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True closes the vacated slot instead of returning it to open; false or omitted releases it to open.",
+          "nullable": true,
+          "name": "release_slot_as_closed",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_reference": "VW-2026-0001",
+            "viewing_version_number": 2,
+            "viewing_status": "booked",
+            "listing_reference": "L-2026-0142",
+            "listing_version_number": 1,
+            "property_name": "Marquette Lofts",
+            "unit_code": "4C",
+            "neighborhood_name": "Marquette",
+            "requester_role": "adviser",
+            "client_reference": "MD-ALV-2026",
+            "contact_name": "Marisol Alvarado",
+            "contact_channel": "marisol.alvarado@example.com",
+            "attendee_count": 2,
+            "preferred_window": {
+              "start_local": "2026-07-23T09:00",
+              "end_local": "2026-07-24T17:00"
+            },
+            "current_slot": {
+              "slot_reference": "VS-2026-0003",
+              "slot_date_local": "2026-07-24",
+              "start_time_local": "11:00",
+              "end_time_local": "11:30",
+              "starts_at_utc": "2026-07-24T16:00:00+00:00",
+              "ends_at_utc": "2026-07-24T16:30:00+00:00",
+              "slot_status": "booked",
+              "access_note": "Meet at the lobby buzzer, unit 4C."
+            },
+            "cancellation": null,
+            "decline": null,
+            "review_reason_code": null,
+            "current_outcome": null,
+            "version_history": [
+              {
+                "viewing_version_number": 1,
+                "slot_reference": "VS-2026-0001",
+                "slot_date_local": "2026-07-23",
+                "start_time_local": "10:00",
+                "end_time_local": "10:30",
+                "change_reason_code": null,
+                "recorded_at": "2026-07-20T15:35:00+00:00"
+              },
+              {
+                "viewing_version_number": 2,
+                "slot_reference": "VS-2026-0003",
+                "slot_date_local": "2026-07-24",
+                "start_time_local": "11:00",
+                "end_time_local": "11:30",
+                "change_reason_code": "requester_unavailable",
+                "recorded_at": "2026-07-21T14:05:00+00:00"
+              }
+            ],
+            "created_at": "2026-07-20T15:20:00+00:00",
+            "updated_at": "2026-07-21T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_mismatch",
+              "message": "Slot VS-2026-0004 is on L-2026-0142 version 2; a viewing is rescheduled only within the version it cites.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_viewing_slot",
+      "goal": "Take a bookable window off the desk's inventory with a coded reason when the unit or the coordinator is no longer available, without deleting the slot's history.",
+      "behavior": "Preconditions: the slot exists and no viewing occupies it (slot_status is open or closed). Sets slot_status withdrawn with the supplied withdrawal_reason_code and withdrawn_at at current_time and returns the slot; the slot stays readable through list_viewing_slots and get_viewing snapshots. Refuses a booked slot (slot_occupied - cancel or reschedule the viewing first), an already withdrawn slot (slot_already_withdrawn), a code outside slot_withdrawal_reason_code (invalid_field) and an unknown slot_reference (slot_not_found).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Slot identity from publish_viewing_slot or list_viewing_slots, e.g. VS-2026-0001.",
+          "name": "slot_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "slot_no_longer_offered, unit_unavailable, access_unavailable or coordinator_unavailable.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_reference": "VS-2026-0002",
+            "listing_reference": "L-2026-0149",
+            "listing_version_number": 1,
+            "slot_date_local": "2026-07-24",
+            "start_time_local": "14:00",
+            "end_time_local": "14:30",
+            "duration_minutes": 30,
+            "timezone": "America/Chicago",
+            "starts_at_utc": "2026-07-24T19:00:00+00:00",
+            "ends_at_utc": "2026-07-24T19:30:00+00:00",
+            "slot_status": "withdrawn",
+            "access_note": "Lockbox 2214 at the Wingra Terrace entry.",
+            "viewing_reference": null,
+            "withdrawal_reason_code": "unit_unavailable",
+            "withdrawn_at": "2026-07-22T16:00:00+00:00",
+            "created_at": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_occupied",
+              "message": "Slot VS-2026-0001 holds viewing VW-2026-0001; cancel or reschedule that viewing first.",
+              "field": "slot_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

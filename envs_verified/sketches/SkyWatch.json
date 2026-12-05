@@ -1,0 +1,1679 @@
+{
+  "name": "SkyWatch",
+  "description": "The regional weather service duty meteorologist's desk for the Blue Ridge foothills west of Asheville. It publishes numbered, citable hourly forecasts per shared park site code, and serves station-observed hourly conditions and past-date historical readings as separate results in °F, mph and percent.",
+  "domain": "environment",
+  "entities": [
+    {
+      "name": "SiteForecastBinding",
+      "role": "Binds a TrailGuide-issued park site code to the forecast grid SkyWatch publishes for and to the station its observations come from, so every forecast and observation read resolves the same place.",
+      "visibility": "direct",
+      "lifecycle": "Seeded for SLATE_ROCK and TURKEY_CREEK at opening; created or corrected by bind_site (refused while the site holds a current forecast version); read by list_sites, publish_forecast, get_current_forecast, get_observed_conditions, get_historical_readings and get_reference_data.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code carried from TrailGuide; closed set SLATE_ROCK, TURKEY_CREEK. SkyWatch never mints or renames a code."
+        },
+        {
+          "name": "site_name",
+          "type": "string",
+          "description": "Human name of the trailhead or campground day-use area the code denotes."
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "description": "Decimal degrees, at most four decimal places, matching the /points coordinate convention."
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "description": "Decimal degrees, at most four decimal places."
+        },
+        {
+          "name": "elevation_ft",
+          "type": "integer",
+          "description": "Forecast-location elevation in feet, the unit every read reports."
+        },
+        {
+          "name": "elevation_m",
+          "type": "number",
+          "description": "Same elevation in metres, derived as elevation_ft / 3.28084 and retained for provenance."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/New_York; all local hour windows and periods use it."
+        },
+        {
+          "name": "wfo",
+          "type": "string",
+          "description": "Forecast office identifier, GSP for this region."
+        },
+        {
+          "name": "grid_x",
+          "type": "integer",
+          "description": "Gridpoint x coordinate of the forecast grid the site resolves to."
+        },
+        {
+          "name": "grid_y",
+          "type": "integer",
+          "description": "Gridpoint y coordinate of the forecast grid the site resolves to."
+        },
+        {
+          "name": "observation_station_id",
+          "type": "string",
+          "description": "Registered ObservationStation whose reports supply this site's observed conditions; KAVL serves both sites."
+        },
+        {
+          "name": "bound_at",
+          "type": "string",
+          "description": "ISO instant when the binding was first recorded."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO instant when the binding was last changed; equal to bound_at until re-bound."
+        }
+      ]
+    },
+    {
+      "name": "ForecastVersion",
+      "role": "Immutable, numbered hourly forecast for one site and one local hour window; the citable handoff object the organizer cites and re-reads after a revision.",
+      "visibility": "direct",
+      "lifecycle": "Created by publish_forecast, which numbers it per site and flips the prior current version to superseded with two-way links; withdrawn by withdraw_forecast_version; read by get_forecast_version, list_forecast_versions, get_current_forecast and list_sites. current -> superseded or current -> withdrawn are the only transitions; superseded and withdrawn are terminal but stay fully readable.",
+      "fields": [
+        {
+          "name": "forecast_ref",
+          "type": "string",
+          "description": "Opaque citation reference, shaped fcst_{site_code}_v{n}, stable for the life of the version."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Bound site code the version was issued for."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Per-site sequence number starting at 1, never reused, never reordered."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current, superseded or withdrawn; exactly one current version per site."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "ISO instant the forecast was generated (the source generatedAt); never later than current_time."
+        },
+        {
+          "name": "grid_updated_at",
+          "type": "string",
+          "description": "Optional ISO instant of the underlying grid update (the source updateTime); null when not supplied."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "America/New_York local date-time of the first covered hour, inclusive, with -04:00 offset."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "America/New_York local date-time of the window end, exclusive, with -04:00 offset."
+        },
+        {
+          "name": "units",
+          "type": "string",
+          "description": "Always us: temperature °F, wind mph, probabilities percent."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "SOURCE_HOURLY_PRODUCT or METEOROLOGIST_AMENDMENT, recording how the hours were derived."
+        },
+        {
+          "name": "wfo",
+          "type": "string",
+          "description": "Grid snapshot: forecast office at issue time."
+        },
+        {
+          "name": "grid_x",
+          "type": "integer",
+          "description": "Grid snapshot: gridpoint x at issue time, frozen so later re-binding cannot orphan the citation."
+        },
+        {
+          "name": "grid_y",
+          "type": "integer",
+          "description": "Grid snapshot: gridpoint y at issue time."
+        },
+        {
+          "name": "elevation_ft",
+          "type": "integer",
+          "description": "Grid snapshot: site elevation in feet at issue time."
+        },
+        {
+          "name": "period_count",
+          "type": "integer",
+          "description": "Number of hourly periods stored, equal to the window length in hours."
+        },
+        {
+          "name": "supersedes",
+          "type": "string",
+          "description": "forecast_ref of the version this one replaced; null for a site's first version."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "forecast_ref of the version that replaced this one; null while current or when withdrawn."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "ISSUED_IN_ERROR, WRONG_SITE, WRONG_WINDOW or SOURCE_CORRECTION when withdrawn; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO instant the version was withdrawn; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ForecastPeriod",
+      "role": "One hourly row inside a forecast version carrying SkyWatch's numeric fields plus the verbatim source wording, returned inside every version read.",
+      "visibility": "indirect",
+      "lifecycle": "Created with its ForecastVersion by publish_forecast and immutable thereafter; returned by get_forecast_version, get_current_forecast and list_sites' current-forecast head is period-free. Never edited in place: a correction is a new version.",
+      "fields": [
+        {
+          "name": "period_start_local",
+          "type": "string",
+          "description": "Start of the hour, America/New_York with -04:00 offset, inclusive."
+        },
+        {
+          "name": "period_end_local",
+          "type": "string",
+          "description": "End of the hour, exactly one hour later, exclusive."
+        },
+        {
+          "name": "is_daytime",
+          "type": "boolean",
+          "description": "Derived simulator daylight flag: true when the local hour falls between 06:00 and 20:00."
+        },
+        {
+          "name": "temperature_f",
+          "type": "integer",
+          "description": "Whole degrees Fahrenheit, as the source hourly product reports."
+        },
+        {
+          "name": "precipitation_chance_pct",
+          "type": "integer",
+          "description": "0-100, or null when the source probability was null; null survives storage and readback and is never coerced to 0."
+        },
+        {
+          "name": "thunder_risk_pct",
+          "type": "integer",
+          "description": "0-100 local adaptation of the source probabilityOfThunder grid value, or null when unavailable; a probability only, never a status."
+        },
+        {
+          "name": "wind_speed_mph",
+          "type": "integer",
+          "description": "Sustained wind in mph, integer ≥ 0, collapsed from the source range string to its upper bound."
+        },
+        {
+          "name": "wind_gust_mph",
+          "type": "integer",
+          "description": "Gust in mph, null when absent, otherwise ≥ wind_speed_mph."
+        },
+        {
+          "name": "wind_direction",
+          "type": "string",
+          "description": "16-point compass value: N, NNE, NE, ENE, E, ESE, SE, SSE, S, SSW, SW, WSW, W, WNW, NW, NNW."
+        },
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "Local closed vocabulary derived from the source wording: CLEAR, MOSTLY_CLEAR, PARTLY_CLOUDY, MOSTLY_CLOUDY, CLOUDY, FOG, DRIZZLE, RAIN, RAIN_SHOWERS, THUNDERSTORMS."
+        },
+        {
+          "name": "short_forecast",
+          "type": "string",
+          "description": "Verbatim source wording, e.g. Sunny or Chance Showers And Thunderstorms."
+        },
+        {
+          "name": "relative_humidity_pct",
+          "type": "integer",
+          "description": "0-100 or null."
+        },
+        {
+          "name": "dewpoint_f",
+          "type": "number",
+          "description": "Dewpoint in °F converted from the source °C value, or null."
+        }
+      ]
+    },
+    {
+      "name": "ObservationStation",
+      "role": "Reference record for a reporting station whose ASOS/METAR reports become observations; states the station's identity, elevation and reporting cadence caveat so a site read can name its source.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening (KAVL); read by get_reference_data and named in every observation and history row. Never created by a public tool: SkyWatch only reports from stations bound to a site.",
+      "fields": [
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station identifier such as KAVL (Asheville Regional Airport)."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Station name."
+        },
+        {
+          "name": "elevation_ft",
+          "type": "integer",
+          "description": "Station elevation in feet, converted from the source metres."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; the zone used to bucket reports into local hours."
+        },
+        {
+          "name": "reporting_cadence",
+          "type": "string",
+          "description": "Caveat text: reports arrive roughly hourly at :51-:54 past the hour, so an on-the-hour series is a bucketed adaptation."
+        },
+        {
+          "name": "bound_site_codes",
+          "type": "array",
+          "description": "Site codes whose observations come from this station; KAVL serves both SLATE_ROCK and TURKEY_CREEK."
+        }
+      ]
+    },
+    {
+      "name": "ObservationReport",
+      "role": "Append-only station report in SkyWatch's own archive, in the shared units (°F, mph, inches, feet), used to build hourly observed and historical reads without interpolation.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_observation; superseded (never edited) by correct_observation, which appends a replacement row and flips the original to superseded with a reason; both rows stay readable through list_observations, get_observed_conditions and get_historical_readings.",
+      "fields": [
+        {
+          "name": "observation_id",
+          "type": "string",
+          "description": "Local identifier shaped obs_{station_id}_{observed_at compact}, stable per stored row."
+        },
+        {
+          "name": "station_id",
+          "type": "string",
+          "description": "Station that reported; must be a seeded station bound to at least one site."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Exact report instant with offset, typically :51-:54 past the hour; must not be later than current_time."
+        },
+        {
+          "name": "local_hour",
+          "type": "string",
+          "description": "America/New_York hour bucket, observed_at floored to the hour, used for hourly reads."
+        },
+        {
+          "name": "temperature_f",
+          "type": "integer",
+          "description": "Whole °F converted from the source °C value; null when the sensor reported nothing."
+        },
+        {
+          "name": "dewpoint_f",
+          "type": "number",
+          "description": "Dewpoint in °F converted from source °C, or null."
+        },
+        {
+          "name": "relative_humidity_pct",
+          "type": "integer",
+          "description": "0-100, or null when the source value was null."
+        },
+        {
+          "name": "wind_speed_mph",
+          "type": "integer",
+          "description": "Sustained wind converted from km/h and rounded to whole mph; null when unreported."
+        },
+        {
+          "name": "wind_gust_mph",
+          "type": "integer",
+          "description": "Gust in mph, null when the source gust was null — a recorded null, never zero."
+        },
+        {
+          "name": "wind_direction_deg",
+          "type": "integer",
+          "description": "Source direction in degrees 0-359, or null."
+        },
+        {
+          "name": "text_description",
+          "type": "string",
+          "description": "Source text description, e.g. Partly Cloudy."
+        },
+        {
+          "name": "present_weather",
+          "type": "array",
+          "description": "Source presentWeather entries as strings; empty array when none."
+        },
+        {
+          "name": "precipitation_last_hour_in",
+          "type": "number",
+          "description": "Precipitation in inches converted from source mm, or null when unreported."
+        },
+        {
+          "name": "cloud_layers",
+          "type": "array",
+          "description": "List of {amount, base_ft} objects converted from the source metres; empty array when no layers reported."
+        },
+        {
+          "name": "raw_message",
+          "type": "string",
+          "description": "Original METAR text, retained as immutable source evidence."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or superseded; only active rows supply an hour's value."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Reason supplied by correct_observation: BAD_SENSOR_VALUE, MISKEYED_VALUE, WRONG_STATION or WRONG_TIME; null on an uncorrected row."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "observation_id of the replacement row; null while active."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO instant the row was stored locally, always ≥ observed_at."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "bind_site",
+      "goal": "Records or corrects the forecast grid and observation station that a TrailGuide-issued site code resolves to, which every forecast and observation read then uses.",
+      "behavior": "Preconditions: site_code is one of the shared park site codes (SkyWatch does not mint codes); observation_station_id names a seeded station; latitude and longitude have at most four decimals; elevation_ft is positive. Effect: creates the binding, or replaces the grid/station/elevation/coordinates of an existing binding while preserving bound_at and setting updated_at. Refused with SITE_HAS_CURRENT_FORECAST (409) while the site holds a current forecast version, because moving the grid would orphan the organizer's citation — withdraw or supersede that version first. Refused with SITE_CODE_NOT_SHARED for an unknown code and STATION_UNKNOWN for an unknown station. Returns the stored binding with its current forecast head (null after a successful re-bind).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared park site code to bind: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Display name of the trailhead or campground day-use area.",
+          "name": "site_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Forecast-location latitude in decimal degrees, at most four decimal places.",
+          "name": "latitude",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Forecast-location longitude in decimal degrees, at most four decimal places.",
+          "name": "longitude",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Forecast-location elevation in feet, a positive integer; metres are derived.",
+          "name": "elevation_ft",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Forecast office identifier, GSP for the Blue Ridge foothills.",
+          "name": "wfo",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gridpoint x coordinate of the forecast grid.",
+          "name": "grid_x",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Gridpoint y coordinate of the forecast grid.",
+          "name": "grid_y",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Seeded station supplying this site's observations, e.g. KAVL.",
+          "name": "observation_station_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "TURKEY_CREEK",
+            "site_name": "Turkey Creek Campground day-use area",
+            "latitude": 35.4102,
+            "longitude": -82.6188,
+            "elevation_ft": 2000,
+            "elevation_m": 609.6,
+            "time_zone": "America/New_York",
+            "wfo": "GSP",
+            "grid_x": 38,
+            "grid_y": 58,
+            "observation_station_id": "KAVL",
+            "bound_at": "2026-07-20T13:00:00+00:00",
+            "updated_at": "2026-07-20T13:00:00+00:00",
+            "current_forecast": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "SITE_HAS_CURRENT_FORECAST",
+            "message": "SLATE_ROCK has current forecast fcst_SLATE_ROCK_v1; withdraw it before re-binding the site",
+            "field": "site_code",
+            "status": 409
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_observation",
+      "goal": "Repairs a bad or mis-stationed observation by appending a replacement row and superseding the original with a reason, so both stay readable and the hourly read uses the replacement.",
+      "behavior": "Precondition: observation_id names an active stored report (OBSERVATION_NOT_ACTIVE 409 if it is already superseded, OBSERVATION_NOT_FOUND 404 if unknown); reason is BAD_SENSOR_VALUE, MISKEYED_VALUE, WRONG_STATION or WRONG_TIME. Effect: appends a new active row with the supplied measured values (unsupplied values default to the original's value, so a partial fix keeps the rest), station_id and observed_at taken from the parameters so a wrong station or wrong time can be repaired; the original row becomes superseded with correction_reason = reason and superseded_by = the new observation_id. Refused with DUPLICATE_OBSERVATION when the replacement's station and instant already have an active row, with OBSERVATION_IN_FUTURE when the replacement instant is after current_time, and STATION_NOT_BOUND when the replacement station is not bound to a site. A correction never edits a row in place and never deletes evidence. Returns both the replacement row and the superseded original.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier of the active report to correct, as returned by record_observation or list_observations.",
+          "name": "observation_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Correction reason: BAD_SENSOR_VALUE, MISKEYED_VALUE, WRONG_STATION or WRONG_TIME.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Station for the replacement row; omitted keeps the original station.",
+          "nullable": true,
+          "name": "station_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Report instant with an offset for the replacement row; omitted keeps the original instant.",
+          "nullable": true,
+          "name": "observed_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected whole degrees Fahrenheit; omitted keeps the original value, an explicit null records an unreported value.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected dewpoint in Fahrenheit; omitted keeps the original value, an explicit null records an unreported value.",
+          "nullable": true,
+          "name": "dewpoint_f",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected relative humidity 0-100; omitted keeps the original value, an explicit null records an unreported value.",
+          "nullable": true,
+          "name": "relative_humidity_pct",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected sustained wind in whole mph; omitted keeps the original value, an explicit null records an unreported value.",
+          "nullable": true,
+          "name": "wind_speed_mph",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected gust in whole mph, must be >= the resulting wind_speed_mph; omitted keeps the original value, an explicit null records an unreported gust.",
+          "nullable": true,
+          "name": "wind_gust_mph",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected wind direction in degrees 0-359; omitted keeps the original value, an explicit null records an unreported direction.",
+          "nullable": true,
+          "name": "wind_direction_deg",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected text description.",
+          "nullable": true,
+          "name": "text_description",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected presentWeather entries as strings.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "present_weather",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected inches for the preceding hour; omitted keeps the original value, an explicit null records an unreported amount.",
+          "nullable": true,
+          "name": "precipitation_last_hour_in",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected array of {amount, base_ft} layers.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cloud_layers",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected METAR text; omitted keeps the original.",
+          "nullable": true,
+          "name": "raw_message",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "replacement": {
+              "observation_id": "obs_KAVL_20260718T1554Z_c1",
+              "station_id": "KAVL",
+              "observed_at": "2026-07-18T11:54:00-04:00",
+              "local_hour": "2026-07-18T11:00:00-04:00",
+              "temperature_f": 84,
+              "wind_speed_mph": 4,
+              "status": "active",
+              "correction_reason": null,
+              "superseded_by": null
+            },
+            "superseded": {
+              "observation_id": "obs_KAVL_20260718T1554Z",
+              "station_id": "KAVL",
+              "observed_at": "2026-07-18T11:54:00-04:00",
+              "local_hour": "2026-07-18T11:00:00-04:00",
+              "temperature_f": 70,
+              "status": "superseded",
+              "correction_reason": "BAD_SENSOR_VALUE",
+              "superseded_by": "obs_KAVL_20260718T1554Z_c1"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "DUPLICATE_OBSERVATION",
+            "message": "an active report already exists for KAVL at 2026-07-18T11:54:00-04:00",
+            "field": "observed_at",
+            "status": 409
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_current_forecast",
+      "goal": "The handoff read: resolves a site's single current forecast version and returns its hourly rows for a requested local window plus an explicit coverage statement, so the organizer can cite the current version and see which hours it actually covers.",
+      "behavior": "Precondition: the site is bound and holds a current forecast version. Returns the current forecast_ref, version, issued_at and stored window, the hourly rows intersecting the requested window, and coverage listing covered_hours and uncovered_hours with reason BEFORE_VERSION_WINDOW or AFTER_VERSION_WINDOW. Omitted window_start_local/window_end_local default to the version's own stored window; supplied values must be whole America/New_York hours with -04:00 offset. Never falls back to a superseded or withdrawn version: when the site's head was withdrawn or nothing was ever published the call is refused with NO_CURRENT_FORECAST (409) and the caller is pointed at list_forecast_versions. Returns no closure, alert, gate or go/no-go field — SkyWatch owns only the forecast record.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional first whole local hour with the -04:00 offset, e.g. 2026-07-25T06:00:00-04:00; defaults to the current version's window start.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive whole local hour; defaults to the current version's window end.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "SLATE_ROCK",
+            "observation_station_id": "KAVL",
+            "forecast_ref": "fcst_SLATE_ROCK_v1",
+            "version": 1,
+            "status": "current",
+            "issued_at": "2026-07-20T12:41:00+00:00",
+            "window_start_local": "2026-07-25T06:00:00-04:00",
+            "window_end_local": "2026-07-25T14:00:00-04:00",
+            "units": "us",
+            "periods": [
+              {
+                "period_start_local": "2026-07-25T06:00:00-04:00",
+                "period_end_local": "2026-07-25T07:00:00-04:00",
+                "is_daytime": true,
+                "temperature_f": 68,
+                "precipitation_chance_pct": 0,
+                "thunder_risk_pct": null,
+                "wind_speed_mph": 6,
+                "wind_gust_mph": null,
+                "wind_direction": "NW",
+                "condition_code": "MOSTLY_CLEAR",
+                "short_forecast": "Sunny",
+                "relative_humidity_pct": 82,
+                "dewpoint_f": 61.0
+              }
+            ],
+            "coverage": {
+              "covered_hours": [
+                "2026-07-25T06:00:00-04:00"
+              ],
+              "uncovered_hours": [
+                {
+                  "local_hour": "2026-07-25T14:00:00-04:00",
+                  "reason": "AFTER_VERSION_WINDOW"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "NO_CURRENT_FORECAST",
+            "message": "SLATE_ROCK has no current forecast version; the previous head was withdrawn. Publish a new version or list versions for history.",
+            "field": "site_code",
+            "status": 409
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_forecast_version",
+      "goal": "Reads one frozen forecast version by its reference, so the organizer's citation of a version survives later supersession or withdrawal.",
+      "behavior": "Precondition: forecast_ref names a stored version. Returns the version header with its status (current, superseded or withdrawn), superseded_by and withdrawal_reason, and every stored period in order, with values exactly as published — supersession and withdrawal never alter periods. Optional window_start_local/window_end_local narrow the returned periods to whole local hours inside the version's own window; hours outside the version window are reported in uncovered_hours rather than invented. Refused with FORECAST_NOT_FOUND (404) for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference returned by publish_forecast, shaped fcst_{site_code}_v{n}.",
+          "name": "forecast_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional first whole local hour to return with the -04:00 offset; omit with window_end_local to return the whole stored window.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive whole local hour; must be after window_start_local.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forecast_ref": "fcst_SLATE_ROCK_v1",
+            "site_code": "SLATE_ROCK",
+            "version": 1,
+            "status": "superseded",
+            "issued_at": "2026-07-20T12:41:00+00:00",
+            "window_start_local": "2026-07-25T06:00:00-04:00",
+            "window_end_local": "2026-07-25T14:00:00-04:00",
+            "units": "us",
+            "supersedes": null,
+            "superseded_by": "fcst_SLATE_ROCK_v2",
+            "withdrawal_reason": null,
+            "withdrawn_at": null,
+            "periods": [
+              {
+                "period_start_local": "2026-07-25T06:00:00-04:00",
+                "period_end_local": "2026-07-25T07:00:00-04:00",
+                "is_daytime": true,
+                "temperature_f": 68,
+                "precipitation_chance_pct": 0,
+                "thunder_risk_pct": null,
+                "wind_speed_mph": 6,
+                "wind_gust_mph": null,
+                "wind_direction": "NW",
+                "condition_code": "MOSTLY_CLEAR",
+                "short_forecast": "Sunny",
+                "relative_humidity_pct": 82,
+                "dewpoint_f": 61.0
+              }
+            ],
+            "uncovered_hours": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "FORECAST_NOT_FOUND",
+            "message": "no forecast version with reference fcst_SLATE_ROCK_v9",
+            "field": "forecast_ref",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_historical_readings",
+      "goal": "The separate history read: returns observed hourly conditions for one or more named past dates on the same local window, with the aggregate figures a route comparison needs, so past Saturdays can be compared without merging them with the forecast.",
+      "behavior": "Preconditions: site_code is bound; local_dates holds one or more ISO dates (1-30), each entirely before current_time's America/New_York date; window_start_local/window_end_local default to 06:00 and 14:00 local on each date, must be whole hours and must contain no hour later than current_time — a window reaching into the future is refused with WINDOW_NOT_ELAPSED (400) naming the offending hours and no data is served for any date (atomic refusal). Per date, returns the same hour rows, missing_hours and reasons as get_observed_conditions, plus a summary: temperature_f_at_window_end and the hour it came from, min/max temperature, max wind speed and gust, precipitation_observed and thunder_observed flags derived only from stored reports, hours_covered and hours_missing. Returns per-date blocks in the requested order and a comparison listing each date's window-end temperature, max wind and precipitation flag. Never includes forecast versions, never interpolates and never merges the two result kinds.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more America/New_York calendar dates as YYYY-MM-DD, e.g. [\"2026-07-11\", \"2026-07-18\"]; each must be entirely before the current local date.",
+          "items": {
+            "type": "string"
+          },
+          "name": "local_dates",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional whole local hour-of-day with the -04:00 offset, e.g. 06:00:00-04:00; defaults to 06:00 local.",
+          "nullable": true,
+          "name": "window_start_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exclusive whole local hour-of-day, e.g. 14:00:00-04:00; defaults to 14:00 local.",
+          "nullable": true,
+          "name": "window_end_local",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "SLATE_ROCK",
+            "station_id": "KAVL",
+            "window_start_local": "06:00:00-04:00",
+            "window_end_local": "14:00:00-04:00",
+            "dates": [
+              {
+                "local_date": "2026-07-18",
+                "hours": [
+                  {
+                    "local_hour": "2026-07-18T11:00:00-04:00",
+                    "observation_id": "obs_KAVL_20260718T1554Z_c1",
+                    "observed_at": "2026-07-18T11:54:00-04:00",
+                    "temperature_f": 84,
+                    "wind_speed_mph": 4,
+                    "wind_gust_mph": null,
+                    "relative_humidity_pct": 83,
+                    "text_description": "Partly Cloudy",
+                    "present_weather": []
+                  }
+                ],
+                "missing_hours": [
+                  {
+                    "local_hour": "2026-07-18T13:00:00-04:00",
+                    "reason": "NO_REPORT"
+                  }
+                ],
+                "summary": {
+                  "temperature_f_at_window_end": 84,
+                  "window_end_hour": "2026-07-18T11:00:00-04:00",
+                  "min_temperature_f": 68,
+                  "max_temperature_f": 84,
+                  "max_wind_speed_mph": 4,
+                  "max_wind_gust_mph": null,
+                  "precipitation_observed": false,
+                  "thunder_observed": false,
+                  "hours_covered": 7,
+                  "hours_missing": 1
+                }
+              }
+            ],
+            "comparison": [
+              {
+                "local_date": "2026-07-18",
+                "temperature_f_at_window_end": 84,
+                "max_wind_speed_mph": 4,
+                "precipitation_observed": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "WINDOW_NOT_ELAPSED",
+            "message": "hour 2026-07-25T14:00:00-04:00 on 2026-07-25 is later than current_time 2026-07-20T13:00:00+00:00",
+            "field": "local_dates",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_observed_conditions",
+      "goal": "The observed-conditions read: turns stored station reports into an on-the-hour series for one site and local window, naming the report instant behind each hour and listing hours with no report and why, so recent conditions can be checked without touching the forecast.",
+      "behavior": "Precondition: site_code is bound; window_start_local and window_end_local are whole America/New_York hours with -04:00 offset, start inclusive and end exclusive. For each hour, the active report whose local_hour equals that hour supplies the row, naming its observation_id and exact observed_at; if two active reports share the hour the later observed_at wins. Hours with no active report appear in missing_hours with reason NO_REPORT, or CORRECTED_AWAY when a report was stored for that hour and its correction moved it to another hour or station. Values are never interpolated, never carried forward and never filled from the forecast; a null field stays null. Hours not yet elapsed at current_time are returned in not_yet_elapsed_hours and are not fabricated; when every requested hour is still in the future the call is refused with WINDOW_NOT_ELAPSED (400). Returns the site, its bound station, the hour rows and the missing/not-yet-elapsed lists; it never returns a forecast version or a closure.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First whole local hour, inclusive, with the -04:00 offset, e.g. 2026-07-18T06:00:00-04:00.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive whole local hour with the -04:00 offset, e.g. 2026-07-18T14:00:00-04:00.",
+          "name": "window_end_local",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "SLATE_ROCK",
+            "station_id": "KAVL",
+            "window_start_local": "2026-07-18T06:00:00-04:00",
+            "window_end_local": "2026-07-18T14:00:00-04:00",
+            "hours": [
+              {
+                "local_hour": "2026-07-18T06:00:00-04:00",
+                "observation_id": "obs_KAVL_20260718T0954Z",
+                "observed_at": "2026-07-18T05:54:00-04:00",
+                "temperature_f": 68,
+                "relative_humidity_pct": 88,
+                "wind_speed_mph": 2,
+                "wind_gust_mph": null,
+                "wind_direction_deg": 180,
+                "text_description": "Clear",
+                "precipitation_last_hour_in": null,
+                "present_weather": []
+              }
+            ],
+            "missing_hours": [
+              {
+                "local_hour": "2026-07-18T07:00:00-04:00",
+                "reason": "NO_REPORT"
+              }
+            ],
+            "not_yet_elapsed_hours": [],
+            "hours_covered": 1,
+            "hours_missing": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "WINDOW_NOT_ELAPSED",
+            "message": "no requested hour has elapsed at current_time 2026-07-20T13:00:00+00:00",
+            "field": "window_start_local",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Reference read giving the operator the bound site codes, the reporting stations and their cadence caveat, the closed condition vocabulary, the unit definitions and the reason codes used by refusals, corrections and missing hours.",
+      "behavior": "Reads the seeded reference tables and returns them in one payload: sites with their station binding, stations with elevation, time zone and reporting cadence, the ten condition codes with their source wording mapping, unit definitions (°F from °C, mph from km/h, inches from mm, feet from m, percent 0-100 nullable, America/New_York clock), and the reason-code lists for publication refusals, withdrawal reasons, correction reasons and missing observation hours. Optional section filters the payload to sites, stations, conditions, units or reasons; INVALID_SECTION (400) for any other value. Never returns stored forecast periods or observations.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: sites, stations, conditions, units or reasons. Omit to return every section.",
+          "nullable": true,
+          "name": "section",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "site_name": "Slate Rock Trailhead",
+                "elevation_ft": 2300,
+                "observation_station_id": "KAVL"
+              }
+            ],
+            "stations": [
+              {
+                "station_id": "KAVL",
+                "name": "Asheville Regional Airport",
+                "elevation_ft": 2162,
+                "time_zone": "America/New_York",
+                "reporting_cadence": "roughly hourly at :51-:54 past the hour; on-the-hour series is bucketed",
+                "bound_site_codes": [
+                  "SLATE_ROCK",
+                  "TURKEY_CREEK"
+                ]
+              }
+            ],
+            "conditions": [
+              {
+                "condition_code": "PARTLY_CLOUDY",
+                "source_wording_examples": [
+                  "Partly Cloudy",
+                  "Mostly Sunny"
+                ]
+              }
+            ],
+            "units": {
+              "temperature": "degF (source degC)",
+              "wind": "mph (source km_h-1)",
+              "precipitation": "inches (source mm)",
+              "elevation": "feet (source m)",
+              "probability": "percent 0-100, nullable",
+              "clock": "America/New_York"
+            },
+            "reasons": {
+              "publication_refusal": [
+                "WINDOW_NOT_WHOLE_HOURS",
+                "WINDOW_IN_PAST",
+                "WINDOW_BEYOND_HORIZON",
+                "SITE_NOT_BOUND",
+                "DUPLICATE_VERSION"
+              ],
+              "withdrawal": [
+                "ISSUED_IN_ERROR",
+                "WRONG_SITE",
+                "WRONG_WINDOW",
+                "SOURCE_CORRECTION"
+              ],
+              "observation_correction": [
+                "BAD_SENSOR_VALUE",
+                "MISKEYED_VALUE",
+                "WRONG_STATION",
+                "WRONG_TIME"
+              ],
+              "missing_hour": [
+                "NO_REPORT",
+                "SENSOR_UNAVAILABLE",
+                "CORRECTED_AWAY"
+              ],
+              "history_refusal": [
+                "WINDOW_NOT_ELAPSED"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "INVALID_SECTION",
+            "message": "section must be one of sites, stations, conditions, units, reasons",
+            "field": "section",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_forecast_versions",
+      "goal": "Lists every forecast version for a site newest first, including superseded and withdrawn ones, so the operator and organizer can see that an earlier cited version is still readable and which version replaced it.",
+      "behavior": "Precondition: site_code is a bound site. Returns version headers only (no periods) ordered by version descending, each with status, window, issued_at, supersedes, superseded_by, withdrawal_reason and withdrawn_at. Optional status filter accepts current, superseded or withdrawn. Refused with SITE_NOT_BOUND (404) for an unbound code and INVALID_STATUS (400) for a value outside the three statuses.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code whose versions to list: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: current, superseded or withdrawn. Omit for all versions.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "SLATE_ROCK",
+            "versions": [
+              {
+                "forecast_ref": "fcst_SLATE_ROCK_v2",
+                "version": 2,
+                "status": "current",
+                "issued_at": "2026-07-22T20:35:00+00:00",
+                "window_start_local": "2026-07-25T06:00:00-04:00",
+                "window_end_local": "2026-07-25T14:00:00-04:00",
+                "supersedes": "fcst_SLATE_ROCK_v1",
+                "superseded_by": null,
+                "withdrawal_reason": null,
+                "withdrawn_at": null
+              },
+              {
+                "forecast_ref": "fcst_SLATE_ROCK_v1",
+                "version": 1,
+                "status": "superseded",
+                "issued_at": "2026-07-20T12:41:00+00:00",
+                "window_start_local": "2026-07-25T06:00:00-04:00",
+                "window_end_local": "2026-07-25T14:00:00-04:00",
+                "supersedes": null,
+                "superseded_by": "fcst_SLATE_ROCK_v2",
+                "withdrawal_reason": null,
+                "withdrawn_at": null
+              }
+            ],
+            "count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "SITE_NOT_BOUND",
+            "message": "site_code BLUE_RIDGE is not bound in SkyWatch; bound codes are SLATE_ROCK, TURKEY_CREEK",
+            "field": "site_code",
+            "status": 404
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_observations",
+      "goal": "Discovery read for stored station reports on one local date, including superseded rows, so the operator can find the observation_id needed to correct a bad reading.",
+      "behavior": "Precondition: site_code is a bound site; local_date is an ISO date whose America/New_York hours are at or before current_time's date (FUTURE_DATE refused). Returns every stored report from the site's bound station whose local_hour falls on that date, ordered by observed_at then correction chain, each with observation_id, observed_at, local_hour, the measured values, status, correction_reason and superseded_by. An hour with no stored report simply has no row; reasons are supplied by get_observed_conditions and get_historical_readings. Refused with SITE_NOT_BOUND (404) for an unbound code.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code whose bound station's reports to list: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/New_York calendar date as YYYY-MM-DD, e.g. 2026-07-18; not later than the current local date.",
+          "name": "local_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_code": "SLATE_ROCK",
+            "station_id": "KAVL",
+            "local_date": "2026-07-18",
+            "observations": [
+              {
+                "observation_id": "obs_KAVL_20260718T1554Z",
+                "observed_at": "2026-07-18T11:54:00-04:00",
+                "local_hour": "2026-07-18T11:00:00-04:00",
+                "temperature_f": 70,
+                "wind_speed_mph": 0,
+                "wind_gust_mph": null,
+                "relative_humidity_pct": 83,
+                "text_description": "Partly Cloudy",
+                "status": "superseded",
+                "correction_reason": "BAD_SENSOR_VALUE",
+                "superseded_by": "obs_KAVL_20260718T1554Z_c1"
+              },
+              {
+                "observation_id": "obs_KAVL_20260718T1554Z_c1",
+                "observed_at": "2026-07-18T11:54:00-04:00",
+                "local_hour": "2026-07-18T11:00:00-04:00",
+                "temperature_f": 84,
+                "wind_speed_mph": 4,
+                "wind_gust_mph": null,
+                "relative_humidity_pct": 83,
+                "text_description": "Partly Cloudy",
+                "status": "active",
+                "correction_reason": null,
+                "superseded_by": null
+              }
+            ],
+            "count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "FUTURE_DATE",
+            "message": "local_date 2026-07-25 is after current_time 2026-07-20T13:00:00+00:00; no observations exist for it",
+            "field": "local_date",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "goal": "Discovery read: shows which shared park site codes SkyWatch is bound to, where each forecasts and which station supplies its observations, plus each site's current forecast head, so the operator can find a site code before publishing or reading.",
+      "behavior": "Reads every SiteForecastBinding. For each site, reports the binding fields and the current forecast head (forecast_ref, version, issued_at, window_start_local, window_end_local) or null when the site has no current version because none was published or the head was withdrawn. Never returns periods; use get_current_forecast or get_forecast_version for hourly rows. Optional site_code filters to one site; an unbound code returns an empty sites array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional shared park site code to filter on: SLATE_ROCK or TURKEY_CREEK. Omit to list all bound sites.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "site_name": "Slate Rock Trailhead",
+                "latitude": 35.4362,
+                "longitude": -82.5419,
+                "elevation_ft": 2300,
+                "time_zone": "America/New_York",
+                "wfo": "GSP",
+                "grid_x": 41,
+                "grid_y": 62,
+                "observation_station_id": "KAVL",
+                "current_forecast": {
+                  "forecast_ref": "fcst_SLATE_ROCK_v1",
+                  "version": 1,
+                  "issued_at": "2026-07-20T12:41:00+00:00",
+                  "window_start_local": "2026-07-25T06:00:00-04:00",
+                  "window_end_local": "2026-07-25T14:00:00-04:00"
+                }
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "INVALID_SITE_CODE",
+            "message": "site_code must be one of SLATE_ROCK, TURKEY_CREEK",
+            "field": "site_code",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_forecast",
+      "goal": "Freezes one numbered hourly forecast version for a site and local hour window — the citable object the outing organizer reads and later re-reads after a revision.",
+      "behavior": "Preconditions: the site is bound; window_start_local and window_end_local are whole America/New_York hours with -04:00 offset, start inclusive and end exclusive, and end after start; no covered hour starts at or before current_time (WINDOW_IN_PAST); no hour starts later than current_time + 156 hours (WINDOW_BEYOND_HORIZON), the source product's coverage; periods holds exactly one entry per hour in chronological order (PERIOD_COUNT_MISMATCH otherwise) and hour starts are derived from window_start_local + index, so gaps are impossible. Values: temperature_f integer; precipitation_chance_pct, thunder_risk_pct, relative_humidity_pct integers 0-100 or null and nulls are stored as null; wind_speed_mph integer >= 0; wind_gust_mph null or >= wind_speed_mph; wind_direction one of the 16 compass points; condition_code one of the ten local codes; short_forecast verbatim source wording. Effect: assigns the site's next version number (never reused), snapshots the site's wfo/grid/elevation, sets status current, and flips the previously current version for that site to superseded with two-way supersedes/superseded_by links. Refused with DUPLICATE_VERSION (409) when an identical site, window and issued_at is already current. Returns the stored version header plus every stored period.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Bound site code to forecast: SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the forecast was generated, e.g. 2026-07-20T12:41:00+00:00; not later than current_time.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "First covered local hour, inclusive, with the -04:00 offset, e.g. 2026-07-25T06:00:00-04:00.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exclusive end of the window, a whole local hour after the start, e.g. 2026-07-25T14:00:00-04:00.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per hour in chronological order: temperature_f int, precipitation_chance_pct int|null, thunder_risk_pct int|null, wind_speed_mph int >= 0, wind_gust_mph int|null, wind_direction 16-point compass, condition_code local code, short_forecast verbatim string, relative_humidity_pct int|null, dewpoint_f number|null.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "periods",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provenance: SOURCE_HOURLY_PRODUCT (default) or METEOROLOGIST_AMENDMENT.",
+          "nullable": true,
+          "name": "basis",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO-8601 instant of the underlying grid update; stored as null when omitted.",
+          "nullable": true,
+          "name": "grid_updated_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forecast_ref": "fcst_SLATE_ROCK_v1",
+            "site_code": "SLATE_ROCK",
+            "version": 1,
+            "status": "current",
+            "issued_at": "2026-07-20T12:41:00+00:00",
+            "grid_updated_at": "2026-07-20T12:19:00+00:00",
+            "window_start_local": "2026-07-25T06:00:00-04:00",
+            "window_end_local": "2026-07-25T14:00:00-04:00",
+            "units": "us",
+            "basis": "SOURCE_HOURLY_PRODUCT",
+            "wfo": "GSP",
+            "grid_x": 41,
+            "grid_y": 62,
+            "elevation_ft": 2300,
+            "period_count": 8,
+            "supersedes": null,
+            "superseded_by": null,
+            "withdrawal_reason": null,
+            "periods": [
+              {
+                "period_start_local": "2026-07-25T06:00:00-04:00",
+                "period_end_local": "2026-07-25T07:00:00-04:00",
+                "is_daytime": true,
+                "temperature_f": 68,
+                "precipitation_chance_pct": 0,
+                "thunder_risk_pct": null,
+                "wind_speed_mph": 6,
+                "wind_gust_mph": null,
+                "wind_direction": "NW",
+                "condition_code": "MOSTLY_CLEAR",
+                "short_forecast": "Sunny",
+                "relative_humidity_pct": 82,
+                "dewpoint_f": 61.0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "WINDOW_IN_PAST",
+            "message": "hours 2026-07-25T06:00:00-04:00, 2026-07-25T07:00:00-04:00 have already begun at current_time",
+            "field": "window_start_local",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_observation",
+      "goal": "Appends a station report to SkyWatch's own observation archive in the shared units, supplying the hourly rows that the observed-conditions and historical reads are built from.",
+      "behavior": "Preconditions: station_id names a seeded station bound to at least one site (STATION_NOT_BOUND otherwise); observed_at carries an offset, is a real report instant typically :51-:54 past the hour, and is not later than current_time (OBSERVATION_IN_FUTURE, no skew tolerance); no active row already exists for that station and instant (DUPLICATE_OBSERVATION). Validation: temperature_f and wind_speed_mph integers when present; wind_gust_mph ≥ wind_speed_mph; relative_humidity_pct 0-100; wind_direction_deg 0-359; precipitation_last_hour_in ≥ 0 in inches. Any measured value may be null and is stored and returned as null, never as zero. Effect: stores an active ObservationReport with observation_id, local_hour derived by flooring observed_at to its America/New_York hour, cloud-layer bases converted to feet, and recorded_at = current_time. Returns the stored row. Records weather only — a closure, gate hour or fee has no home here and is refused as OUT_OF_SCOPE.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reporting station such as KAVL; must be a registered station bound to a site.",
+          "name": "station_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact report instant with an offset, typically :51-:54 past the hour, e.g. 2026-07-18T11:54:00-04:00; not later than current_time.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Whole degrees Fahrenheit; null when the sensor reported nothing.",
+          "nullable": true,
+          "name": "temperature_f",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Dewpoint in Fahrenheit or null.",
+          "nullable": true,
+          "name": "dewpoint_f",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Integer 0-100 or null.",
+          "nullable": true,
+          "name": "relative_humidity_pct",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Sustained wind in whole mph, >= 0, or null.",
+          "nullable": true,
+          "name": "wind_speed_mph",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Gust in whole mph or null; when both are given it must be >= wind_speed_mph.",
+          "nullable": true,
+          "name": "wind_gust_mph",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Direction in degrees 0-359 or null.",
+          "nullable": true,
+          "name": "wind_direction_deg",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Source text description such as Partly Cloudy.",
+          "nullable": true,
+          "name": "text_description",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Source presentWeather entries as strings; empty when none.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "present_weather",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Inches in the preceding hour, >= 0, or null.",
+          "nullable": true,
+          "name": "precipitation_last_hour_in",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Array of {amount: string, base_ft: integer|null} layers.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "cloud_layers",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Original METAR text retained as immutable evidence.",
+          "nullable": true,
+          "name": "raw_message",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "observation_id": "obs_KAVL_20260718T1554Z",
+            "station_id": "KAVL",
+            "observed_at": "2026-07-18T11:54:00-04:00",
+            "local_hour": "2026-07-18T11:00:00-04:00",
+            "temperature_f": 70,
+            "dewpoint_f": 64.9,
+            "relative_humidity_pct": 83,
+            "wind_speed_mph": 0,
+            "wind_gust_mph": null,
+            "wind_direction_deg": 0,
+            "text_description": "Partly Cloudy",
+            "present_weather": [],
+            "precipitation_last_hour_in": null,
+            "cloud_layers": [
+              {
+                "amount": "FEW",
+                "base_ft": 6000
+              }
+            ],
+            "raw_message": "KAVL 181154Z 00000KT 10SM FEW060 SCT250 21/18 A3006 RMK AO2 SLP149 T02110183",
+            "status": "active",
+            "correction_reason": null,
+            "superseded_by": null,
+            "recorded_at": "2026-07-20T13:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "OBSERVATION_IN_FUTURE",
+            "message": "observed_at 2026-07-25T11:54:00-04:00 is later than current_time 2026-07-20T13:00:00+00:00",
+            "field": "observed_at",
+            "status": 400
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_forecast_version",
+      "goal": "Withdraws a mistakenly issued forecast version (wrong site, wrong window, wrong day, or a superseded source correction) so it can never be read as the current forecast again, without resurrecting an older version.",
+      "behavior": "Precondition: forecast_ref names a stored version that is not already withdrawn. Effect: sets status withdrawn with the supplied reason code, records withdrawn_at as current_time, and leaves the site with no current version when the withdrawn version was current — the previously superseded version is NOT restored and no version is created. A withdrawn version remains readable through get_forecast_version and list_forecast_versions with its periods unchanged. Refused with FORECAST_ALREADY_WITHDRAWN (409) for a repeat call, FORECAST_NOT_FOUND (404) for an unknown reference and INVALID_WITHDRAWAL_REASON (400) for a reason outside ISSUED_IN_ERROR, WRONG_SITE, WRONG_WINDOW, SOURCE_CORRECTION.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the current version to withdraw, shaped fcst_{site_code}_v{n}.",
+          "name": "forecast_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Withdrawal reason code: ISSUED_IN_ERROR, WRONG_SITE, WRONG_WINDOW or SOURCE_CORRECTION.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forecast_ref": "fcst_SLATE_ROCK_v1",
+            "site_code": "SLATE_ROCK",
+            "version": 1,
+            "status": "withdrawn",
+            "withdrawal_reason": "WRONG_WINDOW",
+            "withdrawn_at": "2026-07-20T14:10:00+00:00",
+            "superseded_by": null,
+            "site_has_current_forecast": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "code": "FORECAST_ALREADY_WITHDRAWN",
+            "message": "fcst_SLATE_ROCK_v1 is already withdrawn",
+            "field": "forecast_ref",
+            "status": 409
+          }
+        }
+      ]
+    }
+  ]
+}

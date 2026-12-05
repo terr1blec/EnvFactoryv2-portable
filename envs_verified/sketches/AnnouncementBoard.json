@@ -1,0 +1,2552 @@
+{
+  "name": "AnnouncementBoard",
+  "description": "Employer-side hiring communications console for Cedar Bench Kitchen inside the HiringOffice recruiting ecosystem: the operator authors or registers an employer announcement, links it to one agency requisition reference, sets its publication window and audience, publishes versioned public copy, and corrects or withdraws it, while recruiters compare it field-by-field against the cited requisition and the candidate board reads only the public-safe projection.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RequisitionReference",
+      "role": "Cited upstream record received from the RequisitionDesk handoff: the anchor an announcement links to and the comparison source for alignment readback. Read-only in this console; the operator may never edit its terms or status.",
+      "visibility": "direct",
+      "lifecycle": "record_requisition_reference creates snapshot 1. Re-supplying the same requisition_reference with different terms or status appends snapshot n+1 as current and marks the earlier snapshot superseded; an identical re-supply is refused. Read by list_requisition_references, captured by link_announcement_to_requisition, and compared by check_announcement_alignment. Never updated in place.",
+      "fields": [
+        {
+          "name": "requisition_reference",
+          "type": "string",
+          "description": "Peer-owned requisition identifier cited by every member, e.g. \"REQ-26-0142\"; stable across snapshots."
+        },
+        {
+          "name": "snapshot_number",
+          "type": "integer",
+          "description": "1-based order of this cited snapshot for the reference; increases only when the handoff is re-supplied with different terms or status."
+        },
+        {
+          "name": "snapshot_status",
+          "type": "string",
+          "description": "\"current\" for the latest snapshot, \"superseded\" once a newer snapshot for the same reference exists."
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "Hiring organization named on the requisition, e.g. \"Cedar Bench Kitchen\"; must equal the announcement's employer_name before publication."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Requisition job title, compared against the announcement version's job_title."
+        },
+        {
+          "name": "shift_text",
+          "type": "string",
+          "description": "Requisition shift wording, e.g. \"15:00-23:00, evenings\"; compared with the announcement version's shift_text."
+        },
+        {
+          "name": "pay_min",
+          "type": "number",
+          "description": "Lower bound of the hourly pay range in USD, two decimals."
+        },
+        {
+          "name": "pay_max",
+          "type": "number",
+          "description": "Upper bound of the hourly pay range in USD, two decimals."
+        },
+        {
+          "name": "pay_unit",
+          "type": "string",
+          "description": "Pay unit for the cited range; \"HOUR\" for this vacancy."
+        },
+        {
+          "name": "location_locality",
+          "type": "string",
+          "description": "City of the work location, e.g. \"Boise\"."
+        },
+        {
+          "name": "location_region",
+          "type": "string",
+          "description": "State or region code, e.g. \"ID\"."
+        },
+        {
+          "name": "location_country",
+          "type": "string",
+          "description": "ISO country code, e.g. \"US\"."
+        },
+        {
+          "name": "experience_months",
+          "type": "integer",
+          "description": "Required months of experience, e.g. 24 for two years of line-cook experience."
+        },
+        {
+          "name": "requirements_text",
+          "type": "string",
+          "description": "Free-text requirement summary cited from the requisition, e.g. food-handler certification."
+        },
+        {
+          "name": "application_close_date",
+          "type": "string",
+          "description": "Last calendar date applications are accepted (YYYY-MM-DD); compared with the announcement window end date in America/Boise."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Target employment start date (YYYY-MM-DD); compared with the announcement version's start_date."
+        },
+        {
+          "name": "requisition_status",
+          "type": "string",
+          "description": "\"open\", \"filled_pending_start\" or \"closed\"; publishing or revising an announcement requires \"open\"."
+        },
+        {
+          "name": "requisition_version_label",
+          "type": "string",
+          "description": "Version label cited from RequisitionDesk, stored as evidence only; null when the handoff supplied none. No rule is derived from it."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Offset-bearing instant this snapshot was recorded in this console."
+        }
+      ]
+    },
+    {
+      "name": "Announcement",
+      "role": "The employer message of record: one stable announcement reference, one linked requisition reference, an owned status, publication window and audience, and a pointer to the current immutable version. This is what recruiters read to check against requisition terms and what OpeningBoard mirrors as public text.",
+      "visibility": "direct",
+      "lifecycle": "create_announcement_draft builds an unpublished draft (no version, no public projection); update_announcement_draft edits that draft; discard_announcement_draft deletes it entirely while it has never been published; link_announcement_to_requisition attaches the single requisition reference and captures the cited snapshot; publish_announcement freezes the draft into version 1 and sets status published; revise_announcement appends version n+1 and supersedes n; withdraw_announcement ends publication (status withdrawn, or superseded when the reason is replaced_by_successor); record_located_announcement creates an already-published located_external announcement. Reads compute effective_status, publicly_live and stale from the clock and the linked requisition snapshot.",
+      "fields": [
+        {
+          "name": "announcement_reference",
+          "type": "string",
+          "description": "Stable public identifier cited by recruiters and OpeningBoard, e.g. \"ANN-26-0031\"; allocated once at draft creation and never changed by revisions."
+        },
+        {
+          "name": "origin",
+          "type": "string",
+          "description": "\"authored_here\" for announcements written in this console, \"located_external\" for a registered observation of an announcement published elsewhere."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Stored lifecycle state: draft, published, withdrawn, or superseded (withdrawn with reason replaced_by_successor)."
+        },
+        {
+          "name": "effective_status",
+          "type": "string",
+          "description": "Computed on every read from stored status and current_time: published becomes expired once current_time reaches the current version's ends_at; never stored."
+        },
+        {
+          "name": "publicly_live",
+          "type": "boolean",
+          "description": "Computed: true only while effective status is published and current_time is at or after the current version's starts_at and before its ends_at."
+        },
+        {
+          "name": "employer_name",
+          "type": "string",
+          "description": "Hiring organization shown to the public; must equal the linked requisition's employer_name before publication or revision."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Highest published version number; null while the announcement is still a draft."
+        },
+        {
+          "name": "draft",
+          "type": "object",
+          "description": "Unpublished working copy holding headline, body, declared terms, window, audience_codes and channel_codes; cleared when version 1 is frozen at publication."
+        },
+        {
+          "name": "linked_requisition_reference",
+          "type": "string",
+          "description": "The single requisition reference this announcement is linked to; null before linking."
+        },
+        {
+          "name": "cited_requisition_snapshot_number",
+          "type": "integer",
+          "description": "Requisition snapshot number captured when the current link was recorded; a newer current snapshot makes the announcement stale."
+        },
+        {
+          "name": "linked_at",
+          "type": "string",
+          "description": "Offset-bearing instant the current link was recorded."
+        },
+        {
+          "name": "alignment_checked_at",
+          "type": "string",
+          "description": "Instant of the most recent alignment readback, or null if none has been taken."
+        },
+        {
+          "name": "alignment_checked_version",
+          "type": "integer",
+          "description": "Version number the most recent readback examined; cleared by revise_announcement and link_announcement_to_requisition."
+        },
+        {
+          "name": "alignment_result",
+          "type": "string",
+          "description": "Overall result of the most recent readback: matched, mismatched or unknown; it never changes announcement copy or requisition terms."
+        },
+        {
+          "name": "stale",
+          "type": "boolean",
+          "description": "Computed: true when the linked requisition has a newer current snapshot than the cited one, or the current version's most recent readback reported mismatched."
+        },
+        {
+          "name": "stale_reasons",
+          "type": "array",
+          "description": "Codes explaining staleness: \"cited_requisition_snapshot_replaced\", \"alignment_mismatch\"; empty when not stale."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offset-bearing instant the announcement reference was allocated."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Offset-bearing instant of the last change to the record."
+        }
+      ]
+    },
+    {
+      "name": "AnnouncementVersion",
+      "role": "Immutable numbered snapshot of the public copy, declared terms, publication window, audience and channels. It is the only thing the public projection renders, so published text is never overwritten; a correction produces a new version.",
+      "visibility": "direct",
+      "lifecycle": "Created as version 1 by publish_announcement or record_located_announcement, and as version n+1 by revise_announcement (which marks the previous live version superseded and records supersedes_version_number). The version live at withdrawal becomes withdrawn. Never edited after creation; read by get_announcement, get_public_announcement and list_announcement_versions.",
+      "fields": [
+        {
+          "name": "announcement_reference",
+          "type": "string",
+          "description": "Owning announcement reference; the pair with version_number is unique."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based version order; each revision appends exactly n+1."
+        },
+        {
+          "name": "version_status",
+          "type": "string",
+          "description": "\"published\" while live, \"superseded\" once a later version replaced it, \"withdrawn\" when the announcement was withdrawn while this version was live."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Public title of the announcement, e.g. \"Evening line cooks wanted\"; equivalent to schema.org JobPosting title."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Public job copy (HTML or plain text) covering duties, shift, pay wording, requirements and how to apply; equivalent to JobPosting description."
+        },
+        {
+          "name": "job_title",
+          "type": "string",
+          "description": "Declared job title, compared field-by-field with the linked requisition."
+        },
+        {
+          "name": "shift_text",
+          "type": "string",
+          "description": "Declared shift wording, e.g. \"15:00-23:00, evenings\"."
+        },
+        {
+          "name": "pay_min",
+          "type": "number",
+          "description": "Declared lower hourly pay bound in USD, two decimals."
+        },
+        {
+          "name": "pay_max",
+          "type": "number",
+          "description": "Declared upper hourly pay bound in USD, two decimals."
+        },
+        {
+          "name": "pay_unit",
+          "type": "string",
+          "description": "Declared pay unit; \"HOUR\"."
+        },
+        {
+          "name": "employment_type",
+          "type": "string",
+          "description": "schema.org employment type enumeration: FULL_TIME, PART_TIME, CONTRACTOR, TEMPORARY, INTERN, VOLUNTEER, PER_DIEM, OTHER."
+        },
+        {
+          "name": "location_locality",
+          "type": "string",
+          "description": "Declared work city, e.g. \"Boise\"."
+        },
+        {
+          "name": "location_region",
+          "type": "string",
+          "description": "Declared state or region code, e.g. \"ID\"."
+        },
+        {
+          "name": "location_country",
+          "type": "string",
+          "description": "Declared ISO country code, e.g. \"US\"."
+        },
+        {
+          "name": "experience_months",
+          "type": "integer",
+          "description": "Declared months of required experience; null when not stated."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "Declared employment start date (YYYY-MM-DD); null when not stated."
+        },
+        {
+          "name": "application_instructions",
+          "type": "string",
+          "description": "How a reader applies, shown with the public text; null when not stated."
+        },
+        {
+          "name": "starts_at",
+          "type": "string",
+          "description": "Publication window start as an offset-bearing instant in America/Boise (maps to schema.org datePosted); the copy is not publicly live before it."
+        },
+        {
+          "name": "ends_at",
+          "type": "string",
+          "description": "Publication window end as an offset-bearing instant (maps to validThrough); at this instant the announcement reads expired and the public projection is refused."
+        },
+        {
+          "name": "audience_codes",
+          "type": "array",
+          "description": "Declared audience segments from the audience catalog: public_job_seeker, agency_recruiter, employer_staff. A declared segment, not a recipient list."
+        },
+        {
+          "name": "channel_codes",
+          "type": "array",
+          "description": "Where the announcement was placed: job_board, social_post, in_store_poster, email. Not a delivery system."
+        },
+        {
+          "name": "revision_reason",
+          "type": "string",
+          "description": "Closed-catalog reason supplied on revise_announcement; null for version 1."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The version this one replaced; null for version 1."
+        },
+        {
+          "name": "external_reference",
+          "type": "string",
+          "description": "Source URL or reference of an externally published announcement; null for authored versions."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "Offset-bearing instant the external announcement was observed; null for authored versions."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offset-bearing instant the version was frozen."
+        }
+      ]
+    },
+    {
+      "name": "AnnouncementEvent",
+      "role": "Append-only audit trail of what the operator did to each announcement, so a recruiter or the operator can see which version was published, linked, revised or withdrawn and when.",
+      "visibility": "direct",
+      "lifecycle": "Appended by every mutating tool on the announcement (created, updated, linked, relinked, published, revised, withdrawn, alignment_checked, located). Never updated or deleted; read by list_announcement_events. Events of a discarded never-published draft are removed with the draft.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonically increasing event identifier, e.g. \"EVT-0004\"."
+        },
+        {
+          "name": "announcement_reference",
+          "type": "string",
+          "description": "Announcement the event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "created, updated, linked, relinked, published, revised, withdrawn, alignment_checked or located."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version concerned by the event; null for draft-stage events."
+        },
+        {
+          "name": "requisition_reference",
+          "type": "string",
+          "description": "Requisition reference concerned (link, relink, alignment readback); null otherwise."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Offset-bearing instant the event was recorded."
+        },
+        {
+          "name": "status_after",
+          "type": "string",
+          "description": "Effective status of the announcement immediately after the event."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_announcement_alignment",
+      "goal": "Produce the field-by-field readback a recruiter uses to check an employer announcement against the requisition it cites, before the opening is promoted or after requisition terms change.",
+      "behavior": "Compares the announcement's current version against the current cited snapshot of its linked requisition, field by field: employer_name, job_title, shift_text, pay_min, pay_max, location_locality, location_region, location_country, experience_months, start_date, and window_end_date (the current version's ends_at rendered as a date in America/Boise compared with the requisition's application_close_date). Each field reports 'matched', 'mismatched' with both values, or 'unknown' when either side states nothing; unknown is never reported as matched. Overall result is 'mismatched' if any field mismatched, else 'matched' if every field is matched, else 'unknown'. Preconditions: the announcement has a current published version (refusal code announcement_not_published) and a linked requisition reference (refusal code announcement_not_linked). Records alignment_checked_at, alignment_checked_version and alignment_result on the announcement and appends an 'alignment_checked' event; it never edits announcement copy, requisition terms or any status, and never approves a match. A withdrawn, superseded or expired announcement can still be checked for the record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published announcement to compare.",
+          "name": "announcement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "version_number": 1,
+            "requisition_reference": "REQ-26-0142",
+            "cited_requisition_snapshot_number": 1,
+            "current_requisition_snapshot_number": 2,
+            "overall_result": "mismatched",
+            "checked_at": "2026-07-22T09:00:00-06:00",
+            "stale": true,
+            "fields": [
+              {
+                "field": "employer_name",
+                "announcement_value": "Cedar Bench Kitchen",
+                "requisition_value": "Cedar Bench Kitchen",
+                "result": "matched"
+              },
+              {
+                "field": "job_title",
+                "announcement_value": "Evening Line Cook",
+                "requisition_value": "Evening Line Cook",
+                "result": "matched"
+              },
+              {
+                "field": "shift_text",
+                "announcement_value": "15:00-23:00, evenings",
+                "requisition_value": "15:00-23:00, evenings",
+                "result": "matched"
+              },
+              {
+                "field": "pay_min",
+                "announcement_value": 21.0,
+                "requisition_value": 22.0,
+                "result": "mismatched"
+              },
+              {
+                "field": "pay_max",
+                "announcement_value": 24.0,
+                "requisition_value": 24.0,
+                "result": "matched"
+              },
+              {
+                "field": "location_locality",
+                "announcement_value": "Boise",
+                "requisition_value": "Boise",
+                "result": "matched"
+              },
+              {
+                "field": "location_region",
+                "announcement_value": "ID",
+                "requisition_value": "ID",
+                "result": "matched"
+              },
+              {
+                "field": "location_country",
+                "announcement_value": "US",
+                "requisition_value": "US",
+                "result": "matched"
+              },
+              {
+                "field": "experience_months",
+                "announcement_value": 24,
+                "requisition_value": 24,
+                "result": "matched"
+              },
+              {
+                "field": "start_date",
+                "announcement_value": "2026-08-17",
+                "requisition_value": "2026-08-17",
+                "result": "matched"
+              },
+              {
+                "field": "window_end_date",
+                "announcement_value": "2026-08-03",
+                "requisition_value": "2026-08-03",
+                "result": "matched"
+              }
+            ],
+            "stale_reasons": [
+              "cited_requisition_snapshot_replaced",
+              "alignment_mismatch"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_linked",
+              "message": "ANN-26-0032 is not linked to a requisition reference.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_announcement_draft",
+      "goal": "Start a new employer announcement that is not yet visible anywhere, allocating the stable announcement reference that recruiters and OpeningBoard will cite; the draft is completed and then published.",
+      "behavior": "Allocates an announcement_reference (ANN-YY-NNNN) at the current clock and stores the supplied copy, declared terms, publication window and audience as the unpublished draft with origin 'authored_here' and status 'draft'. The draft has no version and no public projection. Validates: headline and body non-empty; pay_unit only HOUR; employment_type from the schema.org enumeration; every audience code from the audience catalog; every channel code from the channel catalog; ends_at strictly after starts_at (instants carry America/Boise offsets). Invalid values are refused and nothing is stored. An appended event of type 'created' is recorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hiring organization shown to the public, never the agency.",
+          "name": "employer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short public title, e.g. \"Evening line cooks wanted\".",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public job copy covering duties, shift, pay wording and how to apply.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared job title as the public should read it.",
+          "name": "job_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared shift wording, e.g. \"15:00-23:00, evenings\".",
+          "name": "shift_text",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Declared lower hourly pay bound in USD, at most two decimals.",
+          "name": "pay_min",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Declared upper hourly pay bound in USD; must be at least pay_min.",
+          "name": "pay_max",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared work city, e.g. \"Boise\".",
+          "name": "location_locality",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared region code, e.g. \"ID\".",
+          "name": "location_region",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared ISO country code, e.g. \"US\".",
+          "name": "location_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window start as an ISO-8601 instant with an offset, e.g. \"2026-07-20T08:00:00-06:00\"; copy is not live before it.",
+          "name": "starts_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Window end as an ISO-8601 instant with an offset; must be after starts_at, and the announcement reads expired from that instant.",
+          "name": "ends_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more of public_job_seeker, agency_recruiter, employer_staff.",
+          "items": {
+            "type": "string"
+          },
+          "name": "audience_codes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pay unit; only \"HOUR\" is accepted, default HOUR.",
+          "enum": [
+            "HOUR",
+            null
+          ],
+          "nullable": true,
+          "name": "pay_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "schema.org employment type, e.g. FULL_TIME.",
+          "nullable": true,
+          "name": "employment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Declared months of required experience when stated.",
+          "nullable": true,
+          "name": "experience_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Declared employment start date YYYY-MM-DD when stated.",
+          "nullable": true,
+          "name": "start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How a reader applies, when stated.",
+          "nullable": true,
+          "name": "application_instructions",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "job_board, social_post, in_store_poster or email; omit when not yet decided.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "channel_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0032",
+            "origin": "authored_here",
+            "status": "draft",
+            "effective_status": "draft",
+            "publicly_live": false,
+            "employer_name": "Cedar Bench Kitchen",
+            "current_version_number": null,
+            "linked_requisition_reference": null,
+            "cited_requisition_snapshot_number": null,
+            "draft": {
+              "headline": "Evening line cooks wanted",
+              "body": "<p>Evening line cook, 15:00-23:00. USD 21.00-24.00/hour. Food handler card required.</p>",
+              "job_title": "Evening Line Cook",
+              "shift_text": "15:00-23:00, evenings",
+              "pay_min": 21.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "employment_type": "FULL_TIME",
+              "location_locality": "Boise",
+              "location_region": "ID",
+              "location_country": "US",
+              "experience_months": 24,
+              "start_date": "2026-08-17",
+              "application_instructions": null,
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker",
+                "agency_recruiter"
+              ],
+              "channel_codes": [
+                "job_board"
+              ]
+            },
+            "stale": false,
+            "stale_reasons": [],
+            "created_at": "2026-07-20T09:30:00-06:00",
+            "updated_at": "2026-07-20T09:30:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_audience_code",
+              "message": "audience_codes may only contain public_job_seeker, agency_recruiter, employer_staff.",
+              "field": "audience_codes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_announcement_draft",
+      "goal": "Remove an announcement that was started but should never exist, so a mistaken draft leaves no half-record behind and no public trace.",
+      "behavior": "Preconditions: the announcement exists and has never been published (current_version_number is null and status 'draft'). Deletes the announcement record and its events. Refuses with code announcement_already_published for a published, withdrawn, superseded or expired announcement, which must be withdrawn instead so its public history stays inspectable; a located announcement is never a draft and is refused with the same code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft reference to delete.",
+          "name": "announcement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0032",
+            "discarded": true,
+            "discarded_at": "2026-07-20T09:50:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_already_published",
+              "message": "ANN-26-0031 has a published version and cannot be discarded.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_announcement",
+      "goal": "Read one announcement in operator view — stored and effective status, current version, link, staleness and last readback — so the operator can decide whether to revise, withdraw or leave it alone.",
+      "behavior": "Pure read. Returns the announcement record with its current version, link object, alignment summary and computed effective_status, publicly_live, stale and stale_reasons (cited_requisition_snapshot_replaced when the linked requisition has a newer current snapshot than the cited one; alignment_mismatch when the most recent readback of the current version reported mismatched). Refuses with code announcement_not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Announcement to read, e.g. \"ANN-26-0031\".",
+          "name": "announcement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "origin": "authored_here",
+            "status": "published",
+            "effective_status": "published",
+            "publicly_live": true,
+            "employer_name": "Cedar Bench Kitchen",
+            "current_version_number": 1,
+            "linked_requisition_reference": "REQ-26-0142",
+            "cited_requisition_snapshot_number": 1,
+            "linked_at": "2026-07-20T07:45:00-06:00",
+            "alignment_checked_at": "2026-07-20T07:50:00-06:00",
+            "alignment_checked_version": 1,
+            "alignment_result": "matched",
+            "stale": false,
+            "stale_reasons": [],
+            "current_version": {
+              "version_number": 1,
+              "version_status": "published",
+              "headline": "Evening line cooks wanted",
+              "body": "<p>Evening line cook, 15:00-23:00. USD 21.00-24.00/hour. Food handler card required.</p>",
+              "job_title": "Evening Line Cook",
+              "shift_text": "15:00-23:00, evenings",
+              "pay_min": 21.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "employment_type": "FULL_TIME",
+              "location_locality": "Boise",
+              "location_region": "ID",
+              "location_country": "US",
+              "experience_months": 24,
+              "start_date": "2026-08-17",
+              "application_instructions": "Apply through the OpeningBoard listing.",
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker",
+                "agency_recruiter"
+              ],
+              "channel_codes": [
+                "job_board"
+              ],
+              "revision_reason": null,
+              "supersedes_version_number": null,
+              "external_reference": null,
+              "observed_at": null,
+              "created_at": "2026-07-20T07:40:00-06:00"
+            },
+            "created_at": "2026-07-20T07:40:00-06:00",
+            "updated_at": "2026-07-20T07:50:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_found",
+              "message": "No announcement ANN-99-0001 exists.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_public_announcement",
+      "goal": "Serve the public-safe projection the recruiter and the candidate-facing OpeningBoard read, keyed by announcement reference, so both see the same text, window and audience the employer declared.",
+      "behavior": "Pure read of public data only: headline, body, declared public terms, window, audience, channel codes, employer_name, announcement_reference, version_number, publication dates, origin and effective status. It excludes drafts entirely, internal notes, event log, alignment results and requisition terms. A draft is refused with code announcement_not_public. A published announcement whose starts_at is still in the future is returned with publicly_live false and the window, never with copy treated as live early. An expired or withdrawn announcement returns status and reason with publicly_live false and its copy retained as historical record, so a reader never sees it as an open posting.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Public announcement reference shown with the opening.",
+          "name": "announcement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "version_number": 1,
+            "origin": "authored_here",
+            "employer_name": "Cedar Bench Kitchen",
+            "headline": "Evening line cooks wanted",
+            "body": "<p>Evening line cook, 15:00-23:00. USD 21.00-24.00/hour. Food handler card required.</p>",
+            "job_title": "Evening Line Cook",
+            "shift_text": "15:00-23:00, evenings",
+            "pay_min": 21.0,
+            "pay_max": 24.0,
+            "pay_unit": "HOUR",
+            "employment_type": "FULL_TIME",
+            "job_location": {
+              "address_locality": "Boise",
+              "address_region": "ID",
+              "address_country": "US"
+            },
+            "experience_months": 24,
+            "start_date": "2026-08-17",
+            "application_instructions": "Apply through the OpeningBoard listing.",
+            "date_posted": "2026-07-20T08:00:00-06:00",
+            "valid_through": "2026-08-03T23:59:59-06:00",
+            "audience_codes": [
+              "public_job_seeker",
+              "agency_recruiter"
+            ],
+            "channel_codes": [
+              "job_board"
+            ],
+            "status": "published",
+            "withdrawal_reason": null,
+            "publicly_live": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_public",
+              "message": "ANN-26-0032 is still a draft and has no public text.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the operator every closed catalog and vocabulary used by this console before writing: audience segments, channels, statuses, withdrawal and revision reasons, alignment results, schema.org employment types and requisition statuses.",
+      "behavior": "Pure read, no parameters. Returns the full catalog set plus the console's time zone and the instant used as the clock. Never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Boise",
+            "as_of": "2026-07-20T08:00:00-06:00",
+            "audience_codes": [
+              "public_job_seeker",
+              "agency_recruiter",
+              "employer_staff"
+            ],
+            "channel_codes": [
+              "job_board",
+              "social_post",
+              "in_store_poster",
+              "email"
+            ],
+            "announcement_statuses": [
+              "draft",
+              "published",
+              "withdrawn",
+              "expired",
+              "superseded"
+            ],
+            "origin_codes": [
+              "authored_here",
+              "located_external"
+            ],
+            "withdrawal_reason_codes": [
+              "terms_changed",
+              "requisition_closed",
+              "employer_request",
+              "published_in_error",
+              "replaced_by_successor"
+            ],
+            "revision_reason_codes": [
+              "terms_changed",
+              "copy_correction",
+              "window_change",
+              "audience_change",
+              "employer_correction",
+              "observation_corrected"
+            ],
+            "alignment_result_codes": [
+              "matched",
+              "mismatched",
+              "unknown"
+            ],
+            "employment_types": [
+              "FULL_TIME",
+              "PART_TIME",
+              "CONTRACTOR",
+              "TEMPORARY",
+              "INTERN",
+              "VOLUNTEER",
+              "PER_DIEM",
+              "OTHER"
+            ],
+            "pay_units": [
+              "HOUR"
+            ],
+            "requisition_statuses": [
+              "open",
+              "closed",
+              "filled_pending_start"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "internal_error",
+              "message": "Reference data is unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_requisition_reference",
+      "goal": "Read one cited requisition reference and its full snapshot history, so the operator can see which snapshot an announcement cited and what changed when terms were re-supplied.",
+      "behavior": "Pure read. Returns the reference with current_snapshot and every stored snapshot newest first. Refuses with code requisition_reference_not_found when the reference has never been recorded here.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Identifier recorded via record_requisition_reference.",
+          "name": "requisition_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requisition_reference": "REQ-26-0142",
+            "current_snapshot": {
+              "snapshot_number": 1,
+              "snapshot_status": "current",
+              "employer_name": "Cedar Bench Kitchen",
+              "job_title": "Evening Line Cook",
+              "shift_text": "15:00-23:00, evenings",
+              "pay_min": 21.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "location_locality": "Boise",
+              "location_region": "ID",
+              "location_country": "US",
+              "experience_months": 24,
+              "requirements_text": "Current food-handler card; two years line-cook experience",
+              "application_close_date": "2026-08-03",
+              "start_date": "2026-08-17",
+              "requisition_status": "open",
+              "requisition_version_label": "v1",
+              "received_at": "2026-07-20T07:30:00-06:00"
+            },
+            "snapshots": [
+              {
+                "snapshot_number": 1,
+                "snapshot_status": "current",
+                "pay_min": 21.0,
+                "pay_max": 24.0,
+                "requisition_status": "open",
+                "received_at": "2026-07-20T07:30:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "requisition_reference_not_found",
+              "message": "No snapshot is recorded for REQ-99-9999.",
+              "field": "requisition_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "link_announcement_to_requisition",
+      "goal": "Attach an announcement to exactly one agency requisition reference and capture the terms cited at link time, which is the anchor the recruiter and the candidate-facing board resolve the announcement through.",
+      "behavior": "Preconditions: the announcement exists and is either a 'draft', or a located_external announcement that has no link yet (initial link only). Sets linked_requisition_reference to the current snapshot number, records linked_at at the current clock, and clears any previous alignment readback (alignment_checked_at, alignment_checked_version, alignment_result). On a draft, supplying a different reference replaces the earlier link (event type 'relinked') and the previous link is no longer effective; supplying the same reference again is refused with code requisition_already_linked. A located_external announcement that already has a link is refused with code located_announcement_immutable; a published or terminal announcement is refused with code announcement_not_draft, whose recovery is withdraw_announcement plus a successor announcement. Returns the announcement reference, the link object and the cited snapshot summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Announcement to link.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference recorded via record_requisition_reference.",
+          "name": "requisition_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0032",
+            "status": "draft",
+            "link": {
+              "requisition_reference": "REQ-26-0142",
+              "cited_requisition_snapshot_number": 1,
+              "linked_at": "2026-07-20T10:00:00-06:00",
+              "replaced_requisition_reference": null
+            },
+            "cited_requisition_snapshot": {
+              "snapshot_number": 1,
+              "employer_name": "Cedar Bench Kitchen",
+              "job_title": "Evening Line Cook",
+              "shift_text": "15:00-23:00, evenings",
+              "pay_min": 21.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "requisition_status": "open",
+              "application_close_date": "2026-08-03",
+              "start_date": "2026-08-17"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_draft",
+              "message": "ANN-26-0031 is already published; withdraw it and publish a successor to change its requisition link.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_announcement_events",
+      "goal": "Show the append-only trail of what happened to one announcement — drafted, linked, published, revised, withdrawn, checked — so a handoff or a mismatch report can be traced to a dated action.",
+      "behavior": "Pure read. Returns events oldest first for the announcement, optionally filtered by event_type (created, updated, linked, relinked, published, revised, withdrawn, alignment_checked, located). Paginated with limit/offset. Refuses with code announcement_not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Announcement whose trail to read.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "created, updated, linked, relinked, published, revised, withdrawn, alignment_checked or located; omit for all.",
+          "enum": [
+            "created",
+            "updated",
+            "linked",
+            "relinked",
+            "published",
+            "revised",
+            "withdrawn",
+            "alignment_checked",
+            "located",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100, default 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "total": 3,
+            "items": [
+              {
+                "event_id": "EVT-0001",
+                "event_type": "linked",
+                "version_number": null,
+                "requisition_reference": "REQ-26-0142",
+                "occurred_at": "2026-07-20T07:45:00-06:00",
+                "status_after": "draft"
+              },
+              {
+                "event_id": "EVT-0002",
+                "event_type": "published",
+                "version_number": 1,
+                "requisition_reference": "REQ-26-0142",
+                "occurred_at": "2026-07-20T07:55:00-06:00",
+                "status_after": "published"
+              },
+              {
+                "event_id": "EVT-0003",
+                "event_type": "alignment_checked",
+                "version_number": 1,
+                "requisition_reference": "REQ-26-0142",
+                "occurred_at": "2026-07-20T07:50:00-06:00",
+                "status_after": "published"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_found",
+              "message": "No announcement ANN-99-0001 exists.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_announcement_versions",
+      "goal": "Show the immutable version chain of one announcement so the operator and a recruiter can see exactly what the public read at each point and which version superseded which.",
+      "behavior": "Pure read. Returns versions newest first for the announcement, each with version_number, version_status, copy and declared terms, window, audience, channels, revision_reason, supersedes_version_number, external_reference/observed_at for located observations, and created_at. Optional version_number returns just that one version. Refuses with code announcement_not_found for an unknown reference and version_not_found for an unknown version of a known announcement. A draft has an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Announcement whose versions to list.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return only this version; omit to list them all.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "total": 2,
+            "items": [
+              {
+                "version_number": 2,
+                "version_status": "published",
+                "headline": "Evening line cooks wanted",
+                "pay_min": 22.0,
+                "pay_max": 24.0,
+                "pay_unit": "HOUR",
+                "shift_text": "15:00-23:00, evenings",
+                "starts_at": "2026-07-20T08:00:00-06:00",
+                "ends_at": "2026-08-03T23:59:59-06:00",
+                "audience_codes": [
+                  "public_job_seeker",
+                  "agency_recruiter"
+                ],
+                "channel_codes": [
+                  "job_board"
+                ],
+                "revision_reason": "terms_changed",
+                "supersedes_version_number": 1,
+                "external_reference": null,
+                "observed_at": null,
+                "created_at": "2026-07-21T11:00:00-06:00"
+              },
+              {
+                "version_number": 1,
+                "version_status": "superseded",
+                "headline": "Evening line cooks wanted",
+                "pay_min": 21.0,
+                "pay_max": 24.0,
+                "pay_unit": "HOUR",
+                "shift_text": "15:00-23:00, evenings",
+                "starts_at": "2026-07-20T08:00:00-06:00",
+                "ends_at": "2026-08-03T23:59:59-06:00",
+                "audience_codes": [
+                  "public_job_seeker",
+                  "agency_recruiter"
+                ],
+                "channel_codes": [
+                  "job_board"
+                ],
+                "revision_reason": null,
+                "supersedes_version_number": null,
+                "external_reference": null,
+                "observed_at": null,
+                "created_at": "2026-07-20T07:40:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "ANN-26-0031 has no version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_announcements",
+      "goal": "Discover every announcement this console holds, with its status, window, audience, link and version pointer, so the operator can pick the message to correct, check or withdraw.",
+      "behavior": "Pure read. Returns announcements sorted by updated_at descending. Each row reports stored status and the effective status computed at the current clock (published becomes expired at the current version's ends_at), plus publicly_live, stale and the linked requisition reference. Filters: status compares the effective status; requisition_reference matches the linked reference; audience_code matches any audience code of the current version; employer_name is a case-insensitive exact match. Paginated with limit/offset; total counts matching rows before pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this effective status: draft, published, expired, withdrawn or superseded.",
+          "enum": [
+            "draft",
+            "published",
+            "expired",
+            "withdrawn",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only announcements linked to this reference.",
+          "nullable": true,
+          "name": "requisition_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only announcements whose current version targets this audience segment.",
+          "enum": [
+            "public_job_seeker",
+            "agency_recruiter",
+            "employer_staff",
+            null
+          ],
+          "nullable": true,
+          "name": "audience_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this employer, case-insensitive exact match.",
+          "nullable": true,
+          "name": "employer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100, default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "items": [
+              {
+                "announcement_reference": "ANN-26-0031",
+                "origin": "authored_here",
+                "status": "published",
+                "effective_status": "published",
+                "publicly_live": true,
+                "employer_name": "Cedar Bench Kitchen",
+                "headline": "Evening line cooks wanted",
+                "current_version_number": 1,
+                "linked_requisition_reference": "REQ-26-0142",
+                "starts_at": "2026-07-20T08:00:00-06:00",
+                "ends_at": "2026-08-03T23:59:59-06:00",
+                "audience_codes": [
+                  "public_job_seeker",
+                  "agency_recruiter"
+                ],
+                "stale": false,
+                "updated_at": "2026-07-20T07:55:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "status must be one of draft, published, expired, withdrawn, superseded.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_requisition_references",
+      "goal": "Discover which requisition references are available to link an announcement to, with the terms of the current cited snapshot.",
+      "behavior": "Pure read. Returns requisition references sorted by requisition_reference ascending, filtered by requisition_status, employer_name and snapshot scope ('current' returns one row per reference using the current snapshot; 'all' returns every stored snapshot). Paginated with limit/offset; total counts all matching rows before pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only references whose current snapshot has this status.",
+          "enum": [
+            "open",
+            "closed",
+            "filled_pending_start",
+            null
+          ],
+          "nullable": true,
+          "name": "requisition_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Keep only this employer, case-insensitive exact match.",
+          "nullable": true,
+          "name": "employer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "\"current\" (default) for one row per reference, or \"all\" for every stored snapshot.",
+          "enum": [
+            "current",
+            "all",
+            null
+          ],
+          "nullable": true,
+          "name": "snapshot",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100, default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip, default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "items": [
+              {
+                "requisition_reference": "REQ-26-0142",
+                "snapshot_number": 1,
+                "employer_name": "Cedar Bench Kitchen",
+                "job_title": "Evening Line Cook",
+                "shift_text": "15:00-23:00, evenings",
+                "pay_min": 21.0,
+                "pay_max": 24.0,
+                "pay_unit": "HOUR",
+                "location_locality": "Boise",
+                "location_region": "ID",
+                "location_country": "US",
+                "application_close_date": "2026-08-03",
+                "start_date": "2026-08-17",
+                "requisition_status": "open",
+                "received_at": "2026-07-20T07:30:00-06:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "snapshot must be current or all.",
+              "field": "snapshot"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_announcement",
+      "goal": "Freeze a completed draft into immutable version 1 and make the employer message live for its declared window and audience, so recruiters and the candidate-facing board can read it against the requisition.",
+      "behavior": "Preconditions, all checked together and each failing with its own code and field: announcement exists and status is 'draft' (announcement_not_draft); employer_name non-empty and equal to the linked requisition's current-snapshot employer_name (employer_mismatch); headline and body non-empty (missing_public_copy); job_title, location_locality/region/country and pay_min/pay_max present (missing_declared_terms); exactly one linked requisition reference whose current snapshot status is 'open' (requisition_not_open); at least one audience code (missing_audience); starts_at and ends_at present with ends_at after starts_at (invalid_window). On success it stores version 1 with version_status 'published', sets status 'published' and current_version_number 1, clears the draft, and appends a 'published' event. A future starts_at is accepted and the copy simply is not publicly live until that instant. The published window and audience are exactly those frozen in version 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft announcement to publish.",
+          "name": "announcement_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0032",
+            "origin": "authored_here",
+            "status": "published",
+            "effective_status": "published",
+            "publicly_live": true,
+            "employer_name": "Cedar Bench Kitchen",
+            "current_version_number": 1,
+            "linked_requisition_reference": "REQ-26-0142",
+            "cited_requisition_snapshot_number": 1,
+            "current_version": {
+              "version_number": 1,
+              "version_status": "published",
+              "headline": "Evening line cooks wanted",
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker",
+                "agency_recruiter"
+              ],
+              "channel_codes": [
+                "job_board"
+              ],
+              "supersedes_version_number": null,
+              "created_at": "2026-07-20T10:05:00-06:00"
+            },
+            "stale": false,
+            "stale_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "requisition_not_open",
+              "message": "REQ-26-0142 is closed; only an open requisition can be announced.",
+              "field": "linked_requisition_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_located_announcement",
+      "goal": "Register an announcement the employer already published elsewhere as an observation with its evidence, window and audience, so it can be linked to a requisition and read without pretending this console authored it.",
+      "behavior": "With a new external_reference: creates an announcement with origin 'located_external', status 'published', current_version_number 1, and version 1 stored as 'published' carrying external_reference, observed_at and the observed copy, terms, window and audience. With an external_reference already recorded here: appends version n+1 as a new observation of the same announcement_reference (revision_reason 'observation_corrected'), marks the previous version 'superseded', and leaves every earlier version readable — located records are never edited in place. Validates headline, body, job_title, location and pay bounds, at least one audience code, and ends_at after starts_at; observed_at must not be later than the current clock (refusal code observed_at_in_future) and, for a correction, must not be earlier than the prior observation (refusal code observed_at_before_previous). When requisition_reference is supplied and recorded here, the link is captured at creation (or kept on correction); when omitted on a new record the announcement is stored unlinked with link_pending true, and link_announcement_to_requisition may attach it once.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Hiring organization named on the external announcement.",
+          "name": "employer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Headline observed on the external announcement.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Public copy observed on the external announcement.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Job title stated in the observed announcement.",
+          "name": "job_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shift wording stated in the observed announcement.",
+          "name": "shift_text",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Lower hourly bound stated, USD, at most two decimals.",
+          "name": "pay_min",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Upper hourly bound stated, USD; must be at least pay_min.",
+          "name": "pay_max",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Work city stated.",
+          "name": "location_locality",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Region code stated.",
+          "name": "location_region",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Country code stated.",
+          "name": "location_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed publication start instant with offset.",
+          "name": "starts_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Observed publication end instant with offset; must be after starts_at.",
+          "name": "ends_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Audience segments the posting was aimed at.",
+          "items": {
+            "type": "string"
+          },
+          "name": "audience_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source URL or reference; a known value records a correction.",
+          "name": "external_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offset-bearing instant the posting was observed.",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference already recorded here to link to; omit when the target is not yet known, then link_announcement_to_requisition may attach it once. On a correction the link captured at creation is kept, and a different reference is refused because a located observation cannot be rebound.",
+          "nullable": true,
+          "name": "requisition_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pay unit stated; only \"HOUR\", default HOUR.",
+          "enum": [
+            "HOUR",
+            null
+          ],
+          "nullable": true,
+          "name": "pay_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "schema.org employment type stated, when given.",
+          "nullable": true,
+          "name": "employment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Months of experience stated, when given.",
+          "nullable": true,
+          "name": "experience_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Employment start date stated YYYY-MM-DD, when given.",
+          "nullable": true,
+          "name": "start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Application instructions stated, when given.",
+          "nullable": true,
+          "name": "application_instructions",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Channels the external posting appeared on, when given.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "channel_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0033",
+            "origin": "located_external",
+            "status": "published",
+            "effective_status": "published",
+            "publicly_live": true,
+            "employer_name": "Cedar Bench Kitchen",
+            "current_version_number": 1,
+            "linked_requisition_reference": "REQ-26-0142",
+            "cited_requisition_snapshot_number": 1,
+            "link_pending": false,
+            "current_version": {
+              "version_number": 1,
+              "version_status": "published",
+              "headline": "Evening line cooks wanted",
+              "external_reference": "https://classifieds.example.com/ads/884201",
+              "observed_at": "2026-07-20T08:20:00-06:00",
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker"
+              ],
+              "channel_codes": [
+                "social_post"
+              ]
+            },
+            "stale": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "observed_at_in_future",
+              "message": "observed_at cannot be later than the current clock.",
+              "field": "observed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_requisition_reference",
+      "goal": "Record the RequisitionDesk handoff so this console has a citable requisition reference and a read-only copy of its public-safe terms for linking and alignment; re-supplying changed terms appends a new cited snapshot.",
+      "behavior": "Preconditions: requisition_reference non-empty; pay_min <= pay_max; dates are real YYYY-MM-DD values; requisition_status in {open, closed, filled_pending_start}. If the reference is new, stores snapshot 1 with snapshot_status 'current' and received_at at the current clock. If it exists and every supplied term and the status equal the current snapshot, refuses with code requisition_snapshot_unchanged and stores nothing. If it exists with any different term or status, stores snapshot n+1 as 'current', marks snapshot n 'superseded', and returns both numbers. Existing snapshots are never edited; this call never changes any announcement record, but it does make announcements citing an older snapshot read stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer-owned identifier, e.g. \"REQ-26-0142\".",
+          "name": "requisition_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Hiring organization named on the requisition.",
+          "name": "employer_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requisition job title.",
+          "name": "job_title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Requisition shift wording.",
+          "name": "shift_text",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Lower hourly bound in USD, at most two decimals.",
+          "name": "pay_min",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Upper hourly bound in USD; must be at least pay_min.",
+          "name": "pay_max",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Work city, e.g. \"Boise\".",
+          "name": "location_locality",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Region code, e.g. \"ID\".",
+          "name": "location_region",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO country code, e.g. \"US\".",
+          "name": "location_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Last application date, YYYY-MM-DD.",
+          "name": "application_close_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target employment start date, YYYY-MM-DD.",
+          "name": "start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "open, closed or filled_pending_start.",
+          "enum": [
+            "open",
+            "closed",
+            "filled_pending_start"
+          ],
+          "name": "requisition_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pay unit; only \"HOUR\" is accepted, default HOUR.",
+          "enum": [
+            "HOUR",
+            null
+          ],
+          "nullable": true,
+          "name": "pay_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Required months of experience when stated.",
+          "nullable": true,
+          "name": "experience_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text requirement summary when stated.",
+          "nullable": true,
+          "name": "requirements_text",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Version label cited as evidence only; null when none.",
+          "nullable": true,
+          "name": "requisition_version_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requisition_reference": "REQ-26-0142",
+            "snapshot_number": 2,
+            "snapshot_status": "current",
+            "superseded_snapshot_number": 1,
+            "employer_name": "Cedar Bench Kitchen",
+            "job_title": "Evening Line Cook",
+            "shift_text": "15:00-23:00, evenings",
+            "pay_min": 22.0,
+            "pay_max": 24.0,
+            "pay_unit": "HOUR",
+            "location_locality": "Boise",
+            "location_region": "ID",
+            "location_country": "US",
+            "experience_months": 24,
+            "requirements_text": "Current food-handler card; two years line-cook experience",
+            "application_close_date": "2026-08-03",
+            "start_date": "2026-08-17",
+            "requisition_status": "open",
+            "requisition_version_label": null,
+            "received_at": "2026-07-20T09:15:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "requisition_snapshot_unchanged",
+              "message": "Requisition REQ-26-0142 already has an identical current snapshot.",
+              "field": "requisition_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_announcement",
+      "goal": "Correct published copy, declared terms, window or audience by freezing a new immutable version, which is how a recruiter's mismatch report or a changed requisition is answered without erasing what the public already saw.",
+      "behavior": "Preconditions: the announcement has a current published version (a draft must use publish_announcement; refusal code announcement_not_published), and it is not withdrawn or superseded (refusal code announcement_withdrawn; a successor announcement is required). Applies only the supplied fields over the current version to build version n+1 and re-validates the resulting version as a whole, including employer_name equal to the linked requisition's current-snapshot employer_name and that requisition status 'open' (employer_mismatch, requisition_not_open). Refuses with code window_in_past when the resulting ends_at is at or before the current clock, so a revision cannot retroactively shorten an already-ended window; to end early, withdraw instead. On success version n+1 is stored as 'published', the previous version becomes 'superseded', current_version_number increments, alignment_checked_at/alignment_checked_version/alignment_result are cleared, and a 'revised' event is appended. A revision never changes the announcement reference or the linked requisition reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published announcement to revise.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "terms_changed, copy_correction, window_change, audience_change, employer_correction or observation_corrected.",
+          "enum": [
+            "terms_changed",
+            "copy_correction",
+            "window_change",
+            "audience_change",
+            "employer_correction",
+            "observation_corrected"
+          ],
+          "name": "revision_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public title.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public job copy.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement declared job title.",
+          "nullable": true,
+          "name": "job_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement declared shift wording.",
+          "nullable": true,
+          "name": "shift_text",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement lower hourly bound in USD.",
+          "nullable": true,
+          "name": "pay_min",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement upper hourly bound in USD.",
+          "nullable": true,
+          "name": "pay_max",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement pay unit; only \"HOUR\".",
+          "enum": [
+            "HOUR",
+            null
+          ],
+          "nullable": true,
+          "name": "pay_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement schema.org employment type.",
+          "nullable": true,
+          "name": "employment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement work city.",
+          "nullable": true,
+          "name": "location_locality",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement region code.",
+          "nullable": true,
+          "name": "location_region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement country code.",
+          "nullable": true,
+          "name": "location_country",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement required months of experience.",
+          "nullable": true,
+          "name": "experience_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement employment start date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement application instructions.",
+          "nullable": true,
+          "name": "application_instructions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement window start instant with offset.",
+          "nullable": true,
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement window end instant with offset; must be after the clock.",
+          "nullable": true,
+          "name": "ends_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement audience segments.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "audience_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement placement channels.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "channel_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "status": "published",
+            "effective_status": "published",
+            "publicly_live": true,
+            "current_version_number": 2,
+            "linked_requisition_reference": "REQ-26-0142",
+            "cited_requisition_snapshot_number": 2,
+            "current_version": {
+              "version_number": 2,
+              "version_status": "published",
+              "headline": "Evening line cooks wanted",
+              "body": "<p>Evening line cook, 15:00-23:00. USD 22.00-24.00/hour. Food handler card required.</p>",
+              "pay_min": 22.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker",
+                "agency_recruiter"
+              ],
+              "revision_reason": "terms_changed",
+              "supersedes_version_number": 1,
+              "created_at": "2026-07-21T11:00:00-06:00"
+            },
+            "stale": false,
+            "stale_reasons": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_withdrawn",
+              "message": "ANN-26-0031 is withdrawn; publish a successor announcement instead of revising it.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_announcement_draft",
+      "goal": "Correct an unpublished draft's copy, declared terms, window or audience before it goes live, so no wrong text ever reaches the public board.",
+      "behavior": "Preconditions: the announcement exists and its status is 'draft'. Applies only the supplied fields over the existing draft, leaving omitted fields unchanged, and re-validates the resulting draft as a whole (non-empty headline/body, ends_at after starts_at, valid audience/channel/employment_type/pay_unit codes). Refuses with code announcement_not_draft for any published, withdrawn, superseded or expired announcement, and with code located_announcement_immutable for a located observation. Appends an 'updated' event. Returns the full draft record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference from create_announcement_draft.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement hiring organization.",
+          "nullable": true,
+          "name": "employer_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public title.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public job copy.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement declared job title.",
+          "nullable": true,
+          "name": "job_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement declared shift wording.",
+          "nullable": true,
+          "name": "shift_text",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement lower hourly bound in USD.",
+          "nullable": true,
+          "name": "pay_min",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement upper hourly bound in USD.",
+          "nullable": true,
+          "name": "pay_max",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement pay unit; only \"HOUR\".",
+          "enum": [
+            "HOUR",
+            null
+          ],
+          "nullable": true,
+          "name": "pay_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement schema.org employment type.",
+          "nullable": true,
+          "name": "employment_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement work city.",
+          "nullable": true,
+          "name": "location_locality",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement region code.",
+          "nullable": true,
+          "name": "location_region",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement country code.",
+          "nullable": true,
+          "name": "location_country",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement required months of experience.",
+          "nullable": true,
+          "name": "experience_months",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement employment start date YYYY-MM-DD.",
+          "nullable": true,
+          "name": "start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement application instructions.",
+          "nullable": true,
+          "name": "application_instructions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement window start instant with offset.",
+          "nullable": true,
+          "name": "starts_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement window end instant with offset.",
+          "nullable": true,
+          "name": "ends_at",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement audience segments.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "audience_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement placement channels.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "channel_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0032",
+            "status": "draft",
+            "effective_status": "draft",
+            "publicly_live": false,
+            "employer_name": "Cedar Bench Kitchen",
+            "current_version_number": null,
+            "linked_requisition_reference": null,
+            "draft": {
+              "headline": "Evening line cooks wanted",
+              "body": "<p>Evening line cook, 15:00-23:00. USD 22.00-24.00/hour. Food handler card required.</p>",
+              "job_title": "Evening Line Cook",
+              "shift_text": "15:00-23:00, evenings",
+              "pay_min": 22.0,
+              "pay_max": 24.0,
+              "pay_unit": "HOUR",
+              "employment_type": "FULL_TIME",
+              "location_locality": "Boise",
+              "location_region": "ID",
+              "location_country": "US",
+              "experience_months": 24,
+              "start_date": "2026-08-17",
+              "application_instructions": null,
+              "starts_at": "2026-07-20T08:00:00-06:00",
+              "ends_at": "2026-08-03T23:59:59-06:00",
+              "audience_codes": [
+                "public_job_seeker",
+                "agency_recruiter"
+              ],
+              "channel_codes": [
+                "job_board"
+              ]
+            },
+            "updated_at": "2026-07-20T09:45:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "announcement_not_draft",
+              "message": "ANN-26-0031 is published; use revise_announcement to correct published copy.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_announcement",
+      "goal": "End publication early at a chosen instant with a coded reason, so a stale or wrong employer message stops being readable as live copy while its text and versions remain inspectable.",
+      "behavior": "Preconditions: the announcement has a published current version that is not already withdrawn or superseded (refusal code announcement_not_published or already_withdrawn). Sets status to 'withdrawn', or to 'superseded' when reason is replaced_by_successor, marks the live version 'withdrawn', and stores withdrawn_at and withdrawal_reason. effective_at is recorded as the withdrawal instant and must not be later than the current clock (refusal code effective_at_in_future); it may be earlier than the current clock. The public projection then reports the announcement as not live with that reason, and no republish happens under the same version. Appends a 'withdrawn' event; earlier versions and copy remain readable through get_announcement and list_announcement_versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Published announcement to withdraw.",
+          "name": "announcement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "terms_changed, requisition_closed, employer_request, published_in_error or replaced_by_successor.",
+          "enum": [
+            "terms_changed",
+            "requisition_closed",
+            "employer_request",
+            "published_in_error",
+            "replaced_by_successor"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Offset-bearing instant the withdrawal takes effect; defaults to the current clock and may not be in the future.",
+          "nullable": true,
+          "name": "effective_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "announcement_reference": "ANN-26-0031",
+            "status": "withdrawn",
+            "effective_status": "withdrawn",
+            "publicly_live": false,
+            "withdrawal_reason": "terms_changed",
+            "withdrawn_at": "2026-07-30T10:00:00-06:00",
+            "withdrawn_version_number": 2,
+            "current_version_number": 2,
+            "linked_requisition_reference": "REQ-26-0142"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "already_withdrawn",
+              "message": "ANN-26-0031 was withdrawn on 2026-07-30T10:00:00-06:00.",
+              "field": "announcement_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

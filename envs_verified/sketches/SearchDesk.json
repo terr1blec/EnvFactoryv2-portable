@@ -1,0 +1,2454 @@
+{
+  "name": "SearchDesk",
+  "description": "Meridian Relocation's adviser desk for one household's move: it pins rental listings at the exact published version read, records CommuteCheck travel-time reads and a versioned shortlist ranking, requests and cancels viewings, relays the household's instruction to apply, and mirrors offer, key-release and mover standings into one current move plan.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RelocationCase",
+      "role": "The adviser's client file for one household; every saved listing, commute read, viewing, instruction and mirrored standing hangs off it, and its workplace anchor and move window govern commute derivation and plan flags.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_case; header values changed only by amend_case_header, which appends to header_amendments and bumps record_version; read by list_cases and get_case_file; consumed by record_commute_read (destination anchor), relay_application_instruction, and the outside_move_window flag.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Local file id, CASE-<local year>-<4-digit sequence>, minted by open_case; the opening Alvarado file is CASE-2026-0001."
+        },
+        {
+          "name": "household_display_name",
+          "type": "string",
+          "description": "Household label the adviser works under, e.g. 'Alvarado household'."
+        },
+        {
+          "name": "tenant_full_name",
+          "type": "string",
+          "description": "Tenant the file is for, e.g. 'Marisol Alvarado'."
+        },
+        {
+          "name": "workplace_anchor_name",
+          "type": "string",
+          "description": "Exact workplace anchor spelling, e.g. 'Capitol Square, 22 E. Mifflin Street'; every commute read derives its destination from this value."
+        },
+        {
+          "name": "current_lease_end_date",
+          "type": "string",
+          "description": "Date (YYYY-MM-DD) the household's current lease ends, 2026-08-14 for the Alvarado file; it is the reason a storage hold may be needed, never a lease term this desk sets."
+        },
+        {
+          "name": "move_window_start",
+          "type": "string",
+          "description": "First date (YYYY-MM-DD) of the household's move window, 2026-07-20."
+        },
+        {
+          "name": "move_window_end",
+          "type": "string",
+          "description": "Last date (YYYY-MM-DD) of the move window, 2026-08-14; amended by amend_case_header when the household extends it, which is the only clearance for an outside_move_window flag."
+        },
+        {
+          "name": "adviser_name",
+          "type": "string",
+          "description": "Signed-in adviser, 'Tessa Brandt'."
+        },
+        {
+          "name": "office",
+          "type": "string",
+          "description": "Constant 'Meridian Relocation'."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "UTC instant the file was created; the Alvarado file is 2026-07-20T14:00:00+00:00."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last header amendment or record written against the file."
+        },
+        {
+          "name": "record_version",
+          "type": "integer",
+          "description": "Starts at 1 and increments on every amend_case_header call."
+        },
+        {
+          "name": "header_amendments",
+          "type": "array",
+          "description": "Append-only history, newest last, of {field, prior_value, new_value, reason_code, note, amended_at} for corrected header values; the current value lives in the header field itself."
+        }
+      ]
+    },
+    {
+      "name": "SavedListing",
+      "role": "A candidate listing pinned at the exact published version the adviser read, carrying the six copied facts (property, unit, neighborhood, USD rent, USD deposit, available date, term) that every later comparison, viewing request and application instruction cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_listing_version, which refuses a version at or below the highest already saved for that listing and supersedes the earlier snapshot when a higher peer version arrives; retired from the shortlist by withdraw_saved_listing; read by get_case_file (current shortlisted snapshots) and list_saved_listings (full history); consumed by record_commute_read, rank_shortlist, request_viewing and relay_application_instruction.",
+      "fields": [
+        {
+          "name": "saved_listing_reference",
+          "type": "string",
+          "description": "Local snapshot id, SL-<4-digit sequence>; the opening snapshots are SL-0001 (L-2026-0142 v1) and SL-0002 (L-2026-0149 v1)."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Peer listing id copied verbatim, e.g. L-2026-0142."
+        },
+        {
+          "name": "listing_version",
+          "type": "integer",
+          "description": "Peer published version read, e.g. 1; a correction arrives as a higher number and is saved as a new snapshot."
+        },
+        {
+          "name": "saved_version",
+          "type": "integer",
+          "description": "Local snapshot sequence for this case and listing: 1 for the first read, incremented per later version saved."
+        },
+        {
+          "name": "property_name",
+          "type": "string",
+          "description": "Copied from the peer read, e.g. 'Marquette Lofts'."
+        },
+        {
+          "name": "unit_label",
+          "type": "string",
+          "description": "Copied unit, e.g. 'Unit 4C'."
+        },
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Copied neighborhood in the shared exact spelling, 'Marquette' or 'Wingra'; the origin of every commute read recorded against this snapshot."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Copied monthly rent in whole USD (1845 or 1720); never recomputed or rounded by this desk."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "Copied USD deposit (1845 or 1720)."
+        },
+        {
+          "name": "available_date",
+          "type": "string",
+          "description": "Copied availability date (YYYY-MM-DD): 2026-08-15 for L-2026-0142, 2026-08-01 for L-2026-0149. It is not the lease start and is never derived from the key-release date."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Copied lease term in months (12 for both opening listings)."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the peer version was read and saved."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "shortlisted or withdrawn; only shortlisted snapshots can be newly ranked, viewed or instructed against."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant of withdraw_saved_listing, else null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "household_chose_other_listing, terms_no_longer_fit, listing_withdrawn or duplicate_snapshot, else null."
+        },
+        {
+          "name": "supersedes_saved_version",
+          "type": "integer",
+          "description": "The saved_version this snapshot replaced when a higher peer version was read, else null."
+        },
+        {
+          "name": "superseded_by_saved_version",
+          "type": "integer",
+          "description": "The saved_version that replaced this snapshot, else null; a superseded snapshot stays readable but is no longer current."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True until a later peer version of the same listing is saved; drives the terms_changed flag on viewings and instructions that cite it."
+        }
+      ]
+    },
+    {
+      "name": "CommuteRead",
+      "role": "A recorded CommuteCheck profile read for one saved snapshot's neighborhood to the case workplace anchor in a named departure window, giving whole minutes per mode for the rent-versus-commute comparison.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_commute_read, which derives origin from the snapshot and destination from the case header; a repeat read for the same snapshot and window must name the current read it supersedes; read by get_case_file (current read per snapshot) and list_commute_reads (full history); consumed by rank_shortlist, which cites the current read per entry.",
+      "fields": [
+        {
+          "name": "commute_read_reference",
+          "type": "string",
+          "description": "Local id, CR-<4-digit sequence>."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "saved_listing_reference",
+          "type": "string",
+          "description": "The saved snapshot this read belongs to."
+        },
+        {
+          "name": "saved_listing_version",
+          "type": "integer",
+          "description": "Local saved_version of that snapshot, copied so the read is pinned to the same listing version."
+        },
+        {
+          "name": "origin_neighborhood_name",
+          "type": "string",
+          "description": "Derived from the snapshot's neighborhood_name ('Marquette' or 'Wingra'); never caller-supplied."
+        },
+        {
+          "name": "destination_anchor_name",
+          "type": "string",
+          "description": "Derived from the case workplace_anchor_name; never caller-supplied."
+        },
+        {
+          "name": "departure_window_code",
+          "type": "string",
+          "description": "Peer window code stored verbatim, e.g. 'weekday_0745'; this desk does not define or re-code it."
+        },
+        {
+          "name": "day_type",
+          "type": "string",
+          "description": "'weekday' — the only day type the desk records."
+        },
+        {
+          "name": "representative_departure_local",
+          "type": "string",
+          "description": "HH:MM America/Chicago departure the window represents, e.g. '07:45'."
+        },
+        {
+          "name": "mode_minutes",
+          "type": "object",
+          "description": "Object with exactly the keys walk, bus, bike, drive; each a whole number of minutes >= 0 or null when that mode is not covered. Null is never rendered as 0."
+        },
+        {
+          "name": "mode_coverage",
+          "type": "object",
+          "description": "Object with the same four keys; each 'covered' (minutes present) or 'not_covered' (minutes null), and it must agree with mode_minutes."
+        },
+        {
+          "name": "coverage_note",
+          "type": "string",
+          "description": "The profile's coverage note copied from the read, e.g. which corridors the profile covers."
+        },
+        {
+          "name": "missing_window_note",
+          "type": "string",
+          "description": "Peer note when the requested window is not covered, else null."
+        },
+        {
+          "name": "profile_version_reference",
+          "type": "string",
+          "description": "CommuteCheck's immutable profile version this read came from."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the read was recorded."
+        },
+        {
+          "name": "supersedes_commute_read_reference",
+          "type": "string",
+          "description": "The current read this one replaced for the same snapshot and window, else null."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the live read of a snapshot and window; the superseded read stays readable with false."
+        }
+      ]
+    },
+    {
+      "name": "ShortlistRanking",
+      "role": "A numbered advisory ordering of the file's current shortlisted snapshots with the current commute read cited per entry, so the household compares rent, deposit, availability and door-to-door minutes rather than rent alone.",
+      "visibility": "direct",
+      "lifecycle": "Created by rank_shortlist as a new version that supersedes the prior version; read by get_case_file (current version) and list_rankings (all versions); creates no obligation, reservation or eligibility finding and is never sent to a peer.",
+      "fields": [
+        {
+          "name": "ranking_reference",
+          "type": "string",
+          "description": "Local id, RK-<4-digit sequence>."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Starts at 1 per case and increments; the highest version is the current ranking."
+        },
+        {
+          "name": "entries",
+          "type": "array",
+          "description": "Ordered list of {rank, saved_listing_reference, saved_listing_version, commute_read_reference, note}; ranks run consecutively from 1 with no duplicates, and commute_read_reference is the current read of that snapshot or null with comparison_incomplete true."
+        },
+        {
+          "name": "comparison_incomplete",
+          "type": "boolean",
+          "description": "True when any entry lacks a current commute read; the ranking is stored and flagged rather than refused."
+        },
+        {
+          "name": "basis_note",
+          "type": "string",
+          "description": "The adviser's stated comparison basis, e.g. rent, deposit, availability and door-to-door minutes."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the version was created."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "The ranking version this one replaced, else null."
+        }
+      ]
+    },
+    {
+      "name": "CaseNote",
+      "role": "Where the household's stated reasoning, the adviser's contact with the letting agent and household instructions that are not applications live, attached to the file or to one saved snapshot or viewing request.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_case_note and retired by void_case_note, which keeps the body readable with a void instant and reason; read by list_case_notes and get_case_file; never deleted.",
+      "fields": [
+        {
+          "name": "note_reference",
+          "type": "string",
+          "description": "Local id, NOTE-<4-digit sequence>."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC instant the contact or instruction actually happened; must not be after current_time."
+        },
+        {
+          "name": "channel_code",
+          "type": "string",
+          "description": "in_person, phone, email, portal, viewing or agent_contact."
+        },
+        {
+          "name": "subject_code",
+          "type": "string",
+          "description": "comparison, agent_contact, household_instruction or other."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "What was said or decided, in the adviser's words."
+        },
+        {
+          "name": "saved_listing_reference",
+          "type": "string",
+          "description": "Snapshot the note is about, or null for a file-level note."
+        },
+        {
+          "name": "viewing_request_reference",
+          "type": "string",
+          "description": "Viewing request the note is about, or null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the note was recorded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "UTC instant the note was voided, else null."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "mis_keyed, superseded or duplicate, else null."
+        }
+      ]
+    },
+    {
+      "name": "ViewingRequest",
+      "role": "A viewing the adviser asks Kestrel's viewing coordinator for against one pinned snapshot with preferred future windows, plus the coordinator standing (booking reference, confirmed slot, outcome) mirrored back.",
+      "visibility": "direct",
+      "lifecycle": "Created by request_viewing in state requested; becomes booked, declined or outcome_recorded only through record_viewing_standing, which mirrors the coordinator's answer; cancelled by cancel_viewing_request while no outcome is recorded; read by get_case_file; an attended outcome is the gate evidence for relay_application_instruction.",
+      "fields": [
+        {
+          "name": "viewing_request_reference",
+          "type": "string",
+          "description": "Local id VR-<4-digit sequence>; the reference ViewingDesk is asked against."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "saved_listing_reference",
+          "type": "string",
+          "description": "Snapshot the viewing is requested against."
+        },
+        {
+          "name": "saved_listing_version",
+          "type": "integer",
+          "description": "That snapshot's saved_version, keeping the viewing pinned to the listing version cited."
+        },
+        {
+          "name": "preferred_windows",
+          "type": "array",
+          "description": "One to three {local_date, start_local, end_local} windows in America/Chicago local time, each in the future at request time, on a weekday and inside 08:30-17:30."
+        },
+        {
+          "name": "contact_note",
+          "type": "string",
+          "description": "Access or contact instruction passed to the coordinator, or null."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "UTC instant the request was recorded."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "requested, booked, declined, outcome_recorded or cancelled — the desk's own lifecycle, kept apart from the four-value outcome catalogue."
+        },
+        {
+          "name": "viewing_desk_reference",
+          "type": "string",
+          "description": "The coordinator's booking reference mirrored in, else null."
+        },
+        {
+          "name": "slot",
+          "type": "object",
+          "description": "The coordinator's confirmed {local_date, start_local, end_local}, or null until booked."
+        },
+        {
+          "name": "outcome",
+          "type": "string",
+          "description": "attended, no-show, cancelled or declined — only ever set from the coordinator's mirrored standing, else null."
+        },
+        {
+          "name": "outcome_reason_code",
+          "type": "string",
+          "description": "The coordinator's reason code for the outcome, else null."
+        },
+        {
+          "name": "outcome_recorded_at",
+          "type": "string",
+          "description": "UTC instant the outcome was mirrored; the earliest permitted instruction instant for that snapshot."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "UTC instant of the adviser's cancellation, else null."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "schedule_conflict, household_chose_other_listing, listing_unavailable, duplicate_request or other, else null."
+        },
+        {
+          "name": "cancel_note",
+          "type": "string",
+          "description": "Free-text detail for the cancellation, else null."
+        },
+        {
+          "name": "terms_changed",
+          "type": "boolean",
+          "description": "True when the cited snapshot has since been superseded by a later peer version; the request is flagged, never re-pointed."
+        },
+        {
+          "name": "outside_desk_hours",
+          "type": "boolean",
+          "description": "True when recorded outside 08:30-17:30 America/Chicago on a weekday; flagged, not refused."
+        }
+      ]
+    },
+    {
+      "name": "ApplicationInstruction",
+      "role": "The household's instruction to apply, relayed to Kestrel's lettings negotiator keyed to one listing reference and version, and the only application artifact this desk hands over.",
+      "visibility": "direct",
+      "lifecycle": "Created by relay_application_instruction, which requires a mirrored attended viewing of that snapshot and an instruction instant at or after it; read by get_case_file; an instruction whose snapshot is later superseded is flagged terms_changed and is re-relayed against the new snapshot rather than re-pointed.",
+      "fields": [
+        {
+          "name": "instruction_reference",
+          "type": "string",
+          "description": "Local id AI-<4-digit sequence>; the reference OfferDesk keys the application on."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "saved_listing_reference",
+          "type": "string",
+          "description": "The snapshot applied against."
+        },
+        {
+          "name": "saved_listing_version",
+          "type": "integer",
+          "description": "That snapshot's saved_version."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Peer listing id carried to the negotiator, e.g. L-2026-0142."
+        },
+        {
+          "name": "listing_version",
+          "type": "integer",
+          "description": "Peer listing version carried to the negotiator, e.g. 1."
+        },
+        {
+          "name": "attended_viewing_request_reference",
+          "type": "string",
+          "description": "The viewing request whose mirrored outcome is attended; the gate evidence."
+        },
+        {
+          "name": "instructed_at",
+          "type": "string",
+          "description": "UTC instant the household instructed; at or after that viewing's outcome_recorded_at and not after current_time."
+        },
+        {
+          "name": "instructed_by",
+          "type": "string",
+          "description": "Constant 'household'."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Instruction detail relayed with the application, or null."
+        },
+        {
+          "name": "relayed_at",
+          "type": "string",
+          "description": "UTC instant the instruction was relayed."
+        },
+        {
+          "name": "terms_changed",
+          "type": "boolean",
+          "description": "True when the cited snapshot has since been superseded; the negotiator records against the version actually cited."
+        },
+        {
+          "name": "superseded_by_instruction_reference",
+          "type": "string",
+          "description": "The re-relayed instruction that replaced this one after a listing correction, else null."
+        }
+      ]
+    },
+    {
+      "name": "OfferStandingMirror",
+      "role": "The negotiator's numbered offer version and standing as mirrored into the file, with the lease terms, amounts and tenancy reference the building's handover desk will cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_offer_standing, one record per offer reference and version; the highest version is current and any lower version is history only; read by get_case_file (current plus superseded list); an accepted version with a tenancy reference is what record_key_release requires, and a superseding version with a later lease start is what clears lease_start_mismatch.",
+      "fields": [
+        {
+          "name": "offer_reference",
+          "type": "string",
+          "description": "Peer offer id, stored verbatim."
+        },
+        {
+          "name": "offer_version",
+          "type": "integer",
+          "description": "Peer version number; the highest recorded version is current."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "listing_reference",
+          "type": "string",
+          "description": "Listing the offer was issued against."
+        },
+        {
+          "name": "listing_version",
+          "type": "integer",
+          "description": "Peer listing version the offer was issued against."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "issued, accepted, declined, withdrawn or superseded, exactly as the negotiator reports it."
+        },
+        {
+          "name": "lease_start_date",
+          "type": "string",
+          "description": "Lease start (YYYY-MM-DD) from the negotiator, 2026-08-15 at version 1; never derived from the key release."
+        },
+        {
+          "name": "lease_end_date",
+          "type": "string",
+          "description": "Lease end (YYYY-MM-DD), 2027-08-14 at version 1."
+        },
+        {
+          "name": "term_months",
+          "type": "integer",
+          "description": "Term in months, 12 at version 1."
+        },
+        {
+          "name": "monthly_rent_usd",
+          "type": "number",
+          "description": "Monthly rent in USD as issued, 1845."
+        },
+        {
+          "name": "deposit_usd",
+          "type": "number",
+          "description": "USD deposit as issued, 1845; unchanged across the delay."
+        },
+        {
+          "name": "prorated_first_month_usd",
+          "type": "number",
+          "description": "Prorated first-month rent as issued (892.74 in the 2026-08-17 version), or null when none."
+        },
+        {
+          "name": "proration_note",
+          "type": "string",
+          "description": "The negotiator's proration explanation, e.g. 15 of 31 days, or null."
+        },
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Tenancy reference issued on acceptance, else null; required for accepted standing."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC instant the negotiator issued the version."
+        },
+        {
+          "name": "accepted_at",
+          "type": "string",
+          "description": "UTC instant acceptance was recorded, else null."
+        },
+        {
+          "name": "supersedes_offer_version",
+          "type": "integer",
+          "description": "The version this one replaces, else null; required when standing is superseded."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Negotiator's code for a superseding version, e.g. key_release_delayed, else null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror was recorded."
+        }
+      ]
+    },
+    {
+      "name": "KeyReleaseMirror",
+      "role": "The building manager's key-release appointment as mirrored into the file: status, local date, two-hour window, unit, access note and any delay, with the offer version it cites.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_key_release; scheduled or confirmed requires an accepted offer version plus tenancy reference; delayed requires a delay reason code and revised window; revised or withdrawn must name the release it replaces; read by get_case_file (current window plus history) and consumed by record_move_confirmation, which needs a currently confirmed or revised release.",
+      "fields": [
+        {
+          "name": "key_release_reference",
+          "type": "string",
+          "description": "Peer key-release id, stored verbatim; the reference the mover cites."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "tenancy_reference",
+          "type": "string",
+          "description": "Tenancy reference from the accepted offer version this appointment cites."
+        },
+        {
+          "name": "offer_version_cited",
+          "type": "integer",
+          "description": "Offer version the appointment names; when a superseding offer version with a later lease start is mirrored, this no longer matches and lease_start_mismatch is raised."
+        },
+        {
+          "name": "unit_label",
+          "type": "string",
+          "description": "Unit the keys release, e.g. 'Unit 4C'."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "scheduled, confirmed, delayed, revised or withdrawn."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "America/Chicago local date of the window, 2026-08-14 at first, 2026-08-17 after the delay."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "HH:MM local window start, 10:00 at first, 09:00 after the delay."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "HH:MM local window end, two hours after the start (12:00, then 11:00)."
+        },
+        {
+          "name": "access_note",
+          "type": "string",
+          "description": "Building access instruction for the crew, or null."
+        },
+        {
+          "name": "delay_reason_code",
+          "type": "string",
+          "description": "Building manager's delay code, e.g. outgoing_tenant_move_slipped, else null."
+        },
+        {
+          "name": "prior_window",
+          "type": "object",
+          "description": "{local_date, start_local, end_local} of the window replaced by a delay or revision, else null."
+        },
+        {
+          "name": "revised_at",
+          "type": "string",
+          "description": "UTC instant the building manager revised the appointment, else null."
+        },
+        {
+          "name": "supersedes_key_release_reference",
+          "type": "string",
+          "description": "The release this one replaces, required for revised and withdrawn, else null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror was recorded."
+        }
+      ]
+    },
+    {
+      "name": "MoveConfirmationMirror",
+      "role": "The mover's numbered booking confirmation mirrored into the file: reserved crew size, vehicle class, move date, USD booking deposit and any storage hold.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_move_confirmation against a currently confirmed or revised key release; each new version supersedes the prior version, which stays readable as superseded; read by get_case_file (current plus superseded list).",
+      "fields": [
+        {
+          "name": "booking_confirmation_reference",
+          "type": "string",
+          "description": "Peer confirmation id, stored verbatim."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "1 for the first confirmation, 2 for the reissue after the key release moves."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Owning client file."
+        },
+        {
+          "name": "key_release_reference",
+          "type": "string",
+          "description": "The confirmed key release the booking was made against."
+        },
+        {
+          "name": "crew_size",
+          "type": "integer",
+          "description": "Reserved crew members, 3."
+        },
+        {
+          "name": "vehicle_class",
+          "type": "string",
+          "description": "Reserved vehicle class, '16-foot van'."
+        },
+        {
+          "name": "move_date_local",
+          "type": "string",
+          "description": "America/Chicago local move date, 2026-08-14 at version 1, 2026-08-17 at version 2."
+        },
+        {
+          "name": "booking_deposit_usd",
+          "type": "number",
+          "description": "USD booking deposit, 300 at version 1, 375 (300 plus a 75 date-change fee) at version 2."
+        },
+        {
+          "name": "storage_hold",
+          "type": "object",
+          "description": "{nights, reason} the mover added, two nights after the 2026-08-17 slip, or null."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current or superseded; the highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "The version this one replaces, else null."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the mirror was recorded."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_case_header",
+      "goal": "Corrects a mis-keyed anchor spelling, wrong lease end or wrong move window without erasing the original value; also extends the window, the only clearance for an outside_move_window flag.",
+      "behavior": "Takes case_reference, the field name, the new value and a reason_code (mis_keyed, household_change or window_extension). Writes the new value into the header, appends {field, prior_value, new_value, reason_code, note, amended_at} to header_amendments, increments record_version and updated_at. The prior value stays readable in the history. Refuses an unknown field, a value equal to the current one, move_window_end earlier than move_window_start, and an amendment that would strand a mirrored record (no refusal is issued for a move_window_end after the last mirrored key-release date). Returns the case with the amendment list.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to amend, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of household_display_name, tenant_full_name, workplace_anchor_name, current_lease_end_date, move_window_start, move_window_end.",
+          "enum": [
+            "household_display_name",
+            "tenant_full_name",
+            "workplace_anchor_name",
+            "current_lease_end_date",
+            "move_window_start",
+            "move_window_end"
+          ],
+          "name": "field",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected value; YYYY-MM-DD for the three date fields.",
+          "name": "new_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed, household_change or window_extension; extending move_window_end is the only clearance for an outside_move_window flag.",
+          "enum": [
+            "mis_keyed",
+            "household_change",
+            "window_extension"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional detail for the amendment.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-2026-0001",
+            "workplace_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "record_version": 2,
+            "header_amendments": [
+              {
+                "field": "workplace_anchor_name",
+                "prior_value": "Capital Square, 22 E Mifflin St",
+                "new_value": "Capitol Square, 22 E. Mifflin Street",
+                "reason_code": "mis_keyed",
+                "note": null,
+                "amended_at": "2026-07-20T15:10:00+00:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_viewing_request",
+      "goal": "Cancels a viewing the household has dropped, recording a coded reason while keeping the request and reason readable.",
+      "behavior": "Takes case_reference, viewing_request_reference, cancel_reason_code (schedule_conflict, household_chose_other_listing, listing_unavailable, duplicate_request or other) and optional cancel_note. Sets state cancelled, cancelled_at, the reason and note; the request is never revived — re-requesting mints a new reference. Refuses a request already cancelled and a request whose outcome has been recorded. Returns the request.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File owning the request, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request to cancel, from request_viewing or get_case_file.",
+          "name": "viewing_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "schedule_conflict, household_chose_other_listing, listing_unavailable, duplicate_request or other.",
+          "enum": [
+            "schedule_conflict",
+            "household_chose_other_listing",
+            "listing_unavailable",
+            "duplicate_request",
+            "other"
+          ],
+          "name": "cancel_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text detail.",
+          "nullable": true,
+          "name": "cancel_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_request_reference": "VR-0002",
+            "state": "cancelled",
+            "cancelled_at": "2026-07-21T15:55:00+00:00",
+            "cancel_reason_code": "household_chose_other_listing",
+            "cancel_note": "Household chose Marquette Lofts.",
+            "outcome": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_file",
+      "goal": "One read returning the whole current plan for a household — snapshots, current commute reads, current ranking, viewings, the application instruction, current offer, current key release, current confirmation and the consistency flags.",
+      "behavior": "Returns the case header, saved_listings (current snapshots first, then superseded history), commute_reads_current per snapshot, current_ranking, viewing_requests, application_instruction, offer_versions with the current one marked, key_releases with the current one marked, move_confirmations with the current one marked, recent_notes, and flags: terms_changed, comparison_incomplete, lease_start_mismatch, outside_move_window, proration_mismatch, booking_deposit_mismatch, plus plan_status on_track when no blocking flag is set and at_risk when lease_start_mismatch or outside_move_window is set. Pure read; nothing is persisted. Refuses an unknown case_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to read, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_reference": "CASE-2026-0001",
+              "household_display_name": "Alvarado household",
+              "workplace_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+              "move_window_start": "2026-07-20",
+              "move_window_end": "2026-08-14",
+              "record_version": 1
+            },
+            "saved_listings": [
+              {
+                "saved_listing_reference": "SL-0001",
+                "listing_reference": "L-2026-0142",
+                "listing_version": 1,
+                "neighborhood_name": "Marquette",
+                "monthly_rent_usd": 1845,
+                "deposit_usd": 1845,
+                "available_date": "2026-08-15",
+                "term_months": 12,
+                "state": "shortlisted",
+                "is_current": true
+              }
+            ],
+            "commute_reads_current": [
+              {
+                "commute_read_reference": "CR-0001",
+                "saved_listing_reference": "SL-0001",
+                "departure_window_code": "weekday_0745",
+                "mode_minutes": {
+                  "walk": 28,
+                  "bus": 17,
+                  "bike": 14,
+                  "drive": 11
+                }
+              }
+            ],
+            "current_ranking": {
+              "ranking_reference": "RK-0001",
+              "version": 1,
+              "entries": [
+                {
+                  "rank": 1,
+                  "saved_listing_reference": "SL-0001",
+                  "commute_read_reference": "CR-0001"
+                }
+              ]
+            },
+            "viewing_requests": [
+              {
+                "viewing_request_reference": "VR-0001",
+                "state": "outcome_recorded",
+                "outcome": "attended",
+                "outcome_recorded_at": "2026-07-22T16:10:00+00:00"
+              }
+            ],
+            "application_instruction": {
+              "instruction_reference": "AI-0001",
+              "listing_reference": "L-2026-0142",
+              "listing_version": 1,
+              "terms_changed": false
+            },
+            "offer_versions": [
+              {
+                "offer_reference": "OF-2026-0142-1",
+                "offer_version": 1,
+                "standing": "accepted",
+                "lease_start_date": "2026-08-15",
+                "lease_end_date": "2027-08-14",
+                "tenancy_reference": "TEN-2026-0142-4C",
+                "is_current": true
+              }
+            ],
+            "key_releases": [
+              {
+                "key_release_reference": "KR-2026-0142-4C-1",
+                "status": "confirmed",
+                "local_date": "2026-08-14",
+                "window_start_local": "10:00",
+                "window_end_local": "12:00",
+                "is_current": true
+              }
+            ],
+            "move_confirmations": [
+              {
+                "booking_confirmation_reference": "BK-2026-0142-1",
+                "version": 1,
+                "crew_size": 3,
+                "vehicle_class": "16-foot van",
+                "move_date_local": "2026-08-14",
+                "booking_deposit_usd": 300,
+                "status": "current"
+              }
+            ],
+            "recent_notes": [],
+            "flags": {
+              "terms_changed": false,
+              "comparison_incomplete": false,
+              "lease_start_mismatch": false,
+              "outside_move_window": false,
+              "proration_mismatch": false,
+              "booking_deposit_mismatch": false
+            },
+            "plan_status": "on_track"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_notes",
+      "goal": "Reads the file's notes, voided ones included, so household reasoning and agent contact remain retrievable.",
+      "behavior": "Returns every note for the case, newest recorded first, each with all CaseNote fields; include_voided default true. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to read, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True (default) returns voided notes too; false hides them.",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notes": [
+              {
+                "note_reference": "NOTE-0001",
+                "occurred_at": "2026-07-21T15:30:00+00:00",
+                "channel_code": "phone",
+                "subject_code": "comparison",
+                "body": "Household prefers Marquette Lofts.",
+                "voided_at": null
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_cases",
+      "goal": "Discovery for the adviser's own files; returns case references that every other tool takes.",
+      "behavior": "Returns every client file at Meridian Relocation, newest opened first, with case_reference, household_display_name, tenant_full_name, workplace_anchor_name, move_window_start, move_window_end, opened_at and updated_at. Empty array when none. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of open, closed or withdrawn; omit for all files.",
+          "enum": [
+            "open",
+            "closed",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "case_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "cases": [
+              {
+                "case_reference": "CASE-2026-0001",
+                "household_display_name": "Alvarado household",
+                "tenant_full_name": "Marisol Alvarado",
+                "workplace_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+                "move_window_start": "2026-07-20",
+                "move_window_end": "2026-08-14",
+                "opened_at": "2026-07-20T14:00:00+00:00",
+                "updated_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_commute_reads",
+      "goal": "Reads recorded CommuteCheck reads, including superseded ones, so a comparison can be audited after a profile correction.",
+      "behavior": "Returns every read for the case or for one snapshot, newest first, with all CommuteRead fields; current_only filters to is_current true. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to read, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional snapshot filter; omit for every read in the file.",
+          "nullable": true,
+          "name": "saved_listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only current reads; default false returns the whole history.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "commute_reads": [
+              {
+                "commute_read_reference": "CR-0001",
+                "saved_listing_reference": "SL-0001",
+                "origin_neighborhood_name": "Marquette",
+                "departure_window_code": "weekday_0745",
+                "mode_minutes": {
+                  "walk": 28,
+                  "bus": 17,
+                  "bike": 14,
+                  "drive": 11
+                },
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "goal": "Reads every ranking version recorded for a client file, newest version first.",
+      "name": "list_rankings",
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to read, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_saved_listings",
+      "goal": "Reads the full snapshot history of a file, including superseded versions and withdrawn snapshots, so a correction or retirement stays auditable.",
+      "behavior": "Returns every snapshot for the case, newest first, each with all SavedListing fields plus is_current and state; optionally filtered to current snapshots only. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to read, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True returns only snapshots whose is_current is true; default false returns superseded and withdrawn snapshots too.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-2026-0001",
+            "saved_listings": [
+              {
+                "saved_listing_reference": "SL-0001",
+                "listing_reference": "L-2026-0142",
+                "listing_version": 1,
+                "saved_version": 1,
+                "neighborhood_name": "Marquette",
+                "monthly_rent_usd": 1845,
+                "deposit_usd": 1845,
+                "available_date": "2026-08-15",
+                "term_months": 12,
+                "state": "shortlisted",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_case",
+      "goal": "Creates a client file for a new household so listings, commute reads and instructions have a home.",
+      "behavior": "Requires household_display_name, tenant_full_name, workplace_anchor_name, current_lease_end_date, move_window_start, move_window_end; mints case_reference, sets adviser_name 'Tessa Brandt', office 'Meridian Relocation', opened_at/updated_at to current_time, record_version 1, header_amendments []. Refuses move_window_end earlier than move_window_start, and a lease end or window date given as a local date-time rather than YYYY-MM-DD. Returns the full case record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Household label, e.g. 'Alvarado household'.",
+          "name": "household_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tenant's full name.",
+          "name": "tenant_full_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact anchor spelling used as every commute destination.",
+          "name": "workplace_anchor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD the household's current lease ends.",
+          "name": "current_lease_end_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD first date of the move window.",
+          "name": "move_window_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD last date of the move window, not before the start.",
+          "name": "move_window_end",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "CASE-2026-0002",
+            "household_display_name": "Alvarado household",
+            "tenant_full_name": "Marisol Alvarado",
+            "workplace_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "current_lease_end_date": "2026-08-14",
+            "move_window_start": "2026-07-20",
+            "move_window_end": "2026-08-14",
+            "adviser_name": "Tessa Brandt",
+            "office": "Meridian Relocation",
+            "opened_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00",
+            "record_version": 1,
+            "header_amendments": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "rank_shortlist",
+      "goal": "Records a new numbered shortlist ranking that orders the file's current snapshots on rent, deposit, availability and door-to-door minutes, citing each entry's current commute read.",
+      "behavior": "Takes case_reference, entries (each rank, saved_listing_reference, note) and basis_note. Derives saved_listing_version and commute_read_reference from each snapshot and its current read; version becomes the next ranking version and supersedes_version the previous one. Sets comparison_incomplete true when any entry has no current commute read, and stores the ranking anyway. Refuses a withdrawn or non-current snapshot, a duplicate rank, ranks not consecutive from 1, and an entry snapshot from another case. Returns the ranking.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to rank, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered entries, each {rank, saved_listing_reference, note}; ranks run consecutively from 1 with no duplicates and every snapshot must be current and shortlisted.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "entries",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The stated comparison basis, e.g. rent, deposit, availability and minutes.",
+          "name": "basis_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ranking_reference": "RK-0001",
+            "case_reference": "CASE-2026-0001",
+            "version": 1,
+            "entries": [
+              {
+                "rank": 1,
+                "saved_listing_reference": "SL-0001",
+                "saved_listing_version": 1,
+                "commute_read_reference": "CR-0001",
+                "note": "Shortest door-to-door; rent 125 above Wingra."
+              },
+              {
+                "rank": 2,
+                "saved_listing_reference": "SL-0002",
+                "saved_listing_version": 1,
+                "commute_read_reference": "CR-0002",
+                "note": "Cheapest rent and deposit, available earlier."
+              }
+            ],
+            "comparison_incomplete": false,
+            "basis_note": "Rent, deposit, availability and door-to-door minutes.",
+            "created_at": "2026-07-20T15:05:00+00:00",
+            "supersedes_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_case_note",
+      "goal": "Captures the household's stated reasoning, contact with the letting agent and instructions that are not applications, attached to the file or one snapshot or viewing.",
+      "behavior": "Takes case_reference, occurred_at, channel_code, subject_code, body and optional saved_listing_reference / viewing_request_reference, which must belong to the case. Stamps recorded_at to current_time, mints note_reference. Refuses occurred_at after current_time and a reference from another case. Returns the note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to note against, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the contact happened; not after the desk's current instant.",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "in_person, phone, email, portal, viewing or agent_contact.",
+          "enum": [
+            "in_person",
+            "phone",
+            "email",
+            "portal",
+            "viewing",
+            "agent_contact"
+          ],
+          "name": "channel_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "comparison, agent_contact, household_instruction or other.",
+          "enum": [
+            "comparison",
+            "agent_contact",
+            "household_instruction",
+            "other"
+          ],
+          "name": "subject_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What was said or decided, in the adviser's words.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Snapshot the note concerns, or null for a file-level note.",
+          "nullable": true,
+          "name": "saved_listing_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Viewing request the note concerns, or null.",
+          "nullable": true,
+          "name": "viewing_request_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0001",
+            "case_reference": "CASE-2026-0001",
+            "occurred_at": "2026-07-21T15:30:00+00:00",
+            "channel_code": "phone",
+            "subject_code": "comparison",
+            "body": "Household prefers Marquette Lofts despite the higher rent for the shorter commute.",
+            "saved_listing_reference": "SL-0001",
+            "viewing_request_reference": null,
+            "recorded_at": "2026-07-21T15:42:00+00:00",
+            "voided_at": null,
+            "void_reason_code": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_commute_read",
+      "goal": "Records the CommuteCheck profile read for one saved snapshot so rent, deposit, availability and door-to-door minutes can be compared together.",
+      "behavior": "Derives origin_neighborhood_name from the snapshot and destination_anchor_name from the case header; takes departure_window_code, representative_departure_local, mode_minutes, mode_coverage, coverage_note, missing_window_note and profile_version_reference. Stamps read_at, is_current true, mints commute_read_reference. A second read for the same snapshot and window must name supersedes_commute_read_reference of the current read, which is then marked is_current false. Refuses a withdrawn snapshot, mode_minutes missing any of walk/bus/bike/drive, a negative or non-integer minute, mode_coverage disagreeing with mode_minutes (null minutes must be not_covered), and a repeat read that does not name the current read it replaces. Returns the read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File owning the snapshot.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Snapshot read; its neighborhood becomes the origin.",
+          "name": "saved_listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer window code stored verbatim, e.g. 'weekday_0745'.",
+          "name": "departure_window_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM America/Chicago departure, e.g. '07:45'.",
+          "name": "representative_departure_local",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object with exactly walk, bus, bike and drive, each whole minutes >= 0 or null when the mode is not covered.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "mode_minutes",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Same four keys, each 'covered' or 'not_covered', agreeing with mode_minutes.",
+          "additionalProperties": {
+            "type": "string",
+            "enum": [
+              "covered",
+              "not_covered"
+            ]
+          },
+          "name": "mode_coverage",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Coverage note copied from the profile read.",
+          "name": "coverage_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CommuteCheck profile version this read came from.",
+          "name": "profile_version_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer note when the window is not covered, else null.",
+          "nullable": true,
+          "name": "missing_window_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current read replaced for the same snapshot and window, required when a current read already exists for that window.",
+          "nullable": true,
+          "name": "supersedes_commute_read_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "commute_read_reference": "CR-0001",
+            "case_reference": "CASE-2026-0001",
+            "saved_listing_reference": "SL-0001",
+            "saved_listing_version": 1,
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "weekday_0745",
+            "day_type": "weekday",
+            "representative_departure_local": "07:45",
+            "mode_minutes": {
+              "walk": 28,
+              "bus": 17,
+              "bike": 14,
+              "drive": 11
+            },
+            "mode_coverage": {
+              "walk": "covered",
+              "bus": "covered",
+              "bike": "covered",
+              "drive": "covered"
+            },
+            "coverage_note": "Weekday profile covering the Marquette corridor.",
+            "missing_window_note": null,
+            "profile_version_reference": "CC-PROF-2026-07-v3",
+            "read_at": "2026-07-20T14:40:00+00:00",
+            "supersedes_commute_read_reference": null,
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_key_release",
+      "goal": "Mirrors the building manager's key-release appointment and any delay, giving the file the confirmed window the mover reserves against.",
+      "behavior": "Takes case_reference, key_release_reference, status, tenancy_reference, offer_version_cited, unit_label, local_date, window_start_local, window_end_local, optional access_note, delay_reason_code, prior_window, revised_at and supersedes_key_release_reference. Refuses scheduled or confirmed unless an accepted offer version for that tenancy_reference is recorded; refuses delayed without a delay_reason_code and a prior_window; refuses revised or withdrawn without supersedes_key_release_reference naming a recorded release; refuses a window that is not two hours long, and a window end not after its start. Raises lease_start_mismatch when the current offer version's lease_start_date is later than local_date, and outside_move_window when local_date is after the case move_window_end; both are flags, not refusals. Returns the mirror record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File the release belongs to, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Building manager's key-release id, stored verbatim.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "scheduled, confirmed, delayed, revised or withdrawn.",
+          "enum": [
+            "scheduled",
+            "confirmed",
+            "delayed",
+            "revised",
+            "withdrawn"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Tenancy reference from the accepted offer version.",
+          "name": "tenancy_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Offer version the appointment names.",
+          "name": "offer_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit the keys release, e.g. 'Unit 4C'.",
+          "name": "unit_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD America/Chicago local date of the window.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local start, e.g. '10:00'.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local end exactly two hours after the start, e.g. '12:00'.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional building access instruction for the crew.",
+          "nullable": true,
+          "name": "access_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Building manager's delay code, required when status is delayed.",
+          "nullable": true,
+          "name": "delay_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "{local_date, start_local, end_local} replaced, required when delayed.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "prior_window",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant the manager revised the appointment, or null.",
+          "nullable": true,
+          "name": "revised_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Release replaced, required for revised and withdrawn.",
+          "nullable": true,
+          "name": "supersedes_key_release_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "key_release_reference": "KR-2026-0142-4C-1",
+            "case_reference": "CASE-2026-0001",
+            "tenancy_reference": "TEN-2026-0142-4C",
+            "offer_version_cited": 1,
+            "unit_label": "Unit 4C",
+            "status": "confirmed",
+            "local_date": "2026-08-14",
+            "window_start_local": "10:00",
+            "window_end_local": "12:00",
+            "access_note": "Loading dock on Mifflin Street; buzzer code with the front desk.",
+            "delay_reason_code": null,
+            "prior_window": null,
+            "revised_at": null,
+            "supersedes_key_release_reference": null,
+            "recorded_at": "2026-07-27T16:05:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_move_confirmation",
+      "goal": "Mirrors the mover's numbered booking confirmation — reserved crew, vehicle, move date, USD booking deposit and any storage hold — against the confirmed key release.",
+      "behavior": "Takes case_reference, booking_confirmation_reference, version, key_release_reference, crew_size, vehicle_class, move_date_local, booking_deposit_usd and optional storage_hold. Refuses a key release that is not currently confirmed or revised in this file, a version not higher than the highest recorded for that confirmation reference, a crew size below 1, and a move_date_local before the confirmed window's local date. A higher version marks the previous one superseded and stays readable. Flags booking_deposit_mismatch when a version after the first raises the deposit without a date change on the cited key release; it is a flag, not a refusal. Returns the confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File the confirmation belongs to, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mover's confirmation id, stored verbatim.",
+          "name": "booking_confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Confirmation version, 1 then 2 after a reschedule; higher than any recorded.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Key release the booking cites; it must be currently confirmed or revised in this file.",
+          "name": "key_release_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Reserved crew members, at least 1.",
+          "name": "crew_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reserved vehicle class, e.g. '16-foot van'.",
+          "name": "vehicle_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD America/Chicago local move date, not before the release date.",
+          "name": "move_date_local",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number"
+          ],
+          "description": "USD booking deposit as quoted, e.g. 300.",
+          "name": "booking_deposit_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional {nights, reason} the mover added, or null.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "storage_hold",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "booking_confirmation_reference": "BK-2026-0142-1",
+            "version": 1,
+            "case_reference": "CASE-2026-0001",
+            "key_release_reference": "KR-2026-0142-4C-1",
+            "crew_size": 3,
+            "vehicle_class": "16-foot van",
+            "move_date_local": "2026-08-14",
+            "booking_deposit_usd": 300,
+            "storage_hold": null,
+            "status": "current",
+            "supersedes_version": null,
+            "recorded_at": "2026-07-28T15:30:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_offer_standing",
+      "goal": "Mirrors a numbered offer version and its standing from Kestrel's lettings negotiator, with the lease terms, amounts and tenancy reference the handover desk cites.",
+      "behavior": "Takes case_reference, offer_reference, offer_version, listing_reference, listing_version, standing, lease_start_date, lease_end_date, term_months, monthly_rent_usd, deposit_usd, optional prorated_first_month_usd, proration_note, tenancy_reference, accepted_at, supersedes_offer_version, change_reason_code, and issued_at. Stores values verbatim as the negotiator reported them. Standing superseded requires supersedes_offer_version to name an existing recorded version, and that version is marked superseded. Standing accepted requires tenancy_reference. A version at or below the highest recorded version for the same offer_reference is stored as history and does not become current. Arithmetic is checked and flagged, never refused: prorated_first_month_usd that does not match rent prorated over the remaining days raises proration_mismatch in the file flags. Refuses lease_end_date not after lease_start_date, a term of zero months, a negative amount, and accepted standing with a tenancy_reference already used by another offer version. Returns the mirror record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File the offer belongs to, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Negotiator's offer id, stored verbatim.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Numbered offer version, 1 then 2 for a superseding version.",
+          "name": "offer_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Listing the offer was issued against, e.g. L-2026-0142.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Peer listing version the offer was issued against.",
+          "name": "listing_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issued, accepted, declined, withdrawn or superseded.",
+          "enum": [
+            "issued",
+            "accepted",
+            "declined",
+            "withdrawn",
+            "superseded"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD lease start from the negotiator.",
+          "name": "lease_start_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD lease end, after the start.",
+          "name": "lease_end_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Term in months, at least 1.",
+          "name": "term_months",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number"
+          ],
+          "description": "Monthly rent in USD as issued.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number"
+          ],
+          "description": "USD deposit as issued.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the negotiator issued the version.",
+          "name": "issued_at",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number",
+            "null"
+          ],
+          "description": "Prorated first-month rent as issued, or null.",
+          "nullable": true,
+          "name": "prorated_first_month_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Negotiator's proration explanation, e.g. '15 of 31 days', or null.",
+          "nullable": true,
+          "name": "proration_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Tenancy reference issued on acceptance; required when accepted.",
+          "nullable": true,
+          "name": "tenancy_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "UTC ISO-8601 instant acceptance was recorded, or null.",
+          "nullable": true,
+          "name": "accepted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version replaced; required when standing is superseded.",
+          "nullable": true,
+          "name": "supersedes_offer_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Negotiator's code for a superseding version, e.g. key_release_delayed.",
+          "nullable": true,
+          "name": "change_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "offer_reference": "OF-2026-0142-1",
+            "offer_version": 1,
+            "case_reference": "CASE-2026-0001",
+            "listing_reference": "L-2026-0142",
+            "listing_version": 1,
+            "standing": "accepted",
+            "lease_start_date": "2026-08-15",
+            "lease_end_date": "2027-08-14",
+            "term_months": 12,
+            "monthly_rent_usd": 1845,
+            "deposit_usd": 1845,
+            "prorated_first_month_usd": null,
+            "proration_note": null,
+            "tenancy_reference": "TEN-2026-0142-4C",
+            "issued_at": "2026-07-23T18:00:00+00:00",
+            "accepted_at": "2026-07-24T16:20:00+00:00",
+            "supersedes_offer_version": null,
+            "change_reason_code": null,
+            "recorded_at": "2026-07-24T16:25:00+00:00",
+            "is_current": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_viewing_standing",
+      "goal": "Mirrors the viewing coordinator's answer — a booking reference and slot, or one of the four outcomes with a reason — and is the only way a request becomes booked, declined or attended.",
+      "behavior": "Takes case_reference, viewing_request_reference, viewing_desk_reference, optional slot, optional outcome and outcome_reason_code. With a slot and no outcome, state becomes booked. With outcome attended or no-show, state becomes outcome_recorded; with declined, state becomes declined; with cancelled, state becomes cancelled and cancelled_at is stamped; outcome_recorded_at is set in every outcome case. Refuses a request already cancelled by the adviser, a second outcome on the same request (mirror a corrected outcome as a new request instead), an outcome value outside attended/no-show/cancelled/declined, and an outcome with no viewing_desk_reference. Returns the request.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File owning the request, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Request the coordinator answered.",
+          "name": "viewing_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The coordinator's booking reference, e.g. VD-2026-0812.",
+          "name": "viewing_desk_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Confirmed {local_date, start_local, end_local} in local time, or null when declined.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "slot",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "attended, no-show, cancelled or declined, or null while only a booking is mirrored.",
+          "enum": [
+            "attended",
+            "no-show",
+            "cancelled",
+            "declined",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The coordinator's reason code, or null.",
+          "nullable": true,
+          "name": "outcome_reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_request_reference": "VR-0001",
+            "state": "outcome_recorded",
+            "viewing_desk_reference": "VD-2026-0812",
+            "slot": {
+              "local_date": "2026-07-22",
+              "start_local": "10:00",
+              "end_local": "11:00"
+            },
+            "outcome": "attended",
+            "outcome_reason_code": "viewing_completed",
+            "outcome_recorded_at": "2026-07-22T16:10:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "relay_application_instruction",
+      "goal": "Relays the household's instruction to apply, keyed to one listing reference and version, as the single artifact OfferDesk uses to record the application.",
+      "behavior": "Takes case_reference, saved_listing_reference, attended_viewing_request_reference, instructed_at and optional note. Verifies the named viewing request belongs to the case and that snapshot and has a mirrored outcome of attended; derives listing_reference, listing_version and saved_listing_version from the snapshot; sets terms_changed when the snapshot is no longer current; supersedes any earlier instruction for the same snapshot by pointing superseded_by_instruction_reference at the new one; mints instruction_reference and relayed_at. Refuses a withdrawn snapshot, a viewing that is not attended, instructed_at before that viewing's outcome_recorded_at, and instructed_at after current_time. Returns the instruction.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File the instruction belongs to, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Snapshot the household instructed to apply against.",
+          "name": "saved_listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Viewing request whose mirrored outcome is attended for that snapshot; the gate evidence.",
+          "name": "attended_viewing_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the household instructed, at or after that viewing's outcome_recorded_at and not after the desk's current instant.",
+          "name": "instructed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional instruction detail relayed with the application.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "instruction_reference": "AI-0001",
+            "case_reference": "CASE-2026-0001",
+            "saved_listing_reference": "SL-0001",
+            "saved_listing_version": 1,
+            "listing_reference": "L-2026-0142",
+            "listing_version": 1,
+            "attended_viewing_request_reference": "VR-0001",
+            "instructed_at": "2026-07-23T15:00:00+00:00",
+            "instructed_by": "household",
+            "note": "Proceed with Marquette Lofts Unit 4C at the terms viewed.",
+            "relayed_at": "2026-07-23T15:12:00+00:00",
+            "terms_changed": false,
+            "superseded_by_instruction_reference": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_viewing",
+      "goal": "Asks Kestrel's viewing coordinator for a viewing of one pinned snapshot with preferred future windows, producing the request reference the coordinator is asked against.",
+      "behavior": "Takes case_reference, saved_listing_reference, preferred_windows and optional contact_note. Sets saved_listing_version from the snapshot, state requested, requested_at to current_time, outside_desk_hours true when current_time is outside 08:30-17:30 America/Chicago on a weekday. Refuses a withdrawn or non-current snapshot, a window not in the future, a window on a weekend or outside desk hours, a window whose end is not after its start, and more than three windows. Returns the request.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File the request belongs to, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current shortlisted snapshot to view.",
+          "name": "saved_listing_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One to three {local_date, start_local, end_local} windows in America/Chicago local time, each in the future, on a weekday and inside 08:30-17:30.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "preferred_windows",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional access or contact instruction for the coordinator.",
+          "nullable": true,
+          "name": "contact_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "viewing_request_reference": "VR-0001",
+            "case_reference": "CASE-2026-0001",
+            "saved_listing_reference": "SL-0001",
+            "saved_listing_version": 1,
+            "preferred_windows": [
+              {
+                "local_date": "2026-07-22",
+                "start_local": "10:00",
+                "end_local": "11:00"
+              }
+            ],
+            "contact_note": "Tenant will meet the coordinator in the lobby.",
+            "requested_at": "2026-07-20T15:20:00+00:00",
+            "state": "requested",
+            "viewing_desk_reference": null,
+            "slot": null,
+            "outcome": null,
+            "outcome_reason_code": null,
+            "outcome_recorded_at": null,
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "cancel_note": null,
+            "terms_changed": false,
+            "outside_desk_hours": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_listing_version",
+      "goal": "Pins a Kestrel listing at the exact published version the adviser read, carrying the six copied facts every later comparison, viewing and application cites.",
+      "behavior": "Takes case_reference, listing_reference, listing_version and the facts copied from the peer read: listing_status_observed, property_name, unit_label, neighborhood_name, monthly_rent_usd, deposit_usd, available_date, term_months. Mints saved_listing_reference, sets saved_version to the next sequence for that case and listing, read_at to current_time, state shortlisted. A higher listing_version than any saved before supersedes the prior snapshot (is_current false, superseded_by_saved_version set) while the old snapshot stays readable. Refuses listing_status_observed other than published, a version at or below the highest already saved for that listing, a neighborhood name other than the shared exact spelling ('Marquette' or 'Wingra' for the Kestrel portfolio), a negative rent or deposit, and a term of zero months. Returns the snapshot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File to save into, from list_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer listing id as published, e.g. L-2026-0142.",
+          "name": "listing_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published version read, higher than any version already saved for it.",
+          "name": "listing_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "draft, published or withdrawn as reported; only published is accepted.",
+          "enum": [
+            "draft",
+            "published",
+            "withdrawn"
+          ],
+          "name": "listing_status_observed",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Property name, e.g. 'Marquette Lofts'.",
+          "name": "property_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit label, e.g. 'Unit 4C'.",
+          "name": "unit_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared exact spelling, 'Marquette' or 'Wingra'.",
+          "enum": [
+            "Marquette",
+            "Wingra"
+          ],
+          "name": "neighborhood_name",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number"
+          ],
+          "description": "Monthly rent in USD as published.",
+          "name": "monthly_rent_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "number"
+          ],
+          "description": "USD deposit as published.",
+          "name": "deposit_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD availability as published.",
+          "name": "available_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lease term in months, at least 1.",
+          "name": "term_months",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "saved_listing_reference": "SL-0001",
+            "case_reference": "CASE-2026-0001",
+            "listing_reference": "L-2026-0142",
+            "listing_version": 1,
+            "saved_version": 1,
+            "listing_status_observed": "published",
+            "property_name": "Marquette Lofts",
+            "unit_label": "Unit 4C",
+            "neighborhood_name": "Marquette",
+            "monthly_rent_usd": 1845,
+            "deposit_usd": 1845,
+            "available_date": "2026-08-15",
+            "term_months": 12,
+            "read_at": "2026-07-20T14:20:00+00:00",
+            "state": "shortlisted",
+            "is_current": true,
+            "supersedes_saved_version": null,
+            "superseded_by_saved_version": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_case_note",
+      "goal": "Retires a mis-keyed or superseded note while keeping its body readable, so the record is never silently deleted.",
+      "behavior": "Takes case_reference, note_reference and reason_code (mis_keyed, superseded or duplicate). Sets voided_at and void_reason_code; the note stays in list_case_notes with its body. Refuses an already voided note. Returns the note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File owning the note.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Note to void, from list_case_notes.",
+          "name": "note_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mis_keyed, superseded or duplicate.",
+          "enum": [
+            "mis_keyed",
+            "superseded",
+            "duplicate"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_reference": "NOTE-0001",
+            "voided_at": "2026-07-22T14:10:00+00:00",
+            "void_reason_code": "mis_keyed",
+            "body": "Household prefers Marquette Lofts despite the higher rent for the shorter commute."
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_saved_listing",
+      "goal": "Retires a snapshot from the shortlist when the household chose another listing or the terms no longer fit, keeping the snapshot and its commute reads readable.",
+      "behavior": "Takes case_reference, saved_listing_reference and reason_code (household_chose_other_listing, terms_no_longer_fit, listing_withdrawn or duplicate_snapshot). Sets state withdrawn, withdrawn_at, withdrawal_reason_code; commute reads and prior rankings keep citing the snapshot. Refuses a snapshot already withdrawn, and a snapshot cited by a current application instruction (the instruction must be re-relayed or the household decision noted first). Returns the updated snapshot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "File owning the snapshot.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Snapshot to retire, from list_saved_listings.",
+          "name": "saved_listing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "household_chose_other_listing, terms_no_longer_fit, listing_withdrawn or duplicate_snapshot.",
+          "enum": [
+            "household_chose_other_listing",
+            "terms_no_longer_fit",
+            "listing_withdrawn",
+            "duplicate_snapshot"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "saved_listing_reference": "SL-0002",
+            "state": "withdrawn",
+            "withdrawn_at": "2026-07-21T16:05:00+00:00",
+            "withdrawal_reason_code": "household_chose_other_listing",
+            "is_current": true
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1205 @@
+{
+  "name": "VendorGate",
+  "description": "VendorGate is FoundryWorks' vendor compliance console for the Saucon Mill. It receives Keystone Machine Works onboarding applications, checks W-9, insurance and safety-program evidence, records category- and site-scoped approvals, and exports versioned vendor approvals and authorized-vendor notices to the purchasing and shop desks.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "VendorApplication",
+      "role": "Versioned inbound vendor onboarding application from KeystoneMachineWorks; VendorGate's review evidence and the source of the pinned application_id and application_version on every approval.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_vendor_application, which stores each wire version verbatim. The highest version for an application_id is current and every prior version remains readable via list_vendor_applications. A later version must keep the same vendor_id and site_id; changing either requires a new application_id. A later CORRECTED or WITHDRAWN version supersedes the immediately prior integer version. Exact duplicates are refused without writes. VendorGate never edits an application. At opening, VOA-2026-0042 v1 is already stored and current.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Business ID of the vendor application, e.g. VOA-2026-0042; reused for corrected versions of the same application."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; the highest version for the application_id is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior integer version; null only on version 1."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Shared vendor reference ID; must exist in VendorReference and remain unchanged across versions."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor legal name as supplied by KeystoneMachineWorks."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Vendor category code supplied by the applicant, e.g. MACHINE_TOOL_SERVICE."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site ID; must exist in SiteReference and remain unchanged across versions, e.g. SITE-SAU-01."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when the producer submitted this version."
+        },
+        {
+          "name": "contact_name",
+          "type": "string",
+          "description": "Vendor contact for the application."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Vendor contact email address."
+        },
+        {
+          "name": "insurance_carrier",
+          "type": "string",
+          "description": "Insurance carrier named on the certificate."
+        },
+        {
+          "name": "insurance_expiry",
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/New_York; certificate expiry."
+        },
+        {
+          "name": "safety_program",
+          "type": "string",
+          "description": "Safety-program code declared by the vendor, e.g. OSHA_1910_147; checked against local CategoryPolicy for approvals."
+        },
+        {
+          "name": "w9_received",
+          "type": "boolean",
+          "description": "Whether the producer declared a received W-9."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of SUBMITTED, CORRECTED, or WITHDRAWN."
+        }
+      ]
+    },
+    {
+      "name": "VendorApproval",
+      "role": "VendorGate's authoritative category- and site-scoped approval decision and the versioned VAP wire sent to PurchasingDesk.",
+      "visibility": "direct",
+      "lifecycle": "Created for a new approval by recording an unsent APPROVED or DENIED decision and exporting it via export_vendor_approval. Corrections of an APPROVED approval reuse approval_id with the next version and supersedes_version equal to the prior version; a terminal withdrawal is a WITHDRAWN version. The highest version is current and every prior version remains readable via list_vendor_approvals, including terminal WITHDRAWN and DENIED records. Expiry is derived from effective_end, not stored as a status. No VAP exists at opening.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "VAP business ID, e.g. VAP-2026-0018; same ID is reused for corrections and withdrawal versions of the same scope."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior integer version; null only on version 1."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor reference ID covered by this approval."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor legal name derived from the application."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category scope of this approval; changing it requires a new approval_id."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site scope of this approval; changing it requires a new approval_id."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application ID whose evidence was decided."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version pinned by this decision."
+        },
+        {
+          "name": "effective_start",
+          "type": "string",
+          "description": "Inclusive authorization start date YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "effective_end",
+          "type": "string",
+          "description": "Inclusive authorization end date YYYY-MM-DD in America/New_York; passing it makes the approval expired by derivation."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of APPROVED, DENIED, or WITHDRAWN."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Conditions text; null when unconditional."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Deciding employee reference; fixed to EMP-5120 for VendorGate."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of the decision event."
+        }
+      ]
+    },
+    {
+      "name": "AuthorizedVendorNotice",
+      "role": "Versioned notice that communicates one exact approved VAP version to ShopOffice; it is not a purchase order, service order, or safety approval.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_authorized_vendor_notice from the current APPROVED VAP version. A correction of the approval requires a new AVN version citing the new approval_version; a VAP withdrawal requires an AVN WITHDRAWN version citing the current withdrawal VAP version. The highest version is current and every prior version remains readable via list_authorized_vendor_notices. No AVN exists at opening.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "AVN business ID, e.g. AVN-2026-0018; same ID is reused for later versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; highest version is current."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Immediately prior integer version; null only on version 1."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor reference ID communicated by the notice."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor legal name copied from the approval."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category scope copied from the approval."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site scope copied from the approval."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "VAP business ID being communicated."
+        },
+        {
+          "name": "approval_version",
+          "type": "integer",
+          "description": "Exact VAP version being communicated; must match the current approval version."
+        },
+        {
+          "name": "effective_start",
+          "type": "string",
+          "description": "Inclusive authorization start date copied from the approval."
+        },
+        {
+          "name": "effective_end",
+          "type": "string",
+          "description": "Inclusive authorization end date copied from the approval."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of AUTHORIZED or WITHDRAWN."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant when this notice version was issued."
+        }
+      ]
+    },
+    {
+      "name": "ApprovalDecisionDraft",
+      "role": "Local unsent work area holding a proposed approval, denial, or withdrawal before export so known-wrong decisions can be corrected or discarded without wire consequence.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by record_vendor_approval_decision or record_vendor_approval_withdrawal; read by list_approval_drafts; consumed and deleted by export_vendor_approval; removed by discard_vendor_approval_decision. A new-approval draft has no approval_id until export, so discarded drafts do not consume a VAP business ID. Drafts are never visible to peers and add no keys to VAP or AVN wires.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier used by discard_vendor_approval_decision and export_vendor_approval."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Existing VAP ID for a correction or renewal; null for a new approval draft."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Current VAP version being corrected or renewed; null for a new approval draft."
+        },
+        {
+          "name": "decision_status",
+          "type": "string",
+          "description": "One of APPROVED, DENIED, or WITHDRAWN."
+        },
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Vendor scope derived from the cited application or current approval."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor name derived from the cited application or current approval."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category scope of the decision."
+        },
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Site scope of the decision."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application ID whose evidence the decision cites."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version the decision cites."
+        },
+        {
+          "name": "effective_start",
+          "type": "string",
+          "description": "Proposed inclusive authorization start date YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "effective_end",
+          "type": "string",
+          "description": "Proposed inclusive authorization end date YYYY-MM-DD in America/New_York."
+        },
+        {
+          "name": "conditions",
+          "type": "string",
+          "description": "Proposed conditions text; null when unconditional."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "Proposed or preserved decision instant; corrected only by explicit replacement."
+        }
+      ]
+    },
+    {
+      "name": "VendorReference",
+      "role": "Read-only shared vendor master row used to validate vendor_id and display opening vendor status; current authorization is derived from VendorApproval, not this stable status.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment and is returned by list_reference_data; never mutated by VendorGate.",
+      "fields": [
+        {
+          "name": "vendor_id",
+          "type": "string",
+          "description": "Shared vendor reference ID."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor legal name."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Opening vendor category code."
+        },
+        {
+          "name": "vendor_status",
+          "type": "string",
+          "description": "Stable opening status: PENDING or APPROVED; not the current authorization."
+        }
+      ]
+    },
+    {
+      "name": "SiteReference",
+      "role": "Read-only shared site row used to validate site_id.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment and is returned by list_reference_data; never mutated by VendorGate.",
+      "fields": [
+        {
+          "name": "site_id",
+          "type": "string",
+          "description": "Shared site reference ID."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Site name."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Site address."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA time zone used for calendar dates and local comparisons."
+        }
+      ]
+    },
+    {
+      "name": "CategoryPolicy",
+      "role": "Local, labeled simulator policy mapping a category to accepted safety-program codes and whether W-9 and insurance evidence are required before an APPROVED VAP export.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment; consumed by record_vendor_approval_decision and export_vendor_approval; returned by list_reference_data. It is not a peer wire and not a closed vendor eligibility catalog.",
+      "fields": [
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Category code governed by this local policy."
+        },
+        {
+          "name": "accepted_safety_programs",
+          "type": "array",
+          "description": "Array of accepted safety-program code strings for the category."
+        },
+        {
+          "name": "requires_w9",
+          "type": "boolean",
+          "description": "Whether w9_received must be true for an APPROVED decision."
+        },
+        {
+          "name": "requires_insurance",
+          "type": "boolean",
+          "description": "Whether insurance_expiry must be current for an APPROVED decision."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_vendor_approval_decision",
+      "goal": "Discard an unsent approval, denial, or withdrawal draft so known-wrong data is never exported.",
+      "behavior": "Deletes the draft identified by draft_id. There is no wire consequence and no effect on exported VAP versions. Refuses an unknown draft_id and leaves state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier returned by a record tool.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0001",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "No unsent draft exists for the supplied draft_id.",
+              "field": "draft_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_authorized_vendor_notice",
+      "goal": "Publish or withdraw an AVN wire to ShopOffice, communicating exactly one current VAP version or its terminal withdrawal.",
+      "behavior": "For AUTHORIZED: requires approval_id and approval_version equal to the current VAP version, status APPROVED, and effective_end on or after the current America/New_York date. Omit notice_id for a first notice; VendorGate generates AVN-YYYY-NNNN. Supply notice_id to create the next version of an existing notice, which must belong to the same approval_id and scope. For WITHDRAWN: requires notice_id, approval_id, and approval_version equal to the current VAP version, which must be WITHDRAWN; copies the prior notice vendor, category, site, and term, sets status WITHDRAWN, and sets issued_at to current_time unless a corrected issued_at is supplied. issued_at defaults to current_time; a supplied issued_at is a corrected instant and must be on or after the cited VAP decided_at and not after current_time. Refuses AUTHORIZED for DENIED, WITHDRAWN, non-current, or expired approvals; refuses a non-current approval_version, subject mismatch, or WITHDRAWN without an existing notice. Returns exactly the AVN wire object and never includes conditions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VAP business ID being communicated or withdrawn.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact VAP version; must be the current version.",
+          "name": "approval_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AUTHORIZED or WITHDRAWN.",
+          "enum": [
+            "AUTHORIZED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing AVN ID for a later version; omit for the first notice.",
+          "nullable": true,
+          "name": "notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected issue instant; omit for current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "issued_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "AVN-2026-0018",
+            "version": 1,
+            "supersedes_version": null,
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "approval_id": "VAP-2026-0018",
+            "approval_version": 1,
+            "effective_start": "2026-04-14",
+            "effective_end": "2027-04-13",
+            "status": "AUTHORIZED",
+            "issued_at": "2026-04-13T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_not_current",
+              "message": "The cited approval version is not the current APPROVED version.",
+              "field": "approval_version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_vendor_approval",
+      "goal": "Publish a recorded approval, denial, or withdrawal as the next VAP wire version to PurchasingDesk; this is the declared producing tool and the only way a VAP enters the ecosystem.",
+      "behavior": "Requires draft_id. Re-validates the draft against current state at export time: APPROVED drafts must still satisfy every evidence, term, current-application, and non-overlap gate; DENIED drafts must satisfy term rules; WITHDRAWN drafts require the current VAP version to still be APPROVED and the draft to have come from record_vendor_approval_withdrawal. If the draft has no approval_id, generates a new VAP-YYYY-NNNN and writes version 1 with supersedes_version null; otherwise writes the next integer version with supersedes_version equal to the current version. Sets approved_by to EMP-5120 and decided_at from the draft. Deletes the draft on success. Returns exactly the VAP wire object with no local fields. Refuses stale drafts, duplicate export after consumption, non-next version, subject-key changes, withdrawal of an already terminal approval, or failed gates; refusals leave all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local draft identifier to publish.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_id": "VAP-2026-0018",
+            "version": 1,
+            "supersedes_version": null,
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "application_id": "VOA-2026-0042",
+            "application_version": 1,
+            "effective_start": "2026-04-14",
+            "effective_end": "2027-04-13",
+            "status": "APPROVED",
+            "conditions": "Current insurance certificate and annual LOTO refresher required",
+            "approved_by": "EMP-5120",
+            "decided_at": "2026-04-13T14:05:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_application",
+              "message": "The cited application version is no longer current for this application_id.",
+              "field": "application_version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_vendor_authorization",
+      "goal": "Derive the current authorization state for one vendor/category/site matrix point from VendorGate's own approval and notice versions, including expiry and stale-evidence flags.",
+      "behavior": "Selects the current approval in this order: an APPROVED VAP covering the current America/New_York date; else the earliest future APPROVED VAP; else the latest expired APPROVED VAP; else the latest decided terminal VAP; else none. Returns the selected VAP and its highest-version AVN if any. authorization_status is ACTIVE, SCHEDULED, EXPIRED, WITHDRAWN, DENIED, or NONE. evidence_stale is true when the selected VAP is APPROVED but its application_version is not the current version for application_id or the current application is WITHDRAWN; it is a local flag, not a wire status. notice_current is true when the current AVN is AUTHORIZED and cites the selected VAP version, or when the selected VAP is WITHDRAWN and the current AVN is WITHDRAWN with the same approval_version. Dates are compared inclusively against the current local date; expiry is derived, never written as a VAP or AVN status. Unknown matrix points return authorization_status NONE with null approval and notice.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared vendor reference ID of the matrix point.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Category scope of the matrix point.",
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site scope of the matrix point.",
+          "name": "site_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendor_id": "VND-KEY-014",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "authorization_status": "ACTIVE",
+            "evidence_stale": false,
+            "notice_current": true,
+            "approval": {
+              "approval_id": "VAP-2026-0018",
+              "version": 1,
+              "supersedes_version": null,
+              "vendor_id": "VND-KEY-014",
+              "vendor_name": "Keystone Machine Works LLC",
+              "category": "MACHINE_TOOL_SERVICE",
+              "site_id": "SITE-SAU-01",
+              "application_id": "VOA-2026-0042",
+              "application_version": 1,
+              "effective_start": "2026-04-14",
+              "effective_end": "2027-04-13",
+              "status": "APPROVED",
+              "conditions": "Current insurance certificate and annual LOTO refresher required",
+              "approved_by": "EMP-5120",
+              "decided_at": "2026-04-13T14:05:00Z"
+            },
+            "notice": {
+              "notice_id": "AVN-2026-0018",
+              "version": 1,
+              "supersedes_version": null,
+              "vendor_id": "VND-KEY-014",
+              "vendor_name": "Keystone Machine Works LLC",
+              "category": "MACHINE_TOOL_SERVICE",
+              "site_id": "SITE-SAU-01",
+              "approval_id": "VAP-2026-0018",
+              "approval_version": 1,
+              "effective_start": "2026-04-14",
+              "effective_end": "2027-04-13",
+              "status": "AUTHORIZED",
+              "issued_at": "2026-04-13T14:05:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_vendor_application",
+      "goal": "Receive one KeystoneMachineWorks-to-VendorGate vendor onboarding application version and store it verbatim for review and later approval.",
+      "behavior": "Accepts exactly the 15 flat VOA wire keys; any extra key is refused. Validates vendor_id and site_id against the shared reference rows. Requires version to be the next positive integer for application_id: version 1 must have supersedes_version null; every later version must have supersedes_version equal to the immediately prior stored version and must keep the same vendor_id and site_id, with a subject-key change requiring a new application_id. Accepts status SUBMITTED, CORRECTED, or WITHDRAWN. An exact duplicate with the same application_id and version and identical values returns a refusal with no write; a non-next version, wrong predecessor, unknown vendor or site, or bad enum also leaves state unchanged. On success stores the wire version verbatim, makes it current, keeps all prior versions readable, and returns the stored VOA object. At opening VOA-2026-0042 v1 is already stored and current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VOA business ID, e.g. VOA-2026-0042.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Positive integer version; must be the next version for the application_id.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Immediately prior version; null on version 1.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared vendor reference ID, e.g. VND-KEY-014.",
+          "name": "vendor_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor legal name as sent.",
+          "name": "vendor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor category code as sent.",
+          "name": "category",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared site reference ID, e.g. SITE-SAU-01.",
+          "name": "site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant of submission.",
+          "format": "date-time",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor contact name.",
+          "name": "contact_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor contact email.",
+          "name": "contact_email",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Carrier named on the insurance certificate.",
+          "name": "insurance_carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Certificate expiry date as YYYY-MM-DD.",
+          "format": "date",
+          "name": "insurance_expiry",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Safety-program code declared by the vendor.",
+          "name": "safety_program",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the producer declared a received W-9.",
+          "name": "w9_received",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED, CORRECTED, or WITHDRAWN.",
+          "enum": [
+            "SUBMITTED",
+            "CORRECTED",
+            "WITHDRAWN"
+          ],
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "VOA-2026-0042",
+            "version": 2,
+            "supersedes_version": 1,
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "submitted_at": "2026-04-18T15:00:00Z",
+            "contact_name": "Marisol Vega",
+            "contact_email": "mvega@keystonemachine.example",
+            "insurance_carrier": "Harleysville Mutual",
+            "insurance_expiry": "2027-01-31",
+            "safety_program": "OSHA_1910_147",
+            "w9_received": true,
+            "status": "CORRECTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_import",
+              "message": "Application version already imported with identical values.",
+              "field": "version"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_approval_drafts",
+      "goal": "Read local unsent decision drafts for correction or discard before export.",
+      "behavior": "Returns drafts matching optional draft_id or approval_id, ordered by draft_id. Each draft includes every local draft field; drafts are never visible to peers and add no keys to VAP or AVN wires.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional local draft ID filter.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional existing VAP ID filter.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRAFT-2026-0001",
+                "approval_id": null,
+                "base_version": null,
+                "decision_status": "APPROVED",
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "category": "MACHINE_TOOL_SERVICE",
+                "site_id": "SITE-SAU-01",
+                "application_id": "VOA-2026-0042",
+                "application_version": 1,
+                "effective_start": "2026-04-14",
+                "effective_end": "2027-04-13",
+                "conditions": "Current insurance certificate and annual LOTO refresher required",
+                "decided_at": "2026-04-13T13:00:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_authorized_vendor_notices",
+      "goal": "Read exported AVN versions, including current and superseded notices, for audit and for checking what ShopOffice was told.",
+      "behavior": "Returns AVN wire objects matching optional notice_id, approval_id, vendor_id, site_id, and version filters, ordered by notice_id then descending version. Each object contains exactly the 13 AVN wire keys; the highest version is current. Unknown filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional AVN business ID filter.",
+          "nullable": true,
+          "name": "notice_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional VAP business ID filter.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shared vendor reference ID filter.",
+          "nullable": true,
+          "name": "vendor_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site scope filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notices": [
+              {
+                "notice_id": "AVN-2026-0018",
+                "version": 1,
+                "supersedes_version": null,
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "category": "MACHINE_TOOL_SERVICE",
+                "site_id": "SITE-SAU-01",
+                "approval_id": "VAP-2026-0018",
+                "approval_version": 1,
+                "effective_start": "2026-04-14",
+                "effective_end": "2027-04-13",
+                "status": "AUTHORIZED",
+                "issued_at": "2026-04-13T14:05:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_data",
+      "goal": "Read the shared site and vendor rows and the local category policies used to validate incoming applications and approval scopes.",
+      "behavior": "Returns three read-only arrays: sites, vendors, and category_policies. Vendors include VND-KEY-014 pending at opening and VND-SAU-002 already approved and outside this workflow. These rows validate IDs and display opening status; they do not confer authorization, and a business ID appearing in a later wire does not create a new row. Current authorization is derived only from VendorApproval.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "sites": [
+              {
+                "site_id": "SITE-SAU-01",
+                "name": "Saucon Mill",
+                "address": "1401 Saucon Works Road, Bethlehem, Northampton County, Pennsylvania, United States",
+                "timezone": "America/New_York"
+              }
+            ],
+            "vendors": [
+              {
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "category": "MACHINE_TOOL_SERVICE",
+                "vendor_status": "PENDING"
+              },
+              {
+                "vendor_id": "VND-SAU-002",
+                "vendor_name": "Saucon Abrasives",
+                "category": "ABRASIVES",
+                "vendor_status": "APPROVED"
+              }
+            ],
+            "category_policies": [
+              {
+                "category": "MACHINE_TOOL_SERVICE",
+                "accepted_safety_programs": [
+                  "OSHA_1910_147"
+                ],
+                "requires_w9": true,
+                "requires_insurance": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vendor_applications",
+      "goal": "Read stored vendor applications and every retained version for evidence review and audit.",
+      "behavior": "Returns applications matching optional application_id, vendor_id, and version filters, ordered by application_id then descending version. Each object contains exactly the 15 VOA wire keys; no local audit or routing fields are added. No filters lists all stored versions, including opening VOA-2026-0042 v1. Unknown filters return an empty list, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional VOA business ID filter.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shared vendor reference ID filter.",
+          "nullable": true,
+          "name": "vendor_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applications": [
+              {
+                "application_id": "VOA-2026-0042",
+                "version": 1,
+                "supersedes_version": null,
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "category": "MACHINE_TOOL_SERVICE",
+                "site_id": "SITE-SAU-01",
+                "submitted_at": "2026-04-10T18:22:00Z",
+                "contact_name": "Marisol Vega",
+                "contact_email": "mvega@keystonemachine.example",
+                "insurance_carrier": "Harleysville Mutual",
+                "insurance_expiry": "2027-01-31",
+                "safety_program": "OSHA_1910_147",
+                "w9_received": true,
+                "status": "SUBMITTED"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_vendor_approvals",
+      "goal": "Read exported VAP versions, including current and superseded versions, for audit and for selecting the version to notice or correct.",
+      "behavior": "Returns VAP wire objects matching optional approval_id, vendor_id, category, site_id, and version filters, ordered by approval_id then descending version. Each object contains exactly the 15 VAP wire keys; expiry and evidence staleness are not added to the wire and can be checked with get_vendor_authorization. The highest version is current. Unknown filters return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional VAP business ID filter.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional shared vendor reference ID filter.",
+          "nullable": true,
+          "name": "vendor_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional category scope filter.",
+          "nullable": true,
+          "name": "category",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional site scope filter.",
+          "nullable": true,
+          "name": "site_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact integer version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approvals": [
+              {
+                "approval_id": "VAP-2026-0018",
+                "version": 1,
+                "supersedes_version": null,
+                "vendor_id": "VND-KEY-014",
+                "vendor_name": "Keystone Machine Works LLC",
+                "category": "MACHINE_TOOL_SERVICE",
+                "site_id": "SITE-SAU-01",
+                "application_id": "VOA-2026-0042",
+                "application_version": 1,
+                "effective_start": "2026-04-14",
+                "effective_end": "2027-04-13",
+                "status": "APPROVED",
+                "conditions": "Current insurance certificate and annual LOTO refresher required",
+                "approved_by": "EMP-5120",
+                "decided_at": "2026-04-13T14:05:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_vendor_approval_decision",
+      "goal": "Create or replace an unsent APPROVED or DENIED decision for one application version and one vendor/category/site scope, so the operator can correct or discard it before any VAP wire is sent.",
+      "behavior": "For a new approval omit approval_id; the draft approval_id is null and no business ID is consumed until export. For a correction or renewal of an existing APPROVED VAP, supply approval_id; the draft targets the next version, must keep the same vendor_id, category, and site_id, and records base_version equal to the current version. The cited application_id and application_version must exist, be the current version for that application_id, and not be WITHDRAWN; the application vendor_id, site_id, and category must match the approval scope. APPROVED requires w9_received true, insurance_expiry after both the America/New_York local date of decided_at and the current local date, safety_program accepted by CategoryPolicy for the category, effective_start on or after the local date of decided_at, effective_end on or after effective_start, and no other current APPROVED approval for the same vendor_id, category, and site_id with overlapping effective dates excluding the approval being corrected. DENIED skips evidence gates but still requires a valid term. If decided_at is omitted, a new approval or a renewal whose effective_start is after the current VAP effective_end uses current_time; an in-term correction preserves the current VAP decided_at. A supplied decided_at is a corrected instant and must not be after current_time or before the application submitted_at. Refuses subject-key changes, correction of DENIED or WITHDRAWN approvals, stale or non-current application versions, and overlapping scopes. Returns the local draft; nothing is sent until export_vendor_approval.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VOA business ID whose current evidence is cited.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current VOA version being decided.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED or DENIED.",
+          "enum": [
+            "APPROVED",
+            "DENIED"
+          ],
+          "name": "decision_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive start date YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "name": "effective_start",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive end date YYYY-MM-DD in America/New_York.",
+          "format": "date",
+          "name": "effective_end",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Conditions text, or null when unconditional; required when a certificate expires before effective_end.",
+          "nullable": true,
+          "name": "conditions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Existing APPROVED VAP ID to correct or renew; omit for a new decision.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Optional corrected decision instant; omit for current_time or the preserved instant of an in-term correction.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "decided_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0001",
+            "approval_id": null,
+            "base_version": null,
+            "decision_status": "APPROVED",
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "application_id": "VOA-2026-0042",
+            "application_version": 1,
+            "effective_start": "2026-04-14",
+            "effective_end": "2027-04-13",
+            "conditions": "Current insurance certificate and annual LOTO refresher required",
+            "decided_at": "2026-04-13T13:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "evidence_gate_failed",
+              "message": "Insurance expiry does not support an approved decision at this time.",
+              "field": "insurance_expiry"
+            },
+            "success": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_vendor_approval_withdrawal",
+      "goal": "Create an unsent terminal withdrawal for an existing APPROVED VAP so the withdrawal can be exported as the next version.",
+      "behavior": "Requires approval_id whose current VAP version is APPROVED; refused if the current version is already WITHDRAWN or DENIED. Creates or replaces a local WITHDRAWN draft for the next version, copying the current approval vendor_id, vendor_name, category, site_id, application_id, application_version, effective_start, effective_end, and conditions; sets decided_at to current_time. No peer is notified until export_vendor_approval. Returns the draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VAP business ID whose current version is APPROVED.",
+          "name": "approval_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0008",
+            "approval_id": "VAP-2026-0018",
+            "base_version": 1,
+            "decision_status": "WITHDRAWN",
+            "vendor_id": "VND-KEY-014",
+            "vendor_name": "Keystone Machine Works LLC",
+            "category": "MACHINE_TOOL_SERVICE",
+            "site_id": "SITE-SAU-01",
+            "application_id": "VOA-2026-0042",
+            "application_version": 1,
+            "effective_start": "2026-04-14",
+            "effective_end": "2027-04-13",
+            "conditions": "Current insurance certificate and annual LOTO refresher required",
+            "decided_at": "2026-04-20T15:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "approval_not_withdrawable",
+              "message": "Only a current APPROVED VAP can be withdrawn.",
+              "field": "approval_id"
+            },
+            "success": false
+          }
+        }
+      ]
+    }
+  ]
+}

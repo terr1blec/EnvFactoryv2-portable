@@ -1,0 +1,1730 @@
+{
+  "name": "WikiSpace",
+  "description": "The documentation editor's wiki for Ridgeline Project Office: one space per client engagement, pages made of ordered blocks, page comments, and immutable numbered published page versions that other desks cite, such as the Decision log page reaching version 4 for decision D-7.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Space",
+      "role": "One wiki space per client engagement; it is the container the editor resolves by name or key before listing pages, and the scope that page citations belong to.",
+      "visibility": "direct",
+      "lifecycle": "Seeded (space 98306 \"MP-2026 Delivery\", key MP2026DELIVERY, global/current, homepage 98307); observed by list_spaces and list_space_pages. Never created, renamed or archived by any tool in this environment.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Numeric space id as a string (\"98306\"); the value list_space_pages requires."
+        },
+        {
+          "name": "key",
+          "type": "string",
+          "description": "Unique human handle, uppercase and letter-first (\"MP2026DELIVERY\"). This is the wiki's own key, not the engagement code MP-2026."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Display name (\"MP-2026 Delivery\")."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Space type from the source closed set global | collaboration | knowledge; only \"global\" exists here."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Space status from the source closed set current | archived; only \"current\" is reachable here."
+        },
+        {
+          "name": "homepage_id",
+          "type": "string",
+          "description": "Page id of the space homepage (\"98307\"), the parent of Decision log."
+        },
+        {
+          "name": "description_plain",
+          "type": "string",
+          "description": "Plain-text space description; empty for MP-2026 Delivery."
+        },
+        {
+          "name": "webui_link",
+          "type": "string",
+          "description": "Relative web path of the space (\"/spaces/MP2026DELIVERY\")."
+        }
+      ]
+    },
+    {
+      "name": "Page",
+      "role": "A titled document inside one space whose current version number is the citation point peers depend on; \"Decision log\" at version 3 is the opening record that must reach version 4.",
+      "visibility": "direct",
+      "lifecycle": "Seeded (98307 \"Overview\" v1; 98310 \"Decision log\" v3, message \"Added D-6\", version.createdAt 2026-07-16T22:10:00.000Z). Read by get_page and list_space_pages; only publish_draft changes title, body and version fields; withdraw_page_version changes the status of the latest version, not of the page.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Page id (\"98310\"); the identifier every draft, version and comment tool takes."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Page title (\"Decision log\"); replaceable through update_draft and written to the page only on publish."
+        },
+        {
+          "name": "space_id",
+          "type": "string",
+          "description": "Owning space id (\"98306\")."
+        },
+        {
+          "name": "parent_id",
+          "type": "string",
+          "description": "Parent page id (\"98307\" homepage) or null for the homepage itself."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Page status; always \"current\" in this environment (no archive or trash operation is exposed)."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Account id of the page creator; unchanged for the life of the page."
+        },
+        {
+          "name": "owner_id",
+          "type": "string",
+          "description": "Account id of the page owner (the documentation editor account)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the page was created (\"2026-07-09T16:20:00.000Z\")."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "Ordering of the page among its siblings; 0 for both seeded pages."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Current version number (3 at opening). Increments by exactly one on each publish and never decreases, even after a withdrawal."
+        },
+        {
+          "name": "version_message",
+          "type": "string",
+          "description": "Change note of the current version; required non-empty on publish because downstream desks cite the version by number and note."
+        },
+        {
+          "name": "version_minor_edit",
+          "type": "boolean",
+          "description": "Minor-edit flag carried from the draft (default false)."
+        },
+        {
+          "name": "version_author_id",
+          "type": "string",
+          "description": "Account id that published the current version."
+        },
+        {
+          "name": "version_created_at",
+          "type": "string",
+          "description": "UTC instant the current version was published."
+        },
+        {
+          "name": "webui_link",
+          "type": "string",
+          "description": "Relative web path of the page (\"/spaces/MP2026DELIVERY/pages/98310/Decision+log\")."
+        }
+      ]
+    },
+    {
+      "name": "PageVersion",
+      "role": "Immutable numbered snapshot of a page body plus its citable status; this is the record MeetingDesk cites as \"page version 4\" and the record a peer checks to see whether an older handle is still current.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_draft as number = draft.base_version + 1 with status current; the previously current version is set to superseded (superseded_by = new number) in the same call. withdraw_page_version sets the latest version to withdrawn with a reason. Body, number, message, author and created_at never change afterwards; numbers are never reused. Read by list_page_versions and get_page_version.",
+      "fields": [
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Owning page id."
+        },
+        {
+          "name": "number",
+          "type": "integer",
+          "description": "1-based monotonic version number, per page; 4 after the D-7 publish."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Change note recorded at publish, e.g. \"Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31\"."
+        },
+        {
+          "name": "minor_edit",
+          "type": "boolean",
+          "description": "Minor-edit flag from the draft; false for consequential decision updates."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Account id of the publishing editor."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant of publication; rendered MDT (UTC-6) for display."
+        },
+        {
+          "name": "citation_handle",
+          "type": "string",
+          "description": "Stable citation handle \"<page_id>@<number>\", e.g. \"98310@4\"; peers quote this and it never changes for that version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Citable status: current (latest published and not withdrawn), superseded (a later version was published; superseded_by names it), withdrawn (explicitly retired by withdraw_page_version). Superseded and withdrawn versions stay fully readable."
+        },
+        {
+          "name": "superseded_by",
+          "type": "integer",
+          "description": "Number of the version that replaced this one, or null while current."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason text supplied to withdraw_page_version; null for current or superseded versions."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "UTC instant the status last moved from current; null while current."
+        },
+        {
+          "name": "blocks",
+          "type": "array",
+          "description": "Frozen ordered copy of the draft blocks at publication; returned by get_page_version and never edited afterwards."
+        }
+      ]
+    },
+    {
+      "name": "Block",
+      "role": "One ordered top-level node of a page or draft body; the local structured \"decision\" block is where D-7's reference, state, workstream, dates, task standing and citations are recorded and validated at publish.",
+      "visibility": "indirect",
+      "lifecycle": "Created by add_draft_block, changed by update_draft_block (including reordering by position), removed by remove_draft_block while the draft is open; frozen into a PageVersion snapshot at publish and read-only thereafter. Read through get_draft, get_page and get_page_version; never mutated through a published version.",
+      "fields": [
+        {
+          "name": "block_id",
+          "type": "string",
+          "description": "Local addressing id (\"blk_98310_0003\"); unique within its holder and never reused. Not part of the serialized ADF document."
+        },
+        {
+          "name": "holder_type",
+          "type": "string",
+          "description": "draft while editable, version once frozen into a published snapshot."
+        },
+        {
+          "name": "holder_id",
+          "type": "string",
+          "description": "Draft id for a draft block, or \"<page_id>@<number>\" for a published version block."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "0-based order among top-level blocks; contiguous after every insert, remove or reorder."
+        },
+        {
+          "name": "type",
+          "type": "string",
+          "description": "Block node type from the supported subset: paragraph, heading, bulletList, orderedList, table, panel, codeBlock, rule, decision."
+        },
+        {
+          "name": "attrs",
+          "type": "object",
+          "description": "Node attributes: heading requires {\"level\": 1-6}; decision accepts optional {\"panel_type\": \"info\"|\"note\"|\"warning\"}; rule takes none."
+        },
+        {
+          "name": "content",
+          "type": "array",
+          "description": "Ordered child ADF nodes (e.g. [{\"type\":\"text\",\"text\":\"...\"}] inside a paragraph); empty for rule and decision blocks."
+        },
+        {
+          "name": "decision",
+          "type": "object",
+          "description": "Required for type \"decision\" and refused for every other type. Keys: decision_reference (string, e.g. \"D-7\"); decision_state (APPROVED | SUSPENDED | WITHDRAWN); decision_date (America/Denver calendar date of the steering decision, \"2026-07-16\"); workstream (METER | BILL | PORTAL); effective_date (date; required for APPROVED, refused for SUSPENDED and WITHDRAWN); task_key (string, e.g. \"MP-148\"; required for APPROVED and SUSPENDED, optional for WITHDRAWN); task_list (target board list as shown on the card; required for APPROVED and SUSPENDED, refused for WITHDRAWN); task_due_date (date; required for APPROVED and SUSPENDED, refused for WITHDRAWN); citations (array of {type: document | channel_reply | task | email_message, reference: string}, at least one non-task citation); suspension_reason (string; required for SUSPENDED, refused otherwise)."
+        }
+      ]
+    },
+    {
+      "name": "PageDraft",
+      "role": "Local staging state for the next page version: it pins the base version the editor opened, holds the staged title, message and ordered blocks, and is the only object publish_draft and discard_draft consume.",
+      "visibility": "direct",
+      "lifecycle": "Opened by open_page_draft (one open draft per page, base_version = the page's current version), edited by add/update/remove_draft_block and update_draft, then closed by publish_draft (status published, published_version set) or discard_draft (status discarded, no version number consumed). A stale draft is discarded and reopened, never re-based.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft id (\"draft_98310_1\"); the handle every draft tool takes."
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Page the draft will publish to."
+        },
+        {
+          "name": "base_version",
+          "type": "integer",
+          "description": "Version number the draft was opened from (3 at opening); publish requires it to equal the page's current version or refuses with 409."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Staged page title, initially copied from the page; written to the page on publish."
+        },
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Staged change note; must be non-empty at publish."
+        },
+        {
+          "name": "minor_edit",
+          "type": "boolean",
+          "description": "Staged minor-edit flag (default false)."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | published | discarded. Only open drafts accept block or header changes."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Account id of the documentation editor who opened the draft."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was opened."
+        },
+        {
+          "name": "published_version",
+          "type": "integer",
+          "description": "Version number produced by publish_draft, or null while open or after discard."
+        },
+        {
+          "name": "blocks",
+          "type": "array",
+          "description": "Ordered staged blocks, copied from the base version at open and edited in place; returned by get_draft."
+        }
+      ]
+    },
+    {
+      "name": "Comment",
+      "role": "Page-level (footer) comment recording a note about a version's effect, such as the revised due date; it stays visible across later versions and is never part of a version body.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_page_comment (top-level, or a threaded reply when parent_comment_id is supplied); read by list_page_comments and inside get_page. Never versioned, never edited, never removed.",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string",
+          "description": "Comment id (\"204810\")."
+        },
+        {
+          "name": "page_id",
+          "type": "string",
+          "description": "Page the comment hangs on."
+        },
+        {
+          "name": "parent_comment_id",
+          "type": "string",
+          "description": "Parent comment id for a threaded reply, null for a top-level comment."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Account id of the editor who wrote the comment."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant of creation (\"2026-07-20T16:05:00.000Z\")."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Comment status; always \"current\" (no resolve or delete operation is exposed)."
+        },
+        {
+          "name": "body",
+          "type": "object",
+          "description": "Comment body as {\"atlas_doc_format\":{\"representation\":\"atlas_doc_format\",\"value\":\"<JSON string of a doc node wrapping one paragraph>\"}}; the supplied plain text becomes that single paragraph."
+        },
+        {
+          "name": "webui_link",
+          "type": "string",
+          "description": "Relative web path focusing the comment on the page."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_draft_block",
+      "goal": "Add one ordered block to the open draft — for this workflow the single decision block for D-7 citing the filed letter, the channel reply and task MP-148's post-move standing.",
+      "behavior": "Inserts a block of `type` into the draft. `type` must be one of paragraph, heading, bulletList, orderedList, table, panel, codeBlock, rule, decision. `attrs` is validated against the type (heading requires `level` 1-6; decision accepts optional `panel_type` info|note|warning; rule takes no attrs). `content` must be an array of ADF child nodes; list and table nodes require their ADF child types (listItem; tableRow containing tableHeader/tableCell) and a decision block requires an empty content array. `decision` is required for type decision and refused for any other type, validated against the decision payload rules (closed state and workstream sets, date format YYYY-MM-DD, at least one non-task citation, state-specific completeness). `position` defaults to appending after the last block; an out-of-range position is clamped to the end and later blocks shift down. Refuses with 400 VALIDATION_FAILED on an invalid node, attrs, child type or decision payload, naming the offending field; the draft is unchanged. Refuses with 409 CONFLICT when the draft is not open. Returns the full draft record with blocks in order and contiguous positions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft id, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Block node type: paragraph, heading, bulletList, orderedList, table, panel, codeBlock, rule or decision.",
+          "enum": [
+            "paragraph",
+            "heading",
+            "bulletList",
+            "orderedList",
+            "table",
+            "panel",
+            "codeBlock",
+            "rule",
+            "decision"
+          ],
+          "name": "type",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Node attributes; heading requires {\"level\": 1-6}, decision and panel accept an optional {\"panel_type\": \"info\"|\"note\"|\"warning\"}.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "attrs",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered ADF child nodes; must be empty for rule and decision blocks.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": [
+                                        "boolean",
+                                        "integer",
+                                        "string"
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "content",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Decision payload, required only when type is decision. Keys: decision_reference, decision_state (APPROVED|SUSPENDED|WITHDRAWN), decision_date (YYYY-MM-DD), workstream (METER|BILL|PORTAL), effective_date (APPROVED only), task_key, task_list, task_due_date, citations (array of {type, reference} with at least one non-task citation), suspension_reason (SUSPENDED only).",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "0-based insertion index; defaults to the end of the draft body.",
+          "nullable": true,
+          "name": "position",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "open",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0001",
+                "position": 0,
+                "type": "heading",
+                "attrs": {
+                  "level": 1
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision log"
+                  }
+                ],
+                "decision": null
+              },
+              {
+                "block_id": "blk_d1_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    },
+                    {
+                      "type": "channel_reply",
+                      "reference": "MSG-4471"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "add_page_comment",
+      "goal": "Record a page-level note that is not part of any version body — the documentation editor's note about the revised due date — and thread a correction reply when needed.",
+      "behavior": "Creates a footer comment on `page_id` whose plain text `body_text` becomes a single-paragraph ADF doc, with `author_id` set to the signed-in editor and `created_at` to the current clock. When `parent_comment_id` is supplied it must be an existing comment on the same page (else 404 NOT_FOUND) and the new comment is stored as a threaded reply. Commenting never changes the page, its version number or its versions. Refuses with 400 VALIDATION_FAILED when `body_text` is blank and with 404 NOT_FOUND for an unknown page. Returns the created comment.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page to comment on, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-text comment, non-blank, e.g. \"MP-148 revised to due 2026-07-31 per D-7 and TAM-SC-014 (page version 4).\"",
+          "name": "body_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing comment id on the same page to reply under; omit for a top-level comment.",
+          "nullable": true,
+          "name": "parent_comment_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "204810",
+            "status": "current",
+            "pageId": "98310",
+            "parentCommentId": null,
+            "authorId": "557058:9c1f",
+            "createdAt": "2026-07-20T15:48:00.000Z",
+            "body": {
+              "atlas_doc_format": {
+                "representation": "atlas_doc_format",
+                "value": "{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"MP-148 revised to due 2026-07-31 per D-7 and TAM-SC-014 (page version 4).\"}]}]}"
+              }
+            },
+            "_links": {
+              "webui": "/spaces/MP2026DELIVERY/pages/98310/Decision+log?focusedCommentId=204810"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Throw away staged changes so a stale or wrong draft leaves no version behind — the recovery path when the base version moved on or the operator staged the wrong decision.",
+      "behavior": "Sets the open draft `status` to discarded and keeps its staged blocks readable through get_draft for the rest of the session. Consumes no version number and leaves the page and all published versions untouched. Refuses with 409 CONFLICT when the draft is already published or discarded (a published version can only be superseded by a new version), and with 404 NOT_FOUND for an unknown draft. Returns the draft record with its final status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id to discard, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "discarded",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_draft",
+      "goal": "Read the open draft's staged title, change note, base version and ordered blocks so the editor can verify a decision block before publishing, and so an interrupted session can be resumed.",
+      "behavior": "Returns the draft record including `base_version`, `status`, `published_version` and the ordered `blocks`. Works for open, published and discarded drafts so the outcome of a prior publish or discard remains observable. Reads only. Unknown draft_id refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from open_page_draft or get_page's `open_draft_id`.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "open",
+            "author_id": "557058:9c1f",
+            "created_at": "2026-07-20T15:20:00.000Z",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    },
+                    {
+                      "type": "channel_reply",
+                      "reference": "MSG-4471"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_page",
+      "goal": "Read the page at its current version: title, status, current version number and message, the ordered blocks with their decision data, and any open draft id, so the editor knows exactly what a cited version contains before staging a new one.",
+      "behavior": "Returns the page object with `body.atlas_doc_format.value` (the serialized ADF doc string) and the parsed `blocks` array carrying local `block_id`s and any `decision` payload. `open_draft_id` is the id of an existing open draft for this page, else null, so a returning editor can resume. Reads only and never advances a version or changes status. Unknown page_id refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page id from list_space_pages, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "98310",
+            "status": "current",
+            "title": "Decision log",
+            "spaceId": "98306",
+            "parentId": "98307",
+            "parentType": "page",
+            "position": 0,
+            "authorId": "557058:9c1f",
+            "ownerId": "557058:9c1f",
+            "createdAt": "2026-07-09T16:20:00.000Z",
+            "version": {
+              "number": 3,
+              "message": "Added D-6",
+              "minorEdit": false,
+              "authorId": "557058:9c1f",
+              "createdAt": "2026-07-16T22:10:00.000Z"
+            },
+            "body": {
+              "atlas_doc_format": {
+                "representation": "atlas_doc_format",
+                "value": "{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"Decision log\"}]}]}"
+              }
+            },
+            "blocks": [
+              {
+                "block_id": "blk_98310_0001",
+                "position": 0,
+                "type": "heading",
+                "attrs": {
+                  "level": 1
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision log"
+                  }
+                ],
+                "decision": null
+              }
+            ],
+            "open_draft_id": null,
+            "_links": {
+              "webui": "/spaces/MP2026DELIVERY/pages/98310/Decision+log",
+              "editui": "/pages/resumedraft.action?draftId=98310",
+              "tinyui": "/x/AbCdEf"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_page_version",
+      "goal": "Read exactly what a cited version says, including its frozen blocks and decision data, so MeetingDesk's agenda and any later correction can quote version 4 (or check that version 3 is still readable).",
+      "behavior": "Returns the requested version's frozen snapshot: `number`, `message`, `minorEdit`, `authorId`, `createdAt`, `citation_handle`, citable `status` with `superseded_by`/`status_reason`, the serialized `body.atlas_doc_format.value`, and the frozen `blocks`. Superseded and withdrawn versions return their body normally. An unknown page_id or version number refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page id, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based version number to read, e.g. 4.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pageId": "98310",
+            "number": 4,
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minorEdit": false,
+            "authorId": "557058:9c1f",
+            "createdAt": "2026-07-20T15:42:00.000Z",
+            "citation_handle": "98310@4",
+            "status": "current",
+            "superseded_by": null,
+            "status_reason": null,
+            "body": {
+              "atlas_doc_format": {
+                "representation": "atlas_doc_format",
+                "value": "{\"type\":\"doc\",\"version\":1,\"content\":[...]}"
+              }
+            },
+            "blocks": [
+              {
+                "block_id": "blk_98310@4_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    },
+                    {
+                      "type": "channel_reply",
+                      "reference": "MSG-4471"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_page_comments",
+      "goal": "Read the page's comments, including notes written before and after a version was published, so a later reader can see the revised-due-date note even though it never entered a version body.",
+      "behavior": "Returns the page's footer comments oldest-first with `id`, `status`, `parentCommentId`, `authorId`, `createdAt` and the body text; comments persist across versions and are not filtered by version. `limit` defaults to 25 and is clamped to 1-250. Reads only. An unknown page_id refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page id, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-250; values outside the range are clamped. Defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response's `_links.next`.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": "204810",
+                "status": "current",
+                "pageId": "98310",
+                "parentCommentId": null,
+                "authorId": "557058:9c1f",
+                "createdAt": "2026-07-20T15:48:00.000Z",
+                "body": {
+                  "atlas_doc_format": {
+                    "representation": "atlas_doc_format",
+                    "value": "{\"type\":\"doc\",\"version\":1,\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"MP-148 revised to due 2026-07-31 per D-7 and TAM-SC-014 (page version 4).\"}]}]}"
+                  }
+                },
+                "_links": {
+                  "webui": "/spaces/MP2026DELIVERY/pages/98310/Decision+log?focusedCommentId=204810"
+                }
+              }
+            ],
+            "_links": {
+              "base": "https://ridgeline.atlassian.net/wiki",
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_page_versions",
+      "goal": "List a page's published versions newest-first with their citable status, so a peer can confirm which version is current and whether the handle it holds (e.g. 98310@3) has been superseded or withdrawn.",
+      "behavior": "Returns versions in descending `number` order with `citation_handle`, `status`, `superseded_by` and `status_reason`; bodies are omitted to keep the list light. `limit` defaults to 25 and is clamped to 1-250. Reads only; a withdrawal is never triggered by reading. Unknown page_id refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page id, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-250; values outside the range are clamped. Defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response's `_links.next`.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "number": 4,
+                "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+                "minorEdit": false,
+                "authorId": "557058:9c1f",
+                "createdAt": "2026-07-20T15:42:00.000Z",
+                "citation_handle": "98310@4",
+                "status": "current",
+                "superseded_by": null,
+                "status_reason": null
+              },
+              {
+                "number": 3,
+                "message": "Added D-6",
+                "minorEdit": false,
+                "authorId": "557058:9c1f",
+                "createdAt": "2026-07-16T22:10:00.000Z",
+                "citation_handle": "98310@3",
+                "status": "superseded",
+                "superseded_by": 4,
+                "status_reason": null
+              }
+            ],
+            "_links": {
+              "base": "https://ridgeline.atlassian.net/wiki",
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_space_pages",
+      "goal": "Find a page in a space by title — the editor locates \"Decision log\" here — and see each page's current version number before opening it.",
+      "behavior": "Returns a cursor-paginated list of pages in `space_id`, ordered by `position` then id. `title` matches the page title case-insensitively and exactly; omitted, all pages in the space are returned. Each row carries the current `version.number` and `message` so the editor can confirm \"version 3\" before staging. Reads only. An unknown space_id refuses with 404 NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Space id from list_spaces, e.g. \"98306\".",
+          "name": "space_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact page title matched case-insensitively, e.g. \"Decision log\"; omit for all.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-250; values outside the range are clamped. Defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response's `_links.next`.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": "98310",
+                "status": "current",
+                "title": "Decision log",
+                "spaceId": "98306",
+                "parentId": "98307",
+                "position": 0,
+                "version": {
+                  "number": 3,
+                  "message": "Added D-6",
+                  "minorEdit": false,
+                  "authorId": "557058:9c1f",
+                  "createdAt": "2026-07-16T22:10:00.000Z"
+                },
+                "_links": {
+                  "webui": "/spaces/MP2026DELIVERY/pages/98310/Decision+log"
+                }
+              }
+            ],
+            "_links": {
+              "base": "https://ridgeline.atlassian.net/wiki",
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_spaces",
+      "goal": "Resolve the engagement space (\"MP-2026 Delivery\") to the space id and key needed by every page listing and by citation context; the editor starts here because the space name, not an id, is what operators carry between desks.",
+      "behavior": "Returns a cursor-paginated list of spaces, newest key first. `key` matches the space key case-insensitively and exactly; `name` is a case-insensitive substring match on the display name. With neither filter, all spaces are returned. `limit` defaults to 25 and is clamped to 1-250. Reads only; no state change. An unknown key simply returns an empty `results` array with `next: null`.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Space key matched case-insensitively and exactly, e.g. \"MP2026DELIVERY\".",
+          "nullable": true,
+          "name": "key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the space display name, e.g. \"MP-2026\".",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size, 1-250; values outside the range are clamped. Defaults to 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque cursor from a previous response's `_links.next`.",
+          "nullable": true,
+          "name": "cursor",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "results": [
+              {
+                "id": "98306",
+                "key": "MP2026DELIVERY",
+                "name": "MP-2026 Delivery",
+                "type": "global",
+                "status": "current",
+                "homepageId": "98307",
+                "description": {
+                  "plain": {
+                    "value": "",
+                    "representation": "plain"
+                  }
+                },
+                "_links": {
+                  "webui": "/spaces/MP2026DELIVERY"
+                }
+              }
+            ],
+            "_links": {
+              "base": "https://ridgeline.atlassian.net/wiki",
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_page_draft",
+      "goal": "Stage the next version of a page by pinning the version the editor is looking at and copying its title and blocks into an editable draft, without consuming a version number.",
+      "behavior": "Creates one open draft for `page_id` with `base_version` equal to the page's current version, `title` copied from the page, empty `message`, `minor_edit` false, and `blocks` copied from the current version (fresh block ids). Refuses with 409 CONFLICT and the message that a draft is already open, naming the existing `draft_id`, when the page has an open draft; the caller must edit or discard that draft. An unknown page_id refuses with 404 NOT_FOUND. No version number is consumed and the page is unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page to stage a new version of, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "",
+            "minor_edit": false,
+            "status": "open",
+            "author_id": "557058:9c1f",
+            "created_at": "2026-07-20T15:20:00.000Z",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0001",
+                "position": 0,
+                "type": "heading",
+                "attrs": {
+                  "level": 1
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision log"
+                  }
+                ],
+                "decision": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_draft",
+      "goal": "Publish the staged draft as the next numbered page version — the consequential write that turns \"Decision log\" from version 3 into version 4 and produces the citation handle MeetingDesk quotes.",
+      "behavior": "Preconditions: the draft is open, its `message` is non-blank, its `base_version` equals the page's current version, and the staged body passes the publish gate. Gate: the body must contain exactly one decision block per cited `decision_reference` and every decision block must be complete for its state — APPROVED requires `decision_date`, `workstream`, `effective_date`, `task_key`, `task_list`, `task_due_date` and at least one citation of type document or channel_reply; SUSPENDED requires `decision_date`, `workstream`, `suspension_reason`, `task_key`, `task_list`, `task_due_date` recording the unchanged board standing, no `effective_date`, and at least one document or channel_reply citation; WITHDRAWN requires `decision_date`, `workstream`, at least one citation of the withdrawing evidence, and no `task_list` or `task_due_date`. The gate never computes a board fact: `task_list` and `task_due_date` are stored exactly as supplied. On success: creates PageVersion number = base_version + 1 with the frozen blocks and message, sets the previous current version to superseded with `superseded_by` = new number, writes the staged title/message to the page, sets the draft `status` to published with `published_version`, and returns the page object plus `citation_handle`. Refusals (nothing is written, draft stays open): 409 CONFLICT when `base_version` is not the current version or the draft is not open, with detail \"Decision log changed since you opened the draft — reload version N and re-stage\"; 400 VALIDATION_FAILED when `message` is blank or the gate fails, naming the offending field; 404 NOT_FOUND for an unknown draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open, gate-passing draft id, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "id": "98310",
+            "status": "current",
+            "title": "Decision log",
+            "spaceId": "98306",
+            "parentId": "98307",
+            "version": {
+              "number": 4,
+              "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+              "minorEdit": false,
+              "authorId": "557058:9c1f",
+              "createdAt": "2026-07-20T15:42:00.000Z"
+            },
+            "citation_handle": "98310@4",
+            "body": {
+              "atlas_doc_format": {
+                "representation": "atlas_doc_format",
+                "value": "{\"type\":\"doc\",\"version\":1,\"content\":[...]}"
+              }
+            },
+            "blocks": [
+              {
+                "block_id": "blk_98310@4_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    },
+                    {
+                      "type": "channel_reply",
+                      "reference": "MSG-4471"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ],
+            "previous_version_status": {
+              "number": 3,
+              "status": "superseded",
+              "superseded_by": 4
+            },
+            "draft_status": "published",
+            "_links": {
+              "webui": "/spaces/MP2026DELIVERY/pages/98310/Decision+log"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "errors": [
+              {
+                "status": 409,
+                "code": "CONFLICT",
+                "title": "Version conflict",
+                "detail": "Decision log changed since you opened the draft — reload version 4 and re-stage."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_draft_block",
+      "goal": "Drop a staged block that should not reach the next version, e.g. a duplicated or mis-copied block, while the version is still unpublished.",
+      "behavior": "Removes the block and closes the gap so remaining positions stay contiguous 0..n-1. The draft must be open (else 409 CONFLICT) and the block must belong to it (else 404 NOT_FOUND); both refusals leave the draft unchanged. No version number is consumed and no published version is affected. Returns the full draft record with the remaining blocks.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft id, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Block id to remove from that draft.",
+          "name": "block_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "open",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0001",
+                "position": 0,
+                "type": "heading",
+                "attrs": {
+                  "level": 1
+                },
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Decision log"
+                  }
+                ],
+                "decision": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "goal": "Set the staged page title, the version change note and the minor-edit flag that will be written to the page when the draft is published; the message is what a citation of the new version reads.",
+      "behavior": "Applies any supplied `title`, `message` and `minor_edit` to the open draft. Refuses with 400 VALIDATION_FAILED when no field is supplied, when `title` is blank, or when `message` is supplied as blank. Refuses with 409 CONFLICT when the draft is not open. Returns the full draft record (same shape as get_draft) with the applied values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft id, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged page title, non-blank; written to the page at publish.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Non-blank change note cited with the new version, e.g. \"Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31\".",
+          "nullable": true,
+          "name": "message",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Minor-edit flag for the published version; defaults to false.",
+          "nullable": true,
+          "name": "minor_edit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "open",
+            "published_version": null,
+            "blocks": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_block",
+      "goal": "Correct or reorder a block in the open draft, e.g. fix a mis-typed due date or move the D-7 block, before anything is published and without consuming a version number.",
+      "behavior": "Applies any supplied `attrs`, `content`, `decision` or `position` to the addressed block, revalidating the block exactly as add_draft_block does. Supplying `decision` on a non-decision block, or `attrs.level` outside 1-6, refuses with 400 VALIDATION_FAILED. Refuses with 400 VALIDATION_FAILED when no field is supplied. Refuses with 404 NOT_FOUND when `block_id` is not in the draft, and with 409 CONFLICT when the draft is not open. Moving a block to `position` shifts the others so positions stay contiguous 0..n-1. Returns the full draft record with the corrected block.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft id, e.g. \"draft_98310_1\".",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Block id inside that draft, e.g. \"blk_draft_98310_1_0004\".",
+          "name": "block_id",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement node attributes for the block, validated against its type.",
+          "additionalProperties": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "nullable": true,
+          "name": "attrs",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement ordered child ADF nodes for the block.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "integer"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": [
+                                        "boolean",
+                                        "integer",
+                                        "string"
+                                      ]
+                                    }
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "content",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement decision payload (same keys as add_draft_block); only valid on a block whose type is decision.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New 0-based position among top-level blocks; others shift to stay contiguous.",
+          "nullable": true,
+          "name": "position",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_98310_1",
+            "page_id": "98310",
+            "base_version": 3,
+            "title": "Decision log",
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "minor_edit": false,
+            "status": "open",
+            "published_version": null,
+            "blocks": [
+              {
+                "block_id": "blk_d1_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    },
+                    {
+                      "type": "channel_reply",
+                      "reference": "MSG-4471"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_page_version",
+      "goal": "Retire the latest published version with a reason so peers holding its citation handle can see it is no longer current, while its body stays readable — the local recovery path for a version published on wrong evidence.",
+      "behavior": "Only the current (latest) version of a page may be withdrawn. Sets its `status` to withdrawn with the supplied `status_reason` and `status_changed_at`, leaving number, message, author, body and frozen blocks untouched; the page stays `current`, its comments and earlier versions stay readable, and the next publish still takes the next integer (no number is reused). Refuses with 409 CONFLICT when the target version is not the page's current version (already superseded or withdrawn), with 404 NOT_FOUND for an unknown page or version, and with 400 VALIDATION_FAILED when `reason` is blank. Returns the version record with its new citable status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Page id, e.g. \"98310\".",
+          "name": "page_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of the version to withdraw; must be the page's current version, e.g. 4.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank reason recorded on the version, e.g. \"Client withdrew TAM-SC-014 pending finance sign-off\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pageId": "98310",
+            "page_status": "current",
+            "citation_handle": "98310@4",
+            "number": 4,
+            "message": "Added D-7 — MP-148 moved to Sprint 12, due 2026-07-31",
+            "createdAt": "2026-07-20T15:42:00.000Z",
+            "status": "withdrawn",
+            "superseded_by": null,
+            "status_reason": "Client withdrew TAM-SC-014 pending finance sign-off",
+            "status_changed_at": "2026-07-21T16:10:00.000Z",
+            "blocks": [
+              {
+                "block_id": "blk_98310@4_0004",
+                "position": 3,
+                "type": "decision",
+                "attrs": {
+                  "panel_type": "info"
+                },
+                "content": [],
+                "decision": {
+                  "decision_reference": "D-7",
+                  "decision_state": "APPROVED",
+                  "decision_date": "2026-07-16",
+                  "workstream": "METER",
+                  "effective_date": "2026-07-20",
+                  "task_key": "MP-148",
+                  "task_list": "Sprint 12",
+                  "task_due_date": "2026-07-31",
+                  "citations": [
+                    {
+                      "type": "document",
+                      "reference": "FR-DOC-000118"
+                    }
+                  ],
+                  "suspension_reason": null
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

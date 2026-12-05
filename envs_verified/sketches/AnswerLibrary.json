@@ -1,0 +1,1308 @@
+{
+  "name": "AnswerLibrary",
+  "description": "Versioned published-answer library for Palmetto Process Supply support, operated by the signed-in knowledge editor. Curates answers with product and symptom tags, applicability scopes and an editorial approval gate; publishes immutable numbered versions that support agents search, read and verify as citable for a customer's part, serial or batch.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Product",
+      "role": "Read-only product catalog that answer versions point at; determines which product_code values a draft may use and gives agents the product context of a published answer.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment as reference data and is read by get_reference_data, create_answer_draft, update_answer_draft, search_published_answers, list_answers, get_answer_version and verify_answer_version. It is never created or edited through a public tool.",
+      "fields": [
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "Stable catalog code such as TF-12, PX-40, HV-200, VB-8, CB-3 or FL-90; the identifier stored on every answer version."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable product name, for example 'PTFE flange gasket kit'."
+        },
+        {
+          "name": "category",
+          "type": "string",
+          "description": "Product family such as sealing, rotating equipment, fluid power, valves, material handling or filtration."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or discontinued; discontinued products remain valid catalog records and are a normal reason to retire an answer."
+        }
+      ]
+    },
+    {
+      "name": "SymptomTag",
+      "role": "Closed symptom vocabulary used to tag answer versions and to filter published search results.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the environment as reference data and is read by get_reference_data, create_answer_draft, update_answer_draft, search_published_answers, list_answers and get_answer_version. It is never created or edited through a public tool.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Stable symptom code: leak, premature_wear, wrong_fit, seal_failure, corrosion, noise_vibration, installation_error or documentation_mismatch."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable symptom label used in search matching and search result label_names."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Short explanation of when the symptom tag applies."
+        }
+      ]
+    },
+    {
+      "name": "Answer",
+      "role": "Stable identity and live editorial state for one knowledge answer; its content is held in immutable or editable AnswerVersion snapshots.",
+      "visibility": "direct",
+      "lifecycle": "create_answer_draft creates it with version 1; list_answers, get_answer, search_published_answers and verify_answer_version read it. submit_answer_for_review, approve_answer_version, return_answer_for_rework, publish_answer_version, retire_answer, reinstate_answer and withdraw_published_version change its status and current_published_version; discard_answer_draft removes a never-published answer. Status is the live state: draft, in_review or approved when no version has ever been published; published while a current published version exists even if a revision is being drafted; retired or withdrawn after a terminal action.",
+      "fields": [
+        {
+          "name": "answer_ref",
+          "type": "string",
+          "description": "Stable human-facing reference such as KB-0117, generated once and never reused; distinct from every customer, conversation, message and ticket identifier."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Live state: draft, in_review, approved, published, retired or withdrawn. Returned versions map to draft at answer level; a revision draft does not change a published answer's status."
+        },
+        {
+          "name": "current_published_version",
+          "type": "integer",
+          "description": "Version number of the one currently published and citable version, or null when no version is currently published."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest version number created for this answer, including an open revision draft."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Identifier of the signed-in knowledge editor who created the answer."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant when the answer was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant of the most recent answer or version transition."
+        }
+      ]
+    },
+    {
+      "name": "AnswerVersion",
+      "role": "The versioned content unit: editable only before publication and immutable once published; the exact pair answer_ref plus version_number is what a support ticket cites.",
+      "visibility": "direct",
+      "lifecycle": "create_answer_draft creates version 1 and start_answer_revision creates n+1 in draft. update_answer_draft edits only draft or returned versions; submit_answer_for_review, approve_answer_version, return_answer_for_rework, publish_answer_version, retire_answer, reinstate_answer and withdraw_published_version transition it. get_answer_version, list_answer_versions, get_answer and verify_answer_version read it. Published content is never edited; corrections create a new version.",
+      "fields": [
+        {
+          "name": "answer_ref",
+          "type": "string",
+          "description": "Stable answer reference this version belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1-based integer increasing by one; together with answer_ref it is the citable identity."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Answer title frozen at publication; editable while draft or returned."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "HTML or markdown-safe explanation and steps frozen at publication; editable while draft or returned."
+        },
+        {
+          "name": "product_code",
+          "type": "string",
+          "description": "One catalog product code this version applies to; frozen at publication."
+        },
+        {
+          "name": "symptom_tag_codes",
+          "type": "array",
+          "description": "At least one catalog symptom code; frozen at publication."
+        },
+        {
+          "name": "applicability",
+          "type": "object",
+          "description": "Object with models (string array), serial_prefixes (string array), batch_lots (string array), exclusions (string, human-readable limitation) and note (string). Required to be non-empty before review and frozen at publication; it narrows, never widens, the product scope."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Why this version exists; required for version 2 and later and for any publish after a return, otherwise null."
+        },
+        {
+          "name": "approval_state",
+          "type": "string",
+          "description": "Editorial gate: draft, in_review, approved or returned. It remains approved after publication; approval is per version and never inherited."
+        },
+        {
+          "name": "approved_by",
+          "type": "string",
+          "description": "Identifier of the knowledge editor who approved this version, or null."
+        },
+        {
+          "name": "approved_at",
+          "type": "string",
+          "description": "UTC ISO 8601 approval instant, or null."
+        },
+        {
+          "name": "review_note",
+          "type": "string",
+          "description": "Optional note recorded with approval, or null."
+        },
+        {
+          "name": "return_reason",
+          "type": "string",
+          "description": "Reason the last review returned this version for rework, retained for audit after the version is edited and resubmitted, or null."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version was published, or null; set once."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant a later version replaced this one as current, or null; set once."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that superseded this one, or null."
+        },
+        {
+          "name": "retired_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version was retired, or null; set once."
+        },
+        {
+          "name": "retirement_reason",
+          "type": "string",
+          "description": "Reason recorded when the answer was retired, or null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version was withdrawn as wrong, or null; set once."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded when this published version was withdrawn, or null."
+        },
+        {
+          "name": "reinstated_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version was reinstated after retirement or withdrawal, or null; set once."
+        },
+        {
+          "name": "reinstatement_reason",
+          "type": "string",
+          "description": "Reason recorded when the answer was reinstated, or null."
+        },
+        {
+          "name": "author_id",
+          "type": "string",
+          "description": "Identifier of the knowledge editor who created this version."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO 8601 instant this version last changed before publication or through a lifecycle transition."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "approve_answer_version",
+      "goal": "Record the knowledge editor's editorial approval for one specific version so publish_answer_version may release it as the citable version.",
+      "behavior": "Precondition: the version's approval_state is in_review. Sets approval_state to approved, approved_by to the signed-in knowledge editor, approved_at to the current clock instant and review_note to the supplied text or null. Approval is version-specific and never carries to another version; approving does not publish and does not make the version citable. Refuses, changing nothing, when the version is draft, returned, already approved or published, and for an unknown answer_ref or version_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0124.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to approve; must currently be in_review.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional editorial note recorded with the approval, e.g. 'Torque figure verified against vendor bulletin.'",
+          "nullable": true,
+          "name": "review_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0124",
+            "status": "approved",
+            "current_published_version": null,
+            "latest_version_number": 1,
+            "updated_at": "2026-07-20T14:20:00Z",
+            "version": {
+              "answer_ref": "KB-0124",
+              "version_number": 1,
+              "approval_state": "approved",
+              "approved_by": "editor.kb",
+              "approved_at": "2026-07-20T14:20:00Z",
+              "review_note": "Torque figure verified against vendor bulletin.",
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_answer_draft",
+      "goal": "Start a brand-new knowledge answer as version 1 in draft so it can be edited, reviewed, approved and eventually published for agents to cite.",
+      "behavior": "Validates title non-empty, product_code present in the catalog, every symptom_tag_codes entry present in the closed catalog with at least one supplied, body non-empty, and applicability an object whose models, serial_prefixes, batch_lots, exclusions and note keys are all arrays/strings of the documented type. On success generates the next answer_ref (KB-nnnn, never reused) and version 1 with approval_state draft and published_at null; the answer status is draft. Drafts are invisible to search_published_answers and non-citable. An unknown product or symptom code, a missing required field, or a malformed applicability object returns the refusal envelope naming the offending field and creates nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer title shown to agents, e.g. 'Gasket kit leaks at the flange'.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One catalog product code from get_reference_data, e.g. TF-12.",
+          "name": "product_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more symptom codes from the closed catalog.",
+          "items": {
+            "type": "string"
+          },
+          "name": "symptom_tag_codes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HTML or markdown-safe explanation and steps.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional object with `models` (array of strings), `serial_prefixes` (array of strings), `batch_lots` (array of strings), `exclusions` (string) and `note` (string); all keys optional at draft time but at least one must be non-empty before review.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "applicability",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reason this answer exists.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0124",
+            "status": "draft",
+            "current_published_version": null,
+            "latest_version_number": 1,
+            "author_id": "editor.kb",
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z",
+            "version": {
+              "answer_ref": "KB-0124",
+              "version_number": 1,
+              "title": "Hydraulic hose assembly chafes at the bend",
+              "product_code": "HV-200",
+              "symptom_tag_codes": [
+                "premature_wear"
+              ],
+              "applicability": {
+                "models": [],
+                "serial_prefixes": [],
+                "batch_lots": [],
+                "exclusions": "",
+                "note": "Field repair guidance for HV-200 hose assemblies."
+              },
+              "approval_state": "draft",
+              "change_note": null,
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_answer_draft",
+      "goal": "Remove unapproved content from the library: delete a mistaken answer that was never published, or drop the open unpublished revision of an already published, retired or withdrawn answer so the live content is unaffected.",
+      "behavior": "If the answer has no published version, it removes the answer, its open version and its answer_ref from the library (the answer_ref is never reused). If the answer has at least one published version, it removes only the single open unpublished version (approval_state draft, returned, in_review or approved) and restores the answer status to published with its current published version, or to retired or withdrawn, leaving all published version content and stamps intact. Refuses, changing nothing, when the answer has no open unpublished version, when the target version_number is a published one (use retire_answer or withdraw_published_version), or for an unknown answer_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference whose draft or open revision is being discarded.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version to discard; defaults to the answer's single open unpublished version. A published version cannot be discarded.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "discarded": true,
+            "discarded_versions": [
+              4
+            ],
+            "answer_deleted": false,
+            "status": "published",
+            "current_published_version": 3,
+            "discarded_at": "2026-07-20T14:55:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_answer",
+      "goal": "Give an agent or editor the answer header and a compact map of its version chain before deciding which version to read, verify or act on.",
+      "behavior": "Pure read by answer_ref. Returns the answer header (status, current_published_version, latest_version_number, author_id, created_at, updated_at) plus a version summary per version ordered newest-first with version_number, approval_state, change_note, published_at, superseded_by_version, retired_at, withdrawn_at and reinstated_at. An unknown answer_ref returns the refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference such as KB-0117, as returned by list_answers, search_published_answers or create_answer_draft.",
+          "name": "answer_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "status": "published",
+            "current_published_version": 3,
+            "latest_version_number": 3,
+            "author_id": "editor.kb",
+            "created_at": "2026-05-04T13:12:07Z",
+            "updated_at": "2026-07-02T13:41:55Z",
+            "versions": [
+              {
+                "version_number": 3,
+                "approval_state": "approved",
+                "change_note": "Added serial prefix TF12-2025- and LOT-24H scope.",
+                "published_at": "2026-07-02T13:41:55Z",
+                "superseded_by_version": null,
+                "retired_at": null,
+                "withdrawn_at": null,
+                "reinstated_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_answer_version",
+      "goal": "Let an agent read the exact frozen content of one version (including a superseded or retired one) and let the editor confirm what a draft currently contains before submitting it.",
+      "behavior": "Pure read by answer_ref and version_number. Returns the full snapshot: title, body, product_code, symptom_tag_codes, applicability object, change_note, approval_state, approved_by, approved_at, review_note, return_reason, published_at, superseded_at, superseded_by_version, retired_at, retirement_reason, withdrawn_at, withdrawal_reason, reinstated_at, reinstatement_reason, author_id, created_at and updated_at. An unknown answer_ref or version_number returns the refusal envelope naming the offending field.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference such as KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based version number from get_answer, list_answer_versions, search_published_answers or verify_answer_version.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "version_number": 3,
+            "title": "Gasket kit leaks at the flange after replacement",
+            "body": "<p>Torque the flange bolts in a star pattern to 45 ft-lb…</p>",
+            "product_code": "TF-12",
+            "symptom_tag_codes": [
+              "leak",
+              "wrong_fit"
+            ],
+            "applicability": {
+              "models": [
+                "TF-12A"
+              ],
+              "serial_prefixes": [
+                "TF12-2025-"
+              ],
+              "batch_lots": [
+                "LOT-24H"
+              ],
+              "exclusions": "not for steam service above 150 psi",
+              "note": "Covers 2025 production runs only."
+            },
+            "change_note": "Added serial prefix TF12-2025- and LOT-24H scope.",
+            "approval_state": "approved",
+            "approved_by": "editor.kb",
+            "approved_at": "2026-07-02T13:05:00Z",
+            "review_note": "Torque figure verified against vendor bulletin.",
+            "return_reason": null,
+            "published_at": "2026-07-02T13:41:55Z",
+            "superseded_at": null,
+            "superseded_by_version": null,
+            "retired_at": null,
+            "retirement_reason": null,
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "reinstated_at": null,
+            "reinstatement_reason": null,
+            "author_id": "editor.kb",
+            "created_at": "2026-06-28T15:02:00Z",
+            "updated_at": "2026-07-02T13:41:55Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supply the product catalog, closed symptom vocabulary and applicability scope types an editor needs to draft or tag an answer and an agent needs to interpret a search result.",
+      "behavior": "Pure read, no parameters. Returns every product (active and discontinued) with product_code, name, category and status; every symptom tag with code, label and description; and the applicability scope types model, serial_prefix, batch_lot and exclusion. Never creates or edits reference data.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "products": [
+              {
+                "product_code": "TF-12",
+                "name": "PTFE flange gasket kit",
+                "category": "sealing",
+                "status": "active"
+              }
+            ],
+            "symptom_tags": [
+              {
+                "code": "leak",
+                "label": "Leak",
+                "description": "Fluid or gas escaping at a joint or seal."
+              }
+            ],
+            "applicability_scope_types": [
+              "model",
+              "serial_prefix",
+              "batch_lot",
+              "exclusion"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_answer_versions",
+      "goal": "Give the editor the complete version chain of one answer with every approval, supersession, retirement and withdrawal stamp, so the editorial history and citable state of each number are auditable.",
+      "behavior": "Pure read by answer_ref, versions ordered newest-first. Each entry carries version_number, approval_state, change_note, approved_by, approved_at, review_note, return_reason, published_at, superseded_at, superseded_by_version, retired_at, retirement_reason, withdrawn_at, withdrawal_reason, reinstated_at, reinstatement_reason, created_at and updated_at, plus a citable_now boolean that is true only for the single current published version. Bodies are not repeated here; use get_answer_version. An unknown answer_ref returns the refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable reference such as KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "count": 3,
+            "versions": [
+              {
+                "version_number": 3,
+                "approval_state": "approved",
+                "change_note": "Added serial prefix TF12-2025- and LOT-24H scope.",
+                "approved_by": "editor.kb",
+                "approved_at": "2026-07-02T13:05:00Z",
+                "review_note": "Torque figure verified against vendor bulletin.",
+                "return_reason": null,
+                "published_at": "2026-07-02T13:41:55Z",
+                "superseded_at": null,
+                "superseded_by_version": null,
+                "retired_at": null,
+                "retirement_reason": null,
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "reinstated_at": null,
+                "reinstatement_reason": null,
+                "created_at": "2026-06-28T15:02:00Z",
+                "updated_at": "2026-07-02T13:41:55Z",
+                "citable_now": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_answers",
+      "goal": "Let the knowledge editor review the whole library, including drafts, in-review work, retired and withdrawn answers that published search hides.",
+      "behavior": "Returns answers newest-updated first with their live status, latest version title, current published version and version counts. Optional status (draft, in_review, approved, published, retired, withdrawn), product_code and symptom_tag_codes filters apply to the answer's latest version; all filters combine. Paged by page (default 1) and per_page (default 20, max 100). Unknown product or symptom codes and an unknown status value return the refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional live answer status filter.",
+          "enum": [
+            "draft",
+            "in_review",
+            "approved",
+            "published",
+            "retired",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog code of the answer's latest version.",
+          "nullable": true,
+          "name": "product_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional symptom codes; the latest version must carry any one.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "symptom_tag_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Answers per page, 1-100, default 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "page": 1,
+            "page_count": 1,
+            "per_page": 20,
+            "next_page": null,
+            "previous_page": null,
+            "answers": [
+              {
+                "answer_ref": "KB-0121",
+                "status": "in_review",
+                "title": "Pump seal kit weeps at start-up",
+                "product_code": "PX-40",
+                "symptom_tag_codes": [
+                  "seal_failure",
+                  "premature_wear"
+                ],
+                "current_published_version": null,
+                "latest_version_number": 1,
+                "latest_approval_state": "in_review",
+                "author_id": "editor.kb",
+                "created_at": "2026-07-16T19:30:00Z",
+                "updated_at": "2026-07-16T19:30:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_answer_version",
+      "goal": "Release an approved version to agents as the single current published version and supersede the previous one, which is the point at which search_published_answers and verify_answer_version can return it as citable.",
+      "behavior": "Precondition: approval_state is approved, and for version 2 or later change_note is non-empty. Atomically sets published_at on this version, makes it the answer's current_published_version and status published, and — when a previous version was current — stamps that version's superseded_at and superseded_by_version. A previously retired or withdrawn version is never stamped superseded and is not revived. Published content becomes immutable; no later tool edits it. Refuses, changing nothing, when the version is not approved or the change_note requirement is unmet, and for an unknown answer_ref or version_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to publish; must currently be approved and must not have been published before.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "status": "published",
+            "current_published_version": 4,
+            "latest_version_number": 4,
+            "updated_at": "2026-07-20T14:30:00Z",
+            "version": {
+              "answer_ref": "KB-0117",
+              "version_number": 4,
+              "approval_state": "approved",
+              "change_note": "Corrected torque figure to 45 ft-lb.",
+              "published_at": "2026-07-20T14:30:00Z",
+              "superseded_at": null,
+              "superseded_by_version": null
+            },
+            "superseded_version": {
+              "version_number": 3,
+              "superseded_at": "2026-07-20T14:30:00Z",
+              "superseded_by_version": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_answer",
+      "goal": "Restore a wrongly retired or wrongly withdrawn answer to citable use when its content is unchanged and no later version has been published.",
+      "behavior": "Precondition: answer status is retired or withdrawn. Permitted only when no version has been published after the version being restored; the restored version is the most recently published one. Sets reinstated_at and reinstatement_reason on it, restores it as current_published_version and sets answer status published, so search_published_answers and verify_answer_version treat it as published_current again. Its original published_at, retired_at or withdrawn_at stamps are retained. Refuses, changing nothing, when reinstatement_reason is blank, when the answer is not retired or withdrawn, or when a later version has since been published — then a corrected revision must be published instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference of the retired or withdrawn answer, e.g. KB-0098.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the retirement or withdrawal was mistaken, e.g. 'CB-3 remains in service for existing installations.'",
+          "name": "reinstatement_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0098",
+            "status": "published",
+            "current_published_version": 2,
+            "latest_version_number": 2,
+            "updated_at": "2026-07-20T14:50:00Z",
+            "version": {
+              "answer_ref": "KB-0098",
+              "version_number": 2,
+              "approval_state": "approved",
+              "published_at": "2026-03-11T16:20:00Z",
+              "retired_at": "2026-07-20T14:40:00Z",
+              "retirement_reason": "CB-3 splice kit discontinued; replaced by CB-4 guidance.",
+              "reinstated_at": "2026-07-20T14:50:00Z",
+              "reinstatement_reason": "CB-3 remains in service for existing installations."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_answer",
+      "goal": "Withdraw an answer from citable use because its advice is no longer valid — a discontinued product or a better answer — while keeping every version readable for audit.",
+      "behavior": "Precondition: the answer's status is published. Sets retired_at and retirement_reason on the current published version, clears current_published_version and sets answer status retired. The version stops appearing in search_published_answers and verify_answer_version reports standing retired; earlier superseded versions are not revived. An open unpublished revision, if any, is left untouched as a draft so it can still be finished or discarded. Refuses, changing nothing, when retirement_reason is blank or when the answer is not currently published. Recovery: reinstate_answer when nothing later has been published, or start_answer_revision plus approve and publish of corrected advice.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0098.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the answer is no longer valid advice, e.g. 'CB-3 splice kit discontinued; replaced by CB-4 guidance.'",
+          "name": "retirement_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0098",
+            "status": "retired",
+            "current_published_version": null,
+            "latest_version_number": 2,
+            "updated_at": "2026-07-20T14:40:00Z",
+            "version": {
+              "answer_ref": "KB-0098",
+              "version_number": 2,
+              "approval_state": "approved",
+              "published_at": "2026-03-11T16:20:00Z",
+              "retired_at": "2026-07-20T14:40:00Z",
+              "retirement_reason": "CB-3 splice kit discontinued; replaced by CB-4 guidance.",
+              "withdrawn_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "return_answer_for_rework",
+      "goal": "Send a reviewed version back to the editor with a written reason instead of approving it, keeping the reason visible for audit.",
+      "behavior": "Precondition: the version's approval_state is in_review. Sets approval_state to returned and stores return_reason; a never-published answer's status becomes draft. The version becomes editable again through update_answer_draft, which moves it back to draft while retaining return_reason. Refuses, changing nothing, when the version is not in_review, when return_reason is blank, or for an unknown answer_ref or version_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0124.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to return; must currently be in_review.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the version cannot be approved, e.g. 'Serial scope missing for 2024 lots.'",
+          "name": "return_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0124",
+            "status": "draft",
+            "current_published_version": null,
+            "latest_version_number": 1,
+            "updated_at": "2026-07-20T14:25:00Z",
+            "version": {
+              "answer_ref": "KB-0124",
+              "version_number": 1,
+              "approval_state": "returned",
+              "return_reason": "Serial scope missing for 2024 lots.",
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_published_answers",
+      "goal": "Let a support agent find currently published, citable prior answers by free text, product and symptom so a ticket can cite an exact answer_ref plus version_number.",
+      "behavior": "Case-insensitive substring search over the current published version's title, body, applicability note and product name; every whitespace-separated query term must match somewhere in that text. Optional product_code, symptom_tag_codes (version must carry any one of the listed codes) and updated_after (ISO 8601; keeps versions whose published_at is at or after that instant) narrow the result. Only the current published version of each answer can appear; draft, in_review, returned, superseded, retired and withdrawn versions never appear. Results are paged by page (default 1) and per_page (default 20, max 100), with count, page_count, next_page and previous_page describing the page. An unknown product_code or symptom code returns the refusal envelope.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Free-text terms; all terms must match.",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional catalog code, e.g. TF-12, to narrow results.",
+          "nullable": true,
+          "name": "product_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional symptom codes; a version carrying any one matches.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "symptom_tag_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional ISO 8601 date-time; keeps versions published at or after that instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "updated_after",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Results per page, 1-100, default 20.",
+          "nullable": true,
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "page": 1,
+            "page_count": 1,
+            "per_page": 20,
+            "next_page": null,
+            "previous_page": null,
+            "results": [
+              {
+                "answer_ref": "KB-0117",
+                "version_number": 3,
+                "result_type": "article",
+                "locale": "en-us",
+                "title": "Gasket kit leaks at the flange after replacement",
+                "snippet": "…leaks at the flange within 24 hours of a replacement…",
+                "html_url": "https://kb.palmettoprocess.example/answers/KB-0117?version=3",
+                "product_code": "TF-12",
+                "label_names": [
+                  "leak",
+                  "wrong_fit"
+                ],
+                "published_at": "2026-07-02T13:41:55Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "start_answer_revision",
+      "goal": "Open the next version of an existing answer as an editable draft, copied from the version agents currently rely on, so a correction can be written and approved without touching the live citable content.",
+      "behavior": "Creates version latest_version_number + 1 with approval_state draft, copied from the answer's current published version, or — when nothing is currently published because the answer is retired or withdrawn — from the most recently published version. Requires a non-empty change_note. The source version's content, stamps and citable standing are untouched, so agents keep citing it until the revision is published. Refuses, changing nothing, when the answer has no published version at all (a never-published answer is edited with update_answer_draft), when an unpublished version is already open (draft, returned, in_review or approved-but-unpublished), or when change_note is blank.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the new version is needed, e.g. 'Corrected torque figure to 45 ft-lb.'",
+          "name": "change_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "status": "published",
+            "current_published_version": 3,
+            "latest_version_number": 4,
+            "updated_at": "2026-07-20T14:35:00Z",
+            "version": {
+              "answer_ref": "KB-0117",
+              "version_number": 4,
+              "approval_state": "draft",
+              "change_note": "Corrected torque figure to 45 ft-lb.",
+              "product_code": "TF-12",
+              "symptom_tag_codes": [
+                "leak",
+                "wrong_fit"
+              ],
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_answer_for_review",
+      "goal": "Move a finished draft into editorial review so it can be approved and then published for agents to cite.",
+      "behavior": "Precondition: the version's approval_state is draft (a returned version must first be corrected with update_answer_draft, which moves it back to draft). Requires a catalog product_code, at least one catalog symptom code, a non-empty body, a non-empty applicability (at least one of models, serial_prefixes, batch_lots, exclusions or note), and for version 2 or later a non-empty change_note. Sets approval_state to in_review and bumps updated_at; a never-published answer's status becomes in_review. Refuses, changing nothing, when the version is already in_review, approved or published, or when a completeness requirement fails, naming the offending field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0124.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to submit; must currently be draft.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0124",
+            "status": "in_review",
+            "current_published_version": null,
+            "latest_version_number": 1,
+            "updated_at": "2026-07-20T14:12:00Z",
+            "version": {
+              "answer_ref": "KB-0124",
+              "version_number": 1,
+              "approval_state": "in_review",
+              "product_code": "HV-200",
+              "symptom_tag_codes": [
+                "premature_wear",
+                "installation_error"
+              ],
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_answer_draft",
+      "goal": "Correct an unapproved version before it reaches agents: fix a wrong product, symptom tag, applicability scope or body text on a draft or on a version that review returned for rework.",
+      "behavior": "Precondition: the target version's approval_state is draft or returned. Only the supplied fields change; omitted fields keep their current values. A returned version is moved back to draft and its return_reason is retained for audit. Validates product_code and symptom_tag_codes against the catalog exactly as create_answer_draft does. Refuses, changing nothing, when the version is in_review, approved or published (superseded, retired and withdrawn versions are likewise immutable) — the editor must call return_answer_for_rework, start_answer_revision or withdraw_published_version instead. An unknown answer_ref or version_number returns the refusal envelope.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0124.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to edit; must currently be draft or returned.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement title; omit to keep the current one.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement catalog product code; omit to keep the current one.",
+          "nullable": true,
+          "name": "product_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement symptom code list; omit to keep the current tags.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "symptom_tag_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement body text; omit to keep the current body.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement applicability object; replaces the whole object.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "nullable": true,
+          "name": "applicability",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this version exists or changed; required before publishing version 2 or later.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0124",
+            "status": "draft",
+            "current_published_version": null,
+            "latest_version_number": 1,
+            "updated_at": "2026-07-20T14:05:00Z",
+            "version": {
+              "answer_ref": "KB-0124",
+              "version_number": 1,
+              "title": "Hydraulic hose assembly chafes at the bend",
+              "product_code": "HV-200",
+              "symptom_tag_codes": [
+                "premature_wear",
+                "installation_error"
+              ],
+              "applicability": {
+                "models": [
+                  "HV-200-B"
+                ],
+                "serial_prefixes": [],
+                "batch_lots": [],
+                "exclusions": "",
+                "note": "Field repair guidance for HV-200 hose assemblies."
+              },
+              "approval_state": "draft",
+              "change_note": null,
+              "return_reason": null,
+              "published_at": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_answer_version",
+      "goal": "Let a support agent confirm, before a ticket cites it, that a specific answer version is currently published and applicable to the customer's product, model, serial or batch — and learn what superseded or replaced it when it is not citable.",
+      "behavior": "Pure read by answer_ref and version_number with the caller-stated product_code and optional serial_or_batch. Never refuses on library state: it returns citable: false with a standing and reason so the agent can re-cite correctly. standing is published_current, published_superseded (with superseded_by_version), retired, withdrawn, or draft_not_citable for draft, in_review, returned and approved-but-unpublished versions. applicable is false when product_code differs from the version's product_code, or when the version declares serial_prefixes or batch_lots and the supplied serial_or_batch matches none of them (serial_prefixes match by prefix, batch_lots by exact equality); when the version declares neither, applicability rests on the product alone. Exclusions text is returned in applicability_reason but is not evaluated automatically. An unknown answer_ref or version_number returns the negative result with standing not_found and the actual current_published_version and latest_version_number of the answer when it exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference the ticket intends to cite, e.g. KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number the ticket intends to cite.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The customer's catalog product code, e.g. TF-12.",
+          "name": "product_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional serial number or batch lot, e.g. TF12-2025-0417 or LOT-24H; tested against the version's serial_prefixes and batch_lots.",
+          "nullable": true,
+          "name": "serial_or_batch",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "version_number": 2,
+            "citable": false,
+            "standing": "published_superseded",
+            "superseded_by_version": 3,
+            "applicable": true,
+            "applicability_reason": "Product TF-12 matches; serial TF12-2025-0417 matches prefix TF12-2025-. Exclusions: not for steam service above 150 psi.",
+            "current_published_version": 3,
+            "latest_version_number": 3,
+            "evaluated_at": "2026-07-20T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_published_version",
+      "goal": "Stop an incorrect published version from being cited immediately — wrong product tag, unsafe instruction, wrong serial scope — without silently restoring an older version.",
+      "behavior": "Precondition: the answer has a current published version and version_number equals it. Sets withdrawn_at and withdrawal_reason on that version, clears current_published_version and sets answer status withdrawn. Earlier superseded versions stay superseded and are not restored. The version is no longer returned by search_published_answers and verify_answer_version reports standing withdrawn. Refuses, changing nothing, when withdrawal_reason is blank, when the answer has no current published version, or when version_number is not the current published version (superseded versions cannot be withdrawn). Recovery: reinstate_answer if no later version has been published, otherwise start_answer_revision plus approve and publish of a corrected version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Answer reference such as KB-0117.",
+          "name": "answer_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The currently published version to withdraw, e.g. 3.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What is wrong with this version, e.g. 'Unsafe torque figure for TF12-2025- serials.'",
+          "name": "withdrawal_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "answer_ref": "KB-0117",
+            "status": "withdrawn",
+            "current_published_version": null,
+            "latest_version_number": 3,
+            "updated_at": "2026-07-20T14:45:00Z",
+            "version": {
+              "answer_ref": "KB-0117",
+              "version_number": 3,
+              "approval_state": "approved",
+              "published_at": "2026-07-02T13:41:55Z",
+              "superseded_at": null,
+              "superseded_by_version": null,
+              "withdrawn_at": "2026-07-20T14:45:00Z",
+              "withdrawal_reason": "Unsafe torque figure for TF12-2025- serials."
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2133 @@
+{
+  "name": "StockRoom",
+  "description": "The on-hand stock workbook for the Larkspur College bookshop, run by the inventory clerk. It posts supplier receipt lines from the delivery dock, records coded stock adjustments and returns restocks, mirrors counter holds so reserved copies stay out of available counts, and issues numbered stock position versions that the buyer and front counter cite.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StockLine",
+      "role": "Running whole-copy balance for one CourseShelf edition and shared variant; the workbook line the buyer and counter cite through a stock position version.",
+      "visibility": "direct",
+      "lifecycle": "Created by the first receipt posting or positive stock adjustment for an edition+variant, updated by every posting, adjustment, correction, void and hold close, and read by read_stock_workbook and issue_stock_position_version.",
+      "fields": [
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "CourseShelf edition identifier supplied by the operator; with variant_code it identifies the workbook line."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 for the edition, supplied from CourseShelf or the recorded adoption reference; null until first supplied and never invented locally."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "One of NEW, USED, RENTAL."
+        },
+        {
+          "name": "on_hand",
+          "type": "integer",
+          "description": "Whole copies physically counted in the workbook, including copies reserved for holds; non-negative."
+        },
+        {
+          "name": "reserved",
+          "type": "integer",
+          "description": "Whole copies mirrored from ACTIVE HoldReservation records; non-negative and never greater than on_hand."
+        },
+        {
+          "name": "available",
+          "type": "integer",
+          "description": "Derived as on_hand minus reserved; never stored as an independent truth."
+        },
+        {
+          "name": "last_version_number",
+          "type": "integer",
+          "description": "Most recent StockPositionVersion number issued for the edition; 0 before the first issue."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last change to this line."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptPosting",
+      "role": "One DeliveryDock receipt line as posted into the workbook, with its accepted, damaged and zero-quantity outcomes and its replacement identity.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_receipt_line, replaced by correct_receipt_posting, retired by void_receipt_posting; ACTIVE postings back stock position versions and are read by list_receipt_postings.",
+      "fields": [
+        {
+          "name": "posting_id",
+          "type": "string",
+          "description": "Local identifier for this posting."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "DeliveryDock receipt reference the line came from."
+        },
+        {
+          "name": "receipt_line_number",
+          "type": "integer",
+          "description": "Line number within the receipt; with receipt_reference it is unique among postings."
+        },
+        {
+          "name": "purchase_order_reference",
+          "type": "string",
+          "description": "BuyerDesk purchase-order reference cited by the receipt line."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition actually received; for a SUBSTITUTED line this is the substituted edition."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the received edition."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "One of NEW, USED, RENTAL."
+        },
+        {
+          "name": "line_status",
+          "type": "string",
+          "description": "One of ACCEPTED, SHORT, SUBSTITUTED, DAMAGED."
+        },
+        {
+          "name": "posted_quantity",
+          "type": "integer",
+          "description": "Accepted copies added to on_hand; 0 for SHORT; for DAMAGED the damaged copies are posted then offset by a DAMAGE movement."
+        },
+        {
+          "name": "damaged_in_carton_quantity",
+          "type": "integer",
+          "description": "Copies written off by the paired DAMAGE movement; 0 unless condition_code is DAMAGED."
+        },
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "One of NEW, USED-GOOD, USED-FAIR, DAMAGED."
+        },
+        {
+          "name": "adoption_reference_id",
+          "type": "string",
+          "description": "CURRENT AdoptionReference that cleared a SUBSTITUTED posting; null for other statuses."
+        },
+        {
+          "name": "posted_at",
+          "type": "string",
+          "description": "UTC business event time supplied by the caller; cannot be after current_time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC current_time when the posting was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, CORRECTED, VOIDED."
+        },
+        {
+          "name": "correction_of_posting_id",
+          "type": "string",
+          "description": "Original posting replaced by this replacement posting; null for an original."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason recorded when the posting is CORRECTED or VOIDED; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "StockMovement",
+      "role": "Append-only quantity ledger behind the workbook: receipt effects, coded adjustments, reservation changes and their corrections.",
+      "visibility": "direct",
+      "lifecycle": "Created by post_receipt_line, record_stock_adjustment, correct/void operations and hold record/close; ACTIVE movements back the latest stock position version; list_stock_movements reads all.",
+      "fields": [
+        {
+          "name": "movement_id",
+          "type": "string",
+          "description": "Local identifier for this ledger entry."
+        },
+        {
+          "name": "movement_type",
+          "type": "string",
+          "description": "One of RECEIPT, ADJUSTMENT, RESERVATION, RESERVATION_RELEASE."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition whose workbook line the movement affects."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of that edition."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "One of NEW, USED, RENTAL."
+        },
+        {
+          "name": "quantity_delta",
+          "type": "integer",
+          "description": "Signed whole copies; RECEIPT and ADJUSTMENT change on_hand, RESERVATION is a negative reserved change, RESERVATION_RELEASE is a positive reserved change."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "For ADJUSTMENT only: DAMAGE, SHRINK, RESTOCK or RECEIPT-CORRECTION; null for other movement types."
+        },
+        {
+          "name": "receipt_posting_id",
+          "type": "string",
+          "description": "Posting that produced or was corrected by this movement; null for pure adjustments and hold movements."
+        },
+        {
+          "name": "adjustment_evidence_reference",
+          "type": "string",
+          "description": "ReturnsWindow disposition reference, receipt reference or written note cited by an ADJUSTMENT."
+        },
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "ServiceCounter hold reference mirrored by a RESERVATION or RESERVATION_RELEASE movement."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC business event time."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC current_time when the movement was appended."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of ACTIVE, CORRECTED, VOIDED."
+        },
+        {
+          "name": "correction_of_movement_id",
+          "type": "string",
+          "description": "Original movement replaced by this replacement movement; null for an original."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason recorded when the movement is CORRECTED or VOIDED; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "HoldReservation",
+      "role": "Mirror of one ServiceCounter hold, so reserved copies stay out of available counts until the counter closes the hold.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_hold_reference, closed once by close_hold_reference; ACTIVE holds reduce available and back stock position versions; list_hold_reservations reads all.",
+      "fields": [
+        {
+          "name": "hold_reference",
+          "type": "string",
+          "description": "Opaque ServiceCounter hold reference; unique across the workbook, one hold per reference."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition whose copies are held."
+        },
+        {
+          "name": "variant_code",
+          "type": "string",
+          "description": "One of NEW, USED, RENTAL."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Whole copies held; at most the available copies shown by the edition's latest issued version."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "date",
+          "description": "America/New_York local date mirrored from the counter for context; it never expires the hold automatically."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE while reserved, then FILLED, RELEASED, EXPIRED or CANCELLED; terminal and never reopened."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC current_time when the mirror was recorded."
+        },
+        {
+          "name": "closed_at",
+          "type": "string",
+          "description": "UTC current_time when the hold was closed; null while ACTIVE."
+        },
+        {
+          "name": "close_reason",
+          "type": "string",
+          "description": "Reason recorded when the hold was closed; null while ACTIVE."
+        }
+      ]
+    },
+    {
+      "name": "AdoptionReference",
+      "role": "Local mirror of a CourseShelf adoption version; the only evidence that lets substituted copies of a non-adopted edition post as sellable stock.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_adoption_reference, superseded by a higher version for the same term and course; read by list_adoption_references and consumed by the SUBSTITUTED gate in post_receipt_line and correct_receipt_posting.",
+      "fields": [
+        {
+          "name": "adoption_reference_id",
+          "type": "string",
+          "description": "Local identifier cited by a SUBSTITUTED receipt posting."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term key supplied from CourseShelf; FA26 for the fall 2026 reorder push."
+        },
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course key supplied from CourseShelf; BIOL 201 in the opening case."
+        },
+        {
+          "name": "adoption_id",
+          "type": "string",
+          "description": "CourseShelf adoption identifier the mirror was read from."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Adoption version, strictly increasing per term and course; the highest recorded version is CURRENT."
+        },
+        {
+          "name": "adopted_edition_id",
+          "type": "string",
+          "description": "Edition adopted for the course; normally sellable for every variant in sellable_variant_codes."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 of the adopted edition as supplied by CourseShelf; a substituted posting's ISBN-13 must match it."
+        },
+        {
+          "name": "sellable_variant_codes",
+          "type": "array",
+          "description": "Variant codes the adoption permits; a posting variant outside this list is refused."
+        },
+        {
+          "name": "alternate_edition_approved",
+          "type": "boolean",
+          "description": "Whether an alternate edition is approved as an acceptable substitute."
+        },
+        {
+          "name": "approved_alternate_edition_ids",
+          "type": "array",
+          "description": "Alternate edition ids approved for the course; empty when no alternate is approved."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "CURRENT for the newest version of its term and course, SUPERSEDED once a higher version is recorded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC current_time when the mirror was recorded."
+        }
+      ]
+    },
+    {
+      "name": "StockPositionVersion",
+      "role": "Numbered, immutable snapshot of one edition's variant lines that the buyer reconciles and the counter reserves from.",
+      "visibility": "direct",
+      "lifecycle": "Issued by issue_stock_position_version, superseded by the next issue for the same edition; read by get_stock_position_version, list_stock_position_versions and read_stock_workbook; never edited.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1..n, increasing by one per edition; version 1 is the seeded opening count."
+        },
+        {
+          "name": "edition_id",
+          "type": "string",
+          "description": "Edition the snapshot covers."
+        },
+        {
+          "name": "isbn13",
+          "type": "string",
+          "description": "Printed ISBN-13 known for the edition at issue time; null if no source record has supplied one yet."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "UTC current_time of issue."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "One entry per variant line of the edition: {variant_code, on_hand, reserved, available} in whole copies."
+        },
+        {
+          "name": "movement_ids",
+          "type": "array",
+          "description": "ACTIVE movements for the edition since the previous version that this snapshot reflects."
+        },
+        {
+          "name": "receipt_references",
+          "type": "array",
+          "description": "Receipt references behind those movements."
+        },
+        {
+          "name": "adjustment_evidence_references",
+          "type": "array",
+          "description": "Return-disposition, receipt or note references behind the adjustment movements in this snapshot."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Previous version for the edition; null for version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT for the newest issued version of the edition, SUPERSEDED for every earlier one."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "close_hold_reference",
+      "goal": "Closes a mirrored hold as FILLED, RELEASED, EXPIRED or CANCELLED so its copies return to available, letting the counter fill or release the next waiting line.",
+      "behavior": "Preconditions: hold_reference must exist and be ACTIVE; status must be one of FILLED, RELEASED, EXPIRED, CANCELLED. Sets status, closed_at = current_time and close_reason, and appends a positive RESERVATION_RELEASE movement for the full quantity, restoring available. on_hand is unchanged (a FILLED hold still leaves the copy on hand until the counter's own sale is posted elsewhere). Refuses an already-closed hold; a closed hold is never reopened. Does not issue a version. Returns the closed hold and the resulting line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE hold reference from list_hold_reservations.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FILLED, RELEASED, EXPIRED or CANCELLED.",
+          "enum": [
+            "FILLED",
+            "RELEASED",
+            "EXPIRED",
+            "CANCELLED"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the hold closed, e.g. picked up, reader declined, window lapsed. Defaults to none.",
+          "nullable": true,
+          "name": "close_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold": {
+              "hold_reference": "HLD-2026-0720-0014",
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "quantity": 1,
+              "pickup_window_end": "2026-07-27",
+              "status": "FILLED",
+              "recorded_at": "2026-07-20T14:20:00+00:00",
+              "closed_at": "2026-07-20T15:02:00+00:00",
+              "close_reason": "Reader picked up"
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "on_hand": 34,
+              "reserved": 0,
+              "available": 34
+            },
+            "movement_ids": [
+              "MV-000030"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOLD_NOT_ACTIVE",
+              "message": "Hold HLD-2026-0720-0014 is already FILLED.",
+              "field": "hold_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_receipt_posting",
+      "goal": "Repairs a mis-keyed receipt posting (wrong edition, ISBN, variant, status, quantity, condition, receipt line or posted_at) without erasing the original evidence.",
+      "behavior": "Preconditions: the posting must be ACTIVE. Applies the supplied overrides to a copy of the original, re-validates the complete merged record under the same rules as post_receipt_line (including the duplicate ACTIVE receipt-line key, the SHORT/DAMAGED/SUBSTITUTED status rules and the adoption gate), and refuses if any resulting line would take on_hand below reserved. On success the original becomes CORRECTED with status_reason, its effects are reversed by RECEIPT-CORRECTION movements, a replacement posting is created with correction_of_posting_id set and its own movements appended, and the stock lines are netted. Nothing is deleted and no stock position version is edited; the next issued version shows the net figure. Returns the replacement posting plus the corrected original id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE posting to repair, from post_receipt_line or list_receipt_postings.",
+          "name": "posting_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the posting is corrected; stored as the original's status_reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected receipt reference; omit to keep the original.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected line number; omit to keep the original.",
+          "nullable": true,
+          "name": "receipt_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected purchase-order reference; omit to keep the original.",
+          "nullable": true,
+          "name": "purchase_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected edition id; omit to keep the original.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected printed ISBN-13; omit to keep the original.",
+          "nullable": true,
+          "name": "isbn13",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected variant, NEW/USED/RENTAL; omit to keep the original.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL",
+            null
+          ],
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected status, ACCEPTED/SHORT/SUBSTITUTED/DAMAGED; omit to keep the original.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "line_status",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected accepted whole copies; omit to keep the original.",
+          "nullable": true,
+          "name": "posted_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected condition code; omit to keep the original.",
+          "enum": [
+            "NEW",
+            "USED-GOOD",
+            "USED-FAIR",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected in-carton write-off; omit to keep the original.",
+          "nullable": true,
+          "name": "damaged_in_carton_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT adoption reference needed when the status is SUBSTITUTED.",
+          "nullable": true,
+          "name": "adoption_reference_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO-8601 event instant; not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "posted_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "corrected_posting_id": "RP-000001",
+            "posting": {
+              "posting_id": "RP-000002",
+              "receipt_reference": "DR-2026-0720-001",
+              "receipt_line_number": 1,
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "line_status": "ACCEPTED",
+              "posted_quantity": 32,
+              "damaged_in_carton_quantity": 0,
+              "condition_code": "NEW",
+              "posted_at": "2026-07-20T14:05:00+00:00",
+              "status": "ACTIVE",
+              "correction_of_posting_id": "RP-000001",
+              "status_reason": null
+            },
+            "lines": [
+              {
+                "edition_id": "ED-BIOL201-4E",
+                "variant_code": "NEW",
+                "on_hand": 32,
+                "reserved": 0,
+                "available": 32
+              }
+            ],
+            "movement_ids": [
+              "MV-000003",
+              "MV-000004"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ON_HAND_BELOW_RESERVED",
+              "message": "The corrected quantity would leave 30 on hand against 34 reserved copies.",
+              "field": "posted_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_stock_adjustment",
+      "goal": "Repairs a mis-keyed adjustment (wrong reason code, sign, quantity, variant, edition, evidence reference or occurred_at) while the original line stays readable.",
+      "behavior": "Preconditions: the movement must be an ACTIVE ADJUSTMENT. Applies the supplied overrides to a copy of the original, re-validates the merged record under the same rules as record_stock_adjustment, and refuses any result that would take on_hand below zero or below reserved. On success the original becomes CORRECTED with status_reason, a compensating RECEIPT-CORRECTION movement reverses its effect, a replacement ADJUSTMENT movement is appended with correction_of_movement_id set, and the stock line is netted. No issued version is edited. Returns the replacement movement and the corrected movement id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE ADJUSTMENT movement to repair, from record_stock_adjustment or list_stock_movements.",
+          "name": "movement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the adjustment is corrected; stored as the original's status_reason.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected edition id; omit to keep the original.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected variant, NEW/USED/RENTAL; omit to keep the original.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL",
+            null
+          ],
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected reason code; omit to keep the original.",
+          "enum": [
+            "DAMAGE",
+            "SHRINK",
+            "RESTOCK",
+            "RECEIPT-CORRECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected signed whole copies; omit to keep the original.",
+          "nullable": true,
+          "name": "quantity_delta",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected evidence reference; omit to keep the original.",
+          "nullable": true,
+          "name": "evidence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ISO-8601 event instant; not after current_time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "corrected_movement_id": "MV-000010",
+            "movement": {
+              "movement_id": "MV-000011",
+              "movement_type": "ADJUSTMENT",
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "USED",
+              "quantity_delta": -1,
+              "reason_code": "DAMAGE",
+              "adjustment_evidence_reference": "carton inspection 2026-07-20",
+              "occurred_at": "2026-07-20T14:40:00+00:00",
+              "status": "ACTIVE",
+              "correction_of_movement_id": "MV-000010",
+              "status_reason": null
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "USED",
+              "on_hand": 6,
+              "reserved": 0,
+              "available": 6
+            },
+            "movement_ids": [
+              "MV-000012",
+              "MV-000011"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ON_HAND_BELOW_RESERVED",
+              "message": "The corrected adjustment would leave 3 on hand against 4 reserved copies.",
+              "field": "quantity_delta"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the inventory clerk the closed code sets, the shop's local clock and the edition ids recorded in the workbook, so every later posting, adjustment and hold cites legal values.",
+      "behavior": "Pure read. Returns the shared code sets, the local America/New_York rendering of current_time, the workbook's known editions with their edition_id and ISBN-13 (null until an authoritative source supplies one), and the highest stock position version per edition. Never mutates state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-07-20T14:00:00+00:00",
+            "local_time": "2026-07-20T10:00:00-04:00",
+            "time_zone": "America/New_York",
+            "variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "condition_codes": [
+              "NEW",
+              "USED-GOOD",
+              "USED-FAIR",
+              "DAMAGED"
+            ],
+            "receipt_line_statuses": [
+              "ACCEPTED",
+              "SHORT",
+              "SUBSTITUTED",
+              "DAMAGED"
+            ],
+            "adjustment_reason_codes": [
+              "DAMAGE",
+              "SHRINK",
+              "RESTOCK",
+              "RECEIPT-CORRECTION"
+            ],
+            "hold_close_statuses": [
+              "FILLED",
+              "RELEASED",
+              "EXPIRED",
+              "CANCELLED"
+            ],
+            "known_editions": [
+              {
+                "edition_id": "CS-ED-BIOL201-4E",
+                "isbn13": null,
+                "latest_version_number": 1,
+                "variant_codes": [
+                  "NEW",
+                  "USED"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_stock_position_version",
+      "goal": "Returns one numbered, immutable stock position version so the buyer or counter can cite exact per-variant on_hand, reserved and available figures for a specific version.",
+      "behavior": "Pure read by edition_id and version_number. Returns the stored snapshot with its lines, backing movement ids, receipt references, adjustment evidence references, supersedes_version_number and status. Unknown edition or version is refused; earlier SUPERSEDED versions remain readable exactly as issued.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition the version covers.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to read, from list_stock_position_versions or an issue response.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 1,
+            "edition_id": "ED-BIOL201-4E",
+            "isbn13": null,
+            "issued_at": "2026-07-20T14:00:00+00:00",
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "on_hand": 0,
+                "reserved": 0,
+                "available": 0
+              },
+              {
+                "variant_code": "USED",
+                "on_hand": 6,
+                "reserved": 0,
+                "available": 6
+              }
+            ],
+            "movement_ids": [],
+            "receipt_references": [],
+            "adjustment_evidence_references": [],
+            "supersedes_version_number": null,
+            "status": "CURRENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_VERSION",
+              "message": "Edition ED-BIOL201-4E has no version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_stock_position_version",
+      "goal": "Freezes the edition's current balances into the next numbered version that BuyerDesk reconciles and ServiceCounter reserves from.",
+      "behavior": "Precondition: the edition has workbook lines. Computes on_hand from ACTIVE movements and reserved from ACTIVE holds, then issues version latest+1 with one line per variant, the ACTIVE movement ids, receipt references and adjustment evidence references recorded since the previous version, and supersedes_version_number = previous version. The previous version becomes SUPERSEDED and is never edited. Refuses when nothing has changed since the newest version (no new movement, no hold change, no new variant line), so version numbers always mark a real change. On success returns the new version; the edition's lines get last_version_number = the new number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition whose balances are snapshotted, from read_stock_workbook or get_reference_data.",
+          "name": "edition_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 2,
+            "edition_id": "CS-ED-BIOL201-4E",
+            "isbn13": "978-0-00-000000-0",
+            "issued_at": "2026-07-20T14:05:11+00:00",
+            "lines": [
+              {
+                "variant_code": "NEW",
+                "on_hand": 34,
+                "reserved": 0,
+                "available": 34
+              },
+              {
+                "variant_code": "USED",
+                "on_hand": 6,
+                "reserved": 0,
+                "available": 6
+              }
+            ],
+            "movement_ids": [
+              "MV-000001",
+              "MV-000002"
+            ],
+            "receipt_references": [
+              "DR-2026-0720-001"
+            ],
+            "adjustment_evidence_references": [
+              "DR-2026-0720-001#line-4"
+            ],
+            "supersedes_version_number": 1,
+            "status": "CURRENT"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CHANGES_SINCE_LAST_VERSION",
+              "message": "Nothing has changed since version 1; no new version was issued.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_adoption_references",
+      "goal": "Lets the clerk and the buyer discover which adoption references exist and which one is CURRENT, so a substituted posting can cite the right one.",
+      "behavior": "Pure read. Returns every recorded AdoptionReference newest first, optionally filtered by term_code and/or course_code; each row carries standing, so the operator can see which reference is CURRENT and which are SUPERSEDED. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one CourseShelf term key, e.g. FA26.",
+          "nullable": true,
+          "name": "term_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one CourseShelf course key, e.g. BIOL 201.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "adoption_reference_id": "AR-000001",
+                "term_code": "FA26",
+                "course_code": "BIOL 201",
+                "version_number": 1,
+                "adopted_edition_id": "ED-BIOL201-4E",
+                "isbn13": "978-0-00-000000-0",
+                "alternate_edition_approved": false,
+                "approved_alternate_edition_ids": [],
+                "standing": "CURRENT",
+                "recorded_at": "2026-07-20T14:02:00+00:00"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_hold_reservations",
+      "goal": "Lets the clerk and the counter discover which holds exist, their quantities and their status, so the reserved figure in a version can be traced to specific ServiceCounter holds.",
+      "behavior": "Pure read, newest first, filterable by edition_id, variant_code and status (ACTIVE, FILLED, RELEASED, EXPIRED, CANCELLED). Returns the stored hold fields plus total; terminal holds stay readable with closed_at and close_reason. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one edition.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL",
+            null
+          ],
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to ACTIVE, FILLED, RELEASED, EXPIRED or CANCELLED.",
+          "enum": [
+            "ACTIVE",
+            "FILLED",
+            "RELEASED",
+            "EXPIRED",
+            "CANCELLED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "holds": [
+              {
+                "hold_reference": "HLD-2026-0720-0014",
+                "edition_id": "ED-BIOL201-4E",
+                "variant_code": "NEW",
+                "quantity": 1,
+                "pickup_window_end": "2026-07-27",
+                "status": "ACTIVE",
+                "recorded_at": "2026-07-20T14:20:00+00:00",
+                "closed_at": null,
+                "close_reason": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_postings",
+      "goal": "Lets the clerk, the buyer and the counter see every receipt line that was posted, including zero-quantity SHORT lines, and cite its receipt reference and posting id.",
+      "behavior": "Pure read over all postings, newest first, filterable by edition_id, receipt_reference, line_status and posting status (ACTIVE, CORRECTED, VOIDED). Returns the stored posting fields plus total; CORRECTED and VOIDED rows stay readable with their status_reason. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one edition.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one DeliveryDock receipt reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to ACCEPTED, SHORT, SUBSTITUTED or DAMAGED.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "line_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to ACTIVE, CORRECTED or VOIDED postings.",
+          "enum": [
+            "ACTIVE",
+            "CORRECTED",
+            "VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "postings": [
+              {
+                "posting_id": "RP-000001",
+                "receipt_reference": "DR-2026-0720-001",
+                "receipt_line_number": 1,
+                "purchase_order_reference": "PO-FA26-0001",
+                "edition_id": "ED-BIOL201-4E",
+                "isbn13": "978-0-00-000000-0",
+                "variant_code": "NEW",
+                "line_status": "ACCEPTED",
+                "posted_quantity": 34,
+                "damaged_in_carton_quantity": 0,
+                "condition_code": "NEW",
+                "adoption_reference_id": "AR-000001",
+                "posted_at": "2026-07-20T14:05:00+00:00",
+                "status": "ACTIVE",
+                "correction_of_posting_id": null,
+                "status_reason": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock_movements",
+      "goal": "Shows the adjustment lines behind every version — receipts, coded adjustments, reservation changes and their corrections — so the buyer can reconcile stock against purchase orders and adjustments.",
+      "behavior": "Pure read, newest first, filterable by edition_id, variant_code, movement_type (RECEIPT, ADJUSTMENT, RESERVATION, RESERVATION_RELEASE), reason_code, receipt_reference, hold_reference, status (ACTIVE, CORRECTED, VOIDED) and an occurred_at window (occurred_from / occurred_to inclusive). Returns stored movement fields plus total; CORRECTED and VOIDED rows remain readable with their status_reason. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one edition.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL",
+            null
+          ],
+          "nullable": true,
+          "name": "variant_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to RECEIPT, ADJUSTMENT, RESERVATION or RESERVATION_RELEASE.",
+          "enum": [
+            "RECEIPT",
+            "ADJUSTMENT",
+            "RESERVATION",
+            "RESERVATION_RELEASE",
+            null
+          ],
+          "nullable": true,
+          "name": "movement_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to DAMAGE, SHRINK, RESTOCK or RECEIPT-CORRECTION.",
+          "enum": [
+            "DAMAGE",
+            "SHRINK",
+            "RESTOCK",
+            "RECEIPT-CORRECTION",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to movements tied to one DeliveryDock receipt reference.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to movements tied to one ServiceCounter hold reference.",
+          "nullable": true,
+          "name": "hold_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to ACTIVE, CORRECTED or VOIDED.",
+          "enum": [
+            "ACTIVE",
+            "CORRECTED",
+            "VOIDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on occurred_at, an ISO-8601 instant.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on occurred_at, an ISO-8601 instant.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "movements": [
+              {
+                "movement_id": "MV-000001",
+                "movement_type": "RECEIPT",
+                "edition_id": "ED-BIOL201-4E",
+                "isbn13": "978-0-00-000000-0",
+                "variant_code": "NEW",
+                "quantity_delta": 34,
+                "reason_code": null,
+                "receipt_posting_id": "RP-000001",
+                "adjustment_evidence_reference": null,
+                "hold_reference": null,
+                "occurred_at": "2026-07-20T14:05:00+00:00",
+                "status": "ACTIVE",
+                "correction_of_movement_id": null,
+                "status_reason": null
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_stock_position_versions",
+      "goal": "Lets the buyer and counter discover which versions exist for an edition and which one is CURRENT, so they cite the right number for reconciliation or reservation.",
+      "behavior": "Pure read, newest first, filterable by edition_id and status (CURRENT, SUPERSEDED). Each row carries version_number, issued_at, lines and status so the operator can pick a version to read in full with get_stock_position_version. Returns an empty list when nothing matches.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to one edition; omit to list versions across all editions.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Filter to CURRENT or SUPERSEDED.",
+          "enum": [
+            "CURRENT",
+            "SUPERSEDED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "versions": [
+              {
+                "version_number": 2,
+                "edition_id": "ED-BIOL201-4E",
+                "issued_at": "2026-07-20T14:05:11+00:00",
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "on_hand": 34,
+                    "reserved": 0,
+                    "available": 34
+                  },
+                  {
+                    "variant_code": "USED",
+                    "on_hand": 6,
+                    "reserved": 0,
+                    "available": 6
+                  }
+                ],
+                "supersedes_version_number": 1,
+                "status": "CURRENT"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_REQUEST",
+              "message": "Human-readable reason.",
+              "field": "parameter_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_receipt_line",
+      "goal": "Posts one DeliveryDock receipt line into the workbook, turning accepted copies into on-hand stock, writing off carton damage, and keeping short and unapproved substituted copies out of the count.",
+      "behavior": "Preconditions: receipt_reference + receipt_line_number must not match an ACTIVE posting (VOIDED and CORRECTED postings release the key); posted_at must be an instant not after current_time; quantities are whole copies. By line_status: ACCEPTED adds posted_quantity to on_hand and requires a non-DAMAGED condition_code; SHORT requires posted_quantity 0, records the zero line for the buyer and adds no stock; DAMAGED requires condition_code DAMAGED and damaged_in_carton_quantity between 1 and posted_quantity, adds posted_quantity and immediately appends a DAMAGE adjustment of -damaged_in_carton_quantity so the copy and its write-off both appear; SUBSTITUTED requires adoption_reference_id naming a CURRENT AdoptionReference whose alternate_edition_approved is true and whose approved_alternate_edition_ids contains the posting's edition_id (and which is not the adopted edition) — otherwise nothing posts. When adoption_reference_id is supplied the edition must be that reference's adopted edition or an approved alternate, the variant must be in its sellable_variant_codes, and for the adopted edition the isbn13 must equal the reference's isbn13. Appends RECEIPT movements (plus the paired DAMAGE movement) and updates the stock line; it does not issue a stock position version. Returns the posting, the resulting line and the per-state deltas.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "DeliveryDock receipt reference, e.g. DR-2026-0720-001.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Line number within that receipt (1 or greater).",
+          "name": "receipt_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BuyerDesk purchase-order reference the line was delivered against.",
+          "name": "purchase_order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition actually received; the substituted edition on a SUBSTITUTED line.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed ISBN-13 of the received edition, as shown on the receipt line.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL"
+          ],
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACCEPTED, SHORT, SUBSTITUTED or DAMAGED.",
+          "enum": [
+            "ACCEPTED",
+            "SHORT",
+            "SUBSTITUTED",
+            "DAMAGED"
+          ],
+          "name": "line_status",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole accepted copies; 0 for SHORT, at least 1 otherwise.",
+          "name": "posted_quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the line was processed; not after current_time.",
+          "format": "date-time",
+          "name": "posted_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "NEW, USED-GOOD, USED-FAIR or DAMAGED; required except on SHORT lines.",
+          "enum": [
+            "NEW",
+            "USED-GOOD",
+            "USED-FAIR",
+            "DAMAGED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Copies written off in the same operation; required on a DAMAGED line (1 to posted_quantity). Defaults to none.",
+          "nullable": true,
+          "name": "damaged_in_carton_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT adoption reference; required for SUBSTITUTED lines.",
+          "nullable": true,
+          "name": "adoption_reference_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "posting": {
+              "posting_id": "RP-000001",
+              "receipt_reference": "DR-2026-0720-001",
+              "receipt_line_number": 1,
+              "purchase_order_reference": "PO-FA26-0001",
+              "edition_id": "ED-BIOL201-4E",
+              "isbn13": "978-0-00-000000-0",
+              "variant_code": "NEW",
+              "line_status": "ACCEPTED",
+              "posted_quantity": 34,
+              "damaged_in_carton_quantity": 0,
+              "condition_code": "NEW",
+              "adoption_reference_id": "AR-000001",
+              "posted_at": "2026-07-20T14:05:00+00:00",
+              "recorded_at": "2026-07-20T14:05:11+00:00",
+              "status": "ACTIVE",
+              "correction_of_posting_id": null,
+              "status_reason": null
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "on_hand": 34,
+              "reserved": 0,
+              "available": 34,
+              "last_version_number": 1
+            },
+            "changes": [
+              {
+                "name": "on_hand",
+                "delta": 34,
+                "quantityAfterChange": 34
+              }
+            ],
+            "movement_ids": [
+              "MV-000001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBSTITUTION_NOT_APPROVED",
+              "message": "No CURRENT adoption reference approves ED-BIOL201-3E as an alternate; the substituted copies were not posted.",
+              "field": "adoption_reference_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_stock_workbook",
+      "goal": "Shows the inventory clerk the live whole-copy balance per edition and variant plus the newest issued version number, so the clerk can decide whether a version must be issued before the buyer or counter cites it.",
+      "behavior": "Pure read over ACTIVE state: on_hand from ACTIVE RECEIPT and ADJUSTMENT movements, reserved from ACTIVE holds, available = on_hand - reserved. Reports has_unissued_changes when movements or holds were recorded after the edition's newest version was issued. With no edition_id it returns every edition line in the workbook; an unknown edition_id is refused. Never issues or changes a version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CourseShelf edition id from get_reference_data; omit to read every workbook edition.",
+          "nullable": true,
+          "name": "edition_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of": "2026-07-20T14:00:00+00:00",
+            "editions": [
+              {
+                "edition_id": "CS-ED-BIOL201-4E",
+                "isbn13": null,
+                "latest_version_number": 1,
+                "has_unissued_changes": false,
+                "lines": [
+                  {
+                    "variant_code": "NEW",
+                    "on_hand": 0,
+                    "reserved": 0,
+                    "available": 0
+                  },
+                  {
+                    "variant_code": "USED",
+                    "on_hand": 6,
+                    "reserved": 0,
+                    "available": 6
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_EDITION",
+              "message": "No workbook lines exist for this edition.",
+              "field": "edition_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_adoption_reference",
+      "goal": "Lets the inventory clerk transcribe the CourseShelf adoption version for a term and course, so the workbook knows the adopted edition, its printed ISBN-13 and whether an alternate edition is approved; without a CURRENT reference, substituted copies can never post.",
+      "behavior": "Creates an AdoptionReference and, for the same term_code and course_code, marks every earlier version SUPERSEDED (an acyclic, strictly increasing replacement order: a version_number equal to or lower than the newest recorded version for that term and course is refused). All values are transcribed from CourseShelf by the operator; StockRoom invents no ISBN. sellable_variant_codes must be a non-empty subset of NEW/USED/RENTAL; approved_alternate_edition_ids may only be non-empty when alternate_edition_approved is true. Recording a reference does not touch stock lines or issue a version. Returns the stored reference with standing CURRENT.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CourseShelf term key, e.g. FA26.",
+          "name": "term_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CourseShelf course key, e.g. BIOL 201.",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CourseShelf adoption identifier this mirror was read from.",
+          "name": "adoption_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "CourseShelf adoption version; must exceed the newest recorded version.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition adopted for the course, as published by CourseShelf.",
+          "name": "adopted_edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Printed ISBN-13 of the adopted edition.",
+          "name": "isbn13",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of NEW, USED, RENTAL.",
+          "items": {
+            "type": "string"
+          },
+          "name": "sellable_variant_codes",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether CourseShelf records an approved alternate edition.",
+          "name": "alternate_edition_approved",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Approved alternate edition ids; must be empty unless alternate_edition_approved is true. Defaults to empty.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "approved_alternate_edition_ids",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "adoption_reference_id": "AR-000001",
+            "term_code": "FA26",
+            "course_code": "BIOL 201",
+            "adoption_id": "AD-FA26-BIOL201",
+            "version_number": 1,
+            "adopted_edition_id": "ED-BIOL201-4E",
+            "isbn13": "978-0-00-000000-0",
+            "sellable_variant_codes": [
+              "NEW",
+              "USED",
+              "RENTAL"
+            ],
+            "alternate_edition_approved": false,
+            "approved_alternate_edition_ids": [],
+            "standing": "CURRENT",
+            "recorded_at": "2026-07-20T14:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_ADOPTION_VERSION",
+              "message": "Version 1 is not newer than the recorded version 1 for FA26 / BIOL 201.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_hold_reference",
+      "goal": "Mirrors a ServiceCounter hold so its copies leave available immediately and the next issued version shows them as reserved.",
+      "behavior": "Preconditions: hold_reference must not already be recorded; quantity must be positive whole copies; the edition must have a CURRENT issued stock position version whose line for that variant shows at least quantity available; the live available figure (on_hand minus ACTIVE reserved) must also be at least quantity, so two holds recorded against the same version cannot spend the same copies. Records the hold ACTIVE and appends a negative RESERVATION movement; on_hand is unchanged. Does not issue a version. Returns the hold and the resulting line.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque ServiceCounter hold reference; unique in the workbook.",
+          "name": "hold_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Edition whose copies are held.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, USED or RENTAL.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL"
+          ],
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole copies held; must not exceed available.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the counter issued the hold; not after current_time.",
+          "format": "date-time",
+          "name": "recorded_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/New_York local date YYYY-MM-DD mirrored from the counter. Defaults to none; it never expires the hold automatically.",
+          "nullable": true,
+          "name": "pickup_window_end",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "hold": {
+              "hold_reference": "HLD-2026-0720-0014",
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "quantity": 1,
+              "pickup_window_end": "2026-07-27",
+              "status": "ACTIVE",
+              "recorded_at": "2026-07-20T14:20:00+00:00",
+              "closed_at": null,
+              "close_reason": null
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "on_hand": 34,
+              "reserved": 1,
+              "available": 33
+            },
+            "movement_ids": [
+              "MV-000020"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "HOLD_EXCEEDS_AVAILABLE",
+              "message": "Version 2 shows 0 available for this variant; 1 copy cannot be held.",
+              "field": "quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stock_adjustment",
+      "goal": "Records one coded stock adjustment line — a carton write-off, a shrinkage count, a ReturnsWindow restock or a receipt-correction figure — so the workbook explains every copy that enters or leaves outside a receipt.",
+      "behavior": "Creates one ADJUSTMENT movement and nets the stock line (a new line is created when the edition+variant has none). quantity_delta is signed whole copies: DAMAGE and SHRINK must be negative, RESTOCK must be positive, RECEIPT-CORRECTION may be either sign. evidence_reference is required for RESTOCK (the ReturnsWindow disposition reference) and RECEIPT-CORRECTION (the receipt reference), and stored when supplied for DAMAGE or SHRINK. The variant is exactly the one named in the caller's request — StockRoom never derives a NEW-to-USED conversion. Refuses quantity_delta 0, an unknown reason_code, a missing required evidence reference, and any result that would take on_hand below zero or below reserved. Does not issue a stock position version; the next issued version reflects the net figure. Returns the movement, the resulting line and the on_hand delta.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Edition the adjustment belongs to, from get_reference_data.",
+          "name": "edition_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NEW, USED or RENTAL - the variant whose count changes.",
+          "enum": [
+            "NEW",
+            "USED",
+            "RENTAL"
+          ],
+          "name": "variant_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DAMAGE, SHRINK, RESTOCK or RECEIPT-CORRECTION.",
+          "enum": [
+            "DAMAGE",
+            "SHRINK",
+            "RESTOCK",
+            "RECEIPT-CORRECTION"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Signed whole copies; negative for DAMAGE/SHRINK, positive for RESTOCK.",
+          "name": "quantity_delta",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the adjustment happened; not after current_time.",
+          "format": "date-time",
+          "name": "occurred_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ReturnsWindow disposition reference for RESTOCK, receipt reference for RECEIPT-CORRECTION, optional written note otherwise. Defaults to none.",
+          "nullable": true,
+          "name": "evidence_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "movement": {
+              "movement_id": "MV-000010",
+              "movement_type": "ADJUSTMENT",
+              "edition_id": "ED-BIOL201-4E",
+              "isbn13": "978-0-00-000000-0",
+              "variant_code": "USED",
+              "quantity_delta": 1,
+              "reason_code": "RESTOCK",
+              "adjustment_evidence_reference": "RW-2026-0720-0007",
+              "occurred_at": "2026-07-20T14:40:00+00:00",
+              "recorded_at": "2026-07-20T14:41:02+00:00",
+              "status": "ACTIVE",
+              "correction_of_movement_id": null,
+              "status_reason": null
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "USED",
+              "on_hand": 7,
+              "reserved": 0,
+              "available": 7,
+              "last_version_number": 2
+            },
+            "changes": [
+              {
+                "name": "on_hand",
+                "delta": 1,
+                "quantityAfterChange": 7
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVIDENCE_REFERENCE_REQUIRED",
+              "message": "A RESTOCK adjustment must cite the ReturnsWindow disposition reference.",
+              "field": "evidence_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt_posting",
+      "goal": "Withdraws a posting that should never have counted — for example a receipt line DeliveryDock later superseded — while keeping the posting and its movements readable.",
+      "behavior": "Preconditions: the posting must be ACTIVE. Marks it VOIDED with status_reason = reason, appends reversing RECEIPT-CORRECTION movements for its ACTIVE effects (including any paired DAMAGE movement) and nets the stock lines. Refuses when the reversal would take on_hand below reserved, or when the posting is already CORRECTED or VOIDED. The receipt-line key is released for a fresh posting; nothing is deleted and no issued version changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE posting to withdraw.",
+          "name": "posting_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the posting is voided; stored as status_reason and on the reversing movements.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "posting": {
+              "posting_id": "RP-000001",
+              "receipt_reference": "DR-2026-0720-001",
+              "receipt_line_number": 1,
+              "line_status": "ACCEPTED",
+              "posted_quantity": 34,
+              "status": "VOIDED",
+              "status_reason": "DeliveryDock superseded receipt line 1",
+              "recorded_at": "2026-07-20T14:05:11+00:00"
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "NEW",
+              "on_hand": 0,
+              "reserved": 0,
+              "available": 0
+            },
+            "movement_ids": [
+              "MV-000005"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ON_HAND_BELOW_RESERVED",
+              "message": "Voiding this posting would leave 0 on hand against 4 reserved copies.",
+              "field": "posting_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_stock_adjustment",
+      "goal": "Retires an adjustment that should never have counted, for example a restock posted against a disposition the returns clerk later withdrew.",
+      "behavior": "Preconditions: the movement must be an ACTIVE ADJUSTMENT. Marks it VOIDED with status_reason = reason and appends a compensating RECEIPT-CORRECTION movement so the stock line is netted. Refuses when the reversal would take on_hand below zero or below reserved, or when the movement is already CORRECTED or VOIDED. Issued versions are never edited; the next issued version reflects the net figure.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE ADJUSTMENT movement to retire.",
+          "name": "movement_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the adjustment is voided; stored as status_reason.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "movement": {
+              "movement_id": "MV-000010",
+              "movement_type": "ADJUSTMENT",
+              "variant_code": "USED",
+              "quantity_delta": 1,
+              "reason_code": "RESTOCK",
+              "status": "VOIDED",
+              "status_reason": "Returns clerk withdrew disposition RW-2026-0720-0007"
+            },
+            "line": {
+              "edition_id": "ED-BIOL201-4E",
+              "variant_code": "USED",
+              "on_hand": 6,
+              "reserved": 0,
+              "available": 6
+            },
+            "compensating_movement_ids": [
+              "MV-000013"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MOVEMENT_NOT_ACTIVE",
+              "message": "Movement MV-000010 is already CORRECTED.",
+              "field": "movement_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

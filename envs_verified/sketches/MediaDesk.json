@@ -1,0 +1,939 @@
+{
+  "name": "MediaDesk",
+  "description": "MediaDesk is Camino Media's media-buyer console for connected ad channel accounts: it holds each account's tracking source code, USD daily spend and campaign link, receipts each incoming conversion submission as accepted, duplicate or rejected, and serves the channel spend and accepted-conversion read that campaign reports cite.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ChannelAccount",
+      "role": "One connected ad channel account per shared channel code, carrying the tracking source code, campaign link, funding, daily budget and enabled conversion types that gate incoming receipts.",
+      "visibility": "direct",
+      "lifecycle": "Opening world at 2026-07-20T15:00:00Z holds three LIVE/FUNDED accounts on RGO-TRAIL26 with 20 July spend at revision 1 and no receipts: MDA-1001 PAID_SEARCH/TRAIL-SEARCH (budget 250.00, spend 128.45, PURCHASE+LEAD_SUBMIT), MDA-1002 PAID_SOCIAL/TRAIL-SOCIAL (budget 120.00, spend 86.20, PURCHASE), MDA-1003 LOCAL_RADIO/TRAIL-RADIO (budget 300.00, spend 250.00, PURCHASE). Created by create_channel_account, linked by link_channel_account, changed by update_channel_account, read by get_channel_account/list_channel_accounts/read_channel_performance. CLOSED is terminal and history stays readable.",
+      "fields": []
+    },
+    {
+      "name": "DailySpend",
+      "role": "The buyer's recorded USD spend per account and America/Denver service date, kept as an append-only revision chain so a restated figure supersedes without erasing the prior value.",
+      "visibility": "direct",
+      "lifecycle": "Revision 1 from record_daily_spend; superseded by correct_daily_spend; read by list_daily_spend; only current revisions are summed by read_channel_performance; rows never deleted.",
+      "fields": []
+    },
+    {
+      "name": "ConversionSubmission",
+      "role": "The mirrored inbound submission from the tracking specialist, stored as received with no email matching, attribution-window or last-touch logic applied.",
+      "visibility": "indirect",
+      "lifecycle": "Stored by receive_conversion_submission including submissions that end in rejection; read by list_conversion_submissions; a submission whose only receipts are REJECTED or voided may be re-attempted with the same reference.",
+      "fields": []
+    },
+    {
+      "name": "ConversionReceipt",
+      "role": "The immutable channel-side outcome of a submission — ACCEPTED, DUPLICATE or REJECTED — naming the channel account, reason code and the receipt already holding the dedup key, with a void standing.",
+      "visibility": "direct",
+      "lifecycle": "Issued by receive_conversion_submission, voided (ACCEPTED only) by void_conversion_receipt, read by get_conversion_receipt/list_conversion_receipts/read_channel_performance; a voided receipt stays readable, leaves accepted counts and releases its dedup key.",
+      "fields": []
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_daily_spend",
+      "goal": "Restates a recorded spend figure with a reason so both values stay readable.",
+      "behavior": "Appends a revision holding the new amount, superseded amount and reason code; only the highest revision is current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `MDA-####` account whose figure is restated.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver service date as YYYY-MM-DD that already has a spend row.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Replacement USD amount, zero or more, at most two decimals.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the figure changes; one of the local correction reasons.",
+          "enum": [
+            "SPEND_MISREPORTED",
+            "PLATFORM_RESTATEMENT",
+            "DUPLICATE_CHARGE",
+            "DATA_ENTRY_ERROR"
+          ],
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation stored with the revision.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "create_channel_account",
+      "goal": "Connects a new channel account and mints the account reference that spend, receipts and reports cite.",
+      "behavior": "Mints MDA-nnnn; refuses duplicate channel code per campaign, duplicate live source code, unknown codes, invalid budget or CLOSED status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared channel code; at most one non-CLOSED account per channel code per campaign, so a retired (CLOSED) account frees its slot for a replacement.",
+          "enum": [
+            "PAID_SEARCH",
+            "PAID_SOCIAL",
+            "LOCAL_RADIO"
+          ],
+          "name": "channel_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exactly one shared source code; must be unique among LIVE accounts.",
+          "enum": [
+            "TRAIL-SEARCH",
+            "TRAIL-SOCIAL",
+            "TRAIL-RADIO"
+          ],
+          "name": "tracking_source_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty subset of LEAD_SUBMIT, PURCHASE.",
+          "items": {
+            "type": "string"
+          },
+          "name": "enabled_conversion_type_codes",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "USD daily budget, at most two decimals and greater than zero.",
+          "name": "daily_budget_usd",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign the account serves, e.g. `RGO-TRAIL26`; omit to leave it unlinked until link_channel_account.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Opaque platform-side account id; stored and echoed unchanged.",
+          "nullable": true,
+          "name": "external_account_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/Denver local date YYYY-MM-DD the link starts; defaults to today.",
+          "nullable": true,
+          "name": "active_from",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Starting status, LIVE by default; CLOSED cannot be requested here.",
+          "enum": [
+            "LIVE",
+            "PAUSED",
+            "SUSPENDED"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "FUNDED by default.",
+          "enum": [
+            "FUNDED",
+            "UNFUNDED"
+          ],
+          "name": "funding_status",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "get_channel_account",
+      "goal": "Reads one account with its link, status, funding, budget and a day's current spend.",
+      "behavior": "Pure read of one account plus the current spend revision for a service date.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `MDA-####` reference returned by list_channel_accounts or create_channel_account.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/Denver service date as YYYY-MM-DD; defaults to today's local date.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "get_conversion_receipt",
+      "goal": "Reads one receipt with its outcome, account, dedup key, void standing and submission echo.",
+      "behavior": "Pure read; unknown reference refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `RCPT-####` reference returned by receive_conversion_submission, void_conversion_receipt or list_conversion_receipts.",
+          "name": "receipt_reference",
+          "required": true
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies every closed catalogue before other calls.",
+      "behavior": "Pure read of fixed local catalogues, currency and timezone; no state change.",
+      "writes": false,
+      "parameters": [],
+      "outputs": []
+    },
+    {
+      "name": "link_channel_account",
+      "goal": "Sets or clears the campaign an account serves.",
+      "behavior": "Links or unlinks; refuses CLOSED, already-linked-elsewhere, duplicate channel code per campaign; history unaffected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `MDA-####` account to link.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign to serve, e.g. `RGO-TRAIL26`; pass null to unlink the account from its campaign.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "America/Denver local date YYYY-MM-DD the link starts; defaults to today and is cleared when unlinking.",
+          "nullable": true,
+          "name": "active_from",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "list_channel_accounts",
+      "goal": "Confirms which accounts are live and funded for a campaign and finds their references and source codes.",
+      "behavior": "Pure read with AND-combined filters and paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only accounts linked to this campaign, e.g. `RGO-TRAIL26`.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this shared channel code.",
+          "enum": [
+            "PAID_SEARCH",
+            "PAID_SOCIAL",
+            "LOCAL_RADIO",
+            null
+          ],
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only accounts in this local status; CLOSED accounts stay readable.",
+          "enum": [
+            "LIVE",
+            "PAUSED",
+            "SUSPENDED",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only `FUNDED` or `UNFUNDED` accounts.",
+          "enum": [
+            "FUNDED",
+            "UNFUNDED",
+            null
+          ],
+          "nullable": true,
+          "name": "funding_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only the account carrying this source code.",
+          "enum": [
+            "TRAIL-SEARCH",
+            "TRAIL-SOCIAL",
+            "TRAIL-RADIO",
+            null
+          ],
+          "nullable": true,
+          "name": "tracking_source_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching accounts to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "list_conversion_receipts",
+      "goal": "Browses receipts by account, campaign, outcome, order or void standing.",
+      "behavior": "Pure read with AND-combined filters and paging.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only receipts naming this account.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only receipts attributed to this campaign.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only ACCEPTED, DUPLICATE or REJECTED receipts.",
+          "enum": [
+            "ACCEPTED",
+            "DUPLICATE",
+            "REJECTED",
+            null
+          ],
+          "nullable": true,
+          "name": "outcome",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only receipts for this client order.",
+          "nullable": true,
+          "name": "client_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only LEAD_SUBMIT or PURCHASE receipts.",
+          "enum": [
+            "LEAD_SUBMIT",
+            "PURCHASE",
+            null
+          ],
+          "nullable": true,
+          "name": "conversion_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "true for voided receipts only, false for never-voided receipts only; omit for both.",
+          "nullable": true,
+          "name": "voided",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching receipts to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "list_conversion_submissions",
+      "goal": "Shows the mirrored submission log including rejections and navigates to each receipt.",
+      "behavior": "Pure read with filters including latest_outcome; rows carry latest_receipt_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only submissions routed to this account.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only submissions attributed to this campaign.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only submissions carrying this shared channel code.",
+          "enum": [
+            "PAID_SEARCH",
+            "PAID_SOCIAL",
+            "LOCAL_RADIO",
+            null
+          ],
+          "nullable": true,
+          "name": "channel_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only LEAD_SUBMIT or PURCHASE submissions.",
+          "enum": [
+            "LEAD_SUBMIT",
+            "PURCHASE",
+            null
+          ],
+          "nullable": true,
+          "name": "conversion_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only submissions for this client order.",
+          "nullable": true,
+          "name": "client_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only attempts logged under this upstream reference.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only submissions whose newest receipt has this outcome.",
+          "enum": [
+            "ACCEPTED",
+            "DUPLICATE",
+            "REJECTED",
+            null
+          ],
+          "nullable": true,
+          "name": "latest_outcome",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching submissions to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "list_daily_spend",
+      "goal": "Reads the spend revision chain so a restated report can be evidenced.",
+      "behavior": "Pure read; current_only default true, false returns every revision with its reason.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this account's rows.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only rows captured under this campaign at recording time.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this America/Denver date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "from_service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "to_service_date",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "True (default) returns only each row's newest revision; false returns every revision with its superseded amount and correction reason.",
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "read_channel_performance",
+      "goal": "Serves the channel spend and accepted-conversion read that campaign reports cite.",
+      "behavior": "Pure read per account and local service date of current spend revisions plus accepted, duplicate, rejected and voided receipt counts; no attribution or rates.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only accounts linked to and spend/receipts attributed to this campaign, e.g. `RGO-TRAIL26`; omit for every campaign.",
+          "nullable": true,
+          "name": "campaign_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Single America/Denver date as YYYY-MM-DD; defaults to today's local date when no range is supplied.",
+          "nullable": true,
+          "name": "service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive first date of a range (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "from_service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive last date of a range (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "to_service_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this `MDA-####` account.",
+          "nullable": true,
+          "name": "account_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200, default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of matching account-date rows to skip, default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "receive_conversion_submission",
+      "goal": "Receives one submission per order and conversion type and answers with the channel-side receipt.",
+      "behavior": "Validates account, source code, liveness, funding, campaign link, type enablement, order reference, value and event time in fixed order, then dedups on client_order_reference plus conversion_type_code; issues ACCEPTED, DUPLICATE or REJECTED receipts; resubmission after rejection or void gets a fresh receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference supplied by the tracking specialist; reused only when every earlier attempt for it ended REJECTED or voided.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign the submission is attributed to, e.g. `RGO-TRAIL26`.",
+          "name": "campaign_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared channel code the receiving account must carry.",
+          "enum": [
+            "PAID_SEARCH",
+            "PAID_SOCIAL",
+            "LOCAL_RADIO"
+          ],
+          "name": "channel_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared source code the receiving account must carry.",
+          "enum": [
+            "TRAIL-SEARCH",
+            "TRAIL-SOCIAL",
+            "TRAIL-RADIO"
+          ],
+          "name": "tracking_source_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LEAD_SUBMIT or PURCHASE; must be enabled on the account.",
+          "enum": [
+            "LEAD_SUBMIT",
+            "PURCHASE"
+          ],
+          "name": "conversion_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offset-aware ISO-8601 instant of the conversion, e.g. 2026-07-20T08:47:00-06:00; a later instant than now is refused.",
+          "format": "date-time",
+          "name": "event_time",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Client order the conversion belongs to; required for dedup.",
+          "nullable": true,
+          "name": "client_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Conversion value in USD as a finite JSON number, greater than zero, at most two decimals; NaN, infinity and text are refused without a receipt.",
+          "nullable": true,
+          "name": "value_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Echo only; MediaDesk performs no matching on it.",
+          "nullable": true,
+          "name": "customer_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Echo of the pinned snapshot version; not validated.",
+          "nullable": true,
+          "name": "audience_snapshot_version",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "record_daily_spend",
+      "goal": "Records the USD spend carried for an account on one America/Denver service date.",
+      "behavior": "Creates revision 1; refuses future dates, negative or over-precise amounts, unlinked accounts and duplicate dates.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `MDA-####` account the spend belongs to.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver service date as YYYY-MM-DD; future dates are refused.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Spend in USD, zero or more, at most two decimals (10000 micros = USD 0.01).",
+          "name": "amount_usd",
+          "required": true
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "update_channel_account",
+      "goal": "Changes status, funding, budget or enabled conversion types to pause, suspend, refund, re-budget or retire a channel.",
+      "behavior": "Applies supplied fields only; CLOSED terminal; codes immutable; existing receipts unaffected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `MDA-####` account to change.",
+          "name": "account_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New status; CLOSED is terminal and cannot be reversed.",
+          "enum": [
+            "LIVE",
+            "PAUSED",
+            "SUSPENDED",
+            "CLOSED",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`FUNDED` or `UNFUNDED`.",
+          "enum": [
+            "FUNDED",
+            "UNFUNDED",
+            null
+          ],
+          "nullable": true,
+          "name": "funding_status",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "USD daily budget, at most two decimals and greater than zero.",
+          "nullable": true,
+          "name": "daily_budget_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement non-empty subset of LEAD_SUBMIT, PURCHASE.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "enabled_conversion_type_codes",
+          "required": false
+        }
+      ],
+      "outputs": []
+    },
+    {
+      "name": "void_conversion_receipt",
+      "goal": "Retracts an accepted conversion so the channel read stops counting it and the dedup key is released.",
+      "behavior": "ACCEPTED receipts only; requires void reason code and note; receipt stays readable as voided.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The `RCPT-####` receipt to retract, from receive_conversion_submission.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONSENT_REVOKED, ATTRIBUTION_CORRECTED, SUBMISSION_ERROR or DUPLICATE_ENTRY.",
+          "enum": [
+            "CONSENT_REVOKED",
+            "ATTRIBUTION_CORRECTED",
+            "SUBMISSION_ERROR",
+            "DUPLICATE_ENTRY"
+          ],
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required explanation of the retraction, stored with the receipt.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": []
+    }
+  ]
+}

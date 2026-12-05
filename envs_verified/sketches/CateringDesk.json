@@ -1,0 +1,2228 @@
+{
+  "name": "CateringDesk",
+  "description": "CateringDesk is the caterer's order desk for Kettler Hall deliveries at the 2026 Watershed Practice Forum. The order coordinator records reads of the venue's room booking, the registration desk's headcount confirmation and the speaker's visit, then records, checks, accepts, declines, revises, withdraws and delivers numbered catering orders for the Room 214 roundtable lunch.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "RoomBookingMirror",
+      "role": "The order coordinator's recorded read of a VenueBook room booking reference; it is the sole source of the delivery address, room code, booked window and held places that every order version is tested against.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_room_booking and stored exactly as read. A later read of the same booking_reference carrying a strictly higher booking_version_number supersedes the earlier one (superseded_by set on the old read); the earlier read stays readable but never supplies an address, window or held places again. Retired by void_peer_reference with a reason. Read by check_order_agreement, record_catering_order, accept_catering_order, get_catering_order and list_peer_references. A read whose booking_status is not CONFIRMED makes any order citing it unaccepted and undeliverable until the venue confirms or the order is withdrawn.",
+      "fields": [
+        {
+          "name": "mirror_read_id",
+          "type": "string",
+          "description": "Local read identifier minted on each recording, e.g. RBR-0001; used to cite and void one specific read."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The cited VenueBook room booking reference, e.g. VB-214-0807; the key the venue coordinator later uses to retrieve the catering order."
+        },
+        {
+          "name": "booking_version_number",
+          "type": "integer",
+          "description": "The venue booking's own version number as read; strictly increasing per booking_reference."
+        },
+        {
+          "name": "booking_status",
+          "type": "string",
+          "description": "As read from the venue: CONFIRMED, REVISED or RELEASED. Only CONFIRMED passes the agreement check."
+        },
+        {
+          "name": "room_code",
+          "type": "string",
+          "description": "Room identifier as read, e.g. 214; the order's delivery_room_code must equal it."
+        },
+        {
+          "name": "room_name",
+          "type": "string",
+          "description": "Display name of the room as read, e.g. Room 214."
+        },
+        {
+          "name": "delivery_address",
+          "type": "string",
+          "description": "Single-line delivery address exactly as the venue states it; the order's address must match it after trimming surrounding whitespace and collapsing internal runs."
+        },
+        {
+          "name": "capacity",
+          "type": "integer",
+          "description": "Places the room holds, informational only; the count check uses the held quantity on the matched window line."
+        },
+        {
+          "name": "windows",
+          "type": "array",
+          "description": "Booked window lines, each an object with local_date (YYYY-MM-DD), start_local_time and end_local_time (24-hour HH:MM) and quantity (places held on that line); the service instant must fall inside one line and lunch_count is capped by that line's quantity."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Fixed to America/Indiana/Indianapolis (EDT, UTC-4); never supplied by the caller."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When this read was recorded, derived from the environment clock."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_read_id of the read that replaced this one, or null while it is the latest read of its reference."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True once void_peer_reference retired this read; a voided read contributes no facts."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "One of WRONG_REFERENCE, WRONG_RECORD, MISKEYED_VALUES, DUPLICATE_READ when voided, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "HeadcountMirror",
+      "role": "The recorded read of GuestList's headcount confirmation: the only number the caterer will order against, plus the participant rows that carry the dietary and accessibility codes the order's dietary lines must cover.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_headcount_confirmation. Recording the same headcount_confirmation_reference again supersedes the earlier read, and recording a new confirmation reference for the same session_reference supersedes the previously CURRENT confirmation, so only one CURRENT confirmation exists per session at a time; any order version checked against a superseded confirmation becomes a stale basis. Retired by void_peer_reference, which leaves the session with no current confirmation until a corrected one is recorded. Read by record_catering_order, check_order_agreement, accept_catering_order, get_catering_order and list_peer_references.",
+      "fields": [
+        {
+          "name": "mirror_read_id",
+          "type": "string",
+          "description": "Local read identifier, e.g. HCR-0001."
+        },
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "The cited GuestList confirmation reference, e.g. GL-HC-20260720-1200; the order cites it and the caterer orders against no other number."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Shared session reference the confirmation covers; copied onto the order so an order can be tied to the right meeting."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING; copied onto the order."
+        },
+        {
+          "name": "confirmed_count",
+          "type": "integer",
+          "description": "Participants confirmed as of the cut-off, e.g. 18; the order's lunch_count must equal it exactly."
+        },
+        {
+          "name": "as_of_local",
+          "type": "string",
+          "description": "The confirmation cut-off as GuestList states it, ISO 8601 with offset, e.g. 2026-07-20T12:00:00-04:00; stored as read."
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "description": "Participant rows, each {participant_reference, display_name, role (SPEAKER|PANELIST|INVITEE|STAFF|PRESS), dietary_code, accessibility_code}; every non-NONE dietary code present must appear as a dietary line."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When this read was recorded, derived from the environment clock."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "CURRENT while it is the live confirmation for its session, SUPERSEDED once replaced."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_read_id of the replacing read, or null."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True once void_peer_reference retired this read."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_REFERENCE, WRONG_RECORD, MISKEYED_VALUES or DUPLICATE_READ when voided, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "SpeakerVisitMirror",
+      "role": "The recorded read of a SpeakerDesk visit version; it supplies the speaker's dietary and accessibility codes and the meetings the visit covers, so the order can carry the speaker's VEGETARIAN line.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_speaker_visit and superseded by a later read of the same visit_reference with a strictly higher version_number. It is not a lock: an order's basis becomes stale only when a newer visit version changes the speaker's dietary_code; a version that changes only the arrival window leaves the confirmed order and its basis intact. Retired by void_peer_reference.",
+      "fields": [
+        {
+          "name": "mirror_read_id",
+          "type": "string",
+          "description": "Local read identifier, e.g. SVR-0001."
+        },
+        {
+          "name": "visit_reference",
+          "type": "string",
+          "description": "The cited SpeakerDesk visit reference; the order names the visit it rests on."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The visit version read; strictly increasing per visit_reference."
+        },
+        {
+          "name": "speaker_display_name",
+          "type": "string",
+          "description": "Speaker name as the visit states it, e.g. Dr. Lena Kowalski."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE; a non-NONE code forces a dietary line on the order."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER; recorded for the visit, not used by any agreement check."
+        },
+        {
+          "name": "meeting_kinds",
+          "type": "array",
+          "description": "Meeting kinds this visit covers, e.g. [KEYNOTE, ROUNDTABLE]."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "When this read was recorded, derived from the environment clock."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "mirror_read_id of the replacing read, or null."
+        },
+        {
+          "name": "is_voided",
+          "type": "boolean",
+          "description": "True once void_peer_reference retired this read."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_REFERENCE, WRONG_RECORD, MISKEYED_VALUES or DUPLICATE_READ when voided, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "CateringOrder",
+      "role": "The stable catering order identity the venue coordinator cites; it carries the lifecycle status, the peer references the order rests on and the terminal codes that stay readable.",
+      "visibility": "direct",
+      "lifecycle": "Minted by record_catering_order as RECORDED. accept_catering_order moves it to CONFIRMED; decline_catering_order to DECLINED (terminal); revise_catering_order appends a version and keeps RECORDED or CONFIRMED; withdraw_catering_order moves RECORDED or CONFIRMED to WITHDRAWN (terminal); record_delivery moves CONFIRMED to DELIVERED, and void_delivery of the current delivery record returns it to CONFIRMED. DECLINED and WITHDRAWN references are never reopened and never reused: recovery is a new order whose replaces_order_reference names the retired one. Every status remains readable through get_catering_order and list_catering_orders.",
+      "fields": [
+        {
+          "name": "catering_order_reference",
+          "type": "string",
+          "description": "Local order identity minted on recording, e.g. CAT-2026-0001; the reference the venue coordinator cites."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "The VenueBook room booking reference the order is tested against; the venue's retrieval key."
+        },
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "The GuestList confirmation the order was recorded against; a different CURRENT confirmation for the session makes the basis stale."
+        },
+        {
+          "name": "speaker_visit_reference",
+          "type": "string",
+          "description": "The SpeakerDesk visit whose dietary code the order must cover."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Copied from the headcount confirmation at record time; never caller-supplied."
+        },
+        {
+          "name": "meeting_kind",
+          "type": "string",
+          "description": "Copied from the headcount confirmation at record time; KEYNOTE, ROUNDTABLE or BRIEFING."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "RECORDED, CONFIRMED, DECLINED, WITHDRAWN or DELIVERED."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Number of the live CateringOrderVersion; incremented only by revise_catering_order."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "When the order was recorded, from the environment clock."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "When the order was accepted or declined, otherwise null."
+        },
+        {
+          "name": "decline_reason_codes",
+          "type": "array",
+          "description": "One or more codes from the closed decline catalogue when DECLINED, otherwise an empty list."
+        },
+        {
+          "name": "withdrawn_reason_code",
+          "type": "string",
+          "description": "Code from the closed withdraw catalogue when WITHDRAWN, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "When the order was withdrawn, otherwise null."
+        },
+        {
+          "name": "delivery_reference",
+          "type": "string",
+          "description": "The current delivery record for a DELIVERED order, cleared when that record is voided."
+        },
+        {
+          "name": "replaces_order_reference",
+          "type": "string",
+          "description": "Optional reference of a DECLINED or WITHDRAWN order this one replaces, recorded at creation."
+        }
+      ]
+    },
+    {
+      "name": "CateringOrderVersion",
+      "role": "Immutable numbered snapshot holding every order detail that is checked, delivered against and read back.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is written by record_catering_order; each later version is appended by revise_catering_order with supersedes_version_number naming its predecessor and every omitted field retained from that predecessor. Versions are never edited. Each version stores the room booking version, headcount confirmation reference and speaker visit version it was checked against, which is what later turns a newer peer read into a stale basis.",
+      "fields": [
+        {
+          "name": "catering_order_reference",
+          "type": "string",
+          "description": "Owner order."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1 for the first version, incremented by each revision."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Previous version number, null for version 1."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "When this version was written, from the environment clock."
+        },
+        {
+          "name": "service_local_date",
+          "type": "string",
+          "description": "Local service date YYYY-MM-DD, e.g. 2026-08-07; must equal the matched booked window's local_date."
+        },
+        {
+          "name": "service_local_time",
+          "type": "string",
+          "description": "Local delivery time 24-hour HH:MM, e.g. 12:00; must fall inside the matched window's inclusive start and end."
+        },
+        {
+          "name": "delivery_room_code",
+          "type": "string",
+          "description": "Room the meals go to; must equal the room booking's room_code."
+        },
+        {
+          "name": "delivery_address",
+          "type": "string",
+          "description": "Address the meals go to; must equal the room booking's delivery_address after trimming and collapsing whitespace."
+        },
+        {
+          "name": "lunch_count",
+          "type": "integer",
+          "description": "Meals ordered, at least 1; must equal the confirmed count and must not exceed the held places on the matched window when summed with other live orders for the same booking and date."
+        },
+        {
+          "name": "dietary_lines",
+          "type": "array",
+          "description": "Objects {dietary_code, quantity} with quantity at least 0; every non-NONE code needed by the participants or the speaker needs quantity at least 1 and the quantities may not sum above lunch_count."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Revision reason code for versions after the first, null for version 1."
+        },
+        {
+          "name": "checked_booking_version_number",
+          "type": "integer",
+          "description": "booking_version_number of the room booking read this version was agreed against."
+        },
+        {
+          "name": "checked_headcount_confirmation_reference",
+          "type": "string",
+          "description": "Confirmation reference this version was agreed against."
+        },
+        {
+          "name": "checked_visit_version_number",
+          "type": "integer",
+          "description": "Visit version this version was agreed against."
+        }
+      ]
+    },
+    {
+      "name": "OrderCheck",
+      "role": "Frozen agreement result stored with the record, accept, decline or revision it supported, so a decision can be shown to rest on the peer facts as they stood at that moment.",
+      "visibility": "indirect",
+      "lifecycle": "Written by record_catering_order, accept_catering_order, decline_catering_order and revise_catering_order; never updated or deleted. A live re-evaluation is served by check_order_agreement, which stores nothing and consumes no version number. Read back through get_catering_order.",
+      "fields": [
+        {
+          "name": "check_id",
+          "type": "string",
+          "description": "Local check identifier, e.g. CHK-0001."
+        },
+        {
+          "name": "catering_order_reference",
+          "type": "string",
+          "description": "Order the check belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Order version evaluated."
+        },
+        {
+          "name": "check_trigger",
+          "type": "string",
+          "description": "RECORDED, ACCEPT, DECLINE or REVISION."
+        },
+        {
+          "name": "checked_at",
+          "type": "string",
+          "description": "When the evaluation ran, from the environment clock."
+        },
+        {
+          "name": "booking_version_number",
+          "type": "integer",
+          "description": "Room booking version read during the evaluation, null when no read existed."
+        },
+        {
+          "name": "headcount_confirmation_reference",
+          "type": "string",
+          "description": "Confirmation read during the evaluation, null when none was current."
+        },
+        {
+          "name": "visit_version_number",
+          "type": "integer",
+          "description": "Speaker visit version read during the evaluation, null when no read existed."
+        },
+        {
+          "name": "findings",
+          "type": "array",
+          "description": "Coded findings, each {code, blocking, detail}; empty when the result is AGREE."
+        },
+        {
+          "name": "result",
+          "type": "string",
+          "description": "AGREE when no blocking finding was raised, otherwise DISAGREE."
+        }
+      ]
+    },
+    {
+      "name": "DeliveryRecord",
+      "role": "What actually arrived: the meals delivered against a specific confirmed order version, with the receiving name and discrepancy codes.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_delivery against a CONFIRMED order whose live check agrees. A correction by correct_delivery writes a new record naming corrects_delivery_reference and marks the earlier record CORRECTED; void_delivery marks the current record VOIDED and returns its order to CONFIRMED. Records are never deleted and a CORRECTED or VOIDED record never revives; only the current RECORDED delivery can be corrected or voided, and it is the record the order's delivery_reference points at.",
+      "fields": [
+        {
+          "name": "delivery_reference",
+          "type": "string",
+          "description": "Local delivery identity, e.g. DLV-2026-0001."
+        },
+        {
+          "name": "catering_order_reference",
+          "type": "string",
+          "description": "Order delivered against."
+        },
+        {
+          "name": "order_version_number",
+          "type": "integer",
+          "description": "The order version that was delivered; must be the order's current version."
+        },
+        {
+          "name": "service_local_date",
+          "type": "string",
+          "description": "Local date of service, copied from the order version."
+        },
+        {
+          "name": "delivered_local_time",
+          "type": "string",
+          "description": "Local time the delivery actually happened, 24-hour HH:MM; the resulting instant may not be later than the environment clock."
+        },
+        {
+          "name": "delivered_count",
+          "type": "integer",
+          "description": "Meals actually delivered, at least 0."
+        },
+        {
+          "name": "delivered_dietary_lines",
+          "type": "array",
+          "description": "Optional per-code delivered quantities, objects {dietary_code, quantity}; recorded as observed."
+        },
+        {
+          "name": "received_by_name",
+          "type": "string",
+          "description": "Name of the person who received the delivery."
+        },
+        {
+          "name": "discrepancy_codes",
+          "type": "array",
+          "description": "Codes from the closed discrepancy catalogue; at least one is required whenever delivered_count differs from the ordered lunch_count."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RECORDED while current, CORRECTED once superseded by a correction, VOIDED once retired."
+        },
+        {
+          "name": "corrects_delivery_reference",
+          "type": "string",
+          "description": "The earlier record this one corrects, null for an original record."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "When the record was written, from the environment clock."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "WRONG_ORDER, WRONG_DAY, DUPLICATE_RECORD or MISKEYED_VALUES when voided, otherwise null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "accept_catering_order",
+      "goal": "Confirms the order the caterer has committed to, which is the status the venue coordinator sees when the booking is complete.",
+      "behavior": "Runs a fresh agreement evaluation of the order's current version against the live peer reads and stores it as an OrderCheck with trigger ACCEPT. Preconditions: order status RECORDED; any other status returns INVALID_STATUS. If any blocking finding stands the call is refused with AGREEMENT_FAILED, naming the findings and the mirror versions read, and nothing is stored — the order stays RECORDED. On success order_status becomes CONFIRMED, decided_at is set from the clock, and the stored check is returned with the order.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to confirm, e.g. CAT-2026-0001.",
+          "name": "catering_order_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "CONFIRMED",
+            "current_version_number": 1,
+            "decided_at": "2026-07-20T14:25:00Z",
+            "version": {
+              "version_number": 1,
+              "service_local_date": "2026-08-07",
+              "service_local_time": "12:00",
+              "delivery_room_code": "214",
+              "delivery_address": "Kettler Hall, Room 214, Bloomington, IN",
+              "lunch_count": 18,
+              "dietary_lines": [
+                {
+                  "dietary_code": "VEGETARIAN",
+                  "quantity": 1
+                }
+              ]
+            },
+            "check": {
+              "check_id": "CHK-0002",
+              "check_trigger": "ACCEPT",
+              "result": "AGREE",
+              "checked_at": "2026-07-20T14:25:00Z",
+              "booking_version_number": 2,
+              "headcount_confirmation_reference": "GL-HC-20260720-1200",
+              "visit_version_number": 1,
+              "findings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AGREEMENT_FAILED",
+              "message": "Order CAT-2026-0001 cannot be accepted: COUNT_MISMATCH (lunch_count 18 vs confirmed_count 20) against booking VB-214-0807 v2 and GL-HC-20260720-1200.",
+              "field": "catering_order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_order_agreement",
+      "goal": "Standing read that re-evaluates an order version against the current peer reads, so the coordinator can see whether the order still agrees before accepting, revising or recording a delivery.",
+      "behavior": "Pure read that stores nothing and consumes no version number. Evaluates the named version (default the order's current version) against the newest live room booking read for the order's booking_reference, the CURRENT confirmation for the order's session, and the newest live visit read for the order's speaker_visit_reference. Returns AGREE with an empty findings list or DISAGREE with coded findings, each marked blocking or not, plus the mirror versions read. Findings cover a missing or non-CONFIRMED booking, a missing or non-current confirmation, a missing visit read, a session or meeting-kind mismatch, COUNT_MISMATCH, SERVICE_TIME_OUTSIDE_WINDOW, ADDRESS_MISMATCH, ROOM_MISMATCH, CAPACITY_EXCEEDED (including meals committed by other live orders for the same booking and date), LEAD_TIME_INSUFFICIENT, DIETARY_COVERAGE_MISSING and DIETARY_OVERCOUNT. A basis the order was not checked against (a newer booking version, a replacement confirmation or a visit version with a different dietary code) is reported as a stale-basis finding naming the reference that moved.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to evaluate, e.g. CAT-2026-0001.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Order version to evaluate; defaults to the current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "CONFIRMED",
+            "version_number": 1,
+            "result": "DISAGREE",
+            "checked_at": "2026-07-22T09:00:00Z",
+            "basis": {
+              "booking_version_number": 3,
+              "headcount_confirmation_reference": "GL-HC-20260722-0900",
+              "visit_version_number": 1
+            },
+            "findings": [
+              {
+                "code": "HEADCOUNT_NOT_CONFIRMED",
+                "blocking": true,
+                "detail": "Order was checked against GL-HC-20260720-1200; the current confirmation for SB-SESS-RT-2026 is GL-HC-20260722-0900 (16 participants)."
+              },
+              {
+                "code": "COUNT_MISMATCH",
+                "blocking": true,
+                "detail": "Order lunch_count 18 does not equal confirmed_count 16."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No order CAT-2026-0099.",
+              "field": "catering_order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_delivery",
+      "goal": "Replaces a mis-keyed delivery record with a corrected one while keeping the original visible, so the delivered count or time can be fixed without forging the earlier entry.",
+      "behavior": "Preconditions: the named delivery_reference exists, belongs to the order, and has status RECORDED; CORRECTED or VOIDED returns INVALID_STATUS. Supplied fields replace the earlier values; omitted fields are retained from the record being corrected. The earlier record becomes CORRECTED and the new record is written with status RECORDED and corrects_delivery_reference naming it; the order's delivery_reference moves to the new record and the order stays DELIVERED. The same count/time discrepancy rules apply, so a corrected count that differs from the order still needs a discrepancy code. Nothing is deleted, and a CORRECTED record never becomes current again.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery record to correct, e.g. DLV-2026-0001.",
+          "name": "delivery_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected local time HH:MM; omit to keep the earlier value.",
+          "nullable": true,
+          "name": "delivered_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected delivered count, at least 0; omit to keep.",
+          "nullable": true,
+          "name": "delivered_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected receiving name; omit to keep.",
+          "nullable": true,
+          "name": "received_by_name",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected observed rows; omit to keep.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "delivered_dietary_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected codes; omit to keep.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "discrepancy_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected note; omit to keep.",
+          "nullable": true,
+          "name": "condition_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_reference": "DLV-2026-0002",
+            "catering_order_reference": "CAT-2026-0001",
+            "order_version_number": 1,
+            "order_status": "DELIVERED",
+            "delivered_local_time": "12:00",
+            "delivered_count": 17,
+            "delivered_dietary_lines": [
+              {
+                "dietary_code": "VEGETARIAN",
+                "quantity": 1
+              }
+            ],
+            "received_by_name": "Venue coordinator, Kettler Hall",
+            "discrepancy_codes": [
+              "SHORT_MEALS"
+            ],
+            "status": "RECORDED",
+            "corrects_delivery_reference": "DLV-2026-0001",
+            "recorded_at": "2026-08-07T17:02:00Z",
+            "corrected_record_status": "CORRECTED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "Delivery DLV-2026-0001 is CORRECTED; correct the current record DLV-2026-0002 instead.",
+              "field": "delivery_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "decline_catering_order",
+      "goal": "Records the caterer's refusal of an order with coded reasons, keeping the reference readable as a terminal business outcome instead of leaving it open.",
+      "behavior": "Preconditions: order status RECORDED; any other status returns INVALID_STATUS. At least one decline_reason_code from the closed catalogue is required. A fresh agreement evaluation is stored as an OrderCheck with trigger DECLINE so the decline shows the facts it rested on; caller-supplied codes never override a blocking finding — the codes are the caterer's commercial reasons and the findings remain visible. On success order_status becomes DECLINED with decided_at and decline_reason_codes set; DECLINED is terminal and the reference is never reopened or reused, so recovery is a new order recorded against corrected facts that may name this reference in replaces_order_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to decline, e.g. CAT-2026-0001.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or more codes from the decline catalogue.",
+          "items": {
+            "type": "string"
+          },
+          "name": "decline_reason_codes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation stored with the decline.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "DECLINED",
+            "current_version_number": 1,
+            "decided_at": "2026-07-20T14:30:00Z",
+            "decline_reason_codes": [
+              "MENU_UNAVAILABLE"
+            ],
+            "check": {
+              "check_id": "CHK-0003",
+              "check_trigger": "DECLINE",
+              "result": "AGREE",
+              "checked_at": "2026-07-20T14:30:00Z",
+              "booking_version_number": 2,
+              "headcount_confirmation_reference": "GL-HC-20260720-1200",
+              "visit_version_number": 1,
+              "findings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "decline_reason_codes must contain at least one code from the decline catalogue.",
+              "field": "decline_reason_codes"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_catering_order",
+      "goal": "Full readback of one order by its catering order reference or by the room booking reference the venue coordinator holds, exposing status, every version, the stored checks, the delivery records and the peer reads it rests on.",
+      "behavior": "Pure read; one of catering_order_reference or booking_reference must be supplied, otherwise VALIDATION_ERROR. When a booking_reference matches several orders (a withdrawn order and its replacement), the most recently created live one is returned and the others are listed in related_order_references with their statuses, so a declined or withdrawn reference is equally readable by supplying it directly. Returns the order identity, status, terminal codes, replaces_order_reference, every version newest first with supersession links and the checked mirror versions, the stored checks, the delivery records with their statuses and correction links, and the peer reads currently held for its booking, session and visit.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Order to read, e.g. CAT-2026-0001.",
+          "nullable": true,
+          "name": "catering_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Room booking reference to read orders for, e.g. VB-214-0807.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "CONFIRMED",
+            "current_version_number": 1,
+            "booking_reference": "VB-214-0807",
+            "headcount_confirmation_reference": "GL-HC-20260720-1200",
+            "speaker_visit_reference": "SD-VISIT-KOWALSKI",
+            "session_reference": "SB-SESS-RT-2026",
+            "meeting_kind": "ROUNDTABLE",
+            "created_at": "2026-07-20T14:20:00Z",
+            "decided_at": "2026-07-20T14:25:00Z",
+            "decline_reason_codes": [],
+            "withdrawn_reason_code": null,
+            "delivery_reference": null,
+            "replaces_order_reference": null,
+            "related_order_references": [],
+            "versions": [
+              {
+                "version_number": 1,
+                "supersedes_version_number": null,
+                "recorded_at": "2026-07-20T14:20:00Z",
+                "service_local_date": "2026-08-07",
+                "service_local_time": "12:00",
+                "delivery_room_code": "214",
+                "delivery_address": "Kettler Hall, Room 214, Bloomington, IN",
+                "lunch_count": 18,
+                "dietary_lines": [
+                  {
+                    "dietary_code": "VEGETARIAN",
+                    "quantity": 1
+                  }
+                ],
+                "menu_title": "Working lunch — soup, sandwich, fruit",
+                "change_reason_code": null,
+                "checked_booking_version_number": 2,
+                "checked_headcount_confirmation_reference": "GL-HC-20260720-1200",
+                "checked_visit_version_number": 1
+              }
+            ],
+            "checks": [
+              {
+                "check_id": "CHK-0001",
+                "version_number": 1,
+                "check_trigger": "RECORDED",
+                "result": "AGREE",
+                "checked_at": "2026-07-20T14:20:00Z",
+                "booking_version_number": 2,
+                "headcount_confirmation_reference": "GL-HC-20260720-1200",
+                "visit_version_number": 1,
+                "findings": []
+              },
+              {
+                "check_id": "CHK-0002",
+                "version_number": 1,
+                "check_trigger": "ACCEPT",
+                "result": "AGREE",
+                "checked_at": "2026-07-20T14:25:00Z",
+                "booking_version_number": 2,
+                "headcount_confirmation_reference": "GL-HC-20260720-1200",
+                "visit_version_number": 1,
+                "findings": []
+              }
+            ],
+            "deliveries": [],
+            "basis_reads": {
+              "room_booking": {
+                "mirror_read_id": "RBR-0001",
+                "booking_version_number": 2,
+                "booking_status": "CONFIRMED",
+                "is_current": true
+              },
+              "headcount_confirmation": {
+                "mirror_read_id": "HCR-0001",
+                "status": "CURRENT",
+                "confirmed_count": 18,
+                "is_current": true
+              },
+              "speaker_visit": {
+                "mirror_read_id": "SVR-0001",
+                "version_number": 1,
+                "dietary_code": "VEGETARIAN",
+                "is_current": true
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No catering order for booking VB-214-0899.",
+              "field": "booking_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed code sets, the local time zone and clock, the forum context and the local policy constants the coordinator needs before recording any read, order or delivery, so no order is keyed from a guessed code.",
+      "behavior": "Pure read, no state change. Returns the environment's one clock instant rendered in America/Indiana/Indianapolis, the fixed forum context, the dietary, accessibility, meeting-kind and participant-role code sets, the order statuses, the decline, revision, withdraw, discrepancy and read-void code catalogues, the agreement finding codes, and the lead-time policy constant of 48 hours before the service instant (simulator-local policy, not a sourced caterer rule). Every code a later tool accepts appears here.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Indiana/Indianapolis",
+            "current_time": "2026-07-20T10:00:00-04:00",
+            "current_time_utc": "2026-07-20T14:00:00Z",
+            "forum": {
+              "name": "2026 Watershed Practice Forum",
+              "venue": "Kettler Hall, Bloomington, Indiana, USA",
+              "dates": [
+                "2026-08-06",
+                "2026-08-07"
+              ],
+              "currency": "USD"
+            },
+            "dietary_codes": [
+              "NONE",
+              "VEGETARIAN",
+              "VEGAN",
+              "GLUTEN_FREE",
+              "NUT_FREE"
+            ],
+            "accessibility_codes": [
+              "NONE",
+              "STEP_FREE",
+              "WHEELCHAIR_SPACE",
+              "SIGN_INTERPRETER"
+            ],
+            "meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE",
+              "BRIEFING"
+            ],
+            "participant_roles": [
+              "SPEAKER",
+              "PANELIST",
+              "INVITEE",
+              "STAFF",
+              "PRESS"
+            ],
+            "order_statuses": [
+              "RECORDED",
+              "CONFIRMED",
+              "DECLINED",
+              "WITHDRAWN",
+              "DELIVERED"
+            ],
+            "decline_reason_codes": [
+              "COUNT_MISMATCH",
+              "SERVICE_TIME_OUTSIDE_WINDOW",
+              "ADDRESS_MISMATCH",
+              "ROOM_NOT_CONFIRMED",
+              "HEADCOUNT_NOT_CONFIRMED",
+              "LEAD_TIME_INSUFFICIENT",
+              "CAPACITY_EXCEEDED",
+              "MENU_UNAVAILABLE",
+              "DIETARY_UNSUPPORTED",
+              "DUPLICATE_ORDER",
+              "WRONG_REFERENCE"
+            ],
+            "revision_reason_codes": [
+              "HEADCOUNT_REVISED",
+              "DIETARY_CHANGED",
+              "SPEAKER_REQUIREMENT_CHANGED",
+              "SERVICE_TIME_CHANGED",
+              "ADDRESS_CORRECTION",
+              "MENU_CHANGED",
+              "ROOM_CHANGED"
+            ],
+            "withdraw_reason_codes": [
+              "ROOM_RELEASED",
+              "SESSION_CANCELLED",
+              "WRONG_REFERENCE",
+              "SUPERSEDED_BY_REPLACEMENT",
+              "ORDER_NO_LONGER_REQUIRED"
+            ],
+            "discrepancy_codes": [
+              "SHORT_MEALS",
+              "EXTRA_MEALS",
+              "LATE_DELIVERY",
+              "EARLY_DELIVERY",
+              "WRONG_ROOM",
+              "WRONG_ADDRESS",
+              "MISSING_DIETARY_LINE",
+              "CONDITION_ISSUE"
+            ],
+            "read_void_reason_codes": [
+              "WRONG_REFERENCE",
+              "WRONG_RECORD",
+              "MISKEYED_VALUES",
+              "DUPLICATE_READ"
+            ],
+            "delivery_void_reason_codes": [
+              "WRONG_ORDER",
+              "WRONG_DAY",
+              "DUPLICATE_RECORD",
+              "MISKEYED_VALUES"
+            ],
+            "agreement_finding_codes": [
+              "ROOM_BOOKING_MISSING",
+              "ROOM_NOT_CONFIRMED",
+              "HEADCOUNT_MISSING",
+              "HEADCOUNT_NOT_CONFIRMED",
+              "SPEAKER_VISIT_MISSING",
+              "SESSION_MISMATCH",
+              "COUNT_MISMATCH",
+              "SERVICE_TIME_OUTSIDE_WINDOW",
+              "ADDRESS_MISMATCH",
+              "ROOM_MISMATCH",
+              "CAPACITY_EXCEEDED",
+              "LEAD_TIME_INSUFFICIENT",
+              "DIETARY_COVERAGE_MISSING",
+              "DIETARY_OVERCOUNT"
+            ],
+            "lead_time_hours": 48,
+            "lead_time_source": "SIMULATOR_POLICY"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_catering_orders",
+      "goal": "Discovery list of orders so the coordinator can find an order by room booking, status or service date before checking, revising, accepting or reading it back.",
+      "behavior": "Pure read, newest first, paginated with page (1-based, default 1) and page_size (1-100, default 25). Filters combine: booking_reference, order_status, service_local_date. Terminal orders are included and labelled with their status and terminal codes, so a declined or withdrawn reference remains discoverable. Returns compact rows with identity, status, version number, meeting kind, service date and time, room, count and delivery reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to orders tested against this room booking reference.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "RECORDED, CONFIRMED, DECLINED, WITHDRAWN or DELIVERED.",
+          "nullable": true,
+          "name": "order_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to the current version's service date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "service_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; default 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "items": [
+              {
+                "catering_order_reference": "CAT-2026-0001",
+                "order_status": "CONFIRMED",
+                "current_version_number": 1,
+                "booking_reference": "VB-214-0807",
+                "meeting_kind": "ROUNDTABLE",
+                "service_local_date": "2026-08-07",
+                "service_local_time": "12:00",
+                "delivery_room_code": "214",
+                "lunch_count": 18,
+                "delivery_reference": null,
+                "created_at": "2026-07-20T14:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "order_status must be one of RECORDED, CONFIRMED, DECLINED, WITHDRAWN, DELIVERED.",
+              "field": "order_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_order_events",
+      "goal": "Chronological audit read of every mirror read, order, check, revision, status change and delivery write, so the coordinator can reconstruct why an order stands where it does.",
+      "behavior": "Pure read over the append-only order event log, newest first, paginated. Filters combine: catering_order_reference, mirror_read_id and event_kind (MIRROR_RECORDED, MIRROR_VOIDED, ORDER_RECORDED, ORDER_CHECKED, ORDER_ACCEPTED, ORDER_DECLINED, ORDER_REVISED, ORDER_WITHDRAWN, DELIVERY_RECORDED, DELIVERY_CORRECTED, DELIVERY_VOIDED). Each row names the reference, version number, reason code and the changed field names; the log is never edited.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events about one order.",
+          "nullable": true,
+          "name": "catering_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events about one mirror read.",
+          "nullable": true,
+          "name": "mirror_read_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of MIRROR_RECORDED, MIRROR_VOIDED, ORDER_RECORDED, ORDER_CHECKED, ORDER_ACCEPTED, ORDER_DECLINED, ORDER_REVISED, ORDER_WITHDRAWN, DELIVERY_RECORDED, DELIVERY_CORRECTED, DELIVERY_VOIDED.",
+          "nullable": true,
+          "name": "event_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; default 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 25,
+            "total": 2,
+            "items": [
+              {
+                "event_id": "EVT-0002",
+                "event_kind": "ORDER_ACCEPTED",
+                "catering_order_reference": "CAT-2026-0001",
+                "version_number": 1,
+                "reason_code": null,
+                "changed_fields": [
+                  "order_status",
+                  "decided_at"
+                ],
+                "occurred_at": "2026-07-20T14:25:00Z"
+              },
+              {
+                "event_id": "EVT-0001",
+                "event_kind": "ORDER_RECORDED",
+                "catering_order_reference": "CAT-2026-0001",
+                "version_number": 1,
+                "reason_code": null,
+                "changed_fields": [
+                  "catering_order_reference",
+                  "current_version_number"
+                ],
+                "occurred_at": "2026-07-20T14:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "event_kind must be one of the closed event kinds.",
+              "field": "event_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_peer_references",
+      "goal": "Discovery route for the upstream reads the desk holds: the coordinator finds the room booking read, headcount confirmation read or speaker visit read by cited reference before recording an order or checking agreement.",
+      "behavior": "Reads recorded mirror reads of the requested type, newest first, paginated. By default only live reads (not voided) are returned, including superseded ones flagged with superseded_by, so a coordinator can see which read is current; include_voided also returns retired reads with their void reason. Returns an empty list when nothing matches; it never creates or changes state. Pagination uses page (1-based) and page_size (1-100, default 25).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ROOM_BOOKING, HEADCOUNT_CONFIRMATION or SPEAKER_VISIT.",
+          "name": "reference_type",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact cited reference to narrow the list.",
+          "nullable": true,
+          "name": "reference",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Also return reads retired by void_peer_reference; default false.",
+          "nullable": true,
+          "name": "include_voided",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; default 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 25,
+            "total": 1,
+            "items": [
+              {
+                "mirror_read_id": "RBR-0001",
+                "reference": "VB-214-0807",
+                "version_number": 2,
+                "status": "CONFIRMED",
+                "is_current": true,
+                "superseded_by": null,
+                "is_voided": false,
+                "received_at": "2026-07-20T14:05:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "reference_type must be ROOM_BOOKING, HEADCOUNT_CONFIRMATION or SPEAKER_VISIT.",
+              "field": "reference_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_catering_order",
+      "goal": "Mints the numbered catering order (version 1) against the mirrored room booking and headcount confirmation, which is the identity the venue coordinator later cites and the basis every check, acceptance and delivery rests on.",
+      "behavior": "Preconditions: a live room booking read exists for booking_reference and a CURRENT headcount confirmation read exists for headcount_confirmation_reference; otherwise NOT_FOUND is returned and nothing is stored. session_reference and meeting_kind are copied from the confirmation, never from the caller. A new CateringOrder is minted with status RECORDED and version 1 written with the supplied detail; the room booking version, confirmation reference and speaker visit version the order rests on are stored on the version. An OrderCheck with trigger RECORDED is stored with every coded finding, and those findings are returned with the order. A disagreeing order is still recorded as RECORDED (a real business outcome, not a refusal) and cannot be accepted until the disagreement clears; recording does not consume or bump a version on any later call. dietary_lines quantities must be at least 0, codes must come from the closed dietary set, and lunch_count must be at least 1; a sum of dietary quantities above lunch_count is stored and reported as the blocking finding DIETARY_OVERCOUNT rather than refused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Room booking reference to test against, from record_room_booking.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Confirmation to order against, from record_headcount_confirmation; the caterer orders against no other number.",
+          "name": "headcount_confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visit whose dietary code must be covered, from record_speaker_visit.",
+          "name": "speaker_visit_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local service date YYYY-MM-DD.",
+          "name": "service_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local delivery time HH:MM, inside the booked window.",
+          "name": "service_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room the meals go to; must equal the booked room code.",
+          "name": "delivery_room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single-line delivery address; must match the booked address.",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Meals ordered, at least 1; must equal the confirmed count.",
+          "name": "lunch_count",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Rows of dietary_code and quantity (at least 0).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "dietary_lines",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional menu served, read back on the version.",
+          "nullable": true,
+          "name": "menu_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional DECLINED or WITHDRAWN order this one replaces.",
+          "nullable": true,
+          "name": "replaces_order_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "RECORDED",
+            "current_version_number": 1,
+            "booking_reference": "VB-214-0807",
+            "headcount_confirmation_reference": "GL-HC-20260720-1200",
+            "speaker_visit_reference": "SD-VISIT-KOWALSKI",
+            "session_reference": "SB-SESS-RT-2026",
+            "meeting_kind": "ROUNDTABLE",
+            "replaces_order_reference": null,
+            "created_at": "2026-07-20T14:20:00Z",
+            "version": {
+              "version_number": 1,
+              "supersedes_version_number": null,
+              "service_local_date": "2026-08-07",
+              "service_local_time": "12:00",
+              "delivery_room_code": "214",
+              "delivery_address": "Kettler Hall, Room 214, Bloomington, IN",
+              "lunch_count": 18,
+              "dietary_lines": [
+                {
+                  "dietary_code": "VEGETARIAN",
+                  "quantity": 1
+                }
+              ],
+              "menu_title": "Working lunch — soup, sandwich, fruit",
+              "change_reason_code": null,
+              "checked_booking_version_number": 2,
+              "checked_headcount_confirmation_reference": "GL-HC-20260720-1200",
+              "checked_visit_version_number": 1
+            },
+            "check": {
+              "check_id": "CHK-0001",
+              "check_trigger": "RECORDED",
+              "result": "AGREE",
+              "checked_at": "2026-07-20T14:20:00Z",
+              "booking_version_number": 2,
+              "headcount_confirmation_reference": "GL-HC-20260720-1200",
+              "visit_version_number": 1,
+              "findings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No current headcount confirmation read exists for GL-HC-20260720-1201; record the confirmation first.",
+              "field": "headcount_confirmation_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_delivery",
+      "goal": "Records the delivery that actually happened against a confirmed order version, with the received count, the local time, the receiving name and any discrepancy codes, so the venue coordinator and the caterer share one account of the service.",
+      "behavior": "Preconditions: order status CONFIRMED (RECORDED, DECLINED, WITHDRAWN and DELIVERED return INVALID_STATUS, DELIVERED because a current delivery already exists) and the live agreement check for the order's current version returns AGREE with no stale basis — otherwise AGREEMENT_FAILED naming the findings and the reference that moved, and nothing is stored. delivered_local_time must be a valid HH:MM on the order version's service_local_date, and the resulting instant in America/Indiana/Indianapolis may not be later than the environment clock. delivered_count may differ from the ordered lunch_count, and then at least one discrepancy code is required; a delivered time more than 15 minutes before or after the version's service_local_time also requires EARLY_DELIVERY or LATE_DELIVERY (simulator tolerance, not a sourced rule). On success a DeliveryRecord is written with status RECORDED, the order becomes DELIVERED with delivery_reference set, and the order version is left untouched. A delivery that failed to happen is not recordable here; the order is withdrawn instead.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Confirmed order being delivered against.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local time the delivery arrived, HH:MM, e.g. 12:10.",
+          "name": "delivered_local_time",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Meals actually delivered, at least 0.",
+          "name": "delivered_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the person at Kettler Hall who received the delivery.",
+          "name": "received_by_name",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional observed rows of dietary_code and quantity.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "delivered_dietary_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Any of SHORT_MEALS, EXTRA_MEALS, LATE_DELIVERY, EARLY_DELIVERY, WRONG_ROOM, WRONG_ADDRESS, MISSING_DIETARY_LINE, CONDITION_ISSUE.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "discrepancy_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short note on the food or the service.",
+          "nullable": true,
+          "name": "condition_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_reference": "DLV-2026-0001",
+            "catering_order_reference": "CAT-2026-0001",
+            "order_version_number": 1,
+            "order_status": "DELIVERED",
+            "service_local_date": "2026-08-07",
+            "delivered_local_time": "12:10",
+            "delivered_count": 18,
+            "ordered_lunch_count": 18,
+            "delivered_dietary_lines": [
+              {
+                "dietary_code": "VEGETARIAN",
+                "quantity": 1
+              }
+            ],
+            "received_by_name": "Venue coordinator, Kettler Hall",
+            "discrepancy_codes": [
+              "LATE_DELIVERY"
+            ],
+            "condition_note": "Arrived ten minutes late; food at temperature.",
+            "status": "RECORDED",
+            "corrects_delivery_reference": null,
+            "recorded_at": "2026-08-07T16:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AGREEMENT_FAILED",
+              "message": "Delivery cannot be recorded: the order's basis is stale (headcount confirmation GL-HC-20260722-0900 superseded the checked GL-HC-20260720-1200); re-check, revise or withdraw the order first.",
+              "field": "catering_order_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_headcount_confirmation",
+      "goal": "Captures the registration coordinator's headcount confirmation as read, supplying the only count the caterer will order against and the participant rows whose dietary codes the order must cover.",
+      "behavior": "Creates a new HeadcountMirror read stored exactly as given. Recording a confirmation reference already held live supersedes the earlier read; recording a different reference for the same session_reference marks the previously CURRENT confirmation SUPERSEDED, so only one CURRENT confirmation exists per session. Participant rows are stored as read; duplicate dietary codes and role values are accepted and checked later rather than corrected. The confirmed_count need not equal the number of participant rows — that disagreement is surfaced by the agreement check as a finding, not refused here. A session with no current confirmation blocks acceptance until a corrected read is recorded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "GuestList confirmation reference being read.",
+          "name": "headcount_confirmation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared session reference the confirmation covers.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "KEYNOTE, ROUNDTABLE or BRIEFING.",
+          "name": "meeting_kind",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Participants confirmed as of the cut-off; at least 0.",
+          "name": "confirmed_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Confirmation cut-off, ISO 8601 with offset.",
+          "name": "as_of_local",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Rows of participant_reference, display_name, role, dietary_code and accessibility_code.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "participants",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_read_id": "HCR-0001",
+            "headcount_confirmation_reference": "GL-HC-20260720-1200",
+            "session_reference": "SB-SESS-RT-2026",
+            "meeting_kind": "ROUNDTABLE",
+            "confirmed_count": 18,
+            "as_of_local": "2026-07-20T12:00:00-04:00",
+            "participant_count": 18,
+            "participants": [
+              {
+                "participant_reference": "GL-P-014",
+                "display_name": "Dr. Lena Kowalski",
+                "role": "SPEAKER",
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "STEP_FREE"
+              }
+            ],
+            "status": "CURRENT",
+            "received_at": "2026-07-20T14:10:00Z",
+            "superseded_mirror_read_ids": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "confirmed_count must be an integer of at least 0.",
+              "field": "confirmed_count"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_room_booking",
+      "goal": "Captures the venue coordinator's room booking reference as read, which fixes the delivery address, room code, booked window and held places every order for Room 214 is tested against.",
+      "behavior": "Creates a new RoomBookingMirror read and stores the values exactly as given, including an address or window the coordinator thinks is wrong (it surfaces later as a coded finding, never as a silent correction). The version must be strictly higher than the newest non-voided read of the same booking_reference, otherwise VERSION_CONFLICT is returned and nothing is stored; an equal version is re-recorded only after void_peer_reference retires the earlier read. On success the new read becomes current and the previous read of that reference is marked superseded (still readable, never contributing facts again). Received time comes from the clock, not the caller. Windows must contain at least one line with start_local_time earlier than end_local_time and quantity at least 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VenueBook room booking reference being read, e.g. VB-214-0807.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The booking's own version; must exceed any live read of the same reference.",
+          "name": "booking_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CONFIRMED, REVISED or RELEASED; only CONFIRMED supports an order.",
+          "name": "booking_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room identifier as read, e.g. 214.",
+          "name": "room_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room display name as read, e.g. Room 214.",
+          "name": "room_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single-line address exactly as the venue states it.",
+          "name": "delivery_address",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Seats the room holds; informational only.",
+          "name": "capacity",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Booked window lines, each with local_date (YYYY-MM-DD), start_local_time and end_local_time (HH:MM) and quantity (places held).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "name": "windows",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_read_id": "RBR-0001",
+            "booking_reference": "VB-214-0807",
+            "booking_version_number": 2,
+            "booking_status": "CONFIRMED",
+            "room_code": "214",
+            "room_name": "Room 214",
+            "delivery_address": "Kettler Hall, Room 214, Bloomington, IN",
+            "capacity": 40,
+            "windows": [
+              {
+                "local_date": "2026-08-07",
+                "start_local_time": "12:00",
+                "end_local_time": "14:00",
+                "quantity": 20
+              }
+            ],
+            "time_zone": "America/Indiana/Indianapolis",
+            "received_at": "2026-07-20T14:05:00Z",
+            "superseded_mirror_read_id": null,
+            "is_current": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_CONFLICT",
+              "message": "A live read of VB-214-0807 already exists at version 2; record a higher booking version or void the earlier read first.",
+              "field": "booking_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_speaker_visit",
+      "goal": "Captures a SpeakerDesk visit version as read so the order can carry the speaker's dietary line and name the visit it rests on.",
+      "behavior": "Creates a new SpeakerVisitMirror read. The version_number must be strictly greater than the newest live read of the same visit_reference, otherwise VERSION_CONFLICT is returned and nothing is stored. On success the previous read of that visit is superseded. A visit read is not a lock: it changes an order's basis only when its dietary_code differs from the version the order was checked against. Accessibility codes are stored but used by no agreement check.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "SpeakerDesk visit reference being read, e.g. SD-VISIT-KOWALSKI.",
+          "name": "visit_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The visit version read; must exceed any live read of this visit.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Speaker name as the visit states it.",
+          "name": "speaker_display_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, VEGETARIAN, VEGAN, GLUTEN_FREE or NUT_FREE.",
+          "name": "dietary_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "NONE, STEP_FREE, WHEELCHAIR_SPACE or SIGN_INTERPRETER.",
+          "name": "accessibility_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Meeting kinds the visit covers, e.g. [\"KEYNOTE\", \"ROUNDTABLE\"].",
+          "items": {
+            "type": "string"
+          },
+          "name": "meeting_kinds",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_read_id": "SVR-0001",
+            "visit_reference": "SD-VISIT-KOWALSKI",
+            "version_number": 1,
+            "speaker_display_name": "Dr. Lena Kowalski",
+            "dietary_code": "VEGETARIAN",
+            "accessibility_code": "STEP_FREE",
+            "meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE"
+            ],
+            "received_at": "2026-07-20T14:12:00Z",
+            "superseded_mirror_read_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_CONFLICT",
+              "message": "A live read of SD-VISIT-KOWALSKI already exists at version 1; record a higher visit version or void the earlier read first.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_catering_order",
+      "goal": "Appends a numbered replacement version when the headcount, a dietary statement, the service time, the room or the menu changes, leaving the earlier version untouched and citable.",
+      "behavior": "Preconditions: order status RECORDED or CONFIRMED (DECLINED, WITHDRAWN and DELIVERED return INVALID_STATUS) and expected_version_number equals the order's current_version_number, otherwise VERSION_CONFLICT with nothing stored. change_reason_code is required. Omitted detail fields are retained from the version being superseded; supplied fields replace them. A new version n+1 is written with supersedes_version_number = n, the current peer read versions it was checked against, and a fresh OrderCheck with trigger REVISION. If the resulting version has any blocking finding (count above held places, service outside the window, address or room mismatch, uncovered dietary code, insufficient lead time) the call is refused with AGREEMENT_FAILED naming the findings, nothing is stored, and the order stays at version n with the standing disagreement visible through check_order_agreement. Status is unchanged by a successful revision: a RECORDED order stays RECORDED and must still be accepted, a CONFIRMED order stays CONFIRMED at the new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to revise, e.g. CAT-2026-0001.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version the coordinator believes is current.",
+          "name": "expected_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HEADCOUNT_REVISED, DIETARY_CHANGED, SPEAKER_REQUIREMENT_CHANGED, SERVICE_TIME_CHANGED, ADDRESS_CORRECTION, MENU_CHANGED or ROOM_CHANGED.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local service date YYYY-MM-DD; omit to keep.",
+          "nullable": true,
+          "name": "service_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement local delivery time HH:MM; omit to keep.",
+          "nullable": true,
+          "name": "service_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement room code; omit to keep.",
+          "nullable": true,
+          "name": "delivery_room_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement single-line address; omit to keep.",
+          "nullable": true,
+          "name": "delivery_address",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement meal count, at least 1; omit to keep.",
+          "nullable": true,
+          "name": "lunch_count",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement rows of dietary_code and quantity; omit to keep.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "dietary_lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement menu title; omit to keep.",
+          "nullable": true,
+          "name": "menu_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note stored on the new version.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "CONFIRMED",
+            "current_version_number": 2,
+            "version": {
+              "version_number": 2,
+              "supersedes_version_number": 1,
+              "recorded_at": "2026-07-22T09:10:00Z",
+              "service_local_date": "2026-08-07",
+              "service_local_time": "12:00",
+              "delivery_room_code": "214",
+              "delivery_address": "Kettler Hall, Room 214, Bloomington, IN",
+              "lunch_count": 16,
+              "dietary_lines": [
+                {
+                  "dietary_code": "VEGETARIAN",
+                  "quantity": 1
+                }
+              ],
+              "menu_title": "Working lunch — soup, sandwich, fruit",
+              "change_reason_code": "HEADCOUNT_REVISED",
+              "checked_booking_version_number": 2,
+              "checked_headcount_confirmation_reference": "GL-HC-20260722-0900",
+              "checked_visit_version_number": 1
+            },
+            "check": {
+              "check_id": "CHK-0004",
+              "check_trigger": "REVISION",
+              "result": "AGREE",
+              "checked_at": "2026-07-22T09:10:00Z",
+              "booking_version_number": 2,
+              "headcount_confirmation_reference": "GL-HC-20260722-0900",
+              "visit_version_number": 1,
+              "findings": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_CONFLICT",
+              "message": "Order CAT-2026-0001 is at version 2, not the expected 1.",
+              "field": "expected_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_delivery",
+      "goal": "Retires a delivery recorded against the wrong order or day so the order can be delivered or corrected again, without deleting the mistaken record.",
+      "behavior": "Preconditions: delivery_reference is the order's current delivery and has status RECORDED; CORRECTED or VOIDED returns INVALID_STATUS. The record is marked VOIDED with a void_reason_code and voided_at, the order's delivery_reference is cleared and order_status returns to CONFIRMED, so record_delivery or correct_delivery can be used again once the live agreement check still agrees. The voided record stays readable and never becomes current again. No peer read is touched.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current delivery record to retire, e.g. DLV-2026-0001.",
+          "name": "delivery_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_ORDER, WRONG_DAY, DUPLICATE_RECORD or MISKEYED_VALUES.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation stored with the void.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "delivery_reference": "DLV-2026-0001",
+            "catering_order_reference": "CAT-2026-0001",
+            "status": "VOIDED",
+            "void_reason_code": "MISKEYED_VALUES",
+            "voided_at": "2026-08-07T17:30:00Z",
+            "order_status": "CONFIRMED",
+            "order_delivery_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No delivery record DLV-2026-0099 for order CAT-2026-0001.",
+              "field": "delivery_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_peer_reference",
+      "goal": "Retires a mis-keyed upstream read (wrong reference, wrong record, transposed values) so the corrected read can be recorded, while the bad read stays readable as evidence.",
+      "behavior": "Marks one mirror read is_voided with a reason code; the read is never deleted and its fields stay readable through list_peer_references with include_voided. Voiding the CURRENT headcount confirmation leaves its session with no current confirmation until a corrected read is recorded, so any order resting on it becomes unaccepting and undeliverable. Voiding a room booking or visit read leaves orders citing that reference without a current basis until a corrected read arrives. Already-voided reads return ALREADY_VOIDED and change nothing. Voiding a read never alters an order's stored versions or status.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local read identifier to retire, e.g. HCR-0001.",
+          "name": "mirror_read_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_REFERENCE, WRONG_RECORD, MISKEYED_VALUES or DUPLICATE_READ.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation of the mis-keying.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_read_id": "HCR-0001",
+            "reference_type": "HEADCOUNT_CONFIRMATION",
+            "reference": "GL-HC-20260720-1200",
+            "is_voided": true,
+            "void_reason_code": "MISKEYED_VALUES",
+            "voided_at": "2026-07-20T15:02:00Z",
+            "affected_session_reference": "SB-SESS-RT-2026",
+            "session_has_current_confirmation": false,
+            "orders_relying_on_read": [
+              "CAT-2026-0001"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ALREADY_VOIDED",
+              "message": "Read HCR-0001 is already voided.",
+              "field": "mirror_read_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_catering_order",
+      "goal": "Ends an order whose room was released, whose session was cancelled or which was recorded against the wrong references, freeing the meals it held so a replacement order is not blocked by capacity.",
+      "behavior": "Preconditions: order status RECORDED or CONFIRMED; DECLINED, WITHDRAWN and DELIVERED return INVALID_STATUS. A withdraw_reason_code from the closed catalogue is required. On success order_status becomes WITHDRAWN with withdrawn_at and the reason, and the order's lunch_count stops counting toward the held places on its booking window, so a replacement order for the same room and date can use them. WITHDRAWN is terminal: the order is never reopened, its versions stay readable, and recovery is a new order whose replaces_order_reference names this reference. Withdrawing does not touch peer reads or any delivery record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Order to withdraw, e.g. CAT-2026-0001.",
+          "name": "catering_order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_RELEASED, SESSION_CANCELLED, WRONG_REFERENCE, SUPERSEDED_BY_REPLACEMENT or ORDER_NO_LONGER_REQUIRED.",
+          "name": "withdraw_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short explanation stored with the withdrawal.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "catering_order_reference": "CAT-2026-0001",
+            "order_status": "WITHDRAWN",
+            "current_version_number": 1,
+            "withdrawn_at": "2026-07-24T11:00:00Z",
+            "withdrawn_reason_code": "WRONG_REFERENCE",
+            "released_lunch_count": 18,
+            "booking_reference": "VB-214-0807",
+            "service_local_date": "2026-08-07"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS",
+              "message": "Order CAT-2026-0001 is DELIVERED and cannot be withdrawn.",
+              "field": "catering_order_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

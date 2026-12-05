@@ -1,0 +1,1898 @@
+{
+  "name": "TrailGuide",
+  "description": "The park trails coordinator's registry for Blue Ridge foothill trails: it publishes park sites under shared codes and numbered, supersedable route versions giving distance in miles, elevation gain in feet, difficulty and typical walking time, plus drafts, corrections, retirement and reinstatement. It owns what a route is, never whether it is open.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "ParkSite"
+    },
+    {
+      "name": "Route"
+    },
+    {
+      "name": "RouteVersion"
+    },
+    {
+      "name": "RouteVersionDraft"
+    },
+    {
+      "name": "RouteEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_route",
+      "goal": "Fixes non-material route identity text — a misspelled name or a stale description — without consuming a version number, while sending every measured change to a new version instead.",
+      "behavior": "Requires an existing ACTIVE route_reference and at least one of route_name or short_description. The new name must not duplicate another route at the same site. Only those two fields are accepted: distance, elevation gain, difficulty, walking time and route kind are refused as requiring a new version, and site_code is refused as requiring a SITE_REASSIGNMENT version. On success updated_at_utc advances and a ROUTE_CORRECTED event is appended; published versions and their facts are untouched, so citations of the current version remain valid. Returns the corrected route identity with its current version summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE route to correct, e.g. RTE-000002.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected route name, unique at the route's site; omit to keep the name.",
+          "nullable": true,
+          "name": "route_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected short description; omit to keep it.",
+          "nullable": true,
+          "name": "short_description",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Not accepted here; a measured distance needs a published version.",
+          "nullable": true,
+          "name": "distance_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Not accepted here; elevation gain needs a published version.",
+          "nullable": true,
+          "name": "elevation_gain_feet",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Not accepted here; a reclassification needs a published version.",
+          "nullable": true,
+          "name": "difficulty_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Not accepted here; walking time needs a published version.",
+          "nullable": true,
+          "name": "typical_walking_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Not accepted here; a kind change needs a published version.",
+          "nullable": true,
+          "name": "route_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Not accepted here; a site move needs a SITE_REASSIGNMENT version.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route": {
+              "route_reference": "RTE-000002",
+              "route_name": "Turkey Creek Loop Trail",
+              "site_code": "TURKEY_CREEK",
+              "site_kind": "CAMPGROUND",
+              "route_kind": "LOOP",
+              "short_description": "Creek-side loop from the campground day-use area.",
+              "lifecycle_status": "ACTIVE",
+              "current_version_number": 1,
+              "current_version": {
+                "version_number": 1,
+                "distance_miles": 4.4,
+                "elevation_gain_feet": 640,
+                "difficulty_code": "EASY",
+                "typical_walking_minutes": 160,
+                "typical_walking_display": "2 h 40 min"
+              },
+              "created_at_utc": "2026-05-11T15:40:00Z",
+              "updated_at_utc": "2026-07-20T13:20:00Z",
+              "updated_at_local": "2026-07-20 09:20 EDT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "material_change_requires_version",
+              "message": "Distance, elevation gain, difficulty, walking time, kind and site are changed by publishing a new version, not by correct_route.",
+              "field": "distance_miles"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_route_version_draft",
+      "goal": "Abandons an open draft that should never become a version, so a mistaken staging leaves no published trace and consumes no version number.",
+      "behavior": "Requires an existing open draft_reference. Deletes the staged row, consumes no version number, changes no route field, and appends a DRAFT_DISCARDED event carrying the supplied note so the abandonment stays auditable. Refuses an unknown, already published or already discarded draft. After discarding, the route's current version and citations are unchanged and a fresh draft can be staged immediately. Returns the discarded draft_reference with its route and the route's unchanged current_version_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to abandon, e.g. DRF-000007.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned; kept only on the audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRF-000007",
+            "route_reference": "RTE-000001",
+            "discarded": true,
+            "discarded_at_utc": "2026-07-22T20:02:00Z",
+            "discarded_at_local": "2026-07-22 16:02 EDT",
+            "version_number_consumed": null,
+            "route_current_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "That draft has already been published or discarded.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the coordinator and citing peers the closed catalogs, unit and clock rules, validation bounds and the site registry rows, so every later parameter value and site code is discoverable in one read.",
+      "behavior": "Pure read, no preconditions. Returns the difficulty, site-kind, route-kind, version-reason and retirement-reason catalogs, the unit rules (miles one decimal, feet integer, minutes integer shown as h/min), the UTC-to-America/New_York clock rule, the validation bounds used by drafts and publication, and every site row (active and retired) with its code, kind, name, day-use flag and lifecycle status. Never states whether a route is open.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "units": {
+              "distance": "miles, at most one decimal",
+              "elevation_gain": "feet, integer",
+              "typical_walking_time": "minutes, integer, displayed as h/min",
+              "clock": "stored UTC; human-facing times America/New_York local (EDT, UTC-4 in July 2026)"
+            },
+            "catalogs": {
+              "difficulty_code": [
+                "EASY",
+                "MODERATE",
+                "STRENUOUS"
+              ],
+              "site_kind": [
+                "TRAILHEAD",
+                "CAMPGROUND"
+              ],
+              "route_kind": [
+                "LOOP",
+                "OUT_AND_BACK",
+                "POINT_TO_POINT"
+              ],
+              "version_reason_code": [
+                "INITIAL_PUBLICATION",
+                "DISTANCE_CORRECTION",
+                "ELEVATION_CORRECTION",
+                "DIFFICULTY_RECLASSIFICATION",
+                "WALKING_TIME_UPDATE",
+                "SITE_REASSIGNMENT",
+                "ROUTE_REROUTED",
+                "ROUTE_RENAME"
+              ],
+              "retirement_reason_code": [
+                "ROUTE_DECOMMISSIONED",
+                "TRAIL_REROUTED",
+                "DUPLICATE_RECORD",
+                "SEASON_ENDED"
+              ]
+            },
+            "validation": {
+              "distance_miles": "> 0 and <= 100, at most one decimal place",
+              "elevation_gain_feet": "integer >= 0",
+              "typical_walking_minutes": "integer > 0 and >= distance_miles x 12"
+            },
+            "sites": [
+              {
+                "site_code": "SLATE_ROCK",
+                "site_kind": "TRAILHEAD",
+                "name": "Slate Rock Trailhead",
+                "day_use_area": false,
+                "lifecycle_status": "ACTIVE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_request",
+              "message": "The request could not be processed.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_route",
+      "goal": "Resolves one route_reference to identity, site, lifecycle status, current version summary and any open draft, so a citing peer can confirm what the route is and whether it still carries a citable version.",
+      "behavior": "Pure read. Requires an existing route_reference, retired included; an unknown reference is refused. Returns route identity (name, site_code and site_kind, kind, short description, lifecycle_status, current_version_number, retirement and reinstatement records) plus current_version summary and citable (true only when the route is ACTIVE and has a current version). open_draft is returned with the staged material values and coordinator_notes when a draft exists, else null. It never reports openness or any closure fact.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route identifier from search_routes or get_site, e.g. RTE-000001; a RETIRED route resolves too.",
+          "name": "route_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_reference": "RTE-000001",
+            "route_name": "Slate Rock Trail",
+            "site_code": "SLATE_ROCK",
+            "site_kind": "TRAILHEAD",
+            "route_kind": "OUT_AND_BACK",
+            "short_description": "Ridge walk from the Slate Rock trailhead to the rock overlook.",
+            "lifecycle_status": "ACTIVE",
+            "current_version_number": 1,
+            "citable": true,
+            "retired_at_utc": null,
+            "retirement_reason_code": null,
+            "retirement_note": null,
+            "reinstated_at_utc": null,
+            "created_at_utc": "2026-05-11T15:00:00Z",
+            "updated_at_utc": "2026-05-11T15:20:00Z",
+            "current_version": {
+              "version_number": 1,
+              "version_state": "CURRENT",
+              "distance_miles": 5.2,
+              "elevation_gain_feet": 1150,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 195,
+              "typical_walking_display": "3 h 15 min",
+              "route_kind": "OUT_AND_BACK",
+              "reason_code": "INITIAL_PUBLICATION",
+              "published_at_utc": "2026-05-11T15:20:00Z"
+            },
+            "open_draft": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "route_not_found",
+              "message": "No route is registered under that reference.",
+              "field": "route_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_route_version",
+      "goal": "The citable read: resolves a route reference and a specific version (or the current one) to the exact distance, gain, difficulty, walking time, kind and state the organizer copies into her comparison, and works for superseded versions so she can see what changed.",
+      "behavior": "Pure read. Requires an existing route_reference; version_number is the string \"current\" (the default) or a positive integer written as a string. \"current\" resolves to current_version_number. An unknown route, a non-integer or out-of-range version, or \"current\" on a route with no published version is refused. Returns the version record with version_state, supersession pointers, reason and change summary, plus citable (true only when the version is CURRENT and the route is ACTIVE). Reads never change state; a superseded version stays readable indefinitely.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route identifier from search_routes or get_site, e.g. RTE-000001.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The string \"current\" (default) for the latest published version, or a positive integer written as a string such as \"1\".",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_reference": "RTE-000001",
+            "route_name": "Slate Rock Trail",
+            "site_code": "SLATE_ROCK",
+            "version_number": 1,
+            "version_state": "CURRENT",
+            "citable": true,
+            "distance_miles": 5.2,
+            "elevation_gain_feet": 1150,
+            "difficulty_code": "MODERATE",
+            "typical_walking_minutes": 195,
+            "typical_walking_display": "3 h 15 min",
+            "route_kind": "OUT_AND_BACK",
+            "surface_summary": "packed dirt, rock ledge",
+            "season_note": null,
+            "public_notes": "Water available at the trailhead seasonally.",
+            "reason_code": "INITIAL_PUBLICATION",
+            "change_summary": "Initial publication of the Slate Rock Trail route.",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "superseded_at_utc": null,
+            "published_at_utc": "2026-05-11T15:20:00Z",
+            "published_at_local": "2026-05-11 11:20 EDT",
+            "published_by": "trails_coordinator",
+            "published_from_draft_reference": "DRF-000001"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "That version number does not exist for this route.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_site",
+      "goal": "Resolves one shared site code to its full registry row and lists the routes departing from it, so the route leader can tell a trailhead from a campground day-use area and reach that site's routes.",
+      "behavior": "Pure read. Requires an existing site_code, including a RETIRED one; an unknown code is refused. Returns the full site row (code, kind, name, park_unit, location_description, coordinates, trailhead elevation, day_use_area, access_notes, lifecycle_status, retired_at_utc, retirement_note, created/updated UTC and local) and that site's routes, RETIRED routes omitted unless include_retired_routes is true. Each route row carries route_reference, route_name, route_kind, lifecycle_status and the current version summary (version_number, distance_miles, elevation_gain_feet, difficulty_code, typical_walking_minutes, typical_walking_display) or null when no version is published. Says nothing about openness.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared site code from get_reference_data or list_sites, e.g. SLATE_ROCK; a RETIRED code resolves too.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, routes with RETIRED status are listed too; default false.",
+          "nullable": true,
+          "name": "include_retired_routes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "SLATE_ROCK",
+              "site_kind": "TRAILHEAD",
+              "name": "Slate Rock Trailhead",
+              "park_unit": "Blue Ridge Foothills District",
+              "location_description": "Gravel lot off the Slate Rock access road.",
+              "latitude": 35.612,
+              "longitude": -82.704,
+              "trailhead_elevation_feet": 3180,
+              "day_use_area": false,
+              "access_notes": "Gravel lot, room to turn a van.",
+              "lifecycle_status": "ACTIVE",
+              "retired_at_utc": null,
+              "retirement_note": null,
+              "created_at_utc": "2026-05-04T14:10:00Z",
+              "updated_at_utc": "2026-05-04T14:10:00Z",
+              "updated_at_local": "2026-05-04 10:10 EDT"
+            },
+            "routes": [
+              {
+                "route_reference": "RTE-000001",
+                "route_name": "Slate Rock Trail",
+                "route_kind": "OUT_AND_BACK",
+                "lifecycle_status": "ACTIVE",
+                "current_version": {
+                  "version_number": 1,
+                  "distance_miles": 5.2,
+                  "elevation_gain_feet": 1150,
+                  "difficulty_code": "MODERATE",
+                  "typical_walking_minutes": 195,
+                  "typical_walking_display": "3 h 15 min"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_not_found",
+              "message": "No site is registered under that code.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_route_events",
+      "goal": "Audit trail read so supersession, retirement, reinstatement and discarded drafts remain inspectable after later state changes, filtered by route, event type and time window.",
+      "behavior": "Pure read. All filters optional; when route_reference is supplied it must exist. Filters by exact event_type from the catalog, occurred_from_utc and occurred_to_utc (inclusive ISO 8601 bounds) and returns rows ordered by event_id ascending, each with event type, route, site, version, draft, UTC and local occurrence, actor, reason and note. Pages with limit (1-100, default 25) and offset. An unknown event_type is refused with the field name.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Limit to one route's events; omit for all routes and site events.",
+          "nullable": true,
+          "name": "route_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of SITE_REGISTERED, SITE_UPDATED, SITE_RETIRED, SITE_REINSTATED, ROUTE_REGISTERED, ROUTE_CORRECTED, DRAFT_CREATED, DRAFT_UPDATED, DRAFT_DISCARDED, VERSION_PUBLISHED, VERSION_SUPERSEDED, ROUTE_RETIRED or ROUTE_REINSTATED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound as an ISO 8601 instant, e.g. 2026-07-20T00:00:00Z.",
+          "nullable": true,
+          "name": "occurred_from_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound as an ISO 8601 instant.",
+          "nullable": true,
+          "name": "occurred_to_utc",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "event_id": "EVT-000041",
+                "event_type": "VERSION_PUBLISHED",
+                "route_reference": "RTE-000001",
+                "site_code": "SLATE_ROCK",
+                "version_number": 2,
+                "draft_reference": "DRF-000007",
+                "occurred_at_utc": "2026-07-22T20:05:00Z",
+                "occurred_at_local": "2026-07-22 16:05 EDT",
+                "actor": "trails_coordinator",
+                "reason_code": "DISTANCE_CORRECTION",
+                "note": "Bridge approach re-routed; distance now 5.4 miles."
+              },
+              {
+                "event_id": "EVT-000042",
+                "event_type": "VERSION_SUPERSEDED",
+                "route_reference": "RTE-000001",
+                "site_code": "SLATE_ROCK",
+                "version_number": 1,
+                "draft_reference": null,
+                "occurred_at_utc": "2026-07-22T20:05:00Z",
+                "occurred_at_local": "2026-07-22 16:05 EDT",
+                "actor": "trails_coordinator",
+                "reason_code": "DISTANCE_CORRECTION",
+                "note": "Superseded by version 2."
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "event_type is not a recognized event type.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_route_versions",
+      "goal": "Full version history of one route newest-first with reason codes and supersession pointers, so a citing peer or the coordinator can see exactly which version is current and what each correction changed.",
+      "behavior": "Pure read. Requires an existing route_reference, retired included. Returns versions ordered by version_number descending with distance, gain, difficulty, walking minutes and display, kind, version_state, reason_code, change_summary, supersession pointers, publication instants (UTC and local) and publishing draft reference. Pages with limit (1-50, default 20) and offset. A route with no published version returns total 0 and an empty items array rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route identifier from search_routes or get_site, e.g. RTE-000002.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-50; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Versions to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "route_reference": "RTE-000002",
+            "current_version_number": 2,
+            "items": [
+              {
+                "version_number": 2,
+                "version_state": "CURRENT",
+                "distance_miles": 4.6,
+                "elevation_gain_feet": 640,
+                "difficulty_code": "EASY",
+                "typical_walking_minutes": 160,
+                "typical_walking_display": "2 h 40 min",
+                "route_kind": "LOOP",
+                "reason_code": "DISTANCE_CORRECTION",
+                "change_summary": "Loop re-measured at 4.6 miles; gain and difficulty unchanged.",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "published_at_utc": "2026-07-22T20:15:00Z",
+                "published_at_local": "2026-07-22 16:15 EDT"
+              },
+              {
+                "version_number": 1,
+                "version_state": "SUPERSEDED",
+                "distance_miles": 4.4,
+                "elevation_gain_feet": 640,
+                "difficulty_code": "EASY",
+                "typical_walking_minutes": 160,
+                "typical_walking_display": "2 h 40 min",
+                "route_kind": "LOOP",
+                "reason_code": "INITIAL_PUBLICATION",
+                "change_summary": "Initial publication of the Turkey Creek Loop route.",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2,
+                "published_at_utc": "2026-05-11T15:40:00Z",
+                "published_at_local": "2026-05-11 11:40 EDT"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "route_not_found",
+              "message": "No route is registered under that reference.",
+              "field": "route_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sites",
+      "goal": "Site registry browse so the coordinator and the club's route leader can see which shared site codes exist, their kinds and whether they are still active before reading or registering routes.",
+      "behavior": "Pure read. Returns sites filtered by case-insensitive substring of name or site_code, by site_kind, excluding RETIRED sites unless include_retired is true. Pages with limit (1-100, default 25) and offset. An unknown site_kind value is refused with the field name; an empty result returns an empty items array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring matched against site_code and name; omit for all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "TRAILHEAD or CAMPGROUND; omit for both kinds.",
+          "nullable": true,
+          "name": "site_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, RETIRED site rows are included; default false.",
+          "nullable": true,
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-100; default 25.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 25,
+            "offset": 0,
+            "items": [
+              {
+                "site_code": "TURKEY_CREEK",
+                "site_kind": "CAMPGROUND",
+                "name": "Turkey Creek Campground day-use area",
+                "day_use_area": true,
+                "trailhead_elevation_feet": null,
+                "lifecycle_status": "ACTIVE"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "site_kind must be TRAILHEAD or CAMPGROUND.",
+              "field": "site_kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_route_version",
+      "goal": "Turns an open draft into the route's next immutable numbered version and supersedes the previous one, producing the citable facts the club's organizer compares and cites.",
+      "behavior": "Requires an open draft_reference, a reason_code from the catalog, a non-empty change_summary, and expected_current_version_number matching the route's current_version_number (use 0 when no version is published). The complete draft must pass validation. Version 1 requires reason INITIAL_PUBLICATION and expected 0; any later version requires a non-INITIAL reason and expected equal to the latest version. SITE_REASSIGNMENT requires a staged target_site_code that is ACTIVE and different from the route's current site and moves the route's site_code; a differing staged route_name requires ROUTE_RENAME and renames the route; either staged value with any other reason is refused. On success the version is written CURRENT with version_number, publication instant, publisher, draft reference, supersedes_version_number and change_summary, the prior version becomes SUPERSEDED with superseded_by_version_number and superseded_at_utc, the route's current_version_number advances, the draft is consumed, and VERSION_PUBLISHED plus VERSION_SUPERSEDED events are appended. A stale expected number is refused without applying anything. Returns the published version and the superseded predecessor.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to publish, e.g. DRF-000007.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL_PUBLICATION, DISTANCE_CORRECTION, ELEVATION_CORRECTION, DIFFICULTY_RECLASSIFICATION, WALKING_TIME_UPDATE, SITE_REASSIGNMENT, ROUTE_REROUTED or ROUTE_RENAME. Version 1 requires INITIAL_PUBLICATION; later versions require any other code.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Required statement of what this version changes.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The route's current version the caller last read, or 0 when nothing is published; a stale value is refused without applying anything.",
+          "name": "expected_current_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_reference": "RTE-000001",
+            "route_name": "Slate Rock Trail",
+            "site_code": "SLATE_ROCK",
+            "published_version": {
+              "version_number": 2,
+              "version_state": "CURRENT",
+              "distance_miles": 5.4,
+              "elevation_gain_feet": 1180,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 205,
+              "typical_walking_display": "3 h 25 min",
+              "route_kind": "OUT_AND_BACK",
+              "reason_code": "DISTANCE_CORRECTION",
+              "change_summary": "Bridge approach re-routed; distance now 5.4 miles.",
+              "supersedes_version_number": 1,
+              "published_at_utc": "2026-07-22T20:05:00Z",
+              "published_at_local": "2026-07-22 16:05 EDT",
+              "published_from_draft_reference": "DRF-000007"
+            },
+            "superseded_version": {
+              "version_number": 1,
+              "version_state": "SUPERSEDED",
+              "superseded_by_version_number": 2,
+              "superseded_at_utc": "2026-07-22T20:05:00Z"
+            },
+            "route_current_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_version_expectation",
+              "message": "expected_current_version_number does not match the route's current version; re-read the route and retry.",
+              "field": "expected_current_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_route",
+      "goal": "Creates the durable identity of a new walking route at an ACTIVE site and returns the route_reference that peers and the organizer cite; the route carries no distance or difficulty until its first version is published.",
+      "behavior": "Requires an existing ACTIVE site_code, a route_name not already used at that site, and a route_kind from the catalog. Optional short_description is stored as supplied. Creates the route ACTIVE with current_version_number null, created_at_utc and updated_at_utc at the current clock instant, and appends a ROUTE_REGISTERED event. Refuses an unknown or RETIRED site, a duplicate name at the same site, an unknown route_kind, and material facts supplied here — distance, gain, difficulty and walking time are staged as a draft and published, never passed to registration. Returns the route identity with current_version null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Code of the ACTIVE site the route departs from, e.g. SLATE_ROCK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Published route name, e.g. 'Slate Rock Trail'; unique per site.",
+          "name": "route_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOOP, OUT_AND_BACK or POINT_TO_POINT.",
+          "name": "route_kind",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Brief prose about the route; omit to store an empty string.",
+          "nullable": true,
+          "name": "short_description",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route": {
+              "route_reference": "RTE-000003",
+              "route_name": "Ridgeline Gap Circuit",
+              "site_code": "RIDGELINE_GAP",
+              "site_kind": "TRAILHEAD",
+              "route_kind": "LOOP",
+              "short_description": "Forest road loop above the gap.",
+              "lifecycle_status": "ACTIVE",
+              "current_version_number": null,
+              "current_version": null,
+              "retired_at_utc": null,
+              "retirement_reason_code": null,
+              "retirement_note": null,
+              "reinstated_at_utc": null,
+              "created_at_utc": "2026-07-20T13:00:00Z",
+              "updated_at_utc": "2026-07-20T13:00:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_route_name",
+              "message": "A route with that name already exists at this site.",
+              "field": "route_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_site",
+      "goal": "Adds a new park site (trailhead or campground day-use area) under a new shared site code so routes can depart from it and peers can key on the same code.",
+      "behavior": "Requires a unique site_code matching ^[A-Z][A-Z0-9_]{2,31}$ that is not already registered, active or retired; a site_kind from the catalog; and a non-empty name. Optional descriptive fields are stored as supplied; latitude and longitude must be within -90..90 and -180..180 when given, trailhead_elevation_feet an integer. The row is created ACTIVE with created_at_utc and updated_at_utc at the current clock instant and a SITE_REGISTERED event is appended. Refuses a duplicate code, an unknown site_kind, and access_notes text asserting gate hours, parking status, closure or weather, which are other members' facts. Returns the full site row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "New shared code of 3-32 uppercase letters, digits or underscores starting with a letter, e.g. RIDGELINE_GAP; unique and immutable.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TRAILHEAD or CAMPGROUND.",
+          "name": "site_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable site name, e.g. 'Ridgeline Gap Trailhead'.",
+          "name": "name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Unit or district label; omit to store an empty string.",
+          "nullable": true,
+          "name": "park_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where the site is and how it is reached; omit for empty.",
+          "nullable": true,
+          "name": "location_description",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Decimal-degree latitude -90 to 90; omit for null.",
+          "nullable": true,
+          "name": "latitude",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Decimal-degree longitude -180 to 180; omit for null.",
+          "nullable": true,
+          "name": "longitude",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Trailhead elevation in feet; omit for null.",
+          "nullable": true,
+          "name": "trailhead_elevation_feet",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True when this is a campground day-use area; default false.",
+          "nullable": true,
+          "name": "day_use_area",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Physical access text only; it must not state gate hours, parking status, closure or weather, which are other members' facts.",
+          "nullable": true,
+          "name": "access_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "RIDGELINE_GAP",
+              "site_kind": "TRAILHEAD",
+              "name": "Ridgeline Gap Trailhead",
+              "park_unit": "Blue Ridge Foothills District",
+              "location_description": "End of Forest Road 118.",
+              "latitude": null,
+              "longitude": null,
+              "trailhead_elevation_feet": 2940,
+              "day_use_area": false,
+              "access_notes": "Short gravel spur.",
+              "lifecycle_status": "ACTIVE",
+              "retired_at_utc": null,
+              "retirement_note": null,
+              "created_at_utc": "2026-07-20T13:00:00Z",
+              "updated_at_utc": "2026-07-20T13:00:00Z",
+              "updated_at_local": "2026-07-20 09:00 EDT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_code_conflict",
+              "message": "A site is already registered under that code.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_route",
+      "goal": "Recovery path for a mistaken retirement: returns the route to ACTIVE so its latest version becomes citable again, while the retirement stays visible in the history.",
+      "behavior": "Requires an existing RETIRED route_reference and a non-empty note. Sets lifecycle_status ACTIVE, records reinstated_at_utc and appends a ROUTE_REINSTATED event; the prior retirement instant, reason and note are retained on the route and in list_route_events. The route's latest published version becomes CURRENT and citable again, the route returns to default search results, and drafts can be staged again. Refuses a route that is already ACTIVE, and refuses when the route's site is RETIRED because a retired site accepts no routes. Returns the reinstated route with its citable current version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RETIRED route to reinstate, e.g. RTE-000003.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the retirement was mistaken; retained on the audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route": {
+              "route_reference": "RTE-000003",
+              "route_name": "Ridgeline Gap Circuit",
+              "site_code": "RIDGELINE_GAP",
+              "route_kind": "LOOP",
+              "lifecycle_status": "ACTIVE",
+              "current_version_number": 1,
+              "citable": true,
+              "retired_at_utc": "2026-08-03T15:10:00Z",
+              "retirement_reason_code": "ROUTE_DECOMMISSIONED",
+              "retirement_note": "Loop decommissioned with the access road.",
+              "reinstated_at_utc": "2026-08-04T13:00:00Z",
+              "reinstated_at_local": "2026-08-04 09:00 EDT",
+              "current_version": {
+                "version_number": 1,
+                "version_state": "CURRENT",
+                "distance_miles": 3.1,
+                "elevation_gain_feet": 520,
+                "difficulty_code": "EASY",
+                "typical_walking_minutes": 95,
+                "typical_walking_display": "1 h 35 min"
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_retired",
+              "message": "The route's site is retired; reinstate or reassign the site first.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reinstate_site",
+      "goal": "Recovery path for a mistaken site retirement: returns the site to ACTIVE so it can accept new routes and its retired routes can be reinstated, while the retirement stays visible in the history.",
+      "behavior": "Requires an existing RETIRED site_code and a non-empty note. Sets lifecycle_status ACTIVE, retains retired_at_utc and retirement_note as the record of the retirement, sets reinstated_at_utc to the current clock instant, appends a SITE_REINSTATED event, and lets register_route and reinstate_route accept the code again. Refuses a site that is already ACTIVE. Returns the reinstated site row with its route count.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "RETIRED site code to reinstate, e.g. RIDGELINE_GAP.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the retirement was mistaken; retained on the audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "RIDGELINE_GAP",
+              "site_kind": "TRAILHEAD",
+              "name": "Ridgeline Gap Trailhead",
+              "park_unit": "Blue Ridge Foothills District",
+              "location_description": "End of Forest Road 118.",
+              "latitude": null,
+              "longitude": null,
+              "trailhead_elevation_feet": 2940,
+              "day_use_area": false,
+              "access_notes": "Short gravel spur.",
+              "lifecycle_status": "ACTIVE",
+              "retired_at_utc": "2026-08-03T15:00:00Z",
+              "retirement_note": "Access road decommissioned by the district.",
+              "reinstated_at_utc": "2026-08-04T13:05:00Z",
+              "reinstated_at_local": "2026-08-04 09:05 EDT",
+              "created_at_utc": "2026-07-20T13:00:00Z",
+              "updated_at_utc": "2026-08-04T13:05:00Z",
+              "route_count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_not_retired",
+              "message": "That site is already ACTIVE.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_route",
+      "goal": "Terminally retires a route identity so no version is citable any more while every published version and event stays readable, and takes it out of default search results.",
+      "behavior": "Requires an existing ACTIVE route_reference, expected_current_version_number matching the route's current version number (0 when none is published), a retirement_reason_code from the catalog and a non-empty note. Refuses while the route has an open draft, which must be published or discarded first, and refuses a stale expectation. On success sets lifecycle_status RETIRED with retired_at_utc, reason and note, appends a ROUTE_RETIRED event, and every version of the route reports citable false; search_routes omits the route unless include_retired is true. Retirement deletes no version and changes no published fact. Returns the retired route with its retained current version summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE route to retire, e.g. RTE-000001.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The route's current version the caller last read, or 0 when nothing is published; a mismatch is refused.",
+          "name": "expected_current_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROUTE_DECOMMISSIONED, TRAIL_REROUTED, DUPLICATE_RECORD or SEASON_ENDED.",
+          "name": "retirement_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the route is retired; retained on the route and in the audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route": {
+              "route_reference": "RTE-000003",
+              "route_name": "Ridgeline Gap Circuit",
+              "site_code": "RIDGELINE_GAP",
+              "route_kind": "LOOP",
+              "lifecycle_status": "RETIRED",
+              "current_version_number": 1,
+              "citable": false,
+              "retired_at_utc": "2026-08-03T15:10:00Z",
+              "retired_at_local": "2026-08-03 11:10 EDT",
+              "retirement_reason_code": "ROUTE_DECOMMISSIONED",
+              "retirement_note": "Loop decommissioned with the access road.",
+              "reinstated_at_utc": null,
+              "versions_retained": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_open",
+              "message": "Publish or discard the route's open draft before retiring it.",
+              "field": "route_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retire_site",
+      "goal": "Closes a site row that is no longer used, while every route and version that cited it stays readable, so a decommissioned trailhead or day-use area is never deleted.",
+      "behavior": "Requires an existing ACTIVE site_code and a non-empty note. Refuses while any route at the site is ACTIVE, naming the offending route references, because retiring a site under active routes would strand their citations; those routes must be retired or reassigned first. On success sets lifecycle_status RETIRED with retired_at_utc and retirement_note, appends a SITE_RETIRED event, and makes register_route refuse the code afterwards. A second call on an already RETIRED site is refused. Returns the retired site row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Code of the ACTIVE site to retire, e.g. SLATE_ROCK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the site is being closed; retained on the row and in the audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "RIDGELINE_GAP",
+              "site_kind": "TRAILHEAD",
+              "name": "Ridgeline Gap Trailhead",
+              "park_unit": "Blue Ridge Foothills District",
+              "location_description": "End of Forest Road 118.",
+              "latitude": null,
+              "longitude": null,
+              "trailhead_elevation_feet": 2940,
+              "day_use_area": false,
+              "access_notes": "Short gravel spur.",
+              "lifecycle_status": "RETIRED",
+              "retired_at_utc": "2026-08-03T15:00:00Z",
+              "retirement_note": "Access road decommissioned by the district.",
+              "created_at_utc": "2026-07-20T13:00:00Z",
+              "updated_at_utc": "2026-08-03T15:00:00Z",
+              "updated_at_local": "2026-08-03 11:00 EDT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "site_has_active_routes",
+              "message": "Retire or reassign the site's active routes first.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_route_version_draft",
+      "goal": "Stages the material facts of a route's next version — distance, gain, difficulty, walking time, kind and optional name or site move — so a mistake is caught before publication makes it immutable.",
+      "behavior": "Requires an existing ACTIVE route_reference, a material value set passing validation (distance_miles > 0 and <= 100 with at most one decimal, elevation_gain_feet integer >= 0, difficulty_code from the catalog, typical_walking_minutes integer > 0 and at least distance_miles x 12, route_kind from the catalog or omitted to inherit the route's current kind), and no other open draft on the route. Optional route_name, target_site_code, surface_summary, season_note, public_notes and coordinator_notes are stored; target_site_code must be an existing ACTIVE site when supplied. Mints draft_reference DRF-nnnnnn, sets staged_by and timestamps, and appends a DRAFT_CREATED event. Nothing is visible to search, get_route.current_version or any peer read until publication. Refuses a RETIRED route, a second open draft, and any catalog or bound violation with the offending field.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ACTIVE route the draft will publish a version for, e.g. RTE-000001.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Staged distance in miles, greater than 0 and at most 100, one decimal.",
+          "name": "distance_miles",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Staged elevation gain in feet, 0 or more.",
+          "name": "elevation_gain_feet",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EASY, MODERATE or STRENUOUS.",
+          "name": "difficulty_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole minutes, at least distance_miles x 12.",
+          "name": "typical_walking_minutes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LOOP, OUT_AND_BACK or POINT_TO_POINT; omit to inherit the route's kind.",
+          "nullable": true,
+          "name": "route_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Staged new name, consumed only by a ROUTE_RENAME publication.",
+          "nullable": true,
+          "name": "route_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ACTIVE site to move the route to, consumed only by a SITE_REASSIGNMENT publication.",
+          "nullable": true,
+          "name": "target_site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional surface description such as 'packed dirt, rock ledge'.",
+          "nullable": true,
+          "name": "surface_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional seasonal remark.",
+          "nullable": true,
+          "name": "season_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note published with the version.",
+          "nullable": true,
+          "name": "public_notes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Internal staging note, never published.",
+          "nullable": true,
+          "name": "coordinator_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_reference": "DRF-000007",
+              "route_reference": "RTE-000001",
+              "distance_miles": 5.4,
+              "elevation_gain_feet": 1150,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 200,
+              "route_kind": "OUT_AND_BACK",
+              "route_name": null,
+              "target_site_code": null,
+              "surface_summary": "packed dirt, rock ledge",
+              "season_note": null,
+              "public_notes": null,
+              "coordinator_notes": "Bridge approach re-routed.",
+              "staged_by": "trails_coordinator",
+              "created_at_utc": "2026-07-22T19:50:00Z",
+              "updated_at_utc": "2026-07-22T19:50:00Z",
+              "updated_at_local": "2026-07-22 15:50 EDT",
+              "next_version_number": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_already_open",
+              "message": "This route already has an open draft; update or discard it first.",
+              "field": "route_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_routes",
+      "goal": "Discovery for the route leader comparing candidates: finds routes by name text, site, difficulty, kind and maximum distance, returning each route with its current version summary so both candidate routes can be compared in one pass.",
+      "behavior": "Pure read. Filters by case-insensitive substring of route_name or short_description (query), exact site_code, exact difficulty_code of the current version, exact route_kind and max_distance_miles applied to the current version's distance. RETIRED routes and routes with no published version are excluded unless include_retired is true, in which case a route without a version shows current_version null. Unknown catalog values for difficulty_code or route_kind are refused with the offending field. Pages with limit (1-50, default 20) and offset; an empty match returns an empty items array. Drafts are never returned.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of route name or short description; omit for all.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact site code; omit for all sites.",
+          "nullable": true,
+          "name": "site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EASY, MODERATE or STRENUOUS matched against the current version.",
+          "nullable": true,
+          "name": "difficulty_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "LOOP, OUT_AND_BACK or POINT_TO_POINT.",
+          "nullable": true,
+          "name": "route_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Upper bound in miles on the current version's distance.",
+          "nullable": true,
+          "name": "max_distance_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "When true, RETIRED routes are included; default false.",
+          "nullable": true,
+          "name": "include_retired",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size 1-50; default 20.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows to skip; default 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 20,
+            "offset": 0,
+            "items": [
+              {
+                "route_reference": "RTE-000001",
+                "route_name": "Slate Rock Trail",
+                "site_code": "SLATE_ROCK",
+                "site_kind": "TRAILHEAD",
+                "route_kind": "OUT_AND_BACK",
+                "difficulty_code": "MODERATE",
+                "lifecycle_status": "ACTIVE",
+                "current_version_number": 1,
+                "current_version": {
+                  "version_number": 1,
+                  "distance_miles": 5.2,
+                  "elevation_gain_feet": 1150,
+                  "difficulty_code": "MODERATE",
+                  "typical_walking_minutes": 195,
+                  "typical_walking_display": "3 h 15 min"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "difficulty_code must be EASY, MODERATE or STRENUOUS.",
+              "field": "difficulty_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_route_version_draft",
+      "goal": "Amends an open draft before publication so a mis-measured distance, wrong gain, difficulty or walking time is corrected while it is still mutable and before a version number is consumed.",
+      "behavior": "Requires an existing open draft_reference belonging to an ACTIVE route. Only the fields supplied are replaced; every other staged value is retained, and the complete resulting draft must still pass validation (distance 0-100 with one decimal, gain integer >= 0, walking minutes > 0 and at least distance_miles x 12 of the resulting values, catalog codes, ACTIVE target site). updated_at_utc advances and a DRAFT_UPDATED event is appended. An unknown, already published or discarded draft is refused. Returns the complete resulting draft with the next_version_number it would consume.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to amend, e.g. DRF-000007, from save_route_version_draft or get_route.open_draft.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement distance in miles, greater than 0 and at most 100, one decimal; omit to keep the staged value.",
+          "nullable": true,
+          "name": "distance_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement elevation gain in feet, 0 or more.",
+          "nullable": true,
+          "name": "elevation_gain_feet",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement EASY, MODERATE or STRENUOUS.",
+          "nullable": true,
+          "name": "difficulty_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement walking estimate; must still be at least the resulting distance x 12.",
+          "nullable": true,
+          "name": "typical_walking_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement LOOP, OUT_AND_BACK or POINT_TO_POINT.",
+          "nullable": true,
+          "name": "route_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement staged name for a ROUTE_RENAME publication.",
+          "nullable": true,
+          "name": "route_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement ACTIVE site for a SITE_REASSIGNMENT publication.",
+          "nullable": true,
+          "name": "target_site_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement surface description.",
+          "nullable": true,
+          "name": "surface_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement seasonal remark.",
+          "nullable": true,
+          "name": "season_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement public note.",
+          "nullable": true,
+          "name": "public_notes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement internal staging note.",
+          "nullable": true,
+          "name": "coordinator_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_reference": "DRF-000007",
+              "route_reference": "RTE-000001",
+              "distance_miles": 5.4,
+              "elevation_gain_feet": 1180,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 205,
+              "route_kind": "OUT_AND_BACK",
+              "route_name": null,
+              "target_site_code": null,
+              "surface_summary": "packed dirt, rock ledge",
+              "season_note": null,
+              "public_notes": null,
+              "coordinator_notes": "Bridge approach re-routed; gain re-checked.",
+              "staged_by": "trails_coordinator",
+              "created_at_utc": "2026-07-22T19:50:00Z",
+              "updated_at_utc": "2026-07-22T20:01:00Z",
+              "updated_at_local": "2026-07-22 16:01 EDT",
+              "next_version_number": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "That draft has already been published or discarded.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_site",
+      "goal": "Corrects a site row's descriptive fields — name, park unit, location, coordinates, elevation, day-use flag, access notes — so a mistaken registry entry is fixed without touching route facts.",
+      "behavior": "Requires an existing ACTIVE site_code; only the descriptive fields supplied are changed and updated_at_utc advances with a SITE_UPDATED event. site_code and site_kind are never changed here: a code is immutable because peers cite it, and a kind change would silently move routes between a trailhead and a campground. Refuses an attempt to pass site_code or site_kind as a changed value, an empty name, out-of-range coordinates, a RETIRED site, and access_notes text asserting gate hours, parking status, closure or weather. Returns the updated site row.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Code of the ACTIVE site to correct, e.g. SLATE_ROCK. A code is immutable because peers cite it, and site_kind cannot be changed here.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement site name; omit to leave unchanged, must not be blank.",
+          "nullable": true,
+          "name": "name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement unit or district label; omit to leave unchanged.",
+          "nullable": true,
+          "name": "park_unit",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement location description; omit to leave unchanged.",
+          "nullable": true,
+          "name": "location_description",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement latitude -90 to 90; omit to leave unchanged.",
+          "nullable": true,
+          "name": "latitude",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement longitude -180 to 180; omit to leave unchanged.",
+          "nullable": true,
+          "name": "longitude",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement elevation in feet; omit to leave unchanged.",
+          "nullable": true,
+          "name": "trailhead_elevation_feet",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement day-use flag; omit to leave unchanged.",
+          "nullable": true,
+          "name": "day_use_area",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement physical access text; gate hours, parking status, closure and weather are other members' facts and are refused.",
+          "nullable": true,
+          "name": "access_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site": {
+              "site_code": "TURKEY_CREEK",
+              "site_kind": "CAMPGROUND",
+              "name": "Turkey Creek Campground day-use area",
+              "park_unit": "Blue Ridge Foothills District",
+              "location_description": "First right past the campground entrance kiosk.",
+              "latitude": null,
+              "longitude": null,
+              "trailhead_elevation_feet": 2210,
+              "day_use_area": true,
+              "access_notes": "Paved day-use parking beside the creek.",
+              "lifecycle_status": "ACTIVE",
+              "retired_at_utc": null,
+              "retirement_note": null,
+              "created_at_utc": "2026-05-04T14:12:00Z",
+              "updated_at_utc": "2026-07-20T13:40:00Z",
+              "updated_at_local": "2026-07-20 09:40 EDT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "immutable_field",
+              "message": "site_code and site_kind cannot be changed once a site is registered.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_route_version_citable",
+      "goal": "Standing check a citing peer runs before relying on a route citation: confirms whether the cited version is still the current version of an active route, and why it is not when it has been superseded or retired.",
+      "behavior": "Pure read. Requires an existing route_reference and a version_number string (\"current\" or a positive integer). Returns citable true only when the cited version is CURRENT and the route is ACTIVE. When false it returns the reason (VERSION_SUPERSEDED with superseded_by_version_number, or ROUTE_RETIRED with retirement_reason_code and retired_at_utc), the current version number if any, and the current version summary so the caller can re-cite. An unknown route or version is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Route identifier being cited, e.g. RTE-000001.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The cited version as the string \"current\" or a positive integer such as \"1\".",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "route_reference": "RTE-000001",
+            "cited_version_number": 1,
+            "citable": false,
+            "reason": "VERSION_SUPERSEDED",
+            "version_state": "SUPERSEDED",
+            "superseded_by_version_number": 2,
+            "superseded_at_utc": "2026-07-22T20:05:00Z",
+            "route_lifecycle_status": "ACTIVE",
+            "current_version_number": 2,
+            "current_version": {
+              "version_number": 2,
+              "distance_miles": 5.4,
+              "elevation_gain_feet": 1150,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 200,
+              "typical_walking_display": "3 h 20 min"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "That version number does not exist for this route.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

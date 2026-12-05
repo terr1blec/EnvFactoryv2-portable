@@ -1,0 +1,1964 @@
+{
+  "name": "FileRoom",
+  "description": "The records clerk's client-folder document registry for Ridgeline Project Office in Fort Collins, Colorado: engagement folder trees, correspondence handoffs recorded verbatim from the email console, and numbered immutable document versions carrying SHA-256 checksum, page count and received date, with filing, re-filing, correction, moves and voids.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ClientEngagement",
+      "role": "The client account whose folder tree the registry serves; its engagement_code is the shared handle other ProjectOffice members match on (MP-2026), and only ACTIVE engagements accept new correspondence records or filings.",
+      "visibility": "indirect",
+      "lifecycle": "Reference data seeded at opening (Tamarack Utilities / MP-2026 / Meter Portal Rollout plus Cache la Poudre Water District / CP-2027 / Billing Conversion and Front Range Transit Authority / FR-2025 / Fleet Telemetry). Never created or edited by a tool; observed through list_engagements, list_folders and every document and correspondence read.",
+      "fields": [
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Shared engagement handle, uppercase two letters, hyphen, four digits (e.g. MP-2026); stored exactly as received and used to scope folders, correspondence and documents."
+        },
+        {
+          "name": "client_name",
+          "type": "string",
+          "description": "Client organisation name, e.g. Tamarack Utilities; the first segment of every folder_path in the tree."
+        },
+        {
+          "name": "engagement_name",
+          "type": "string",
+          "description": "Engagement title, e.g. Meter Portal Rollout."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or CLOSED; only ACTIVE engagements accept new CorrespondenceReference records, drafts, filings or moves."
+        },
+        {
+          "name": "root_folder_id",
+          "type": "string",
+          "description": "folder_id of the engagement root node (folder_path equal to <Client>/<Code>); the entry point for list_folders and get_folder."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 instant with America/Denver offset, e.g. 2026-07-01T09:00:00-06:00."
+        }
+      ]
+    },
+    {
+      "name": "ClientFolder",
+      "role": "A node in one engagement's folder tree; its folder_path is the human-readable value the records clerk hands downstream (MP-2026 / Contracts / Scope changes) and the container a document is filed into, moved between and listed from.",
+      "visibility": "direct",
+      "lifecycle": "Seeded per engagement at opening: <Client>/<Code>, .../Contracts, .../Contracts/Scope changes, .../Correspondence, .../Deliverables, .../Meetings. Read by list_folders and get_folder; referenced by folder_id in register_document_draft and move_document; ARCHIVED folders refuse new filings and moves but still list their existing documents. No tool creates folders.",
+      "fields": [
+        {
+          "name": "folder_id",
+          "type": "string",
+          "description": "Local opaque folder identifier (e.g. fld_0009); supplied by list_folders or get_folder and accepted by register_document_draft, move_document and get_folder."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Owning engagement; a document may only be filed into or moved to a folder carrying the same engagement_code."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Segment name, e.g. Contracts, Scope changes, Correspondence."
+        },
+        {
+          "name": "parent_folder_id",
+          "type": "string",
+          "description": "Parent folder_id; null on the engagement root node."
+        },
+        {
+          "name": "folder_path",
+          "type": "string",
+          "description": "Derived slash-joined path from the engagement root, e.g. Tamarack Utilities/MP-2026/Contracts/Scope changes; unique per engagement and the string cited by other ProjectOffice members."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or ARCHIVED; ARCHIVED folders still list their filed documents but refuse new filings and incoming moves."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 instant with America/Denver offset."
+        }
+      ]
+    },
+    {
+      "name": "CorrespondenceReference",
+      "role": "The records clerk's local record of the correspondence coordinator's handoff: it stores the peer-owned message and attachment references verbatim and is the only admission ticket that authorises filing a document version, so the registry never has to guess which attachment is the signed one.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_correspondence, re-read by list_correspondence_references, and consumed by register_document_draft and add_document_version, which cite its attachment_reference. A later message that corrects or withdraws an earlier handoff is a new record carrying supersedes_correspondence_reference. No record exists at opening for the 17 July 2026 15:12 MDT letter message; the clerk records it.",
+      "fields": [
+        {
+          "name": "correspondence_reference",
+          "type": "string",
+          "description": "Local opaque identifier (e.g. corr_0003) returned by record_correspondence and used as supersedes_correspondence_reference."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement the handoff belongs to; must exist and be ACTIVE when recorded."
+        },
+        {
+          "name": "message_reference",
+          "type": "string",
+          "description": "MailDesk message identifier, stored verbatim as supplied by the correspondence coordinator; never generated or altered here."
+        },
+        {
+          "name": "attachment_reference",
+          "type": "string",
+          "description": "MailDesk attachment identifier, stored verbatim; the value every filing of this document must cite."
+        },
+        {
+          "name": "subject_label",
+          "type": "string",
+          "description": "Thread subject or label as recorded by the coordinator, e.g. Tamarack / TAM-SC-014 signed scope change."
+        },
+        {
+          "name": "sender_name",
+          "type": "string",
+          "description": "Sender named on the message, e.g. R. Sandoval, Tamarack Utilities."
+        },
+        {
+          "name": "client_document_number",
+          "type": "string",
+          "description": "Client's own document number as stated by the coordinator, e.g. TAM-SC-014."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Message instant with offset, e.g. 2026-07-17T15:12:00-06:00; refused when later than current_time."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "America/Denver calendar date derived from received_at (2026-07-17); version 1 of a filing must carry exactly this date."
+        },
+        {
+          "name": "attachment_file_name",
+          "type": "string",
+          "description": "Attachment file name as handed over, e.g. TAM-SC-014.pdf."
+        },
+        {
+          "name": "attachment_content_type",
+          "type": "string",
+          "description": "One of the closed content types: application/pdf, image/tiff, image/png, application/vnd.openxmlformats-officedocument.wordprocessingml.document."
+        },
+        {
+          "name": "attachment_size_bytes",
+          "type": "integer",
+          "description": "Attachment size in bytes, greater than zero; the filing's size_bytes is checked against it."
+        },
+        {
+          "name": "handoff_note",
+          "type": "string",
+          "description": "Coordinator's note, e.g. supersedes the unsigned 2026-07-03 draft, or withdrawal pending finance sign-off; readable in list_correspondence_references and get_document provenance."
+        },
+        {
+          "name": "supersedes_correspondence_reference",
+          "type": "string",
+          "description": "correspondence_reference of the earlier handoff this message corrects or withdraws; must exist in the same engagement, be strictly earlier in received_at, and not already superseded."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Instant the clerk recorded the handoff, stamped from current_time in America/Denver."
+        }
+      ]
+    },
+    {
+      "name": "DocumentRecord",
+      "role": "The registry's document identity and the value downstream members cite: a stable document_reference, its engagement-scoped folder_path, its client document number and its current numbered version, surviving corrections, moves, re-files and voids.",
+      "visibility": "direct",
+      "lifecycle": "DRAFT via register_document_draft -> FILED via file_document -> VOID via void_document (terminal, reference stays resolvable); DRAFT -> DISCARDED via discard_draft (terminal, never listed). FILED documents gain versions through add_document_version and descriptive fields through correct_document_version, correct_document_metadata and move_document. Read by get_document, get_folder and search_documents.",
+      "fields": [
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Stable local identifier (e.g. doc_0004) handed to the channel reply, task card and wiki block; never changes and stays resolvable after void."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Owning engagement; folders, supersession links and duplicate checks are scoped to it."
+        },
+        {
+          "name": "folder_id",
+          "type": "string",
+          "description": "Current folder; changed only by move_document, within the same engagement."
+        },
+        {
+          "name": "folder_path",
+          "type": "string",
+          "description": "Derived path of the current folder, e.g. Tamarack Utilities/MP-2026/Contracts/Scope changes; the second value the clerk hands downstream."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Document title, e.g. Scope change letter TAM-SC-014; editable through correct_document_metadata."
+        },
+        {
+          "name": "document_type_code",
+          "type": "string",
+          "description": "One of SCOPE_CHANGE_LETTER, CONTRACT, SOW, CHANGE_ORDER, MEETING_MINUTES, STATUS_REPORT, CLIENT_CORRESPONDENCE, DELIVERABLE."
+        },
+        {
+          "name": "client_document_number",
+          "type": "string",
+          "description": "Client's reference such as TAM-SC-014; not a key, but only one FILED document per engagement may hold a given value."
+        },
+        {
+          "name": "document_date",
+          "type": "string",
+          "description": "America/Denver calendar date printed on the document (2026-07-17); must not be later than the current version's received_date."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "America/Denver calendar date the document takes effect (2026-07-20); may fall after filing and is never rejected for being in the future."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, FILED, VOID or DISCARDED; only FILED documents appear in folder listings and FILED-filtered searches."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Highest version number on the document; 1 at registration and incremented by add_document_version."
+        },
+        {
+          "name": "first_filed_at",
+          "type": "string",
+          "description": "Instant the document first became FILED, stamped from current_time; null while DRAFT."
+        },
+        {
+          "name": "supersedes_document_reference",
+          "type": "string",
+          "description": "Optional link to an earlier document in the same engagement this one replaces, e.g. a previously filed unsigned draft; null when the predecessor was never filed."
+        },
+        {
+          "name": "source_message_reference",
+          "type": "string",
+          "description": "Message reference cited by version 1, copied from the CorrespondenceReference; never caller-overridden."
+        },
+        {
+          "name": "source_attachment_reference",
+          "type": "string",
+          "description": "Attachment reference cited by version 1; the handoff value that authorised the filing."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Instant of the terminal void; null unless status is VOID."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "One of FILED_IN_ERROR, WRONG_ENGAGEMENT, DUPLICATE_SCAN, SUPERSEDED_BY_SIGNED_VERSION, CLIENT_WITHDREW, ILLEGIBLE_SCAN."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Clerk's void note, e.g. naming the superseding correspondence reference; remains readable after the document leaves the listing."
+        },
+        {
+          "name": "superseded_by_document_reference",
+          "type": "string",
+          "description": "Optional FILED replacement document in the same engagement that retires this one; set by void_document."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "Instant an unfiled draft was abandoned; null unless status is DISCARDED."
+        },
+        {
+          "name": "discard_reason",
+          "type": "string",
+          "description": "Reason the draft was abandoned, e.g. client withdrew the letter; readable only through get_document."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was registered."
+        }
+      ]
+    },
+    {
+      "name": "DocumentVersion",
+      "role": "One immutable numbered filing of a document's bytes: it carries the SHA-256 checksum, size, page count, received date and provenance that a reader confirms, and earlier versions stay readable after a re-file or a void.",
+      "visibility": "indirect",
+      "lifecycle": "Version 1 is created by register_document_draft (filed_at null until file_document stamps it); later versions are appended by add_document_version, which sets superseded_by_version_number on the previous version. page_count and received_date are correctable through correct_document_version with a reason; checksum, size and file name never change. Never pruned, never renumbered, readable through get_document.",
+      "fields": [
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Owning document."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Contiguous 1..n, never reused or renumbered; superseded versions keep their number."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "File name of this version's bytes, e.g. TAM-SC-014.pdf; immutable."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "One of the closed content types; immutable."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "Greater than zero; immutable."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "At least 1; correctable through correct_document_version with a reason."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always SHA-256; the only accepted algorithm."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "64 lowercase hexadecimal characters identifying the bytes; never edited, only superseded by a new version."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "America/Denver calendar date the document was received; version 1 must equal the correspondence reference's received_date, later versions may not precede version 1 or fall after the current Denver date."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Instant this version entered the registry, stamped from current_time in America/Denver; null while the document is a draft."
+        },
+        {
+          "name": "filed_note",
+          "type": "string",
+          "description": "Optional clerk note for the version, e.g. clearer rescan of page 2."
+        },
+        {
+          "name": "source_message_reference",
+          "type": "string",
+          "description": "Message reference cited by this version; null for a clerk's own rescan filed without a handoff."
+        },
+        {
+          "name": "source_attachment_reference",
+          "type": "string",
+          "description": "Attachment reference cited by this version; must match a recorded CorrespondenceReference for the engagement when supplied."
+        },
+        {
+          "name": "replaces_version_number",
+          "type": "integer",
+          "description": "Previous version number this one supersedes; null for version 1."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Set when a later version is added; null while this is the current version."
+        }
+      ]
+    },
+    {
+      "name": "DocumentEvent",
+      "role": "Append-only audit trail proving who changed what and when, including before/after values for corrections, moves and voids, so a cited document's history can be reconstructed.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_correspondence (document_reference null), register_document_draft, file_document, add_document_version, correct_document_version, correct_document_metadata, move_document, discard_draft, void_document and verify_document_checksum. Read by list_document_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local opaque identifier, e.g. evt_0031."
+        },
+        {
+          "name": "document_reference",
+          "type": "string",
+          "description": "Document the event concerns; null for CORRESPONDENCE_RECORDED events."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement scope so the trail can be listed per client."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "DRAFT_REGISTERED, VERSION_ADDED, DOCUMENT_FILED, METADATA_CORRECTED, DOCUMENT_MOVED, CHECKSUM_VERIFIED, CHECKSUM_MISMATCH, DOCUMENT_VOIDED, DRAFT_DISCARDED or CORRESPONDENCE_RECORDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant stamped from current_time in America/Denver."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The signed-in operator (records clerk), derived internally."
+        },
+        {
+          "name": "field_name",
+          "type": "string",
+          "description": "Field changed, e.g. page_count, received_date, folder_path, title, status; null for pure registration events."
+        },
+        {
+          "name": "previous_value",
+          "type": "string",
+          "description": "Value before the change, rendered as text; null on creation events."
+        },
+        {
+          "name": "new_value",
+          "type": "string",
+          "description": "Value after the change, rendered as text."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free-text detail such as the correction reason, the void note or the supplied checksum on a verification."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_document_version",
+      "goal": "Appends a new numbered version of a filed document — a clearer rescan or a later signed copy — keeping the previous version readable with its own checksum, page count and received date, so a citation to the document stays valid while the bytes change.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be FILED (409 for DRAFT, DISCARDED or VOID — a voided document is retired and a replacement must be registered as a new document); checksum_value must be 64 lowercase hex and must differ from every existing version of this document (409 — identical bytes are the same version, not a new one); size_bytes greater than zero and page_count at least 1 (400); content_type from the closed catalogue (400); received_date may not precede version 1's received_date and may not be later than the current America/Denver calendar date (400); source_correspondence_reference, when supplied, must be a non-superseded handoff in the same engagement and its attachment facts (file_name, content_type, size_bytes, received_date) must match the version being added (404/409/400); when omitted the version records null source references, as for the clerk's own rescan. On success creates version n+1 with replaces_version_number n, sets superseded_by_version_number n on the previous version, advances current_version_number, and appends a VERSION_ADDED event; earlier versions stay readable through get_document and get_document_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed document to version, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File name of the new bytes, e.g. TAM-SC-014_rescan.pdf.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the closed content types.",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Byte size of the new file, greater than zero.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Page count of the new file, at least 1.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 of the new bytes, 64 lowercase hex; must differ from every earlier version of this document and from every version of any other FILED document in the engagement.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Denver calendar date the new bytes were received; not before version 1's received_date and not after today.",
+          "name": "received_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional recorded handoff authorising this version; omit for the clerk's own rescan.",
+          "nullable": true,
+          "name": "source_correspondence_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note for the version, e.g. \"clearer scan of page 2\".",
+          "nullable": true,
+          "name": "filed_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "status": "FILED",
+            "current_version_number": 2,
+            "versions": [
+              {
+                "version_number": 1,
+                "file_name": "TAM-SC-014.pdf",
+                "page_count": 4,
+                "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+                "received_date": "2026-07-17",
+                "filed_at": "2026-07-20T09:14:03-06:00",
+                "replaces_version_number": null,
+                "superseded_by_version_number": 2
+              },
+              {
+                "version_number": 2,
+                "file_name": "TAM-SC-014_rescan.pdf",
+                "page_count": 4,
+                "checksum_value": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+                "received_date": "2026-07-20",
+                "filed_at": "2026-07-20T09:41:17-06:00",
+                "replaces_version_number": 1,
+                "superseded_by_version_number": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_document_metadata",
+      "goal": "Fixes a wrong title, document type, client document number, document date, effective date or note on a registered document, each change evented with its before and after value so a citation can be traced to the corrected record.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be DRAFT or FILED (409 for VOID or DISCARDED); at least one editable field must be supplied (400); document_type_code must be in the closed catalogue (400); changing client_document_number is refused when another FILED, non-void document in the same engagement already holds that value (409); document_date must not be later than the current version's received_date and effective_date must not precede document_date (400). Checksum, size, file name, folder and status cannot be changed here (400): bytes change only through add_document_version and location only through move_document. On success appends one METADATA_CORRECTED event per changed field with previous_value and new_value and returns the updated document summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to correct, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the metadata is being corrected; stored on the event trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected title; omit to leave unchanged.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected closed document type code; omit to leave unchanged.",
+          "nullable": true,
+          "name": "document_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected client reference, e.g. TAM-SC-014; unique among FILED documents in the engagement.",
+          "nullable": true,
+          "name": "client_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Denver calendar date printed on the document; not later than the current version's received_date.",
+          "nullable": true,
+          "name": "document_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Denver effective date; may be in the future.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected note on the current version; omit to leave unchanged.",
+          "nullable": true,
+          "name": "filed_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "status": "FILED",
+            "title": "Scope change letter TAM-SC-014 — meter batch reconciliation moved to Sprint 12",
+            "document_type_code": "SCOPE_CHANGE_LETTER",
+            "client_document_number": "TAM-SC-014",
+            "document_date": "2026-07-17",
+            "effective_date": "2026-07-20",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "corrections": [
+              {
+                "field_name": "title",
+                "previous_value": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+                "new_value": "Scope change letter TAM-SC-014 — meter batch reconciliation moved to Sprint 12",
+                "reason": "title should match the letter heading",
+                "occurred_at": "2026-07-20T09:26:10-06:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_document_version",
+      "goal": "Repairs a mis-keyed page count or received date on one numbered version with a mandatory reason, so a transcription slip is fixed locally without forging a new source revision or altering the file's bytes.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be DRAFT or FILED (409 for VOID or DISCARDED); version_number must exist on the document (404); at least one of page_count or received_date must be supplied (400); reason is required (400). page_count must be at least 1 (400). received_date must be a valid America/Denver calendar date, not later than the current Denver calendar date, not earlier than the document's document_date, and for a version after 1 not earlier than version 1's received_date (400). This tool never changes checksum_value, size_bytes, file_name or content_type (400 if attempted) and never modifies the CorrespondenceReference: a corrected received_date is a local transcription fix recorded only on the version. On success appends one METADATA_CORRECTED event per changed field with previous_value and new_value, and returns the corrected version. A wrong file's bytes are repaired only by add_document_version, not here.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document owning the version, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to correct, at least 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the value is being corrected; stored on the event trail.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected page count, at least 1; omit to leave unchanged.",
+          "nullable": true,
+          "name": "page_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Denver calendar date received, e.g. 2026-07-17; omit to leave unchanged.",
+          "nullable": true,
+          "name": "received_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "version_number": 1,
+            "file_name": "TAM-SC-014.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 184320,
+            "page_count": 3,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+            "received_date": "2026-07-17",
+            "filed_at": "2026-07-20T09:14:03-06:00",
+            "replaces_version_number": null,
+            "superseded_by_version_number": null,
+            "corrections": [
+              {
+                "field_name": "page_count",
+                "previous_value": "4",
+                "new_value": "3",
+                "reason": "page count mis-keyed from the fax cover sheet",
+                "occurred_at": "2026-07-20T09:22:48-06:00"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Abandons an unfiled draft — for example when the client withdraws the letter before anything is filed — so nothing enters a folder listing, while the document reference is retired and never handed downstream.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be DRAFT (409 for FILED, VOID or DISCARDED). reason is required (400). On success sets status DISCARDED with discarded_at and discard_reason, appends a DRAFT_DISCARDED event, and the draft stops appearing in any folder listing or FILED search while remaining readable through get_document. Discarding releases the attachment_reference and the client_document_number, so a later correctly recorded handoff may be registered and filed under the same client number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to abandon, e.g. doc_0006; from register_document_draft.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned, e.g. \"client withdrew TAM-SC-014 pending finance sign-off\"; readable through get_document.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "status": "DISCARDED",
+            "discarded_at": "2026-07-20T16:52:31-06:00",
+            "discard_reason": "client withdrew TAM-SC-014 pending finance sign-off",
+            "current_version_number": 1,
+            "visible_in_listing": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_document",
+      "goal": "Commits a registered draft to FILED so it becomes visible in its folder listing and citable downstream, and refuses a duplicate scan, a second live document under the same client number, or a draft whose authorising handoff has since been withdrawn.",
+      "behavior": "Preconditions: document_reference must exist (404) and be DRAFT (409 otherwise, including already FILED, VOID or DISCARDED); the current folder must still be ACTIVE (409); the recorded correspondence handoff cited by version 1 must not have been superseded by a later handoff in the same engagement (409 — a withdrawal or correction recorded after the draft was registered blocks the filing, and the clerk either discards the draft with discard_draft or registers a new draft against the later handoff). Duplicate rules, checked against the engagement at the current instant: no other FILED, non-void document may already carry this checksum_value (409 DUPLICATE_SCAN, so the clerk files nothing or voids the duplicate) and none may carry the same client_document_number (409). On success sets status FILED, first_filed_at to current_time, stamps filed_at on version 1, and appends a DOCUMENT_FILED event; the document then appears in get_folder, in search_documents with status FILED, and in get_document as the citable record. The filing does not itself approve the scope change and does not alter any peer system.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to file, e.g. doc_0006; from register_document_draft or search_documents.",
+          "name": "document_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "folder_id": "fld_0004",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "title": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+            "document_type_code": "SCOPE_CHANGE_LETTER",
+            "client_document_number": "TAM-SC-014",
+            "status": "FILED",
+            "current_version_number": 1,
+            "first_filed_at": "2026-07-20T09:14:03-06:00",
+            "source_message_reference": "msg_tam_20260717_1512",
+            "source_attachment_reference": "att_tam_20260717_1512_pdf",
+            "superseded_by_document_reference": null,
+            "current_version": {
+              "version_number": 1,
+              "file_name": "TAM-SC-014.pdf",
+              "page_count": 4,
+              "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+              "received_date": "2026-07-17",
+              "filed_at": "2026-07-20T09:14:03-06:00",
+              "superseded_by_version_number": null
+            }
+          }
+        },
+        {
+          "label": "refusal_duplicate_scan",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "A filed document in MP-2026 already has this SHA-256 checksum: doc_0004.",
+              "errors": [
+                {
+                  "domain": "global",
+                  "reason": "duplicate",
+                  "message": "Duplicate scan of an already filed document.",
+                  "locationType": "parameter",
+                  "location": "document_reference"
+                }
+              ],
+              "status": "CONFLICT"
+            }
+          }
+        },
+        {
+          "label": "refusal_superseded_handoff",
+          "return": {
+            "error": {
+              "code": 409,
+              "message": "The correspondence handoff corr_0005 authorising this draft was superseded by corr_0006; discard the draft or register a new one.",
+              "errors": [
+                {
+                  "domain": "global",
+                  "reason": "failedPrecondition",
+                  "message": "Authorising handoff no longer current.",
+                  "locationType": "parameter",
+                  "location": "document_reference"
+                }
+              ],
+              "status": "FAILED_PRECONDITION"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document",
+      "goal": "Full readback of one document — its engagement, current folder_path, status, every immutable version with checksums, page counts and received dates, provenance references, supersession links, void metadata and its event trail — the shape the channel reply, task card and wiki block cite and the record that stays resolvable after a void.",
+      "behavior": "Pure read, no state change and no expiry persistence. document_reference must exist (404); voided and discarded documents and superseded versions are returned in full, because references already copied downstream must keep resolving. The events array is ordered newest first; include_events defaults to true and setting it false returns an empty events array. The response reports both the current_version summary and the complete versions array ordered by version_number ascending.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to read, e.g. doc_0006; from get_folder, search_documents or an upstream citation.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Include the document's event trail newest first; default true.",
+          "name": "include_events",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "client_name": "Tamarack Utilities",
+            "folder_id": "fld_0004",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "title": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+            "document_type_code": "SCOPE_CHANGE_LETTER",
+            "client_document_number": "TAM-SC-014",
+            "document_date": "2026-07-17",
+            "effective_date": "2026-07-20",
+            "status": "FILED",
+            "current_version_number": 1,
+            "first_filed_at": "2026-07-20T09:14:03-06:00",
+            "created_at": "2026-07-20T09:11:52-06:00",
+            "source_message_reference": "msg_tam_20260717_1512",
+            "source_attachment_reference": "att_tam_20260717_1512_pdf",
+            "supersedes_document_reference": null,
+            "superseded_by_document_reference": null,
+            "voided_at": null,
+            "void_reason_code": null,
+            "void_note": null,
+            "discarded_at": null,
+            "discard_reason": null,
+            "current_version": {
+              "version_number": 1,
+              "file_name": "TAM-SC-014.pdf",
+              "content_type": "application/pdf",
+              "size_bytes": 184320,
+              "page_count": 4,
+              "checksum_algorithm": "SHA-256",
+              "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+              "received_date": "2026-07-17",
+              "filed_at": "2026-07-20T09:14:03-06:00"
+            },
+            "versions": [
+              {
+                "version_number": 1,
+                "file_name": "TAM-SC-014.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 184320,
+                "page_count": 4,
+                "checksum_algorithm": "SHA-256",
+                "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+                "received_date": "2026-07-17",
+                "filed_at": "2026-07-20T09:14:03-06:00",
+                "filed_note": "signed copy, not the 3 July draft",
+                "source_message_reference": "msg_tam_20260717_1512",
+                "source_attachment_reference": "att_tam_20260717_1512_pdf",
+                "replaces_version_number": null,
+                "superseded_by_version_number": null
+              }
+            ],
+            "events": [
+              {
+                "event_id": "evt_0031",
+                "event_type": "DOCUMENT_FILED",
+                "occurred_at": "2026-07-20T09:14:03-06:00",
+                "actor": "records_clerk",
+                "field_name": "status",
+                "previous_value": "DRAFT",
+                "new_value": "FILED",
+                "note": null
+              },
+              {
+                "event_id": "evt_0030",
+                "event_type": "DRAFT_REGISTERED",
+                "occurred_at": "2026-07-20T09:11:52-06:00",
+                "actor": "records_clerk",
+                "field_name": null,
+                "previous_value": null,
+                "new_value": "DRAFT",
+                "note": "corr_0005"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_document_version",
+      "goal": "Reads one immutable version by document and version number so a reader can confirm the exact file name, page count, received date and SHA-256 that was filed, including versions superseded by a later re-file.",
+      "behavior": "Pure read. document_reference must exist (404) and version_number must exist on that document (404); superseded versions are returned normally. Returns the version with its supersession links and the owning document's engagement and folder_path; it never mutates anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document owning the version, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to read, at least 1; from get_document versions.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "version_number": 1,
+            "file_name": "TAM-SC-014.pdf",
+            "content_type": "application/pdf",
+            "size_bytes": 184320,
+            "page_count": 4,
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+            "received_date": "2026-07-17",
+            "filed_at": "2026-07-20T09:14:03-06:00",
+            "filed_note": "signed copy, not the 3 July draft",
+            "source_message_reference": "msg_tam_20260717_1512",
+            "source_attachment_reference": "att_tam_20260717_1512_pdf",
+            "replaces_version_number": null,
+            "superseded_by_version_number": null,
+            "is_current_version": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_folder",
+      "goal": "Reads one folder as a listing of the documents currently filed in it, with their current-version checksums, page counts and received dates — the surface that must be empty for Scope changes at 09:00 on 20 July and must show the signed letter after filing.",
+      "behavior": "Pure read. Requires an existing folder_id from list_folders; unknown id is refused with 404. The documents array includes only FILED, non-void documents located directly in this folder, at their current version; DRAFT, DISCARDED and VOID documents and superseded versions are excluded and are readable only through get_document. total counts the matching documents before limit/offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Folder to read, e.g. fld_0003; from list_folders or get_document.",
+          "name": "folder_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Maximum document rows, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "folder": {
+              "folder_id": "fld_0004",
+              "engagement_code": "MP-2026",
+              "name": "Scope changes",
+              "parent_folder_id": "fld_0003",
+              "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+              "status": "ACTIVE",
+              "created_at": "2026-07-01T09:00:00-06:00"
+            },
+            "documents": [
+              {
+                "document_reference": "doc_0004",
+                "title": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+                "document_type_code": "SCOPE_CHANGE_LETTER",
+                "client_document_number": "TAM-SC-014",
+                "document_date": "2026-07-17",
+                "effective_date": "2026-07-20",
+                "current_version_number": 1,
+                "file_name": "TAM-SC-014.pdf",
+                "page_count": 4,
+                "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+                "received_date": "2026-07-17",
+                "filed_at": "2026-07-20T09:14:03-06:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_registry_reference_data",
+      "goal": "Gives the records clerk the closed code catalogues and the office clock in one read, so every later filing, correction and void validates document types, statuses, void reasons, content types and Denver calendar dates against one source.",
+      "behavior": "Pure read, no state change. Returns the closed catalogues plus the current instant rendered in America/Denver and its calendar date. Called before record_correspondence, register_document_draft and void_document when the clerk needs a valid code or today's Denver date.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Denver",
+            "utc_offset": "-06:00",
+            "current_time": "2026-07-20T09:00:00-06:00",
+            "current_local_date": "2026-07-20",
+            "document_type_codes": [
+              "SCOPE_CHANGE_LETTER",
+              "CONTRACT",
+              "SOW",
+              "CHANGE_ORDER",
+              "MEETING_MINUTES",
+              "STATUS_REPORT",
+              "CLIENT_CORRESPONDENCE",
+              "DELIVERABLE"
+            ],
+            "document_statuses": [
+              "DRAFT",
+              "FILED",
+              "VOID",
+              "DISCARDED"
+            ],
+            "folder_statuses": [
+              "ACTIVE",
+              "ARCHIVED"
+            ],
+            "void_reason_codes": [
+              "FILED_IN_ERROR",
+              "WRONG_ENGAGEMENT",
+              "DUPLICATE_SCAN",
+              "SUPERSEDED_BY_SIGNED_VERSION",
+              "CLIENT_WITHDREW",
+              "ILLEGIBLE_SCAN"
+            ],
+            "content_types": [
+              {
+                "content_type": "application/pdf",
+                "extension": ".pdf"
+              },
+              {
+                "content_type": "image/tiff",
+                "extension": ".tif"
+              },
+              {
+                "content_type": "image/png",
+                "extension": ".png"
+              },
+              {
+                "content_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "extension": ".docx"
+              }
+            ],
+            "checksum_algorithm": "SHA-256",
+            "checksum_format": "64 lowercase hexadecimal characters"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_correspondence_references",
+      "goal": "Lets the clerk re-read the recorded handoffs for an engagement — including which earlier handoff a later message supersedes — so the right attachment_reference is chosen before filing or re-filing, and so a withdrawal message can be found without knowing its reference.",
+      "behavior": "Pure read. engagement_code is required and must exist (404). client_document_number filters by exact client number, e.g. TAM-SC-014. include_superseded defaults to true so the full handoff chain is visible; when false only handoffs not superseded by a later record are returned. Results are ordered by received_at ascending. Each row reports superseded_by_correspondence_reference so the clerk can see a withdrawal or correction.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement whose handoffs to list, e.g. MP-2026.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact client document number filter, e.g. TAM-SC-014.",
+          "nullable": true,
+          "name": "client_document_number",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include handoffs already superseded by a later record; default true.",
+          "name": "include_superseded",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "correspondence_reference": "corr_0005",
+                "message_reference": "msg_tam_20260717_1512",
+                "attachment_reference": "att_tam_20260717_1512_pdf",
+                "client_document_number": "TAM-SC-014",
+                "sender_name": "R. Sandoval, Tamarack Utilities",
+                "received_at": "2026-07-17T15:12:00-06:00",
+                "received_date": "2026-07-17",
+                "attachment_file_name": "TAM-SC-014.pdf",
+                "attachment_content_type": "application/pdf",
+                "attachment_size_bytes": 184320,
+                "handoff_note": "Signed version; supersedes the unsigned 2026-07-03 draft.",
+                "supersedes_correspondence_reference": null,
+                "superseded_by_correspondence_reference": null,
+                "recorded_at": "2026-07-20T09:06:41-06:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_document_events",
+      "goal": "Lists the append-only audit trail by document, engagement or event type over a time window, so the clerk can prove who corrected, moved, re-filed or voided a document and when.",
+      "behavior": "Pure read. At least one of document_reference or engagement_code must be supplied (400). document_reference must exist (404) and engagement_code must exist (404). event_type filters to one of DRAFT_REGISTERED, VERSION_ADDED, DOCUMENT_FILED, METADATA_CORRECTED, DOCUMENT_MOVED, CHECKSUM_VERIFIED, CHECKSUM_MISMATCH, DOCUMENT_VOIDED, DRAFT_DISCARDED, CORRESPONDENCE_RECORDED. occurred_from and occurred_to are inclusive ISO 8601 instants compared against occurred_at. Results are ordered by occurred_at descending, then event_id descending.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one document, e.g. doc_0006.",
+          "nullable": true,
+          "name": "document_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one engagement, e.g. MP-2026.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of DRAFT_REGISTERED, VERSION_ADDED, DOCUMENT_FILED, METADATA_CORRECTED, DOCUMENT_MOVED, CHECKSUM_VERIFIED, CHECKSUM_MISMATCH, DOCUMENT_VOIDED, DRAFT_DISCARDED, CORRESPONDENCE_RECORDED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound instant, e.g. 2026-07-20T00:00:00-06:00.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound instant, e.g. 2026-07-20T23:59:59-06:00.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "evt_0031",
+                "document_reference": "doc_0004",
+                "engagement_code": "MP-2026",
+                "event_type": "DOCUMENT_FILED",
+                "occurred_at": "2026-07-20T09:14:03-06:00",
+                "actor": "records_clerk",
+                "field_name": "status",
+                "previous_value": "DRAFT",
+                "new_value": "FILED",
+                "note": null
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_engagements",
+      "goal": "Lets the clerk find the client engagement whose folder tree holds a document by client name or engagement code, returning the engagement_code that scopes every later handoff, folder listing and filing.",
+      "behavior": "Pure read. Case-insensitive substring match on query against client_name and engagement_name; engagement_code filters by exact code. Returns matching engagements with their root folder and counts of folders and non-void FILED documents. An unmatched query returns an empty items array with total 0, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring matched against client_name and engagement_name, e.g. \"Tamarack\"; omit to list all engagements.",
+          "nullable": true,
+          "name": "query",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact engagement code filter, e.g. MP-2026.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip before returning results; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "engagement_code": "MP-2026",
+                "client_name": "Tamarack Utilities",
+                "engagement_name": "Meter Portal Rollout",
+                "status": "ACTIVE",
+                "root_folder_id": "fld_0001",
+                "folder_count": 6,
+                "document_count": 3
+              }
+            ],
+            "total": 3,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_folders",
+      "goal": "Returns the folder_id and folder_path of every folder in one engagement's tree so the clerk can find Tamarack Utilities/MP-2026/Contracts/Scope changes and pass the path downstream, without knowing an internal identifier.",
+      "behavior": "Pure read. Requires an existing engagement_code; unknown code is refused with 404. Returns folders ordered by folder_path. path_prefix filters to folders whose folder_path starts with the value (e.g. \"Tamarack Utilities/MP-2026/Contracts\"). Archived folders are included only when include_archived is true. filed_document_count counts only FILED, non-void documents directly in that folder.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement whose tree to list, e.g. MP-2026; from list_engagements.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional folder_path prefix filter, e.g. \"Tamarack Utilities/MP-2026/Contracts\".",
+          "nullable": true,
+          "name": "path_prefix",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Include ARCHIVED folders; default false.",
+          "name": "include_archived",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "engagement_code": "MP-2026",
+            "items": [
+              {
+                "folder_id": "fld_0004",
+                "name": "Scope changes",
+                "parent_folder_id": "fld_0003",
+                "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+                "status": "ACTIVE",
+                "filed_document_count": 0
+              },
+              {
+                "folder_id": "fld_0005",
+                "name": "Correspondence",
+                "parent_folder_id": "fld_0002",
+                "folder_path": "Tamarack Utilities/MP-2026/Correspondence",
+                "status": "ACTIVE",
+                "filed_document_count": 2
+              }
+            ],
+            "total": 6,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "move_document",
+      "goal": "Relocates a misfiled document to the correct folder inside the same engagement — for example a scope change sitting in Contracts instead of Contracts/Scope changes — so the folder_path handed downstream is right while versions and provenance stay untouched.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be DRAFT or FILED (409 for VOID or DISCARDED); target folder_id must exist (404), belong to the same engagement (400 — a document is never edited across engagements; void it with WRONG_ENGAGEMENT and register it again instead), be ACTIVE (409), and differ from the current folder (400). On success updates folder_id and the derived folder_path, appends a DOCUMENT_MOVED event recording the previous and new path, and leaves every version, checksum and source reference unchanged. The new folder_path is the value the clerk hands to the channel reply, task card and wiki block.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document to relocate, e.g. doc_0006; its engagement must be ACTIVE.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination folder in the same engagement and ACTIVE, e.g. fld_0003.",
+          "name": "folder_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the document is being moved; stored on the event trail.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "status": "FILED",
+            "previous_folder_id": "fld_0003",
+            "previous_folder_path": "Tamarack Utilities/MP-2026/Contracts",
+            "folder_id": "fld_0004",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "current_version_number": 1,
+            "moved_at": "2026-07-20T09:31:05-06:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_correspondence",
+      "goal": "Records the correspondence coordinator's handoff — the message reference, attachment reference, client document number and received instant — so that filing is authorised by a stored peer fact rather than a guess, and so the clerk can prove the signed letter is the attachment the coordinator identified.",
+      "behavior": "Preconditions: engagement_code must exist and be ACTIVE (404 for unknown, 409 for CLOSED); received_at must parse as an ISO 8601 instant with offset and must not be later than current_time (400). received_date is not a caller parameter: it is derived internally as the America/Denver calendar date of received_at and echoed back. Re-submitting the same message_reference and attachment_reference for the engagement returns the existing record unchanged (no new record, no new event). A later message that corrects or withdraws an earlier handoff is a new record whose supersedes_correspondence_reference must name an existing record in the same engagement that is not already superseded and whose received_at is strictly earlier (400 otherwise). On creation, appends a CORRESPONDENCE_RECORDED DocumentEvent carrying the engagement and the derived received_date; the new correspondence_reference is the value later passed to register_document_draft and add_document_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement the handoff belongs to, e.g. MP-2026; must be ACTIVE.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MailDesk message identifier, stored verbatim.",
+          "name": "message_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MailDesk attachment identifier, stored verbatim; every filing of this document must cite it.",
+          "name": "attachment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client's own document number, e.g. TAM-SC-014.",
+          "name": "client_document_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Sender named on the message.",
+          "name": "sender_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Thread subject or label.",
+          "name": "subject_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset the message arrived, e.g. 2026-07-17T15:12:00-06:00; must not be later than the current instant.",
+          "name": "received_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attachment file name, e.g. TAM-SC-014.pdf.",
+          "name": "attachment_file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the closed content types, e.g. application/pdf.",
+          "name": "attachment_content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Attachment size in bytes, greater than zero.",
+          "name": "attachment_size_bytes",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional coordinator note, e.g. that it supersedes the unsigned 3 July draft or withdraws the letter pending finance sign-off.",
+          "nullable": true,
+          "name": "handoff_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earlier handoff this message corrects or withdraws; omit for a first handoff.",
+          "nullable": true,
+          "name": "supersedes_correspondence_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "correspondence_reference": "corr_0005",
+            "engagement_code": "MP-2026",
+            "message_reference": "msg_tam_20260717_1512",
+            "attachment_reference": "att_tam_20260717_1512_pdf",
+            "subject_label": "Tamarack / TAM-SC-014 signed scope change",
+            "sender_name": "R. Sandoval, Tamarack Utilities",
+            "client_document_number": "TAM-SC-014",
+            "received_at": "2026-07-17T15:12:00-06:00",
+            "received_date": "2026-07-17",
+            "attachment_file_name": "TAM-SC-014.pdf",
+            "attachment_content_type": "application/pdf",
+            "attachment_size_bytes": 184320,
+            "handoff_note": "Signed version; supersedes the unsigned 2026-07-03 draft.",
+            "supersedes_correspondence_reference": null,
+            "recorded_at": "2026-07-20T09:06:41-06:00",
+            "created": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_document_draft",
+      "goal": "Registers a DRAFT document record for one recorded correspondence handoff, capturing the version-1 file facts the registry will keep, so a filing can be checked and corrected before it becomes visible in the folder listing or gets cited downstream.",
+      "behavior": "Preconditions and refusals, all leaving state unchanged: engagement_code must exist and be ACTIVE (404 unknown, 409 CLOSED); correspondence_reference must be a record in that engagement that is not superseded by a later handoff (404 unknown, 409 superseded); the version-1 file_name, content_type and size_bytes must equal that handoff's attachment_file_name, attachment_content_type and attachment_size_bytes, and received_date must equal its derived received_date (400 mismatch), because the clerk files exactly the attachment the coordinator identified; folder_id must belong to the same engagement and be ACTIVE (404 unknown, 400 wrong engagement, 409 archived); document_type_code must be in the closed catalogue (400); checksum_value must be 64 lowercase hex characters (400); page_count at least 1 and size_bytes greater than zero (400); document_date must not be later than received_date (400); effective_date may be any date, including one after filing, and is never rejected for being in the future (400 only when it precedes document_date); the attachment_reference must not already be cited by a non-DISCARDED document in the engagement (409); supersedes_document_reference, when supplied, must be a FILED document in the same engagement (404/409). On success creates the DRAFT DocumentRecord with current_version_number 1 and a version 1 whose filed_at is null, copies the message and attachment references from the handoff, and appends a DRAFT_REGISTERED DocumentEvent. The returned document_reference is passed to file_document or discard_draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement to file into, e.g. MP-2026; must be ACTIVE.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Recorded handoff authorising this filing, e.g. corr_0003; it must not already be superseded by a later handoff.",
+          "name": "correspondence_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Target folder in the same engagement and ACTIVE, e.g. fld_0003.",
+          "name": "folder_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Document title.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of the closed document type codes.",
+          "name": "document_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Client reference, e.g. TAM-SC-014; must match the handoff.",
+          "name": "client_document_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Denver calendar date printed on the document, e.g. 2026-07-17; not later than received_date.",
+          "name": "document_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "File name of the bytes, e.g. TAM-SC-014.pdf; must equal the handoff's attachment_file_name.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Closed content type of the bytes; must equal the handoff's value.",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Byte size, greater than zero; must equal the handoff's size.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of pages, at least 1.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 as 64 lowercase hexadecimal characters.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Denver calendar date received; must equal the handoff's derived received_date.",
+          "name": "received_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional Denver calendar date the document takes effect, e.g. 2026-07-20; may be in the future.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note recorded on version 1.",
+          "nullable": true,
+          "name": "filed_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional FILED document in the same engagement that this one replaces.",
+          "nullable": true,
+          "name": "supersedes_document_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "folder_id": "fld_0004",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "title": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+            "document_type_code": "SCOPE_CHANGE_LETTER",
+            "client_document_number": "TAM-SC-014",
+            "document_date": "2026-07-17",
+            "effective_date": "2026-07-20",
+            "status": "DRAFT",
+            "current_version_number": 1,
+            "first_filed_at": null,
+            "source_message_reference": "msg_tam_20260717_1512",
+            "source_attachment_reference": "att_tam_20260717_1512_pdf",
+            "supersedes_document_reference": null,
+            "created_at": "2026-07-20T09:11:52-06:00",
+            "current_version": {
+              "version_number": 1,
+              "file_name": "TAM-SC-014.pdf",
+              "content_type": "application/pdf",
+              "size_bytes": 184320,
+              "page_count": 4,
+              "checksum_algorithm": "SHA-256",
+              "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+              "received_date": "2026-07-17",
+              "filed_at": null,
+              "source_message_reference": "msg_tam_20260717_1512",
+              "source_attachment_reference": "att_tam_20260717_1512_pdf"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_documents",
+      "goal": "Searches the registry across engagements so the clerk can confirm TAM-SC-014 is not yet filed in MP-2026, spot a duplicate scan by checksum, or find every document citing a given attachment or message reference.",
+      "behavior": "Pure read. All filters combine with AND; omitted filters do not constrain. engagement_code must exist when supplied (404). folder_path matches the exact folder path unless path_prefix is true, in which case it matches any folder path starting with the value. status defaults to no status filter; supply FILED, DRAFT, VOID or DISCARDED to narrow. received_from and received_to are inclusive America/Denver calendar dates compared against the current version's received_date. Results are ordered by document_reference ascending; total counts all matches before limit/offset.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one engagement, e.g. MP-2026; must exist.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Folder path to match, e.g. Tamarack Utilities/MP-2026/Contracts/Scope changes.",
+          "nullable": true,
+          "name": "folder_path",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Treat folder_path as a prefix so subfolders match; default false.",
+          "name": "path_prefix",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of the closed document type codes.",
+          "nullable": true,
+          "name": "document_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact client document number, e.g. TAM-SC-014.",
+          "nullable": true,
+          "name": "client_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, FILED, VOID or DISCARDED; omit for all statuses.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "64 hex character SHA-256 matched against any version.",
+          "nullable": true,
+          "name": "checksum_value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Match documents whose version cites this message.",
+          "nullable": true,
+          "name": "source_message_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Match documents whose version cites this attachment.",
+          "nullable": true,
+          "name": "source_attachment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound Denver calendar date for the current version's received_date, e.g. 2026-07-01.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound Denver calendar date for the current version's received_date, e.g. 2026-07-31.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows, 1-200; default 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip; default 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "document_reference": "doc_0004",
+                "engagement_code": "MP-2026",
+                "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+                "title": "Scope change letter TAM-SC-014 — batch reconciliation to Sprint 12",
+                "document_type_code": "SCOPE_CHANGE_LETTER",
+                "client_document_number": "TAM-SC-014",
+                "status": "FILED",
+                "current_version_number": 1,
+                "checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+                "page_count": 4,
+                "received_date": "2026-07-17",
+                "filed_at": "2026-07-20T09:14:03-06:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_document_checksum",
+      "goal": "Compares a recomputed SHA-256 against the value stored on one version, so the clerk can confirm the filed bytes still match what was cited, and records the result on the audit trail instead of silently rewriting the stored checksum.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404); version_number defaults to the document's current_version_number and must exist (404); checksum_value must be 64 lowercase hex characters (400). Compares case-insensitively after normalizing to lowercase. On MATCH appends a CHECKSUM_VERIFIED event; on MISMATCH appends a CHECKSUM_MISMATCH event, leaves the stored checksum untouched, and returns guidance to re-file the correct bytes through add_document_version. Both outcomes are successful responses carrying the domain result.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Document whose version to verify, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The recomputed SHA-256 as 64 hexadecimal characters; compared case-insensitively with the stored value.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to verify, at least 1; defaults to the current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_mismatch",
+          "return": {
+            "document_reference": "doc_0004",
+            "version_number": 1,
+            "result": "MISMATCH",
+            "checksum_algorithm": "SHA-256",
+            "recorded_checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+            "supplied_checksum_value": "0000000000000000000000000000000000000000000000000000000000000000",
+            "verified_at": "2026-07-20T09:38:55-06:00",
+            "guidance": "Stored checksum was not changed. Re-file the correct bytes with add_document_version."
+          }
+        },
+        {
+          "label": "success_match",
+          "return": {
+            "document_reference": "doc_0004",
+            "version_number": 1,
+            "result": "MATCH",
+            "checksum_algorithm": "SHA-256",
+            "recorded_checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+            "supplied_checksum_value": "3f9a1c2b7d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8",
+            "verified_at": "2026-07-20T09:38:55-06:00",
+            "guidance": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_document",
+      "goal": "Retires a filed document that must no longer be relied on — filed in error, wrong engagement, duplicate scan, superseded by a signed version, withdrawn by the client or illegible — keeping the reference resolvable for anyone who already cited it and every version readable.",
+      "behavior": "Preconditions and refusals, leaving state unchanged: document_reference must exist (404) and be FILED (409 for DRAFT, DISCARDED or VOID — void is terminal and there is no reinstate path); void_reason_code must be one of FILED_IN_ERROR, WRONG_ENGAGEMENT, DUPLICATE_SCAN, SUPERSEDED_BY_SIGNED_VERSION, CLIENT_WITHDREW, ILLEGIBLE_SCAN (400); void_note is required (400); superseded_by_document_reference, when supplied, must be a FILED, non-void document in the same engagement other than this one (404/409). On success sets status VOID with voided_at, void_reason_code, void_note and the optional replacement link, appends a DOCUMENT_VOIDED event, and the document leaves get_folder and FILED searches while get_document, get_document_version and list_document_events still resolve it with all versions intact. Voiding releases the client_document_number and the checksum for a replacement document in the same engagement. The registry does not decide that the underlying scope change is suspended or withdrawn; it only stops presenting the document as current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed document to retire, e.g. doc_0006.",
+          "name": "document_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of FILED_IN_ERROR, WRONG_ENGAGEMENT, DUPLICATE_SCAN, SUPERSEDED_BY_SIGNED_VERSION, CLIENT_WITHDREW, ILLEGIBLE_SCAN.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation kept readable after the document leaves the listing.",
+          "name": "void_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional FILED, non-void replacement document in the same engagement.",
+          "nullable": true,
+          "name": "superseded_by_document_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "document_reference": "doc_0004",
+            "engagement_code": "MP-2026",
+            "status": "VOID",
+            "folder_path": "Tamarack Utilities/MP-2026/Contracts/Scope changes",
+            "voided_at": "2026-07-20T17:04:12-06:00",
+            "void_reason_code": "CLIENT_WITHDREW",
+            "void_note": "Client withdrew TAM-SC-014 pending finance sign-off; see handoff corr_0006.",
+            "superseded_by_document_reference": null,
+            "current_version_number": 1,
+            "versions_still_readable": 1,
+            "visible_in_listing": false
+          }
+        }
+      ]
+    }
+  ]
+}

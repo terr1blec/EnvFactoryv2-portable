@@ -1,0 +1,1360 @@
+{
+  "name": "PreferenceBook",
+  "description": "Versioned caller-preference register for Millbrook Community Advice's advice line. The signed-in handling adviser reads and maintains explicit-key preferences (contact method, language, accessibility, callback window, message handling) per CaseLink person reference, records superseding versions, stages and applies drafts, retracts wrong values and clears withdrawn ones.",
+  "domain": "general",
+  "entities": [
+    {
+      "name": "PreferenceVersion",
+      "role": "One stated preference value under one explicit key for one CaseLink person reference, at one position in that key's version chain; it is the sole record of which value is current.",
+      "visibility": "direct",
+      "lifecycle": "Created as current by record_preference or as draft by create_preference_draft; read by list_current_preferences (current only), get_preference_version, list_preference_history and list_my_drafts; changed by update_preference_draft, apply_preference_draft, discard_preference_draft, retract_preference_version and clear_preference. At most one current version exists per (person_reference, preference_key); every new current version supersedes the prior current atomically. Status path: draft becomes current through apply_preference_draft or is hard-deleted through discard_preference_draft; current becomes superseded through record_preference or apply_preference_draft, withdrawn through clear_preference, or retracted through retract_preference_version; a superseded version returns to current only when its immediate successor is retracted. Superseded, withdrawn and retracted versions are retained; only an unapplied draft is destroyed. version_number is monotonic per chain, counting drafts and effective versions, and a discarded draft's number is retired and never reused.",
+      "fields": [
+        {
+          "name": "preference_version_id",
+          "type": "string",
+          "description": "Local opaque identifier issued on create, e.g. pv_01J4Z8K3."
+        },
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "CaseLink person reference copied verbatim as an opaque non-blank string; PreferenceBook does not verify that the person exists."
+        },
+        {
+          "name": "preference_key",
+          "type": "string",
+          "description": "One of the closed catalogue codes: contact_method, language, accessibility, callback_window, message_handling."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Positive integer, monotonic within (person_reference, preference_key), starting at 1; each new draft or effective version takes one more than the highest number ever issued in that chain, so discarded draft numbers are never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of draft, current, superseded, withdrawn, retracted; at most one current version per person and key, or none."
+        },
+        {
+          "name": "value",
+          "type": "object",
+          "description": "Polymorphic JSON value typed by preference_key: a string for single_enum and language_tag, a non-empty array of strings for multi_enum, or an object {days,start,end,time_zone} for local_time_window."
+        },
+        {
+          "name": "value_display",
+          "type": "string",
+          "description": "Derived human-readable rendering used in handover text, e.g. Mon-Fri 09:30-12:00, Phone, or Urdu (ur)."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "UTC instant at which the version became current, taken from the environment clock; null while the version is an unapplied draft, so no back- or future-dating exists."
+        },
+        {
+          "name": "draft_created_at",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "UTC instant the draft was created; retained after apply for provenance and null for versions created directly as current."
+        },
+        {
+          "name": "recorded_by_staff_id",
+          "type": "string",
+          "description": "The signed-in adviser who authored the version; drafts are visible only to this author."
+        },
+        {
+          "name": "source_channel",
+          "type": "string",
+          "description": "How the caller stated it: phone_call, in_person, letter, email or interpreter_assisted."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "nullable": true,
+          "description": "Opaque originating evidence id such as a CallDesk call record id; not resolved or validated by PreferenceBook."
+        },
+        {
+          "name": "consent_reference",
+          "type": "string",
+          "description": "Opaque CallDesk consent record id asserted by the adviser to cover storage; recorded as asserted evidence and not evaluated."
+        },
+        {
+          "name": "supersedes_version_id",
+          "type": "string",
+          "nullable": true,
+          "description": "The immediately preceding non-draft version of the same chain, set even when that predecessor ended as withdrawn or retracted; null for the first version and while a draft is unapplied."
+        },
+        {
+          "name": "superseded_by_version_id",
+          "type": "string",
+          "nullable": true,
+          "description": "The newer version that replaced this one, set when status becomes superseded and cleared if this version is restored to current."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "format": "date-time",
+          "nullable": true,
+          "description": "UTC instant of the latest terminal or transitional status change; null while the version is current or an unapplied draft."
+        },
+        {
+          "name": "status_changed_by_staff_id",
+          "type": "string",
+          "nullable": true,
+          "description": "The signed-in adviser who made the latest status change."
+        },
+        {
+          "name": "status_reason_code",
+          "type": "string",
+          "nullable": true,
+          "description": "Closed reason code for the latest withdrawal or retraction, e.g. value_misheard or consent_withdrawn."
+        },
+        {
+          "name": "status_reason_note",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional free-text explanation retained with the status change and event."
+        },
+        {
+          "name": "flags",
+          "type": "object",
+          "description": "Derived read-time annotations; callback_window rows include outside_advice_line_hours boolean, other rows use an empty object."
+        }
+      ]
+    },
+    {
+      "name": "PreferenceEvent",
+      "role": "Append-only audit row for every preference transition, used to explain why a value was or was not used and to support shift handover by reference.",
+      "visibility": "direct",
+      "lifecycle": "Created by every mutating preference tool; never edited or deleted. Read as the events array from get_preference_version and through list_preference_activity. Draft discard retains the draft's event history plus the terminal draft_discarded event even though the draft version itself is hard-deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Local opaque event identifier."
+        },
+        {
+          "name": "preference_version_id",
+          "type": "string",
+          "description": "The version the event concerns; for a discarded draft this id is retained only in the event history."
+        },
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "CaseLink person reference copied verbatim from the affected version."
+        },
+        {
+          "name": "preference_key",
+          "type": "string",
+          "description": "The affected explicit preference key."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of version_recorded, version_superseded, draft_created, draft_updated, draft_applied, draft_discarded, version_withdrawn, version_retracted, version_restored."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "format": "date-time",
+          "description": "UTC instant of the transition, taken from the environment clock."
+        },
+        {
+          "name": "actor_staff_id",
+          "type": "string",
+          "description": "The signed-in adviser who performed the transition."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "nullable": true,
+          "description": "Closed reason code when supplied for the transition."
+        },
+        {
+          "name": "reason_note",
+          "type": "string",
+          "nullable": true,
+          "description": "Optional free-text explanation supplied for the transition."
+        },
+        {
+          "name": "prior_version_id",
+          "type": "string",
+          "nullable": true,
+          "description": "The predecessor or affected version id for the transition, when applicable."
+        },
+        {
+          "name": "resulting_version_id",
+          "type": "string",
+          "nullable": true,
+          "description": "The new, restored or applied version id for the transition, when applicable."
+        }
+      ]
+    },
+    {
+      "name": "PreferenceKey",
+      "role": "Closed reference catalogue of explicit preference keys, value schemas, booking relevance and sensitivity; it drives write validation and current-read purpose filters.",
+      "visibility": "direct",
+      "lifecycle": "Seeded reference data read by get_reference_data; consumed by every write and current read. Public tools do not create, update or retire keys. Retired keys, if any, remain readable in history and in current reads of existing versions but cannot be used for new writes.",
+      "fields": [
+        {
+          "name": "key_code",
+          "type": "string",
+          "description": "Closed code: contact_method, language, accessibility, callback_window or message_handling."
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "description": "Human-readable key label."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the key records and any boundary with peer members."
+        },
+        {
+          "name": "value_type",
+          "type": "string",
+          "description": "single_enum, multi_enum, language_tag or local_time_window."
+        },
+        {
+          "name": "allowed_values",
+          "type": "array",
+          "description": "Closed allowed codes for single_enum and multi_enum keys; empty for language_tag and local_time_window."
+        },
+        {
+          "name": "multi_valued",
+          "type": "boolean",
+          "description": "True only for accessibility, whose value is a non-empty array of allowed codes."
+        },
+        {
+          "name": "schema_note",
+          "type": "string",
+          "description": "Validation note for the key, e.g. channel type only or BCP 47 tag."
+        },
+        {
+          "name": "booking_relevant",
+          "type": "boolean",
+          "description": "True for contact_method, language, accessibility and callback_window; false for message_handling."
+        },
+        {
+          "name": "special_category_risk",
+          "type": "boolean",
+          "description": "True for language and accessibility, which can amount to special-category data; false for the other keys."
+        },
+        {
+          "name": "key_status",
+          "type": "string",
+          "description": "active or retired; only active keys accept new writes."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_preference_draft",
+      "goal": "Promote the adviser's own unapplied draft to the current version once the caller confirms it, superseding the prior current value atomically.",
+      "behavior": "Effective write. Preconditions: the version exists with status draft, its recorded_by_staff_id is the signed-in adviser, and expected_current_version_id equals the key's actual current version id (or explicit null when the key has no current version). Effect: status becomes current; recorded_at is replaced by the apply instant from the environment clock (draft creation time is not the effective time); supersedes_version_id is set to the actual current version if any, that version becomes superseded with superseded_by_version_id pointing at the draft; appends draft_applied and version_superseded events. Refuses a stale guard mismatch with nothing written and the actual current version id returned, a draft owned by another adviser, and a version that is already current, superseded, withdrawn or retracted (draft_not_open). Returns the now-current version and superseded_version_id or null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_preference_draft or list_my_drafts.",
+          "name": "preference_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The key's current preference_version_id just re-read, or explicit null when the key has no current version.",
+          "nullable": true,
+          "name": "expected_current_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional correction reason retained with the events: recorded_against_wrong_person, value_misheard, wrong_key or caller_did_not_say.",
+          "enum": [
+            "recorded_against_wrong_person",
+            "value_misheard",
+            "wrong_key",
+            "caller_did_not_say",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation retained with the events.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4ZA0B",
+            "person_reference": "CL-P-4471",
+            "preference_key": "language",
+            "version_number": 3,
+            "status": "current",
+            "value": "pl",
+            "value_display": "Polish (pl)",
+            "recorded_at": "2026-07-20T14:26:00Z",
+            "recorded_by_staff_id": "adviser_a_ferris",
+            "supersedes_version_id": "pv_01J4Z5RD",
+            "superseded_version_id": "pv_01J4Z5RD",
+            "flags": {}
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_current_version",
+              "message": "expected_current_version_id does not match the current version of this key; nothing was applied.",
+              "field": "expected_current_version_id",
+              "actual_current_version_id": "pv_01J4Z9QQ"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clear_preference",
+      "goal": "Record that the caller no longer holds a preference, or that consent for storing it was withdrawn, leaving no current value for that key while keeping the history readable.",
+      "behavior": "Effective write. Preconditions: a current version exists for (person_reference, preference_key); expected_current_version_id equals that current version id; reason_code is a withdrawal reason (caller_withdrew_preference or consent_withdrawn). Effect: the current version becomes withdrawn with status_changed_at/by, reason code and optional note; the key then has no current version and list_current_preferences reports it as not_stated; the version stays in list_preference_history and get_preference_version; a version_withdrawn event is appended. No substitute value is fabricated, and no earlier version is restored (a cleared preference is not a retraction). A later stated value is recorded with record_preference using expected_current_version_id null and links to the withdrawn version as supersedes_version_id. Refuses when no current version exists (no_current_version), on a stale guard mismatch (stale_current_version, nothing written), and for a correction-only reason code (invalid_reason_code). Returns the withdrawn version and the key's current_version_id null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference copied verbatim.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explicit key code whose current value is withdrawn.",
+          "enum": [
+            "contact_method",
+            "language",
+            "accessibility",
+            "callback_window",
+            "message_handling"
+          ],
+          "name": "preference_key",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The key's current preference_version_id just read.",
+          "name": "expected_current_version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Withdrawal reason: caller_withdrew_preference or consent_withdrawn.",
+          "enum": [
+            "caller_withdrew_preference",
+            "consent_withdrawn"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation retained with the withdrawal.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4Z8K3",
+            "person_reference": "CL-P-4471",
+            "preference_key": "callback_window",
+            "status": "withdrawn",
+            "status_changed_at": "2026-07-20T14:40:00Z",
+            "status_changed_by_staff_id": "adviser_a_ferris",
+            "status_reason_code": "caller_withdrew_preference",
+            "current_version_id": null,
+            "event_id": "pe_0018"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_current_version",
+              "message": "This person has no current version for the key, so there is nothing to clear.",
+              "field": "preference_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_preference_draft",
+      "goal": "Stage a preference the caller has not yet confirmed without changing the current value, so an in-progress call never leaks an unconfirmed value into a booking or contact decision.",
+      "behavior": "Write that creates a version with status draft owned by the signed-in adviser. Same validation of person_reference, key (must be active), value and consent_reference as record_preference, but no expected_current_version_id guard. Effect: version_number = chain length + 1, recorded_at temporarily holds the draft creation instant, supersedes_version_id is null while unapplied, and current reads and downstream booking reads are unchanged; appends a draft_created event. Returns the draft version including its id, status draft and value_display.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference, non-blank and opaque.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explicit active key code.",
+          "enum": [
+            "contact_method",
+            "language",
+            "accessibility",
+            "callback_window",
+            "message_handling"
+          ],
+          "name": "preference_key",
+          "required": true
+        },
+        {
+          "description": "Typed by key exactly as for record_preference.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "phone_call, in_person, letter, email or interpreter_assisted.",
+          "enum": [
+            "phone_call",
+            "in_person",
+            "letter",
+            "email",
+            "interpreter_assisted"
+          ],
+          "name": "source_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank CallDesk consent record id asserted to cover this storage.",
+          "name": "consent_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque originating evidence id.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4ZA0B",
+            "person_reference": "CL-P-4471",
+            "preference_key": "language",
+            "version_number": 3,
+            "status": "draft",
+            "value": "ur",
+            "value_display": "Urdu (ur)",
+            "recorded_at": "2026-07-20T14:20:00Z",
+            "recorded_by_staff_id": "adviser_a_ferris",
+            "supersedes_version_id": null,
+            "superseded_version_id": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_language_tag",
+              "message": "value is not a syntactically valid BCP 47 language tag.",
+              "field": "value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_preference_draft",
+      "goal": "Destroy an unapplied draft outright when the caller declined, the key was misheard or the draft was started in error, leaving no version and no effect on current reads.",
+      "behavior": "Write. Preconditions: the version exists with status draft and its recorded_by_staff_id is the signed-in adviser. Effect: the draft version is hard-deleted (it disappears from list_my_drafts, list_current_preferences and list_preference_history, and get_preference_version refuses its id with draft_not_found); its version_number is retired and never reused; one draft_discarded event is retained in activity with the person_reference, key, actor and occurred_at so the shift lead can explain the gap. No current value is created, changed or restored. Refuses a non-draft version with draft_not_open and a draft owned by another adviser with draft_owned_by_other_adviser. Returns the discard acknowledgement with the discarded version id, person_reference, key and the retained event id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_preference_draft or list_my_drafts.",
+          "name": "preference_version_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4ZA0B",
+            "person_reference": "CL-P-4471",
+            "preference_key": "language",
+            "discarded": true,
+            "discarded_at": "2026-07-20T14:30:00Z",
+            "event_id": "pe_0014",
+            "current_version_id": "pv_01J4Z5RD"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "Only an unapplied draft can be discarded; use retract_preference_version or clear_preference for an effective version.",
+              "field": "preference_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_preference_version",
+      "goal": "Full readback of one version by id, including chain links, status reason and event-derived history, so an adviser can justify why a value was or was not used in a booking or contact decision.",
+      "behavior": "Pure read by preference_version_id. Returns the complete version record with person_reference, key, status, value, value_display, provenance (source_channel, source_reference, consent_reference), version_number, supersedes_version_id, superseded_by_version_id, status_changed_at/by, status_reason_code/note, derived flags, and the ordered events for that version. Retained terminal versions (superseded, withdrawn, retracted) remain readable. A discarded draft version no longer exists: its id is refused with draft_not_found and only its events remain visible through list_preference_activity.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Version id returned by a write, a current read, a history read or an activity event.",
+          "name": "preference_version_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4Z8K3",
+            "person_reference": "CL-P-4471",
+            "preference_key": "callback_window",
+            "version_number": 2,
+            "status": "current",
+            "value": {
+              "days": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "start": "09:30",
+              "end": "12:00",
+              "time_zone": "Europe/London"
+            },
+            "value_display": "Mon-Fri 09:30-12:00",
+            "recorded_at": "2026-07-20T14:12:00Z",
+            "recorded_by_staff_id": "adviser_a_ferris",
+            "source_channel": "phone_call",
+            "source_reference": "call_2026-07-20_0912",
+            "consent_reference": "consent_2026-07-20_0912",
+            "supersedes_version_id": "pv_01J4Z7QA",
+            "superseded_by_version_id": null,
+            "status_changed_at": null,
+            "status_changed_by_staff_id": null,
+            "status_reason_code": null,
+            "status_reason_note": null,
+            "flags": {
+              "outside_advice_line_hours": false
+            },
+            "events": [
+              {
+                "event_id": "pe_0007",
+                "event_type": "version_recorded",
+                "occurred_at": "2026-07-20T14:12:00Z",
+                "actor_staff_id": "adviser_a_ferris",
+                "reason_code": null,
+                "reason_note": null,
+                "prior_version_id": "pv_01J4Z7QA",
+                "resulting_version_id": "pv_01J4Z8K3"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_found",
+              "message": "No version with preference_version_id pv_01J4Z9ZZ exists.",
+              "field": "preference_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the adviser the closed preference-key catalogue, source channels, statuses, reason codes, fixed time zone and advice-line hours before any write, so only valid keys and values are chosen.",
+      "behavior": "Pure read of seeded reference data; no parameters. Returns every PreferenceKey (active and retired) with value_type, allowed_values, multi_valued, schema_note, booking_relevant, special_category_risk and key_status, plus the closed source_channel list, status list, correction and withdrawal reason codes, and the fixed calendar context (time_zone Europe/London, advice_line_open 09:00, advice_line_close 17:00). Never errors.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "Europe/London",
+            "advice_line_open": "09:00",
+            "advice_line_close": "17:00",
+            "preference_keys": [
+              {
+                "key_code": "callback_window",
+                "label": "Callback window",
+                "description": "Local wall-clock window in which the caller may be telephoned.",
+                "value_type": "local_time_window",
+                "allowed_values": [],
+                "multi_valued": false,
+                "schema_note": "days non-empty subset of 1-7, start < end HH:MM same local day, time_zone Europe/London",
+                "booking_relevant": true,
+                "special_category_risk": false,
+                "key_status": "active"
+              }
+            ],
+            "source_channels": [
+              "phone_call",
+              "in_person",
+              "letter",
+              "email",
+              "interpreter_assisted"
+            ],
+            "statuses": [
+              "draft",
+              "current",
+              "superseded",
+              "withdrawn",
+              "retracted"
+            ],
+            "correction_reason_codes": [
+              "recorded_against_wrong_person",
+              "value_misheard",
+              "wrong_key",
+              "caller_did_not_say"
+            ],
+            "withdrawal_reason_codes": [
+              "caller_withdrew_preference",
+              "consent_withdrawn"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_current_preferences",
+      "goal": "The read downstream booking and contact decisions rely on: return exactly one current version per explicit key for a CaseLink person reference, so the adviser, scheduler or contact desk can cite the value in force.",
+      "behavior": "Pure read; requires a non-blank person_reference (blank is refused with code blank_person_reference). Only versions with status current are returned; draft, superseded, withdrawn and retracted rows never appear. Every catalogue key applicable to the purpose filter is returned as a row: stated keys carry status current with the full value, derived value_display, flags and provenance identifiers; keys with no current version are returned with status not_stated and null value fields rather than omitted. An unknown or mistyped person_reference returns all rows as not_stated, not an error. Order follows the catalogue order of the keys.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference copied verbatim from the case coordinator; opaque, never inferred from a name or number.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter. booking returns the booking-relevant keys, contact returns contact_method and message_handling, omitted returns all five catalogue keys.",
+          "enum": [
+            "booking",
+            "contact",
+            null
+          ],
+          "nullable": true,
+          "name": "purpose",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_reference": "CL-P-4471",
+            "purpose": "booking",
+            "as_of": "2026-07-20T14:12:00Z",
+            "preferences": [
+              {
+                "preference_key": "callback_window",
+                "status": "current",
+                "preference_version_id": "pv_01J4Z8K3",
+                "version_number": 2,
+                "value": {
+                  "days": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ],
+                  "start": "09:30",
+                  "end": "12:00",
+                  "time_zone": "Europe/London"
+                },
+                "value_display": "Mon-Fri 09:30-12:00",
+                "recorded_at": "2026-07-20T14:12:00Z",
+                "recorded_by_staff_id": "adviser_a_ferris",
+                "flags": {
+                  "outside_advice_line_hours": false
+                }
+              },
+              {
+                "preference_key": "contact_method",
+                "status": "not_stated",
+                "preference_version_id": null,
+                "version_number": null,
+                "value": null,
+                "value_display": null,
+                "recorded_at": null,
+                "recorded_by_staff_id": null,
+                "flags": {}
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "blank_person_reference",
+              "message": "person_reference must be a non-blank CaseLink person reference.",
+              "field": "person_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_drafts",
+      "goal": "List the signed-in adviser's own unapplied drafts so a draft started earlier in the shift is applied or discarded before the 17:00 local handover.",
+      "behavior": "Pure read; optional person_reference filter. Returns only versions with status draft whose recorded_by_staff_id is the signed-in adviser, oldest first, each with preference_version_id, person_reference, preference_key, version_number, value, value_display, source_channel, source_reference, consent_reference and draft_created_at. Drafts authored by other advisers are never returned, and applied, discarded, withdrawn or retracted versions are excluded. Returns an empty drafts array with count 0 when none exist.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional CaseLink person reference to restrict the list to one caller.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "drafts": [
+              {
+                "preference_version_id": "pv_01J4ZA0B",
+                "person_reference": "CL-P-4471",
+                "preference_key": "language",
+                "version_number": 3,
+                "value": "ur",
+                "value_display": "Urdu (ur)",
+                "source_channel": "phone_call",
+                "source_reference": "call_2026-07-20_0912",
+                "consent_reference": "consent_2026-07-20_0912",
+                "draft_created_at": "2026-07-20T14:20:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_preference_activity",
+      "goal": "Return ordered preference events for a person and time window so the shift lead can hand over preferences by reference without copying values, and so a discarded draft can still be explained.",
+      "behavior": "Pure read; all filters optional. Returns events newest first, each with event_id, event_type, occurred_at, actor_staff_id, person_reference, preference_key, preference_version_id, prior_version_id, resulting_version_id, reason_code and reason_note. occurred_from and occurred_to are inclusive UTC instants and are compared with occurred_at; event_types is an array of allowed event types and an unknown value is refused with invalid_event_type. person_reference filters by the verbatim CaseLink reference. Returns an empty events array with count 0 when nothing matches. Retained events survive version retraction, withdrawal and draft discard; events are never edited or deleted.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional CaseLink person reference to restrict to one caller.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on occurred_at, as an instant such as 2026-07-20T13:00:00Z.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on occurred_at, as an instant such as 2026-07-20T16:00:00Z (the 17:00 local shift end).",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional event types to include: version_recorded, version_superseded, draft_created, draft_updated, draft_applied, draft_discarded, version_withdrawn, version_retracted, version_restored.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "event_types",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "events": [
+              {
+                "event_id": "pe_0014",
+                "event_type": "draft_discarded",
+                "occurred_at": "2026-07-20T14:30:00Z",
+                "actor_staff_id": "adviser_a_ferris",
+                "person_reference": "CL-P-4471",
+                "preference_key": "language",
+                "preference_version_id": "pv_01J4ZA0B",
+                "prior_version_id": null,
+                "resulting_version_id": null,
+                "reason_code": null,
+                "reason_note": null
+              },
+              {
+                "event_id": "pe_0007",
+                "event_type": "version_recorded",
+                "occurred_at": "2026-07-20T14:12:00Z",
+                "actor_staff_id": "adviser_a_ferris",
+                "person_reference": "CL-P-4471",
+                "preference_key": "callback_window",
+                "preference_version_id": "pv_01J4Z8K3",
+                "prior_version_id": "pv_01J4Z7QA",
+                "resulting_version_id": "pv_01J4Z8K3",
+                "reason_code": null,
+                "reason_note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_event_type",
+              "message": "event_types contains a value outside the closed event catalogue.",
+              "field": "event_types"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_preference_history",
+      "goal": "Show the whole version chain for one person and key newest first, so the adviser can reconstruct what was current at a given moment and see which value a booking was based on.",
+      "behavior": "Pure read requiring person_reference and preference_key (unknown key code refused with unknown_key). Returns every version of that chain, newest first by version_number, with status, value, value_display, recorded_at, recorded_by_staff_id, source_channel, supersedes/superseded_by links and any status reason; discarded drafts are absent from the chain but their events remain in activity. Unknown person or a key never recorded returns an empty versions array with chain_length 0, not an error. A per-key summary names current_version_id or null.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference copied verbatim.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explicit key code: contact_method, language, accessibility, callback_window or message_handling.",
+          "name": "preference_key",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_reference": "CL-P-4471",
+            "preference_key": "callback_window",
+            "current_version_id": "pv_01J4Z8K3",
+            "chain_length": 2,
+            "versions": [
+              {
+                "preference_version_id": "pv_01J4Z8K3",
+                "version_number": 2,
+                "status": "current",
+                "value": {
+                  "days": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ],
+                  "start": "09:30",
+                  "end": "12:00",
+                  "time_zone": "Europe/London"
+                },
+                "value_display": "Mon-Fri 09:30-12:00",
+                "recorded_at": "2026-07-20T14:12:00Z",
+                "recorded_by_staff_id": "adviser_a_ferris",
+                "source_channel": "phone_call",
+                "supersedes_version_id": "pv_01J4Z7QA",
+                "superseded_by_version_id": null,
+                "status_reason_code": null
+              },
+              {
+                "preference_version_id": "pv_01J4Z7QA",
+                "version_number": 1,
+                "status": "superseded",
+                "value": {
+                  "days": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ],
+                  "start": "13:00",
+                  "end": "17:00",
+                  "time_zone": "Europe/London"
+                },
+                "value_display": "Mon-Fri 13:00-17:00",
+                "recorded_at": "2026-06-02T10:05:00Z",
+                "recorded_by_staff_id": "adviser_j_okafor",
+                "source_channel": "phone_call",
+                "supersedes_version_id": null,
+                "superseded_by_version_id": "pv_01J4Z8K3",
+                "status_reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_key",
+              "message": "preference_key 'callback_time' is not in the key catalogue.",
+              "field": "preference_key"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_preference",
+      "goal": "Record a caller's stated preference under one explicit key as an immediately effective version, superseding the previous current version, so downstream booking and contact decisions have a citable current value.",
+      "behavior": "Effective write. Preconditions: non-blank person_reference; preference_key present in the catalogue with key_status active; value valid for that key's value_type; non-blank consent_reference; expected_current_version_id exactly equal to the key's current version id, or null when the key has no current version. Effect: creates a new current version at version_number = chain length + 1 with recorded_at taken from the environment clock (no back- or future-dating), supersedes_version_id set to the previous non-draft version whatever its status, and atomically marks any previous current version superseded with superseded_by_version_id pointing at the new one; appends version_recorded and version_superseded events. Value validation: single_enum must be one of the key's allowed codes; multi_enum must be a non-empty array of allowed codes (accessibility has no 'none' code); language_tag must be a syntactically valid BCP 47 tag, normalised to canonical case (en-GB, ur, pl) and not restricted to the catalogue examples; local_time_window must be an object with a non-empty days subset of 1-7, HH:MM start and end on the same local day with start < end, and time_zone Europe/London, and is accepted with flags.outside_advice_line_hours true when it falls wholly or partly outside 09:00-17:00 local. contact_method values containing digits or '@' are refused because PreferenceBook stores the channel type only. A stale expected_current_version_id writes nothing and returns the actual current version in the refusal. Returns the new version, superseded_version_id or null, and value_display.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference from the case coordinator; opaque, non-blank, never a name or number.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explicit key code: contact_method, language, accessibility, callback_window or message_handling.",
+          "enum": [
+            "contact_method",
+            "language",
+            "accessibility",
+            "callback_window",
+            "message_handling"
+          ],
+          "name": "preference_key",
+          "required": true
+        },
+        {
+          "description": "Typed by key: a code string for contact_method, language (BCP 47 tag) or message_handling; a non-empty array of codes for accessibility; an object {days, start, end, time_zone} for callback_window.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "name": "value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "How the caller stated it: phone_call, in_person, letter, email or interpreter_assisted.",
+          "enum": [
+            "phone_call",
+            "in_person",
+            "letter",
+            "email",
+            "interpreter_assisted"
+          ],
+          "name": "source_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank CallDesk consent record id asserted to cover this storage; recorded as asserted evidence, not evaluated.",
+          "name": "consent_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The key's current preference_version_id just read, or explicit null when the key has no current version.",
+          "nullable": true,
+          "name": "expected_current_version_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque originating evidence id such as a CallDesk call record id; stored verbatim and not resolved.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional correction reason retained with the event: recorded_against_wrong_person, value_misheard, wrong_key or caller_did_not_say.",
+          "enum": [
+            "recorded_against_wrong_person",
+            "value_misheard",
+            "wrong_key",
+            "caller_did_not_say",
+            null
+          ],
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation retained with the event.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4Z8K3",
+            "person_reference": "CL-P-4471",
+            "preference_key": "callback_window",
+            "version_number": 2,
+            "status": "current",
+            "value": {
+              "days": [
+                1,
+                2,
+                3,
+                4,
+                5
+              ],
+              "start": "09:30",
+              "end": "12:00",
+              "time_zone": "Europe/London"
+            },
+            "value_display": "Mon-Fri 09:30-12:00",
+            "recorded_at": "2026-07-20T14:12:00Z",
+            "recorded_by_staff_id": "adviser_a_ferris",
+            "supersedes_version_id": "pv_01J4Z7QA",
+            "superseded_version_id": "pv_01J4Z7QA",
+            "flags": {
+              "outside_advice_line_hours": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_current_version",
+              "message": "expected_current_version_id does not match the current version of this key.",
+              "field": "expected_current_version_id",
+              "actual_current_version_id": "pv_01J4Z8K3"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_preference_version",
+      "goal": "Disavow a wrong, misheard or wrongly-attributed current version with a reason, so it stops being current and a genuine earlier value can be used again.",
+      "behavior": "Write. Preconditions: the version exists with status current and a reason_code from the correction catalogue is supplied. Effect: status becomes retracted with status_changed_at/by, status_reason_code and optional note; the key stops having this current version. If the immediately preceding version of the chain has status superseded it is restored to current (superseded_by_version_id cleared, status_changed_at set to the retract instant, original recorded_at retained) with a version_restored event; if the immediate predecessor is withdrawn or there is no predecessor, no version is restored and the key reads not_stated, because a withdrawn value is never revived. Appends version_retracted plus version_restored events. Refuses a superseded version (newer_version_must_be_retracted_first), a withdrawn version (version_not_current), a draft (use discard_preference_draft), a missing or withdrawal-only reason code (invalid_reason_code). Retracting a version recorded against the wrong person_reference removes it from that person's current set only; no cross-person move exists, the correct person's record is created with record_preference. Returns the retracted version, the restored_version_id or null, and the key's current_version_id or null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Current version id from list_current_preferences, list_preference_history or get_preference_version.",
+          "name": "preference_version_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Correction reason: recorded_against_wrong_person, value_misheard, wrong_key or caller_did_not_say.",
+          "enum": [
+            "recorded_against_wrong_person",
+            "value_misheard",
+            "wrong_key",
+            "caller_did_not_say"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text explanation retained with the retraction.",
+          "nullable": true,
+          "name": "reason_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4Z8K3",
+            "person_reference": "CL-P-4471",
+            "preference_key": "callback_window",
+            "status": "retracted",
+            "status_changed_at": "2026-07-20T14:35:00Z",
+            "status_changed_by_staff_id": "adviser_a_ferris",
+            "status_reason_code": "value_misheard",
+            "restored_version_id": "pv_01J4Z7QA",
+            "current_version_id": "pv_01J4Z7QA"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "newer_version_must_be_retracted_first",
+              "message": "This version is superseded; retract the newer version of the chain first.",
+              "field": "preference_version_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_preference_draft",
+      "goal": "Amend the value, source or consent reference of the adviser's own unapplied draft, including replacing a known-wrong value before it ever becomes current.",
+      "behavior": "Write on an open draft. Preconditions: the version exists with status draft and recorded_by_staff_id equals the signed-in adviser. Supplied fields replace the stored ones after the same per-key validation as record_preference; omitted optional fields keep their stored values; person_reference and preference_key cannot be changed. Effect: updates the draft in place, keeps version_number and status draft, and appends a draft_updated event. Refuses a draft owned by another adviser (draft_owned_by_other_adviser), a version already applied, discarded, or otherwise effective (draft_not_open). Returns the amended draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft id from create_preference_draft or list_my_drafts.",
+          "name": "preference_version_id",
+          "required": true
+        },
+        {
+          "description": "Replacement value, typed by the draft's key.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "nullable": true,
+          "name": "value",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement source channel: phone_call, in_person, letter, email or interpreter_assisted.",
+          "enum": [
+            "phone_call",
+            "in_person",
+            "letter",
+            "email",
+            "interpreter_assisted",
+            null
+          ],
+          "nullable": true,
+          "name": "source_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement opaque originating evidence id.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement non-blank CallDesk consent record id.",
+          "nullable": true,
+          "name": "consent_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "preference_version_id": "pv_01J4ZA0B",
+            "person_reference": "CL-P-4471",
+            "preference_key": "language",
+            "version_number": 3,
+            "status": "draft",
+            "value": "pl",
+            "value_display": "Polish (pl)",
+            "source_channel": "phone_call",
+            "source_reference": "call_2026-07-20_0912",
+            "consent_reference": "consent_2026-07-20_0912"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_owned_by_other_adviser",
+              "message": "Only the adviser who created a draft may amend it.",
+              "field": "preference_version_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

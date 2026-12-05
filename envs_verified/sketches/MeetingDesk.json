@@ -1,0 +1,2839 @@
+{
+  "name": "MeetingDesk",
+  "description": "Meeting desk for the team lead of Ridgeline Project Office in Fort Collins, Colorado: meeting series, steering-meeting records, bookings with cited agendas, invitations and attendee responses, and issued minutes for the Tamarack Utilities engagement MP-2026.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "DeskContext",
+      "role": "Single read-only office record that fixes who is booking, in which time zone and office hours, on which calendar, and with which meeting-reference prefix and counter.",
+      "visibility": "indirect",
+      "lifecycle": "Created with the office and never written by a public tool; read by get_desk_context. Its office-hours and weekday values are the guard used by book_meeting and update_meeting, and its next_meeting_number counter is consumed only by book_meeting when minting a meeting_reference.",
+      "fields": [
+        {
+          "name": "office_name",
+          "type": "string",
+          "description": "Office identity, \"Ridgeline Project Office\"."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA zone every local date and time on the desk is expressed in, \"America/Denver\" (MDT, UTC-6 during July 2026)."
+        },
+        {
+          "name": "office_hours",
+          "type": "object",
+          "description": "Booking window as {\"start\":\"08:30\",\"end\":\"17:30\",\"days\":[\"Monday\"..\"Friday\"]} in local Denver time; a booking must start and end inside it on one of the listed days."
+        },
+        {
+          "name": "operator_contact_id",
+          "type": "string",
+          "description": "Contact id of the signed-in team lead, \"CT-001\"; every booking is organized by this contact and no tool accepts a different organizer."
+        },
+        {
+          "name": "calendar_id",
+          "type": "string",
+          "description": "Office calendar the bookings land on, \"office-calendar\"; returned by get_desk_context and used as the organizer availability scope in check_availability."
+        },
+        {
+          "name": "meeting_reference_prefix",
+          "type": "string",
+          "description": "Prefix of every minted meeting reference, \"MTG-\"."
+        },
+        {
+          "name": "next_meeting_number",
+          "type": "integer",
+          "description": "Internal counter for the next minted meeting reference; starts at 119 because MTG-118 already exists, is incremented only by book_meeting, and is observable only through the meeting_reference it produces."
+        }
+      ]
+    },
+    {
+      "name": "Room",
+      "role": "Static catalogue of bookable locations (CANYON, POUDRE, VIRTUAL) that supplies the location values of a meeting and the seat capacity and overlap checks applied at booking time.",
+      "visibility": "indirect",
+      "lifecycle": "Read through get_desk_context; consulted by check_availability for busy blocks and by book_meeting/update_meeting for the seat-capacity guard and the room-overlap guard. Never created or edited by a public tool.",
+      "fields": [
+        {
+          "name": "code",
+          "type": "string",
+          "description": "Location code used as a meeting's location: CANYON, POUDRE or VIRTUAL."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human-readable room name, e.g. \"Canyon Room\"."
+        },
+        {
+          "name": "seats",
+          "type": "integer",
+          "description": "Seat limit counting the organizer plus every invited guest; a booking with more invitations than seats is refused. VIRTUAL has no seat limit and is reported as null."
+        },
+        {
+          "name": "is_virtual",
+          "type": "boolean",
+          "description": "True only for VIRTUAL, which never produces a room overlap conflict and has no seat limit."
+        }
+      ]
+    },
+    {
+      "name": "Contact",
+      "role": "Directory of Ridgeline staff and Tamarack client contacts whose stable ids are the only way to invite an attendee, name a presenter, own an action item or appear in minutes attendance.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_contacts and embedded in meeting reads; consumed by book_meeting, invite_attendee, record_response and stage_minutes. Never created or edited by a public tool; a mis-invited person is corrected by withdrawing the invitation, not by editing the contact.",
+      "fields": [
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Stable id, \"CT-001\" through \"CT-007\"; the only accepted identity for invitations, presenters, attendance and action-item owners."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Person name, e.g. \"Nia Okafor\", \"R. Sandoval\"."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Address the invitation is issued to."
+        },
+        {
+          "name": "organization",
+          "type": "string",
+          "description": "\"Ridgeline Project Office\" for staff, \"Tamarack Utilities\" for client contacts."
+        },
+        {
+          "name": "is_external",
+          "type": "boolean",
+          "description": "True for client contacts; identifies the client approver and finance contact used by the change-review and re-baseline paths."
+        },
+        {
+          "name": "role_label",
+          "type": "string",
+          "description": "Business role shown to the operator: team lead, delivery coordinator, documentation editor, correspondence coordinator, records clerk, client approver, client finance contact."
+        }
+      ]
+    },
+    {
+      "name": "MeetingSeries",
+      "role": "Recurring meeting template for an engagement (steering call, sprint review) that supplies a recurrence line, default duration, default location and attendee template; it is a template, not a booking.",
+      "visibility": "direct",
+      "lifecycle": "Read by list_meeting_series and referenced from a meeting's series_id; consumed by book_meeting, which requires an active series whose engagement_code and kind match the booking. Recurrence is descriptive: the desk does not generate future occurrences.",
+      "fields": [
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Series id, \"SER-001\" or \"SER-002\"."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Series name, e.g. \"Tamarack Utilities steering call\"."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Engagement the series belongs to, \"MP-2026\"; a booking may only link a series of its own engagement."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Purpose of the series, from STEERING / SPRINT_PLANNING_REVIEW / RE_BASELINE / OTHER; a booking may only link a series of the same kind."
+        },
+        {
+          "name": "recurrence",
+          "type": "string",
+          "description": "RFC 5545 RRULE line describing the cadence, e.g. \"RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=WE\"; descriptive only."
+        },
+        {
+          "name": "default_duration_minutes",
+          "type": "integer",
+          "description": "Typical length in minutes, used by the operator when choosing end_time; the desk validates the booking's own times."
+        },
+        {
+          "name": "default_location",
+          "type": "string",
+          "description": "Default room code for bookings of this series."
+        },
+        {
+          "name": "attendee_template",
+          "type": "array",
+          "description": "Default invitees as [{contact_id, role}] with role REQUIRED or OPTIONAL; the operator copies these into book_meeting guests."
+        },
+        {
+          "name": "owner_contact_id",
+          "type": "string",
+          "description": "Contact id of the staff member who owns the series, \"CT-001\"."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or retired; only an active series may be linked to a new booking."
+        }
+      ]
+    },
+    {
+      "name": "Meeting",
+      "role": "A booked meeting on the office calendar: the review or session the team lead schedules for an engagement, carrying its own minted meeting reference, local and UTC times, purpose, room, status, revision sequence and full change history.",
+      "visibility": "direct",
+      "lifecycle": "Created only by book_meeting, which mints meeting_reference from the desk counter (MTG-119 next at open, since MTG-118 is the opening fixture) and sets sequence 0. Changed by reschedule_meeting, update_meeting, confirm_meeting (tentative to confirmed) and cancel_meeting, each incrementing sequence and appending a history entry with before/after values. Cancelled is terminal: no tool reinstates a cancelled meeting; a mistaken cancellation is recovered by booking a new meeting with a new reference, and the cancelled one keeps its reference, agenda, invitations and minutes readable while new invitations and responses are refused. A confirmed or tentative meeting occupies its organizer slot and its room for overlap purposes; a cancelled meeting does not.",
+      "fields": [
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Minted once as MTG-<n> from the desk counter, never reused or reassigned; the identifier every agenda item, invitation and minutes version hangs from."
+        },
+        {
+          "name": "series_id",
+          "type": "string",
+          "description": "Optional id of the MeetingSeries this booking belongs to, or null for a one-off; must match the booking's engagement_code and kind."
+        },
+        {
+          "name": "kind",
+          "type": "string",
+          "description": "Purpose from the closed set STEERING, SPRINT_PLANNING_REVIEW, RE_BASELINE, OTHER; governs the decision-standing gate."
+        },
+        {
+          "name": "engagement_code",
+          "type": "string",
+          "description": "Client engagement the meeting belongs to, e.g. MP-2026; supplied by the operator from the shared case."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "Meeting title shown on the calendar, e.g. \"MP-2026 sprint planning review\"."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Optional longer note on the meeting, e.g. the scope change and decision it reviews."
+        },
+        {
+          "name": "start_local_date",
+          "type": "string",
+          "description": "America/Denver calendar date the meeting starts, YYYY-MM-DD; the date used for office-hours and same-day checks."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start time HH:MM (24h) in America/Denver."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local end time HH:MM (24h) on the same local date; must be after start_local_time by at least 15 minutes and no later than 17:30."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always America/Denver; the zone is stored, not a fixed offset."
+        },
+        {
+          "name": "start_utc",
+          "type": "string",
+          "description": "Derived RFC 3339 UTC instant of the start, e.g. 2026-07-22T16:00:00Z; recomputed on every reschedule and compared against the desk clock."
+        },
+        {
+          "name": "end_utc",
+          "type": "string",
+          "description": "Derived RFC 3339 UTC instant of the end."
+        },
+        {
+          "name": "location",
+          "type": "string",
+          "description": "Room code CANYON, POUDRE or VIRTUAL; the room's seats cap the invitation count and a non-virtual room cannot be double-booked."
+        },
+        {
+          "name": "organizer_contact_id",
+          "type": "string",
+          "description": "Always the signed-in team lead from DeskContext; no tool accepts a different organizer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "confirmed, tentative (slot held pending the client's answer, cleared only by confirm_meeting) or cancelled (terminal)."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "Starts at 0 and increments by one on every material revision (reschedule, header correction, confirmation, cancellation)."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the booking was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the most recent revision."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of cancellation, or null while the meeting stands."
+        },
+        {
+          "name": "cancellation_reason",
+          "type": "string",
+          "description": "Reason recorded by cancel_meeting, or null."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Append-only revision log [{sequence, changed_at, changed_by_contact_id, change, before, after}] with the prior value of every changed header fact, so a corrected time, room or purpose stays auditable."
+        }
+      ]
+    },
+    {
+      "name": "AgendaItem",
+      "role": "One ordered agenda line on a meeting, holding a title, an optional presenter and the opaque peer citations (task, decision, document, wiki page) that tie the booking to the case records.",
+      "visibility": "direct",
+      "lifecycle": "Created by book_meeting (from the agenda_items array, positions 1..n) and by add_agenda_item (appended at the next position). Changed by update_agenda_item, which replaces title, presenter or the whole citation list and appends the prior values to history. Retired by withdraw_agenda_item, which keeps the item and its history readable. Every add or update re-checks the citation rules and, for a SPRINT_PLANNING_REVIEW or RE_BASELINE, the decision-standing gate.",
+      "fields": [
+        {
+          "name": "item_id",
+          "type": "string",
+          "description": "Stable item id, \"AG-<meeting number>-<position>\"."
+        },
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Meeting the item belongs to."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based order within the meeting's agenda; used by update_agenda_item and withdraw_agenda_item to address the item."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Agenda line text, e.g. \"Confirm scope change TAM-SC-014 and decision D-7\"."
+        },
+        {
+          "name": "presenter_contact_id",
+          "type": "string",
+          "description": "Optional Contact id of the presenter, or null."
+        },
+        {
+          "name": "citations",
+          "type": "array",
+          "description": "Non-empty list of [{reference_kind, reference, version}] with reference_kind from TASK, DECISION, DOCUMENT, WIKI_PAGE; reference is the peer identifier verbatim (MP-148, D-7, the FileRoom document reference, the wiki page name) and version is required for WIKI_PAGE and optional for DOCUMENT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active or withdrawn; a withdrawn item stays readable with its history."
+        },
+        {
+          "name": "withdrawn_reason",
+          "type": "string",
+          "description": "Reason recorded by withdraw_agenda_item, or null."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Append-only [{changed_at, changed_by_contact_id, change, before, after}] preserving earlier titles, presenters and citation lists."
+        }
+      ]
+    },
+    {
+      "name": "Invitation",
+      "role": "The link between a meeting and one Contact: its role, current RSVP value, any proposed new time and the append-only response history behind that current value.",
+      "visibility": "direct",
+      "lifecycle": "Created by book_meeting for the organizer (role ORGANIZER, already accepted) and for each guest (role REQUIRED or OPTIONAL, response needsAction), and by invite_attendee for a later guest. Its response is set by record_response, which appends to response_history and requires a correction_reason when it changes an existing verdict. Withdrawn by withdraw_invitation, which keeps the record and blocks further responses; re-inviting the same person creates a new invitation with needsAction, which is the only way to clear a verdict recorded for the wrong person. Responses are refused once the meeting is cancelled.",
+      "fields": [
+        {
+          "name": "invitation_id",
+          "type": "string",
+          "description": "Stable invitation id, \"INV-<meeting number>-<n>\"."
+        },
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Meeting the invitation belongs to."
+        },
+        {
+          "name": "contact_id",
+          "type": "string",
+          "description": "Invited Contact id; the only accepted guest identity."
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "ORGANIZER, REQUIRED or OPTIONAL; the organizer invitation is the team lead and cannot be withdrawn or re-answered."
+        },
+        {
+          "name": "response",
+          "type": "string",
+          "description": "Current RSVP: needsAction, accepted, tentative or declined; the organizer is accepted from creation."
+        },
+        {
+          "name": "responded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of the current response, or null while needsAction."
+        },
+        {
+          "name": "response_comment",
+          "type": "string",
+          "description": "Optional comment supplied with the current response."
+        },
+        {
+          "name": "proposed_new_time",
+          "type": "object",
+          "description": "Optional guest suggestion {local_date, start_time, end_time, time_zone}; recorded only and never moves the meeting."
+        },
+        {
+          "name": "invitation_status",
+          "type": "string",
+          "description": "sent or withdrawn; only a sent invitation on a non-cancelled meeting accepts a response or counts for attendance in minutes."
+        },
+        {
+          "name": "invited_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the invitation was issued."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of withdrawal, or null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded by withdraw_invitation, or null."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments on each response correction."
+        },
+        {
+          "name": "response_history",
+          "type": "array",
+          "description": "Append-only [{response, responded_at, response_comment, proposed_new_time, correction_reason}] of every verdict recorded, newest last, so a corrected RSVP keeps its prior value."
+        }
+      ]
+    },
+    {
+      "name": "MinutesRecord",
+      "role": "The issued minutes of a meeting: attendance against its invitations, the decisions discussed with their shared states, action items, and an immutable numbered version chain.",
+      "visibility": "direct",
+      "lifecycle": "Authored by stage_minutes once the meeting's start instant has passed, creating version 1 in draft. Issued by issue_minutes, which freezes that version and is refused before the start instant, for a cancelled meeting (only a cancellation note is allowed) and when an attendance line names a contact whose invitation was withdrawn. Correction is revise_minutes, which creates version n+1 in draft citing a correction_reason and leaves version n readable; issuing the new version marks the prior version superseded with superseded_by_version. withdraw_minutes retires a version with a reason while keeping its text readable. Issued versions are never edited in place.",
+      "fields": [
+        {
+          "name": "meeting_reference",
+          "type": "string",
+          "description": "Meeting the minutes belong to."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version number from 1, increasing by one per correction."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "draft, issued, superseded or withdrawn."
+        },
+        {
+          "name": "held",
+          "type": "boolean",
+          "description": "Whether the meeting was actually held as booked."
+        },
+        {
+          "name": "attendance",
+          "type": "array",
+          "description": "Lines [{contact_id, attendance, joined_at}] with attendance from attended, absent, excused; each contact must have a sent invitation on the meeting."
+        },
+        {
+          "name": "discussion",
+          "type": "string",
+          "description": "Free-text summary of what was discussed."
+        },
+        {
+          "name": "decisions",
+          "type": "array",
+          "description": "Lines [{decision_reference, summary, state}] where state is from the shared set APPROVED, SUSPENDED, WITHDRAWN; recording a decision line does not change its standing mirror."
+        },
+        {
+          "name": "action_items",
+          "type": "array",
+          "description": "Lines [{description, owner_contact_id, due_date, task_key}] with due_date a Denver calendar date and task_key the peer task identifier or null."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Why this version replaces the previous one, required for versions above 1."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant of issuance, or null while draft."
+        },
+        {
+          "name": "issued_by_contact_id",
+          "type": "string",
+          "description": "Contact id of the team lead who issued the version, or null while draft."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version this one replaces, or null for version 1."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version that replaced this one, set when the later version is issued, otherwise null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason recorded by withdraw_minutes, or null."
+        }
+      ]
+    },
+    {
+      "name": "DecisionStandingMirror",
+      "role": "Local mirror of the standing of a decision owned by ChannelDesk, recorded by the team lead from the channel record and consulted as the gate for change-review bookings.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_decision_standing from the reference, state and effective date the operator read in the engagement channel; read by list_decision_standings and re-used by the booking and agenda gates. A later standing replaces the previous state only when its effective_date is the same or later; an earlier effective_date is refused and must be recorded with allow_earlier_effective_date true. MeetingDesk never writes back to ChannelDesk and holds no obligation on it.",
+      "fields": [
+        {
+          "name": "decision_reference",
+          "type": "string",
+          "description": "Peer decision identifier exactly as carried by the operator, e.g. D-7."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Mirrored standing from the shared set APPROVED, SUSPENDED, WITHDRAWN; only APPROVED admits a SPRINT_PLANNING_REVIEW booking or agenda citation."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "America/Denver calendar date the standing took effect, e.g. 2026-07-16; also the ordering key for later corrections."
+        },
+        {
+          "name": "source_meeting_reference",
+          "type": "string",
+          "description": "Meeting reference the standing was decided in, e.g. MTG-118, supplied by the operator from the meeting record."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Optional operator note, e.g. the withdrawal pending finance sign-off."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "RFC 3339 UTC instant the standing was mirrored."
+        },
+        {
+          "name": "history",
+          "type": "array",
+          "description": "Append-only [{state, effective_date, source_meeting_reference, note, recorded_at}] of every standing recorded for this reference, newest last."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_agenda_item",
+      "goal": "Append an agenda line to a booked meeting, carrying the peer citations (task MP-148, decision D-7, filed document, wiki page version) that make the booking name an exact case record.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; title is non-empty; citations is non-empty and every entry has reference_kind from TASK, DECISION, DOCUMENT, WIKI_PAGE with a non-empty reference stored verbatim and a version present for WIKI_PAGE; presenter_contact_id, if given, must exist; on a SPRINT_PLANNING_REVIEW every cited DECISION must have a current DecisionStandingMirror state of APPROVED, and on a RE_BASELINE every cited DECISION must be SUSPENDED or WITHDRAWN, otherwise the item is refused and the purpose must be corrected with update_meeting first. Effects: item stored at the next position with status active, empty history, sequence incremented with a history entry. Returns the agenda item record plus meeting_reference and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting receiving the item, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Agenda line text, e.g. \"Confirm scope change TAM-SC-014\".",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty [{reference_kind, reference, version?}]; reference_kind is TASK, DECISION, DOCUMENT or WIKI_PAGE, reference is the peer identifier verbatim, and version is required for WIKI_PAGE and optional for DOCUMENT.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "citations",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional Contact id of the presenter from get_desk_context.",
+          "nullable": true,
+          "name": "presenter_contact_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "sequence": 1,
+            "agenda_item": {
+              "item_id": "AG-119-2",
+              "meeting_reference": "MTG-119",
+              "position": 2,
+              "title": "Confirm the filed scope-change letter",
+              "presenter_contact_id": "CT-003",
+              "citations": [
+                {
+                  "reference_kind": "DOCUMENT",
+                  "reference": "DOC-0042",
+                  "version": 1
+                },
+                {
+                  "reference_kind": "WIKI_PAGE",
+                  "reference": "Decision log",
+                  "version": 4
+                }
+              ],
+              "status": "active",
+              "withdrawn_reason": null,
+              "history": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "A WIKI_PAGE citation requires a version",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "citations[1].version",
+                  "message": "A WIKI_PAGE citation requires a version"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_meeting",
+      "goal": "Book the Wednesday 22 July 2026 10:00 MDT review for MP-2026 in one guarded write: mints the meeting reference, issues the organizer and guest invitations and stores the ordered agenda citations (MP-148, D-7, wiki page Decision log v4) so the case's last gap — a booked review — becomes observable.",
+      "behavior": "Preconditions, all refused atomically with no state change: organizer is the signed-in team lead; engagement_code, summary and at least one guest are present; kind is from the closed set; status is confirmed or tentative (default confirmed); series_id, if given, must be an active series whose engagement_code and kind match; start_local_date must be a Monday-Friday America/Denver date whose start instant is not earlier than the desk's current instant (no backdating, so MTG-118 cannot be re-created); start_local_time and end_local_time on that same date inside 08:30-17:30 with a duration of at least 15 minutes; location must be a known room code and the guest count plus organizer must not exceed its seats (VIRTUAL unlimited); no overlap with any non-cancelled meeting for the organizer, for the room, or for any invited guest; every guest and presenter contact_id must exist, guests must be unique, roles REQUIRED or OPTIONAL; agenda_items, if given, each need a title and at least one citation, and WIKI_PAGE citations need a version while TASK, DECISION and DOCUMENT citations are stored verbatim; a SPRINT_PLANNING_REVIEW must cite at least one DECISION whose current DecisionStandingMirror state is APPROVED, while RE_BASELINE requires a cited DECISION whose current state is SUSPENDED or WITHDRAWN and requires at least one external guest. Effects: mints meeting_reference MTG-<next number>, stores start_utc/end_utc derived from America/Denver, sequence 0, an organizer invitation (accepted) plus one sent invitation per guest (needsAction), agenda items at positions 1..n, and a created history entry. Returns the complete meeting in get_meeting shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Engagement handle from the shared case, e.g. MP-2026.",
+          "name": "engagement_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Purpose: STEERING, SPRINT_PLANNING_REVIEW, RE_BASELINE or OTHER.",
+          "enum": [
+            "STEERING",
+            "SPRINT_PLANNING_REVIEW",
+            "RE_BASELINE",
+            "OTHER"
+          ],
+          "name": "kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar title, e.g. \"MP-2026 sprint planning review\".",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver start date YYYY-MM-DD, e.g. 2026-07-22; not in the past.",
+          "name": "start_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start HH:MM, e.g. 10:00, inside office hours 08:30-17:30.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local end HH:MM on the same date, at most 17:30 and at least 15 minutes later.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Room code from get_desk_context: CANYON, POUDRE or VIRTUAL.",
+          "name": "location",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Invitees as [{contact_id, role}] with role REQUIRED or OPTIONAL and contact ids from get_desk_context; at least one guest must be REQUIRED. The organizer is invited automatically.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "guests",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note, e.g. \"Scope change TAM-SC-014 / decision D-7\".",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional series id, e.g. SER-002 for the MP-2026 sprint review; omit for a one-off.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "confirmed (default) or tentative while the slot is held pending the client's answer.",
+          "enum": [
+            "confirmed",
+            "tentative"
+          ],
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Ordered agenda as [{title, presenter_contact_id?, citations: [{reference_kind, reference, version?}]}]; version is required for WIKI_PAGE.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "integer",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "agenda_items",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "series_id": "SER-002",
+            "kind": "SPRINT_PLANNING_REVIEW",
+            "engagement_code": "MP-2026",
+            "summary": "MP-2026 sprint planning review",
+            "start": {
+              "local_date": "2026-07-22",
+              "local_time": "10:00",
+              "time_zone": "America/Denver",
+              "utc": "2026-07-22T16:00:00Z"
+            },
+            "end": {
+              "local_time": "11:00",
+              "utc": "2026-07-22T17:00:00Z"
+            },
+            "location": "VIRTUAL",
+            "organizer_contact_id": "CT-001",
+            "status": "confirmed",
+            "sequence": 0,
+            "invitations": [
+              {
+                "invitation_id": "INV-119-1",
+                "contact_id": "CT-001",
+                "role": "ORGANIZER",
+                "response": "accepted",
+                "invitation_status": "sent"
+              },
+              {
+                "invitation_id": "INV-119-2",
+                "contact_id": "CT-006",
+                "role": "REQUIRED",
+                "response": "needsAction",
+                "invitation_status": "sent"
+              }
+            ],
+            "agenda_items": [
+              {
+                "item_id": "AG-119-1",
+                "position": 1,
+                "title": "Confirm scope change TAM-SC-014 and decision D-7",
+                "citations": [
+                  {
+                    "reference_kind": "TASK",
+                    "reference": "MP-148",
+                    "version": null
+                  },
+                  {
+                    "reference_kind": "DECISION",
+                    "reference": "D-7",
+                    "version": null
+                  },
+                  {
+                    "reference_kind": "WIKI_PAGE",
+                    "reference": "Decision log",
+                    "version": 4
+                  }
+                ],
+                "status": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "A SPRINT_PLANNING_REVIEW requires an APPROVED decision; decision D-7 is SUSPENDED — book a RE_BASELINE session instead",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "kind",
+                  "message": "decision D-7 is SUSPENDED"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_meeting",
+      "goal": "Cancel a booking that will not happen, recording the instant and reason while keeping its reference, agenda, invitations and minutes readable so the cancelled record can still be cited and audited.",
+      "behavior": "Preconditions: meeting exists and is not already cancelled. Effects: status set to cancelled, cancelled_at and cancellation_reason set, sequence incremented, history entry with before and after plus the reason, updated_at set; invitations keep their current responses but can no longer be answered or issued; agenda items and issued minutes stay readable; the organizer slot and the room are released, so later bookings may take them. Cancelled is terminal: no tool reinstates a cancelled meeting, so a mistaken cancellation is recovered by book_meeting with a new reference. Returns the complete meeting in get_meeting shape with status cancelled.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting to cancel, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the meeting is cancelled; stored as cancellation_reason and in history.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "status": "cancelled",
+            "sequence": 1,
+            "cancelled_at": "2026-07-20T16:05:00Z",
+            "cancellation_reason": "Scope change withdrawn by client; re-baseline session to be scheduled",
+            "invitations": [
+              {
+                "invitation_id": "INV-119-2",
+                "contact_id": "CT-006",
+                "role": "REQUIRED",
+                "response": "needsAction",
+                "invitation_status": "sent"
+              }
+            ],
+            "agenda_items": [
+              {
+                "item_id": "AG-119-1",
+                "position": 1,
+                "status": "active"
+              }
+            ],
+            "minutes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Meeting MTG-119 is already cancelled",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "meeting_reference",
+                  "message": "MTG-119 is already cancelled"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "check_availability",
+      "goal": "Check the office calendar, the team lead and any named room or colleague for busy blocks inside a local Denver window, so the 10:00 Wednesday review is booked into a free slot instead of being refused on a conflict.",
+      "behavior": "Pure read, mirrors a free/busy query. window_local_date is required; window_start_time and window_end_time default to the office hours 08:30 and 17:30 and must be inside them on a weekday, otherwise refused. items is a list of ids to check: the office calendar id (organizer availability), a room code (CANYON, POUDRE, VIRTUAL) or a contact_id (that person's invitations). Returns {time_min, time_max, time_zone, calendars: {<id>: {busy: [{start, end, utc, meeting_reference, summary}]}}}. A busy block is any non-cancelled meeting whose start and end overlap the window for that scope; VIRTUAL is always free. Unknown ids are refused; nothing is written.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "America/Denver calendar date to inspect, YYYY-MM-DD, e.g. 2026-07-22.",
+          "name": "window_local_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ids to check: office-calendar (organizer availability), a room code (CANYON, POUDRE, VIRTUAL) or a contact_id from get_desk_context.",
+          "items": {
+            "type": "string"
+          },
+          "name": "items",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local window start HH:MM inside office hours; default 08:30.",
+          "nullable": true,
+          "name": "window_start_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local window end HH:MM inside office hours; default 17:30.",
+          "nullable": true,
+          "name": "window_end_time",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_min": "2026-07-22T14:30:00Z",
+            "time_max": "2026-07-22T23:30:00Z",
+            "time_zone": "America/Denver",
+            "calendars": {
+              "office-calendar": {
+                "busy": []
+              },
+              "CANYON": {
+                "busy": [
+                  {
+                    "start": "2026-07-22T11:00",
+                    "end": "2026-07-22T12:00",
+                    "utc": "2026-07-22T17:00:00Z",
+                    "meeting_reference": "MTG-120",
+                    "summary": "Client delivery standup"
+                  }
+                ]
+              },
+              "VIRTUAL": {
+                "busy": []
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "window_end_time must be no later than 17:30",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "window_end_time",
+                  "message": "window_end_time must be no later than 17:30"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "confirm_meeting",
+      "goal": "Turn a tentative hold into a confirmed booking once the client approver answers, which is the only way out of the tentative status and re-applies every booking guard at confirmation time.",
+      "behavior": "Preconditions: meeting exists, is tentative, and is not cancelled; confirmed and cancelled meetings are refused. Re-checks at the desk's current instant: start not earlier than now, times still inside office hours on a weekday, room seats for organizer plus sent invitations, no overlap for organizer, room or sent invitees, and the purpose gate against current mirrored decision standings. Effects: status set to confirmed, sequence incremented, a history entry with the confirmation note appended, updated_at set. Returns the complete meeting in get_meeting shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Tentative meeting to confirm, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional confirmation note, e.g. who agreed the slot.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "status": "confirmed",
+            "sequence": 1,
+            "start": {
+              "local_date": "2026-07-22",
+              "local_time": "10:00",
+              "time_zone": "America/Denver",
+              "utc": "2026-07-22T16:00:00Z"
+            },
+            "history": [
+              {
+                "sequence": 1,
+                "change": "confirmed",
+                "before": "tentative",
+                "after": "confirmed",
+                "reason": "R. Sandoval accepted the slot"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Meeting MTG-119 is already confirmed",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "meeting_reference",
+                  "message": "MTG-119 is already confirmed"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_desk_context",
+      "goal": "Read the team lead's meeting desk before any write: office identity, time zone, office hours, the office calendar id, the meeting-reference prefix, the current instant, the closed code sets, the room catalogue, the contact directory and the meeting-series catalogue. Every contact_id, series_id, room code, kind, role, response code, decision state and citation kind used by other tools is sourced here.",
+      "behavior": "Pure read of fixed desk state; never refuses and never writes. Returns office_name, time_zone, office_hours {start, end, days}, operator (the signed-in team lead's Contact record; the organizer of every booking), calendar_id, meeting_reference_prefix, current_time (RFC 3339 UTC computed from the desk clock, not stored), the closed sets meeting_kinds [STEERING, SPRINT_PLANNING_REVIEW, RE_BASELINE, OTHER], meeting_statuses [confirmed, tentative, cancelled], invitation_roles [ORGANIZER, REQUIRED, OPTIONAL], response_codes [needsAction, accepted, tentative, declined], decision_states [APPROVED, SUSPENDED, WITHDRAWN], citation_kinds [TASK, DECISION, DOCUMENT, WIKI_PAGE], the rooms list (code, name, seats, is_virtual), the contacts list and the meeting_series list.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office_name": "Ridgeline Project Office",
+            "time_zone": "America/Denver",
+            "office_hours": {
+              "start": "08:30",
+              "end": "17:30",
+              "days": [
+                "Monday",
+                "Tuesday",
+                "Wednesday",
+                "Thursday",
+                "Friday"
+              ]
+            },
+            "operator": {
+              "contact_id": "CT-001",
+              "display_name": "Priya Raman",
+              "email": "priya.raman@ridgeline.example",
+              "organization": "Ridgeline Project Office",
+              "is_external": false,
+              "role_label": "team lead"
+            },
+            "calendar_id": "office-calendar",
+            "meeting_reference_prefix": "MTG-",
+            "current_time": "2026-07-20T15:00:00Z",
+            "meeting_kinds": [
+              "STEERING",
+              "SPRINT_PLANNING_REVIEW",
+              "RE_BASELINE",
+              "OTHER"
+            ],
+            "meeting_statuses": [
+              "confirmed",
+              "tentative",
+              "cancelled"
+            ],
+            "invitation_roles": [
+              "ORGANIZER",
+              "REQUIRED",
+              "OPTIONAL"
+            ],
+            "response_codes": [
+              "needsAction",
+              "accepted",
+              "tentative",
+              "declined"
+            ],
+            "decision_states": [
+              "APPROVED",
+              "SUSPENDED",
+              "WITHDRAWN"
+            ],
+            "citation_kinds": [
+              "TASK",
+              "DECISION",
+              "DOCUMENT",
+              "WIKI_PAGE"
+            ],
+            "rooms": [
+              {
+                "code": "CANYON",
+                "name": "Canyon Room",
+                "seats": 10,
+                "is_virtual": false
+              },
+              {
+                "code": "POUDRE",
+                "name": "Poudre Room",
+                "seats": 6,
+                "is_virtual": false
+              },
+              {
+                "code": "VIRTUAL",
+                "name": "Video bridge",
+                "seats": null,
+                "is_virtual": true
+              }
+            ],
+            "contacts": [
+              {
+                "contact_id": "CT-002",
+                "display_name": "Nia Okafor",
+                "email": "nia.okafor@ridgeline.example",
+                "organization": "Ridgeline Project Office",
+                "is_external": false,
+                "role_label": "delivery coordinator"
+              },
+              {
+                "contact_id": "CT-006",
+                "display_name": "R. Sandoval",
+                "email": "r.sandoval@tamarack.example",
+                "organization": "Tamarack Utilities",
+                "is_external": true,
+                "role_label": "client approver"
+              }
+            ],
+            "meeting_series": [
+              {
+                "series_id": "SER-002",
+                "name": "MP-2026 sprint review",
+                "engagement_code": "MP-2026",
+                "kind": "SPRINT_PLANNING_REVIEW",
+                "recurrence": "RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=WE",
+                "default_duration_minutes": 60,
+                "default_location": "VIRTUAL",
+                "attendee_template": [
+                  {
+                    "contact_id": "CT-002",
+                    "role": "REQUIRED"
+                  },
+                  {
+                    "contact_id": "CT-006",
+                    "role": "REQUIRED"
+                  }
+                ],
+                "owner_contact_id": "CT-001",
+                "status": "active"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "Desk context is unavailable",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "desk",
+                  "message": "Desk context is unavailable"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_meeting",
+      "goal": "Read one booking in full — times in local and UTC form, status and sequence, ordered agenda items with their citations, every invitation with its current response and history, and the issued minutes versions — so the operator can confirm the case is closed or diagnose a booking before changing it.",
+      "behavior": "Pure read by meeting_reference (from list_meetings or a prior write). Returns the complete meeting object: header fields, start/end with local_date, local_time, time_zone and utc, status, sequence, created_at, updated_at, cancelled_at, cancellation_reason, history, agenda_items [{item_id, position, title, presenter_contact_id, citations [{reference_kind, reference, version}], status, withdrawn_reason, history}], invitations [{invitation_id, contact_id, display_name, role, response, responded_at, response_comment, proposed_new_time, invitation_status, invited_at, withdrawn_at, withdrawal_reason, revision, response_history}], and minutes [{version, status, held, issued_at, issued_by_contact_id, supersedes_version, superseded_by_version, withdrawal_reason}]. Cancelled meetings and withdrawn items remain readable. Unknown reference is refused with 404.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting reference such as MTG-118 or a newly minted MTG-119, from list_meetings or a booking result.",
+          "name": "meeting_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "series_id": "SER-002",
+            "kind": "SPRINT_PLANNING_REVIEW",
+            "engagement_code": "MP-2026",
+            "summary": "MP-2026 sprint planning review",
+            "description": "Scope change TAM-SC-014 / decision D-7",
+            "start": {
+              "local_date": "2026-07-22",
+              "local_time": "10:00",
+              "time_zone": "America/Denver",
+              "utc": "2026-07-22T16:00:00Z"
+            },
+            "end": {
+              "local_time": "11:00",
+              "utc": "2026-07-22T17:00:00Z"
+            },
+            "location": "VIRTUAL",
+            "organizer_contact_id": "CT-001",
+            "status": "confirmed",
+            "sequence": 0,
+            "created_at": "2026-07-20T15:20:11Z",
+            "updated_at": "2026-07-20T15:20:11Z",
+            "cancelled_at": null,
+            "cancellation_reason": null,
+            "history": [
+              {
+                "sequence": 0,
+                "changed_at": "2026-07-20T15:20:11Z",
+                "changed_by_contact_id": "CT-001",
+                "change": "created",
+                "before": null,
+                "after": "MTG-119 confirmed 2026-07-22 10:00-11:00 America/Denver"
+              }
+            ],
+            "agenda_items": [
+              {
+                "item_id": "AG-119-1",
+                "position": 1,
+                "title": "Confirm scope change TAM-SC-014 and decision D-7",
+                "presenter_contact_id": "CT-001",
+                "citations": [
+                  {
+                    "reference_kind": "TASK",
+                    "reference": "MP-148",
+                    "version": null
+                  },
+                  {
+                    "reference_kind": "DECISION",
+                    "reference": "D-7",
+                    "version": null
+                  },
+                  {
+                    "reference_kind": "WIKI_PAGE",
+                    "reference": "Decision log",
+                    "version": 4
+                  }
+                ],
+                "status": "active",
+                "withdrawn_reason": null,
+                "history": []
+              }
+            ],
+            "invitations": [
+              {
+                "invitation_id": "INV-119-1",
+                "contact_id": "CT-001",
+                "display_name": "Priya Raman",
+                "role": "ORGANIZER",
+                "response": "accepted",
+                "responded_at": "2026-07-20T15:20:11Z",
+                "response_comment": null,
+                "proposed_new_time": null,
+                "invitation_status": "sent",
+                "invited_at": "2026-07-20T15:20:11Z",
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "revision": 1,
+                "response_history": []
+              },
+              {
+                "invitation_id": "INV-119-2",
+                "contact_id": "CT-006",
+                "display_name": "R. Sandoval",
+                "role": "REQUIRED",
+                "response": "needsAction",
+                "responded_at": null,
+                "response_comment": null,
+                "proposed_new_time": null,
+                "invitation_status": "sent",
+                "invited_at": "2026-07-20T15:20:11Z",
+                "withdrawn_at": null,
+                "withdrawal_reason": null,
+                "revision": 1,
+                "response_history": []
+              }
+            ],
+            "minutes": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 404,
+              "status": "NOT_FOUND",
+              "message": "No meeting with reference MTG-999",
+              "errors": [
+                {
+                  "reason": "notFound",
+                  "field": "meeting_reference",
+                  "message": "No meeting with reference MTG-999"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "invite_attendee",
+      "goal": "Add a guest to an existing booking — the client's finance contact for the re-baseline session, or a colleague left off the review — issuing a new needsAction invitation that the seat and overlap guards still check.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; contact_id exists in the directory and has no sent invitation on this meeting (a previously withdrawn invitee may be re-invited); role is REQUIRED or OPTIONAL (ORGANIZER is refused because the organizer is fixed); the room must have a seat for the organizer plus all sent invitations, and the contact must have no overlapping non-cancelled meeting at the meeting's times. Effects: appends a sent invitation with response needsAction, invited_at set, revision 1, sequence incremented with a history entry naming the added contact. Returns the full invitation record plus the meeting_reference, status and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting to add the guest to, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact id from get_desk_context, e.g. CT-007 for the Tamarack finance contact.",
+          "name": "contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REQUIRED or OPTIONAL; ORGANIZER is refused because the organizer is fixed.",
+          "enum": [
+            "REQUIRED",
+            "OPTIONAL"
+          ],
+          "name": "role",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "meeting_status": "confirmed",
+            "sequence": 1,
+            "invitation": {
+              "invitation_id": "INV-119-3",
+              "contact_id": "CT-007",
+              "display_name": "M. Alvarez",
+              "role": "REQUIRED",
+              "response": "needsAction",
+              "responded_at": null,
+              "response_comment": null,
+              "proposed_new_time": null,
+              "invitation_status": "sent",
+              "invited_at": "2026-07-20T16:20:00Z",
+              "withdrawn_at": null,
+              "withdrawal_reason": null,
+              "revision": 1,
+              "response_history": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Room POUDRE seats 6 and the meeting already has 6 invitations",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "role",
+                  "message": "Room POUDRE seats 6 and the meeting already has 6 invitations"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_minutes",
+      "goal": "Freeze a staged draft as an immutable numbered minutes version, so the delivery team and the client approver can read the recorded decision and attendance as the meeting's official record.",
+      "behavior": "Preconditions: meeting exists; the named version exists with status draft; the meeting's start instant has passed; for a cancelled meeting the draft may be issued only as a cancellation note (held false and no decisions); every attendance line still corresponds to a sent invitation. Effects: status set to issued with issued_at and issued_by_contact_id (the signed-in team lead), the version becomes immutable, and if it supersedes_version is set the prior version becomes superseded with superseded_by_version pointing at this one; sequence incremented. Returns the issued minutes record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting whose draft is issued, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft version number to issue, e.g. 1.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "version": 1,
+            "status": "issued",
+            "held": true,
+            "issued_at": "2026-07-22T17:20:00Z",
+            "issued_by_contact_id": "CT-001",
+            "supersedes_version": null,
+            "superseded_by_version": null,
+            "decisions": [
+              {
+                "decision_reference": "D-7",
+                "state": "APPROVED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Attendance names CT-005, whose invitation on MTG-119 was withdrawn",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "attendance",
+                  "message": "withdrawn invitation for CT-005"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_decision_standings",
+      "goal": "Read the mirrored decision standings for an engagement or decision reference, with their effective dates and history, so the operator can see whether D-7 is APPROVED (change review) or SUSPENDED (re-baseline) before booking.",
+      "behavior": "Pure read of DecisionStandingMirror records, newest effective_date first. Optional filters decision_reference and engagement context (the standings carry no engagement field, so engagement filtering is not offered); source_meeting_reference filters to standings recorded from one steering meeting. Each row returns decision_reference, state, effective_date, source_meeting_reference, note, recorded_at and history. Empty result is a success with an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Decision reference to read, e.g. D-7; omit for all mirrored standings.",
+          "nullable": true,
+          "name": "decision_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to standings recorded from this steering meeting, e.g. MTG-118.",
+          "nullable": true,
+          "name": "source_meeting_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "standings": [
+              {
+                "decision_reference": "D-7",
+                "state": "APPROVED",
+                "effective_date": "2026-07-16",
+                "source_meeting_reference": "MTG-118",
+                "note": null,
+                "recorded_at": "2026-07-20T15:12:40Z",
+                "history": [
+                  {
+                    "state": "APPROVED",
+                    "effective_date": "2026-07-16",
+                    "source_meeting_reference": "MTG-118",
+                    "note": null,
+                    "recorded_at": "2026-07-20T15:12:40Z"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "decision_reference must be a non-empty string",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "decision_reference",
+                  "message": "decision_reference must be a non-empty string"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meetings",
+      "goal": "Find the bookings of an engagement — the steering record MTG-118 that produced decision D-7, any review already on the calendar, or a cancelled meeting kept for audit — before booking, rescheduling or recording minutes.",
+      "behavior": "Pure read. Filters are combined with AND; cancelled meetings are included unless status is given. from_local_date and to_local_date compare against the meeting's America/Denver start date and are inclusive. Rows are sorted by start_utc ascending. Returns {meetings: [row], next_page_token}; each row carries meeting_reference, series_id, kind, engagement_code, summary, start {local_date, local_time, time_zone, utc}, end {local_time, utc}, location, organizer_contact_id, status, sequence, agenda_item_count, invitation_count, accepted_count, latest_minutes_version. page_size must be 1-100 (default 25); an unparseable page_token is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Engagement to filter on, e.g. MP-2026; omit for all engagements.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Purpose filter: STEERING, SPRINT_PLANNING_REVIEW, RE_BASELINE or OTHER.",
+          "enum": [
+            "STEERING",
+            "SPRINT_PLANNING_REVIEW",
+            "RE_BASELINE",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Status filter: confirmed, tentative or cancelled; omit to include all statuses.",
+          "enum": [
+            "confirmed",
+            "tentative",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Meeting-series id from get_desk_context, e.g. SER-001.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive earliest America/Denver start date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive latest America/Denver start date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; default 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_page_token from a previous call; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meetings": [
+              {
+                "meeting_reference": "MTG-118",
+                "series_id": "SER-001",
+                "kind": "STEERING",
+                "engagement_code": "MP-2026",
+                "summary": "Tamarack Utilities steering call",
+                "start": {
+                  "local_date": "2026-07-16",
+                  "local_time": "14:00",
+                  "time_zone": "America/Denver",
+                  "utc": "2026-07-16T20:00:00Z"
+                },
+                "end": {
+                  "local_time": "15:00",
+                  "utc": "2026-07-16T21:00:00Z"
+                },
+                "location": "VIRTUAL",
+                "organizer_contact_id": "CT-001",
+                "status": "confirmed",
+                "sequence": 0,
+                "agenda_item_count": 2,
+                "invitation_count": 4,
+                "accepted_count": 4,
+                "latest_minutes_version": 1
+              }
+            ],
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "page_size must be between 1 and 100",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "page_size",
+                  "message": "page_size must be between 1 and 100"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_steering_records",
+      "goal": "Find the steering-meeting records for an engagement, newest first, together with the decision lines in their issued minutes — this is how the team lead locates MTG-118 and reads that decision D-7 was taken on 2026-07-16 at 16:05 MDT before mirroring its standing or citing it on a booking.",
+      "behavior": "Pure read of meetings whose kind is STEERING (optionally narrowed by engagement_code), sorted by start_utc descending. Each row carries meeting_reference, engagement_code, summary, series_id, start {local_date, local_time, time_zone, utc}, end {local_time, utc}, status, location, the current issued minutes {version, issued_at, held} and that version's decisions [{decision_reference, summary, state}] plus action_items. Withdrawn or superseded minutes versions are not used for the decision lines; the newest issued version is. Returns {steering_records: [row], next_page_token}; page_size 1-100, default 25.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Engagement filter, e.g. MP-2026; omit for all engagements.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; default 25.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "next_page_token from a previous call; omit for the first page.",
+          "nullable": true,
+          "name": "page_token",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "steering_records": [
+              {
+                "meeting_reference": "MTG-118",
+                "engagement_code": "MP-2026",
+                "summary": "Tamarack Utilities steering call",
+                "series_id": "SER-001",
+                "start": {
+                  "local_date": "2026-07-16",
+                  "local_time": "14:00",
+                  "time_zone": "America/Denver",
+                  "utc": "2026-07-16T20:00:00Z"
+                },
+                "end": {
+                  "local_time": "15:00",
+                  "utc": "2026-07-16T21:00:00Z"
+                },
+                "status": "confirmed",
+                "location": "VIRTUAL",
+                "minutes": {
+                  "version": 1,
+                  "issued_at": "2026-07-16T22:10:00Z",
+                  "held": true
+                },
+                "decisions": [
+                  {
+                    "decision_reference": "D-7",
+                    "summary": "Move MP-148 to Sprint 12 with revised due date 2026-07-31; client approver R. Sandoval; posted in #tamarack-meter-portal at 16:05 MDT",
+                    "state": "APPROVED"
+                  }
+                ],
+                "action_items": [
+                  {
+                    "description": "File signed scope-change letter TAM-SC-014 and update the decision log",
+                    "owner_contact_id": "CT-002",
+                    "due_date": "2026-07-22",
+                    "task_key": "MP-148"
+                  }
+                ]
+              }
+            ],
+            "next_page_token": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "page_size must be between 1 and 100",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "page_size",
+                  "message": "page_size must be between 1 and 100"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_decision_standing",
+      "goal": "Mirror the standing of a ChannelDesk decision (reference, state, effective date, source steering meeting) so a change-review booking can be gated on APPROVED and the alternate re-baseline path can be chosen when the client withdraws the letter.",
+      "behavior": "Writes a DecisionStandingMirror. decision_reference, state, effective_date and source_meeting_reference are required; state must be one of APPROVED, SUSPENDED, WITHDRAWN, effective_date must be a valid Denver calendar date not later than the desk's current local date, and source_meeting_reference must exist as a meeting whose kind is STEERING and whose issued minutes carry that decision_reference. If the reference is already mirrored, the new record is appended to its history and becomes current only when effective_date is the same or later than the stored one; an earlier effective_date is refused unless allow_earlier_effective_date is true, which records it as an explicit correction. Returns the mirror record with its full history. Never writes to ChannelDesk and does not change any meeting or minutes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer decision identifier exactly as carried from the channel, e.g. D-7.",
+          "name": "decision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Mirrored standing: APPROVED, SUSPENDED or WITHDRAWN.",
+          "enum": [
+            "APPROVED",
+            "SUSPENDED",
+            "WITHDRAWN"
+          ],
+          "name": "state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver calendar date the standing took effect, YYYY-MM-DD, e.g. 2026-07-16; it must not be later than the desk's current local date.",
+          "name": "effective_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Steering meeting reference the standing was decided in, e.g. MTG-118 from list_steering_records, whose issued minutes must carry that decision.",
+          "name": "source_meeting_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional operator note, e.g. the withdrawal pending finance sign-off.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Set true only to record an explicit correction whose effective_date predates the stored standing; default false.",
+          "name": "allow_earlier_effective_date",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decision_reference": "D-7",
+            "state": "APPROVED",
+            "effective_date": "2026-07-16",
+            "source_meeting_reference": "MTG-118",
+            "note": null,
+            "recorded_at": "2026-07-20T15:12:40Z",
+            "history": [
+              {
+                "state": "APPROVED",
+                "effective_date": "2026-07-16",
+                "source_meeting_reference": "MTG-118",
+                "note": null,
+                "recorded_at": "2026-07-20T15:12:40Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "effective_date 2026-07-10 predates the stored standing 2026-07-16; set allow_earlier_effective_date to record an explicit correction",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "effective_date",
+                  "message": "effective_date 2026-07-10 predates the stored standing 2026-07-16"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_response",
+      "goal": "Record an attendee's answer to an invitation (accepted, tentative or declined, with an optional comment and suggested new time) and correct a verdict that was recorded for the wrong person or wrong verdict, preserving the prior value.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; the contact has a sent invitation on the meeting (an uninvited contact or a withdrawn invitation is refused, and the fix is invite_attendee then record); the ORGANIZER's own response cannot be set here and is refused; response is accepted, tentative, declined or needsAction; proposed_new_time, when given, is stored only and never moves the meeting; when the invitation already carries a verdict other than needsAction, correction_reason is required and revision increments. Effects: response, responded_at, response_comment and proposed_new_time replaced on the invitation, a response_history entry appended with the prior value, sequence incremented with a history entry. Returns the invitation record with its current response and full response_history.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting whose invitation is answered, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact id of the answering attendee, e.g. CT-006 for R. Sandoval; the contact must hold a sent invitation on that meeting.",
+          "name": "contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "accepted, tentative, declined, or needsAction to clear an answer back to unanswered.",
+          "enum": [
+            "needsAction",
+            "accepted",
+            "tentative",
+            "declined"
+          ],
+          "name": "response",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional attendee comment stored with the response.",
+          "nullable": true,
+          "name": "comment",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional suggestion {local_date, start_time, end_time, time_zone} recorded only; it never moves the meeting.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "proposed_new_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required when changing an existing verdict other than needsAction.",
+          "nullable": true,
+          "name": "correction_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "sequence": 3,
+            "invitation": {
+              "invitation_id": "INV-119-2",
+              "contact_id": "CT-006",
+              "display_name": "R. Sandoval",
+              "role": "REQUIRED",
+              "response": "accepted",
+              "responded_at": "2026-07-20T16:40:00Z",
+              "response_comment": "See you Wednesday",
+              "proposed_new_time": null,
+              "invitation_status": "sent",
+              "revision": 1,
+              "response_history": [
+                {
+                  "response": "accepted",
+                  "responded_at": "2026-07-20T16:40:00Z",
+                  "response_comment": "See you Wednesday",
+                  "proposed_new_time": null,
+                  "correction_reason": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "CT-007 has no sent invitation on MTG-119; invite the contact first",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "contact_id",
+                  "message": "no sent invitation for CT-007 on MTG-119"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_meeting",
+      "goal": "Move a booking to a new local date and time (and optionally a different room) when the agreed slot no longer works, keeping the meeting reference so every agenda citation, invitation and minutes record stays attached to the same meeting.",
+      "behavior": "Preconditions: meeting exists and is not cancelled (a cancelled meeting is terminal, so book a new one instead); change_reason is required and non-empty; the new start must be a Monday-Friday America/Denver date and time inside 08:30-17:30 with end at most 17:30 and at least 15 minutes after start; the new start instant must not be earlier than the desk's current instant; a new location must be a known room code whose seats fit the organizer plus all sent invitations; no overlap for the organizer, the room or any sent invitee with any other non-cancelled meeting. Effects: start_local_date, start_local_time, end_local_time and location replaced, start_utc and end_utc recomputed, sequence incremented, a history entry with before and after values plus the reason appended, updated_at set, every sent guest invitation reset to needsAction with responded_at null and a response_history entry recording the reset, organizer response untouched; agenda items and citations unchanged. Returns the complete meeting in get_meeting shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting to move, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New America/Denver date YYYY-MM-DD, Monday-Friday and not in the past.",
+          "name": "start_local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New local start HH:MM inside office hours 08:30-17:30.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New local end HH:MM on the same date, no later than 17:30.",
+          "name": "end_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the meeting moved; stored in the history entry.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional new room code CANYON, POUDRE or VIRTUAL; omit to keep the current room.",
+          "nullable": true,
+          "name": "location",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "status": "confirmed",
+            "sequence": 1,
+            "start": {
+              "local_date": "2026-07-23",
+              "local_time": "10:00",
+              "time_zone": "America/Denver",
+              "utc": "2026-07-23T16:00:00Z"
+            },
+            "end": {
+              "local_time": "11:00",
+              "utc": "2026-07-23T17:00:00Z"
+            },
+            "location": "VIRTUAL",
+            "invitations": [
+              {
+                "invitation_id": "INV-119-2",
+                "contact_id": "CT-006",
+                "role": "REQUIRED",
+                "response": "needsAction",
+                "responded_at": null
+              }
+            ],
+            "history": [
+              {
+                "sequence": 1,
+                "change": "rescheduled",
+                "before": "2026-07-22 10:00-11:00",
+                "after": "2026-07-23 10:00-11:00",
+                "reason": "Client approver asked for Thursday"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Meeting MTG-119 is cancelled and cannot be rescheduled; book a new meeting",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "meeting_reference",
+                  "message": "MTG-119 is cancelled"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_minutes",
+      "goal": "Correct an already issued minutes version by authoring version n+1 that cites the correction reason, leaving the earlier version readable — the only way to fix issued minutes, which are never edited in place.",
+      "behavior": "Preconditions: meeting exists; the previous version (the highest existing) has status issued; correction_reason is required and non-empty; all staging preconditions apply (start passed, attendance contacts sent-invited, decision states valid, owners and dates valid). Effects: creates version n+1 with status draft, supersedes_version set to the prior version, the same attendance, discussion, decisions and action items as supplied; the prior version is untouched until the new one is issued, at which point it becomes superseded. Returns the new draft record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting whose minutes are corrected, e.g. MTG-118.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why this version replaces the previous one, e.g. \"due date corrected to 2026-07-31\".",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Corrected held flag.",
+          "name": "held",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected attendance lines [{contact_id, attendance, joined_at?}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "attendance",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected discussion text.",
+          "name": "discussion",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected decision lines [{decision_reference, summary, state}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "decisions",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Corrected action items [{description, owner_contact_id, due_date, task_key?}].",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "action_items",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-118",
+            "version": 2,
+            "status": "draft",
+            "supersedes_version": 1,
+            "correction_reason": "revised due date corrected to 2026-07-31",
+            "issued_at": null,
+            "decisions": [
+              {
+                "decision_reference": "D-7",
+                "summary": "Move MP-148 to Sprint 12 with revised due date 2026-07-31",
+                "state": "APPROVED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Version 1 of MTG-118 is still a draft; issue or withdraw it before revising",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "meeting_reference",
+                  "message": "prior version is not issued"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "stage_minutes",
+      "goal": "Author the minutes of a meeting that has already started — attendance against its invitations, the decisions discussed with their shared states and the action items — creating version 1 as a draft before it is issued.",
+      "behavior": "Preconditions: meeting exists; the meeting's start_utc is not later than the desk's current instant (staging before the session began is refused); no draft version is outstanding on the meeting (issue it or withdraw it first); every attendance contact_id has a sent, non-withdrawn invitation on that meeting; every decisions[].state is APPROVED, SUSPENDED or WITHDRAWN; every action_items[].owner_contact_id exists and due_date is a Denver calendar date. For a cancelled meeting held must be false. Effects: stores MinutesRecord version 1 with status draft, supersedes_version null, issued_at null, sequence incremented with a history entry. Returns the minutes record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting the minutes belong to, e.g. MTG-118 or MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the meeting was held as booked; must be false for a cancelled meeting.",
+          "name": "held",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Lines [{contact_id, attendance, joined_at?}] with attendance attended, absent or excused; each contact must hold a sent invitation on the meeting.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "attendance",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text summary of what was discussed.",
+          "name": "discussion",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Lines [{decision_reference, summary, state}] with state APPROVED, SUSPENDED or WITHDRAWN; recording a line does not change the standing mirror.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "decisions",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Lines [{description, owner_contact_id, due_date, task_key?}] with due_date a Denver calendar date and task_key the peer task key such as MP-148.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "action_items",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "version": 1,
+            "status": "draft",
+            "held": true,
+            "attendance": [
+              {
+                "contact_id": "CT-006",
+                "attendance": "attended",
+                "joined_at": "2026-07-22T16:01:00Z"
+              }
+            ],
+            "discussion": "Reviewed signed scope change TAM-SC-014 and decision D-7.",
+            "decisions": [
+              {
+                "decision_reference": "D-7",
+                "summary": "MP-148 moved to Sprint 12 with due date 2026-07-31",
+                "state": "APPROVED"
+              }
+            ],
+            "action_items": [
+              {
+                "description": "Publish decision-log block for D-7",
+                "owner_contact_id": "CT-003",
+                "due_date": "2026-07-23",
+                "task_key": "MP-148"
+              }
+            ],
+            "correction_reason": null,
+            "issued_at": null,
+            "issued_by_contact_id": null,
+            "supersedes_version": null,
+            "superseded_by_version": null,
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Minutes cannot be staged before MTG-119 starts at 2026-07-22T16:00:00Z",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "meeting_reference",
+                  "message": "meeting has not started"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_agenda_item",
+      "goal": "Correct an agenda line whose title, presenter or citation was mis-keyed — a wrong task key, a decision reference pointing at the wrong decision, or a wiki version that was not yet published — without cancelling the meeting, keeping the earlier values in the item's history.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; position addresses an existing item whose status is active; at least one of title, presenter_contact_id or citations supplied; citations, when supplied, replace the whole list and obey the same rules as add_agenda_item (non-empty, known reference_kind, verbatim reference, version required for WIKI_PAGE, decision-standing gate for the meeting's kind); presenter_contact_id must exist; change_reason required. Effects: values replaced, the prior title, presenter and citation list appended to the item's history with the reason, sequence incremented with a history entry. Returns the updated agenda item plus meeting_reference and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting owning the item, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based position of the item to correct, as shown in get_meeting.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the item is corrected, e.g. \"wiki page version 4 published after booking\".",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected agenda line text; omit to keep.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected presenter Contact id; omit to keep.",
+          "nullable": true,
+          "name": "presenter_contact_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement citation list [{reference_kind, reference, version?}]; omit to keep the current citations. WIKI_PAGE needs a version.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "citations",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "sequence": 2,
+            "agenda_item": {
+              "item_id": "AG-119-1",
+              "position": 1,
+              "title": "Confirm scope change TAM-SC-014 and decision D-7",
+              "presenter_contact_id": "CT-001",
+              "citations": [
+                {
+                  "reference_kind": "TASK",
+                  "reference": "MP-148",
+                  "version": null
+                },
+                {
+                  "reference_kind": "DECISION",
+                  "reference": "D-7",
+                  "version": null
+                },
+                {
+                  "reference_kind": "WIKI_PAGE",
+                  "reference": "Decision log",
+                  "version": 4
+                }
+              ],
+              "status": "active",
+              "history": [
+                {
+                  "changed_at": "2026-07-20T16:55:00Z",
+                  "changed_by_contact_id": "CT-001",
+                  "change": "citations_replaced",
+                  "before": [
+                    {
+                      "reference_kind": "TASK",
+                      "reference": "MP-184",
+                      "version": null
+                    }
+                  ],
+                  "after": [
+                    {
+                      "reference_kind": "TASK",
+                      "reference": "MP-148",
+                      "version": null
+                    },
+                    {
+                      "reference_kind": "DECISION",
+                      "reference": "D-7",
+                      "version": null
+                    },
+                    {
+                      "reference_kind": "WIKI_PAGE",
+                      "reference": "Decision log",
+                      "version": 4
+                    }
+                  ],
+                  "reason": "mis-keyed task reference corrected"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "position 4 does not exist on MTG-119",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "position",
+                  "message": "position 4 does not exist on MTG-119"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_meeting",
+      "goal": "Correct a booking's header facts — summary, description, purpose, engagement code, room or series link — with before and after values retained, which is the recovery path for a mis-keyed purpose or wrong room that should not be cancelled and re-created.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; at least one of summary, description, kind, engagement_code, location or series_id supplied and different from the current value; change_reason required. A kind change re-applies the purpose gate against the meeting's current active citations (SPRINT_PLANNING_REVIEW needs an APPROVED mirrored decision; RE_BASELINE needs a SUSPENDED or WITHDRAWN one and at least one external guest). A location change must be a known room code with seats for the organizer plus all sent invitations and must not overlap another non-cancelled meeting; a series_id change must be an active series matching the meeting's engagement_code and kind. Effects: values replaced, sequence incremented, history entry with before and after plus the reason, updated_at set; times, invitations, agenda items and minutes untouched because times move only through reschedule_meeting. Returns the complete meeting in get_meeting shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting to correct, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the header is corrected; stored in the history entry.",
+          "name": "change_reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New calendar title; omit to keep.",
+          "nullable": true,
+          "name": "summary",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New description text; omit to keep.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New purpose STEERING, SPRINT_PLANNING_REVIEW, RE_BASELINE or OTHER; omit to keep.",
+          "enum": [
+            "STEERING",
+            "SPRINT_PLANNING_REVIEW",
+            "RE_BASELINE",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected engagement handle, e.g. MP-2026; omit to keep.",
+          "nullable": true,
+          "name": "engagement_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New room code CANYON, POUDRE or VIRTUAL; omit to keep.",
+          "nullable": true,
+          "name": "location",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Series id to link, e.g. SER-002; omit to keep the current link, or pass an empty string to unlink the series.",
+          "nullable": true,
+          "name": "series_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "kind": "SPRINT_PLANNING_REVIEW",
+            "summary": "MP-2026 sprint planning review",
+            "engagement_code": "MP-2026",
+            "location": "CANYON",
+            "series_id": "SER-002",
+            "status": "confirmed",
+            "sequence": 2,
+            "updated_at": "2026-07-20T15:40:02Z",
+            "history": [
+              {
+                "sequence": 2,
+                "change": "header_updated",
+                "before": {
+                  "location": "VIRTUAL"
+                },
+                "after": {
+                  "location": "CANYON"
+                },
+                "reason": "Room booked for the client approver's site visit"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 400,
+              "status": "INVALID_ARGUMENT",
+              "message": "No header field differs from the stored meeting",
+              "errors": [
+                {
+                  "reason": "invalid",
+                  "field": "summary",
+                  "message": "No header field differs from the stored meeting"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_agenda_item",
+      "goal": "Retire an agenda line that no longer belongs on the meeting — a citation of a withdrawn decision, or a topic dropped before the session — while keeping its text, citations and history readable.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; position addresses an item whose status is active; reason required. Effects: item status set to withdrawn with withdrawn_reason recorded, later positions keep their numbers so existing citations still address the same lines, sequence incremented with a history entry. Withdrawn items remain visible in get_meeting. Returns the updated agenda item plus meeting_reference and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting owning the item, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "1-based position of the item to withdraw.",
+          "name": "position",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the item is withdrawn, e.g. \"decision D-7 withdrawn pending finance sign-off\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "sequence": 3,
+            "agenda_item": {
+              "item_id": "AG-119-2",
+              "position": 2,
+              "title": "Confirm the filed scope-change letter",
+              "citations": [
+                {
+                  "reference_kind": "DOCUMENT",
+                  "reference": "DOC-0042",
+                  "version": 1
+                }
+              ],
+              "status": "withdrawn",
+              "withdrawn_reason": "superseded by the re-baseline discussion",
+              "history": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Agenda item at position 2 on MTG-119 is already withdrawn",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "position",
+                  "message": "item already withdrawn"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_invitation",
+      "goal": "Retire an invitation that was issued to the wrong person or that no longer applies, keeping the invitation record and its response history readable while blocking further answers — the first half of the wrong-person correction path.",
+      "behavior": "Preconditions: meeting exists and is not cancelled; the contact has a sent invitation on the meeting; the invitation is not the ORGANIZER's (the organizer is fixed and cannot be withdrawn); no issued minutes version records that contact as attended, because attendance evidence for an issued version cannot be erased. Effects: invitation_status set to withdrawn with withdrawn_at and withdrawal_reason, the record and its response_history stay readable, sequence incremented with a history entry naming the contact. A later invite_attendee for the same contact creates a fresh needsAction invitation. Returns the updated invitation record plus meeting_reference and sequence.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting holding the invitation, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact id whose sent invitation is withdrawn, e.g. CT-005.",
+          "name": "contact_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the invitation is withdrawn, e.g. \"wrong contact - the finance contact should attend\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "sequence": 2,
+            "invitation": {
+              "invitation_id": "INV-119-3",
+              "contact_id": "CT-005",
+              "role": "REQUIRED",
+              "response": "needsAction",
+              "invitation_status": "withdrawn",
+              "invited_at": "2026-07-20T16:20:00Z",
+              "withdrawn_at": "2026-07-20T16:31:00Z",
+              "withdrawal_reason": "wrong contact — the finance contact should attend",
+              "revision": 1,
+              "response_history": []
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Issued minutes version 1 of MTG-118 records CT-002 as attended, so the invitation cannot be withdrawn",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "contact_id",
+                  "message": "attendance recorded in issued minutes version 1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_minutes",
+      "goal": "Retire a minutes version that should not stand — a draft staged for the wrong meeting, or an issued version replaced by a re-baseline outcome — recording the reason while keeping its text readable.",
+      "behavior": "Preconditions: meeting exists; the version exists and is not already withdrawn; reason required; an issued version may be withdrawn only when no later version supersedes it, because the supersession chain must stay acyclic. Effects: status set to withdrawn with withdrawal_reason, text, attendance and decisions stay readable, any draft supersession link is cleared so the meeting can be re-staged, sequence incremented. Returns the withdrawn minutes record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Meeting whose minutes version is withdrawn, e.g. MTG-119.",
+          "name": "meeting_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to withdraw.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the version is withdrawn, e.g. \"meeting cancelled; cancellation note issued instead\".",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "meeting_reference": "MTG-119",
+            "version": 1,
+            "status": "withdrawn",
+            "withdrawal_reason": "draft staged against the wrong meeting",
+            "issued_at": null,
+            "superseded_by_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": 409,
+              "status": "FAILED_PRECONDITION",
+              "message": "Version 1 of MTG-118 is superseded by version 2 and cannot be withdrawn",
+              "errors": [
+                {
+                  "reason": "failedPrecondition",
+                  "field": "version",
+                  "message": "version is superseded"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

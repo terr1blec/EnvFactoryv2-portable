@@ -1,0 +1,1489 @@
+{
+  "name": "ReturnBay",
+  "description": "Return check-in desk of the Alder Commons car-sharing cooperative in Tacoma: the return attendant checks a vehicle in against a BookingBoard booking reference and VehicleYard fleet number, records actual return time, odometer in miles, fuel level, cleanliness and condition, logs observed faults for ServiceBay, and issues versioned, voidable return tickets that BookingBoard mirrors and ChargeSheet settles.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "ReturnCase",
+      "role": "The return attendant's working record for checking one vehicle back in against a booking reference and fleet number; holds draft observations until they are frozen into an immutable ReturnTicket, and never copies booking, rate or fleet state.",
+      "visibility": "direct",
+      "lifecycle": "Created open by open_return_case; edited by update_return_case, record_return_fault and withdraw_fault_observation; frozen and set to issued by issue_return_ticket; abandoned as discarded by discard_return_case; set to voided when its current ticket is voided by void_return_ticket. Only the issued ticket is visible downstream. Case status vocabulary: open | issued | discarded | voided.",
+      "fields": [
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "Local case identifier issued by open_return_case in the form RC-000001; used by every case-scoped tool and as a subject in list_return_events."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Opaque BookingBoard booking reference copied at open; never edited and not verifiable against BookingBoard from this member."
+        },
+        {
+          "name": "fleet_number",
+          "type": "string",
+          "description": "Opaque VehicleYard fleet number copied at open (for example AC-07); never edited."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | issued | discarded | voided; only an issued case has produced a ticket."
+        },
+        {
+          "name": "return_yard_code",
+          "type": "string",
+          "description": "Return point code from get_return_reference_data, default AC_MAIN (Alder Commons main lot, Tacoma)."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Immutable receipt instant set from the clock when the case was opened, presented as America/Los_Angeles with the -07:00 offset in July."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Receipt instant of the last accepted change to the case."
+        },
+        {
+          "name": "revision",
+          "type": "integer",
+          "description": "Starts at 1 and increments on every accepted update, fault change, discard or issue."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "Business return time recorded by the attendant, stored UTC and presented as America/Los_Angeles (-07:00 in July); may not be later than the clock. ChargeSheet consumes it; ReturnBay never labels a return late."
+        },
+        {
+          "name": "odometer_miles",
+          "type": "number",
+          "description": "Return odometer reading in miles as a decimal; must be at or above the fleet number's current baseline and inside the reference plausibility bounds."
+        },
+        {
+          "name": "fuel_level_percent",
+          "type": "integer",
+          "description": "Fuel or charge level at return, 0-100 percent; ChargeSheet applies the quoted fuel-return policy."
+        },
+        {
+          "name": "cleanliness_grade",
+          "type": "string",
+          "description": "Grade from the cleanliness catalogue (clean, normal_use, needs_cleaning, excessive_soiling); ChargeSheet applies the quoted cleaning fee."
+        },
+        {
+          "name": "condition_codes",
+          "type": "array",
+          "description": "Multi-select condition codes from the catalogue; cosmetic and housekeeping observations only, never faults."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Attendant remark about the return; carried onto the issued ticket and returned by case and ticket reads."
+        },
+        {
+          "name": "issued_ticket_reference",
+          "type": "string",
+          "description": "Reference of the case's current ticket; replaced when a correction version is issued."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "Receipt instant when the draft was discarded; null unless status is discarded."
+        },
+        {
+          "name": "discard_reason",
+          "type": "string",
+          "description": "Reason supplied to discard_return_case; null unless status is discarded."
+        }
+      ]
+    },
+    {
+      "name": "ReturnTicket",
+      "role": "Immutable issued return record and the artifact BookingBoard mirrors and ChargeSheet settles from; every version is its own reference with supersession links, and no version carries money, severity or hold state.",
+      "visibility": "direct",
+      "lifecycle": "Created as version 1 by issue_return_ticket; superseded by correct_return_ticket, which leaves the prior version readable with superseded_by_ticket_reference set; retired terminally by void_return_ticket. Exactly one current (issued) ticket per booking reference. Status vocabulary: issued | superseded | voided.",
+      "fields": [
+        {
+          "name": "ticket_reference",
+          "type": "string",
+          "description": "New reference on every version in the form RT-000001; the identifier BookingBoard mirrors and ChargeSheet quotes."
+        },
+        {
+          "name": "ticket_version",
+          "type": "integer",
+          "description": "1 for the first issue and incremented by each correction version."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The ReturnCase this version was frozen from."
+        },
+        {
+          "name": "booking_reference",
+          "type": "string",
+          "description": "Copied booking reference; the grouping key for versions and the value BookingBoard matches on."
+        },
+        {
+          "name": "fleet_number",
+          "type": "string",
+          "description": "Copied fleet number; the key for the odometer baseline and fleet return history."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued (current) | superseded | voided."
+        },
+        {
+          "name": "returned_at",
+          "type": "string",
+          "description": "Business return time frozen into this version, presented as America/Los_Angeles with the -07:00 offset in July."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Immutable system receipt instant set from the clock when this version was issued; never editable, and distinct from returned_at."
+        },
+        {
+          "name": "odometer_miles",
+          "type": "number",
+          "description": "Return odometer in miles for this version; the fleet baseline is the highest value among current tickets."
+        },
+        {
+          "name": "fuel_level_percent",
+          "type": "integer",
+          "description": "Fuel or charge level at return, 0-100."
+        },
+        {
+          "name": "cleanliness_grade",
+          "type": "string",
+          "description": "Cleanliness grade from the catalogue for this version."
+        },
+        {
+          "name": "condition_codes",
+          "type": "array",
+          "description": "Condition codes frozen into this version; empty array when none were recorded."
+        },
+        {
+          "name": "condition_summary",
+          "type": "string",
+          "description": "Derived text of the form <cleanliness_grade>; condition: <codes joined by comma>, or <cleanliness_grade>; condition: none recorded; the value BookingBoard mirrors."
+        },
+        {
+          "name": "fault_reported",
+          "type": "boolean",
+          "description": "True when this version froze at least one active fault observation."
+        },
+        {
+          "name": "fault_summary",
+          "type": "string",
+          "description": "Derived text of the form <n> fault(s) reported: <component codes>, or no faults reported."
+        },
+        {
+          "name": "fault_references",
+          "type": "array",
+          "description": "Fault observation references frozen into this version; withdrawn faults stay readable on the case but are not listed here."
+        },
+        {
+          "name": "return_yard_code",
+          "type": "string",
+          "description": "Return point code carried from the case."
+        },
+        {
+          "name": "notes",
+          "type": "string",
+          "description": "Attendant remark carried from the case or replaced by a correction."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Receipt instant of this version's issuance, presented in America/Los_Angeles."
+        },
+        {
+          "name": "supersedes_ticket_reference",
+          "type": "string",
+          "description": "The version this one replaced; null on version 1."
+        },
+        {
+          "name": "superseded_by_ticket_reference",
+          "type": "string",
+          "description": "The replacement version; null while this version is current or voided."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Mandatory reason supplied to correct_return_ticket; null on version 1."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Receipt instant of the terminal void; null unless status is voided."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Mandatory reason supplied to void_return_ticket; null unless status is voided."
+        }
+      ]
+    },
+    {
+      "name": "FaultObservation",
+      "role": "One thing the attendant actually observed that needs ServiceBay's judgement; carries the observation only, never severity, priority, repair estimate or a maintenance hold.",
+      "visibility": "indirect",
+      "lifecycle": "Added active by record_return_fault on an open case, or by the add_faults list of correct_return_ticket after issue; withdrawn by withdraw_fault_observation while the case is open, or by the withdraw_fault_references list of correct_return_ticket after issue. A withdrawn row stays readable. Frozen into every ticket version that lists its reference. Status vocabulary: active | withdrawn.",
+      "fields": [
+        {
+          "name": "fault_reference",
+          "type": "string",
+          "description": "Local fault identifier in the form FLT-000001, returned when the observation is recorded and used by withdrawal."
+        },
+        {
+          "name": "case_reference",
+          "type": "string",
+          "description": "The return case the observation belongs to."
+        },
+        {
+          "name": "component_code",
+          "type": "string",
+          "description": "Single component code from the fault component catalogue (brakes, tires_wheels, lights, engine, transmission, steering_suspension, high_voltage_battery, climate_control, infotainment, body_damage, safety_system, other)."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the attendant saw or heard, in their own words; blank descriptions are refused."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "When the fault was observed, presented as America/Los_Angeles; may not be later than the clock."
+        },
+        {
+          "name": "vehicle_operable",
+          "type": "boolean",
+          "description": "The attendant's observation of whether the vehicle could still be driven; not a severity judgement."
+        },
+        {
+          "name": "warning_indicator_lit",
+          "type": "boolean",
+          "description": "Whether a warning indicator was lit when the fault was observed."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Immutable receipt instant set from the clock when the observation was recorded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "active | withdrawn; withdrawn observations are excluded from ticket fault_references."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason supplied when the observation was withdrawn; null while active."
+        }
+      ]
+    },
+    {
+      "name": "ReturnEvent",
+      "role": "Append-only trail that proves each change to a case or ticket, so a corrected odometer, replaced return time, withdrawn fault or voided ticket can be explained to BookingBoard, ChargeSheet and ServiceBay.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every accepted mutation of a ReturnCase or ReturnTicket and read through list_return_events; never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Local event identifier in the form EV-000001."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "The case_reference or ticket_reference the event belongs to."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "case | ticket."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "case_opened | case_updated | fault_recorded | fault_withdrawn | case_discarded | ticket_issued | ticket_corrected | ticket_voided."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Receipt instant set from the clock, presented as America/Los_Angeles with the -07:00 offset in July."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Reason supplied with the change when the tool requires one (withdrawal, discard, correction, void); null otherwise."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Objects with field, prior and new values for each changed field; empty for events that add or retire a whole record."
+        }
+      ]
+    },
+    {
+      "name": "ReturnReferenceData",
+      "role": "Fixed local catalogues the attendant validates against and reads before recording a return: yards, cleanliness grades, condition codes, fault component codes, status vocabularies, units and odometer plausibility bounds.",
+      "visibility": "direct",
+      "lifecycle": "Static for the life of the environment; read by get_return_reference_data and consumed by every validating tool.",
+      "fields": [
+        {
+          "name": "yards",
+          "type": "array",
+          "description": "Return point codes with human-readable labels, for example AC_MAIN (Alder Commons main lot, Tacoma)."
+        },
+        {
+          "name": "cleanliness_grades",
+          "type": "array",
+          "description": "Grade codes clean, normal_use, needs_cleaning, excessive_soiling, each with a label and a one-line meaning that makes the grade defensible."
+        },
+        {
+          "name": "condition_codes",
+          "type": "array",
+          "description": "Cosmetic and housekeeping codes: no_new_damage, scratch, dent, cracked_glass, trim_missing, tire_wear, interior_stain, odor_smoke, pet_hair, trash_left, personal_items_left."
+        },
+        {
+          "name": "fault_component_codes",
+          "type": "array",
+          "description": "Mechanical and safety component codes handed to ServiceBay: brakes, tires_wheels, lights, engine, transmission, steering_suspension, high_voltage_battery, climate_control, infotainment, body_damage, safety_system, other."
+        },
+        {
+          "name": "status_vocabularies",
+          "type": "object",
+          "description": "Case statuses (open, issued, discarded, voided), ticket statuses (issued, superseded, voided) and fault statuses (active, withdrawn)."
+        },
+        {
+          "name": "odometer_bounds",
+          "type": "object",
+          "description": "Plausibility bounds for odometer_miles: min_miles 0 and max_miles 999999.9, in miles."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Los_Angeles, which is PDT (UTC-07:00) for this scope; all presented timestamps use it."
+        },
+        {
+          "name": "units",
+          "type": "object",
+          "description": "Distance in miles as a decimal, fuel or charge as an integer percentage 0-100; ReturnBay records no money amounts."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_return_ticket",
+      "goal": "Repairs a wrongly recorded ticket by issuing a replacement version with a new reference, leaving the superseded version readable so BookingBoard's own correction can point at both references.",
+      "behavior": "Creates a new ReturnTicket version for the same case and booking: ticket_version incremented, a fresh ticket_reference, supersedes_ticket_reference set to the replaced version, correction_reason stored, issued_at and received_at from the current clock, and every unspecified value copied from the replaced version, so writes is true. The replaced version becomes superseded with superseded_by_ticket_reference set; the case's issued_ticket_reference moves to the new version and a ticket_corrected event is appended. Faults may be added via add_faults (same fields as record_return_fault, becoming active observations on the case) or retired via withdraw_fault_references (marked withdrawn with the correction reason), after which fault_reported, fault_summary and fault_references are re-derived. The odometer baseline for this check excludes the version being replaced, so a mistyped over-reading can be lowered; superseded and voided versions never count. Refuses when reason is blank (blank_reason), when the ticket is superseded or voided (ticket_not_current), when nothing is supplied to change (no_changes_supplied), when returned_at or an added fault's observed_at is later than the current clock (returned_at_in_future / observed_at_in_future), when the odometer is below the baseline or out of bounds (odometer_below_baseline / odometer_out_of_bounds), when fuel is outside 0-100 (fuel_level_out_of_range), when a code is unknown (unknown_cleanliness_grade / unknown_condition_code / unknown_component_code), and when a fault reference is not on this ticket (fault_not_found). ReturnBay cannot see ChargeSheet, so it does not test whether a settlement exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current issued version to replace; superseded and voided versions are refused.",
+          "name": "ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the ticket is corrected, e.g. odometer mistyped; must not be blank.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement business return time, ISO 8601 with -07:00 offset; not later than the current clock.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "returned_at",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement return odometer in miles, checked against the fleet baseline excluding the version being replaced.",
+          "nullable": true,
+          "name": "odometer_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement fuel or charge level, whole percent 0 to 100.",
+          "nullable": true,
+          "name": "fuel_level_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement cleanliness grade code from the catalogue.",
+          "nullable": true,
+          "name": "cleanliness_grade",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Full replacement list of condition codes; [] clears the list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "condition_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement attendant remark.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Faults discovered after issue; each object needs component_code, description, observed_at (ISO 8601, not later than the current clock), vehicle_operable and warning_indicator_lit.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "string"
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "add_faults",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Fault references listed on this ticket to mark withdrawn as misstated.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "withdraw_fault_references",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_reference": "RT-000002",
+            "ticket_version": 2,
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "issued",
+            "returned_at": "2026-07-25T17:42:00-07:00",
+            "received_at": "2026-07-25T18:10:00-07:00",
+            "odometer_miles": 41503.2,
+            "fuel_level_percent": 62,
+            "cleanliness_grade": "normal_use",
+            "condition_codes": [
+              "scratch",
+              "trash_left"
+            ],
+            "condition_summary": "normal_use; condition: scratch, trash_left",
+            "fault_reported": true,
+            "fault_summary": "2 fault(s) reported: brakes, tires_wheels",
+            "fault_references": [
+              "FLT-000001",
+              "FLT-000002"
+            ],
+            "return_yard_code": "AC_MAIN",
+            "notes": "Returned to main lot, key fob in lockbox.",
+            "issued_at": "2026-07-25T18:10:00-07:00",
+            "supersedes_ticket_reference": "RT-000001",
+            "superseded_by_ticket_reference": null,
+            "correction_reason": "Odometer mistyped; front tyre sidewall scuff found while cleaning.",
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ticket_not_current",
+              "message": "Ticket RT-000001 is superseded by RT-000002; correct the current version instead.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_return_case",
+      "goal": "Abandons a draft that will never be issued — wrong booking reference, wrong vehicle, or a check-in started by mistake — so no ticket ever reaches BookingBoard, ChargeSheet or ServiceBay.",
+      "behavior": "Sets an open case to discarded with discarded_at from the current clock and the supplied reason, appends a case_discarded ReturnEvent and bumps the revision, so writes is true; the case stays readable but can never be issued, and its booking reference and fleet number are freed for a new open_return_case. Refuses when the case is not open (case_not_open), and when reason is blank (blank_reason).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case to abandon.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the draft is abandoned, e.g. opened against the wrong booking reference; must not be blank.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "RC-000002",
+            "booking_reference": "BK-9999",
+            "fleet_number": "AC-07",
+            "status": "discarded",
+            "return_yard_code": "AC_MAIN",
+            "opened_at": "2026-07-25T17:35:00-07:00",
+            "updated_at": "2026-07-25T17:38:00-07:00",
+            "revision": 2,
+            "returned_at": null,
+            "odometer_miles": null,
+            "fuel_level_percent": null,
+            "cleanliness_grade": null,
+            "condition_codes": [],
+            "notes": null,
+            "issued_ticket_reference": null,
+            "discarded_at": "2026-07-25T17:38:00-07:00",
+            "discard_reason": "Opened against the wrong booking reference."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_open",
+              "message": "Case RC-000002 has status issued and cannot be discarded; issue a correction or void its ticket.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_fleet_return_history",
+      "goal": "Shows a fleet number's return history with its current odometer baseline, so the attendant can see the last known reading before accepting a new one and can confirm which versions still count.",
+      "behavior": "Pure read by fleet_number, so writes is false. Returns the fleet_number, baseline_odometer_miles (the highest odometer_miles among that fleet number's current, non-voided, non-superseded tickets, or null when the fleet has no such ticket yet), baseline_ticket_reference, version_count, and a rows array of every ticket version on that fleet number newest first with status, returned_at, odometer_miles and whether it counted toward the baseline. Unknown fleet numbers return an empty history with a null baseline rather than an error, because the first ticket on a fleet establishes the baseline.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "VehicleYard fleet number whose return history is wanted, e.g. AC-07.",
+          "name": "fleet_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fleet_number": "AC-07",
+            "baseline_odometer_miles": 41503.2,
+            "baseline_ticket_reference": "RT-000002",
+            "version_count": 2,
+            "rows": [
+              {
+                "ticket_reference": "RT-000002",
+                "ticket_version": 2,
+                "booking_reference": "BK-4821",
+                "status": "issued",
+                "returned_at": "2026-07-25T17:42:00-07:00",
+                "odometer_miles": 41503.2,
+                "counts_toward_baseline": true
+              },
+              {
+                "ticket_reference": "RT-000001",
+                "ticket_version": 1,
+                "booking_reference": "BK-4821",
+                "status": "superseded",
+                "returned_at": "2026-07-25T17:42:00-07:00",
+                "odometer_miles": 41530.2,
+                "counts_toward_baseline": false
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return_case",
+      "goal": "Reads one case in full — draft observations, every fault observation, the current ticket reference and the event trail — so the attendant can finish, correct or explain a check-in.",
+      "behavior": "Pure read by case_reference, so writes is false. Returns the full ReturnCase, its fault_observations array including withdrawn rows with their reasons, the current issued_ticket_reference when issued, and its events array oldest first. Refuses when the case reference is unknown (case_not_found).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case to read, from open_return_case or list_return_cases.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "issued",
+            "return_yard_code": "AC_MAIN",
+            "opened_at": "2026-07-25T17:30:05-07:00",
+            "updated_at": "2026-07-25T17:45:10-07:00",
+            "revision": 4,
+            "returned_at": "2026-07-25T17:42:00-07:00",
+            "odometer_miles": 41530.2,
+            "fuel_level_percent": 62,
+            "cleanliness_grade": "normal_use",
+            "condition_codes": [
+              "scratch",
+              "trash_left"
+            ],
+            "notes": "Returned to main lot, key fob in lockbox.",
+            "issued_ticket_reference": "RT-000001",
+            "discarded_at": null,
+            "discard_reason": null,
+            "fault_observations": [
+              {
+                "fault_reference": "FLT-000001",
+                "component_code": "brakes",
+                "description": "Grinding noise from the front right wheel under braking.",
+                "observed_at": "2026-07-25T17:40:00-07:00",
+                "vehicle_operable": true,
+                "warning_indicator_lit": true,
+                "recorded_at": "2026-07-25T17:44:30-07:00",
+                "status": "active",
+                "withdrawal_reason": null
+              }
+            ],
+            "events": [
+              {
+                "event_reference": "EV-000001",
+                "subject_reference": "RC-000001",
+                "subject_type": "case",
+                "event_type": "case_opened",
+                "occurred_at": "2026-07-25T17:30:05-07:00",
+                "reason": null,
+                "changed_fields": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "case_not_found",
+              "message": "No return case with reference RC-999999.",
+              "field": "case_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return_reference_data",
+      "goal": "Gives the return attendant the closed local catalogues needed to fill a check-in: return yards, cleanliness grades, condition codes, fault component codes, status vocabularies, units, time zone and odometer plausibility bounds.",
+      "behavior": "Pure read with no parameters and no persistent state change, therefore writes is false. Returns the complete ReturnReferenceData object so the attendant can choose a valid cleanliness_grade, condition_codes, component_code and return_yard_code before calling update_return_case or record_return_fault. Every validating tool refuses values outside these catalogues.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "yards": [
+              {
+                "code": "AC_MAIN",
+                "label": "Alder Commons main lot, Tacoma"
+              }
+            ],
+            "cleanliness_grades": [
+              {
+                "code": "normal_use",
+                "label": "Normal use",
+                "meaning": "Ordinary use for the trip; no cleaning fee basis."
+              }
+            ],
+            "condition_codes": [
+              "no_new_damage",
+              "scratch",
+              "dent",
+              "cracked_glass",
+              "trim_missing",
+              "tire_wear",
+              "interior_stain",
+              "odor_smoke",
+              "pet_hair",
+              "trash_left",
+              "personal_items_left"
+            ],
+            "fault_component_codes": [
+              "brakes",
+              "tires_wheels",
+              "lights",
+              "engine",
+              "transmission",
+              "steering_suspension",
+              "high_voltage_battery",
+              "climate_control",
+              "infotainment",
+              "body_damage",
+              "safety_system",
+              "other"
+            ],
+            "status_vocabularies": {
+              "case": [
+                "open",
+                "issued",
+                "discarded",
+                "voided"
+              ],
+              "ticket": [
+                "issued",
+                "superseded",
+                "voided"
+              ],
+              "fault": [
+                "active",
+                "withdrawn"
+              ]
+            },
+            "odometer_bounds": {
+              "min_miles": 0,
+              "max_miles": 999999.9
+            },
+            "time_zone": "America/Los_Angeles",
+            "units": {
+              "distance": "miles (decimal)",
+              "fuel_or_charge": "percent 0-100",
+              "money": "none recorded by ReturnBay"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_return_ticket",
+      "goal": "Reads the issued return record by ticket reference or by booking reference, showing every version with its supersession links so BookingBoard and ChargeSheet can quote the current reference and explain a replaced or voided one.",
+      "behavior": "Pure read, so writes is false; supply exactly one of ticket_reference or booking_reference (missing_selector when neither, ambiguous_selector when both). With ticket_reference the response covers that version, its predecessors and its successors; with booking_reference it lists all versions for the booking newest version first. Always returns current_ticket_reference (null when the latest version is voided) and the versions array with full ticket fields, including status, supersedes_ticket_reference, superseded_by_ticket_reference, correction_reason, voided_at and void_reason. Refuses when nothing matches (ticket_not_found).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ticket version reference in the form RT-000001.",
+          "nullable": true,
+          "name": "ticket_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "BookingBoard booking reference whose ticket versions should be listed.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "current_ticket_reference": "RT-000002",
+            "versions": [
+              {
+                "ticket_reference": "RT-000002",
+                "ticket_version": 2,
+                "case_reference": "RC-000001",
+                "booking_reference": "BK-4821",
+                "fleet_number": "AC-07",
+                "status": "issued",
+                "returned_at": "2026-07-25T17:42:00-07:00",
+                "received_at": "2026-07-25T18:10:00-07:00",
+                "odometer_miles": 41503.2,
+                "fuel_level_percent": 62,
+                "cleanliness_grade": "normal_use",
+                "condition_codes": [
+                  "scratch",
+                  "trash_left"
+                ],
+                "condition_summary": "normal_use; condition: scratch, trash_left",
+                "fault_reported": true,
+                "fault_summary": "2 fault(s) reported: brakes, tires_wheels",
+                "fault_references": [
+                  "FLT-000001",
+                  "FLT-000002"
+                ],
+                "return_yard_code": "AC_MAIN",
+                "notes": "Returned to main lot, key fob in lockbox.",
+                "issued_at": "2026-07-25T18:10:00-07:00",
+                "supersedes_ticket_reference": "RT-000001",
+                "superseded_by_ticket_reference": null,
+                "correction_reason": "Odometer mistyped; front tyre sidewall scuff found while cleaning.",
+                "voided_at": null,
+                "void_reason": null
+              }
+            ],
+            "total_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_selector",
+              "message": "Supply ticket_reference or booking_reference.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_return_ticket",
+      "goal": "Freezes an open case into the immutable return ticket that BookingBoard mirrors and ChargeSheet settles from; this is the single moment a return and its faults become visible outside ReturnBay.",
+      "behavior": "Preconditions: case status open with returned_at, odometer_miles, fuel_level_percent and cleanliness_grade present. Creates ReturnTicket version 1 with a new ticket_reference (RT-000001 style), status issued, received_at and issued_at from the current clock, condition_summary and fault_summary derived from the case values and its active fault observations, fault_reported set from those observations (never from a caller flag), and fault_references listing active faults only; sets the case to issued with issued_ticket_reference, bumps revision and appends a ticket_issued ReturnEvent, so writes is true. Re-checks the odometer against the fleet baseline excluding voided and superseded versions. Refuses when the case is not open (case_not_open), when a required observation is absent (missing_observations naming the field), when the odometer is below the current baseline (odometer_below_baseline), and when the booking already has a current ticket (booking_has_current_ticket — correct or void that ticket first). A ticket with a fault always issues; ReturnBay states no severity or hold.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case holding returned_at, odometer_miles, fuel_level_percent and cleanliness_grade; its status becomes issued.",
+          "name": "case_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_reference": "RT-000001",
+            "ticket_version": 1,
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "issued",
+            "returned_at": "2026-07-25T17:42:00-07:00",
+            "received_at": "2026-07-25T17:45:10-07:00",
+            "odometer_miles": 41530.2,
+            "fuel_level_percent": 62,
+            "cleanliness_grade": "normal_use",
+            "condition_codes": [
+              "scratch",
+              "trash_left"
+            ],
+            "condition_summary": "normal_use; condition: scratch, trash_left",
+            "fault_reported": true,
+            "fault_summary": "1 fault(s) reported: brakes",
+            "fault_references": [
+              "FLT-000001"
+            ],
+            "return_yard_code": "AC_MAIN",
+            "notes": "Returned to main lot, key fob in lockbox.",
+            "issued_at": "2026-07-25T17:45:10-07:00",
+            "supersedes_ticket_reference": null,
+            "superseded_by_ticket_reference": null,
+            "correction_reason": null,
+            "voided_at": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "missing_observations",
+              "message": "Case RC-000001 cannot be issued: odometer_miles is not recorded.",
+              "field": "odometer_miles"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_cases",
+      "goal": "Lets the attendant find check-in cases and their case references by booking reference, fleet number, status or returned-date range, including the case opened for a vehicle still on the lot.",
+      "behavior": "Pure read over ReturnCase records, newest opened_at first, paginated with page (default 1) and per_page (default 20, maximum 100), so writes is false. All filters are optional and combine with AND; returned_from and returned_to compare against the case's business returned_at date in America/Los_Angeles, and cases without returned_at are excluded when either bound is supplied. Returns a rows array of case summaries plus page, per_page and total_count. Unknown status values are refused (unknown_status).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact BookingBoard booking reference to filter on.",
+          "nullable": true,
+          "name": "booking_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact VehicleYard fleet number to filter on.",
+          "nullable": true,
+          "name": "fleet_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One case status: open, issued, discarded or voided.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the case's returned_at date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "returned_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the case's returned_at date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "returned_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number, default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page from 1 to 100, default 20.",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "rows": [
+              {
+                "case_reference": "RC-000001",
+                "booking_reference": "BK-4821",
+                "fleet_number": "AC-07",
+                "status": "issued",
+                "return_yard_code": "AC_MAIN",
+                "opened_at": "2026-07-25T17:30:05-07:00",
+                "updated_at": "2026-07-25T17:45:10-07:00",
+                "returned_at": "2026-07-25T17:42:00-07:00",
+                "odometer_miles": 41530.2,
+                "fuel_level_percent": 62,
+                "cleanliness_grade": "normal_use",
+                "issued_ticket_reference": "RT-000001",
+                "fault_count": 1
+              }
+            ],
+            "page": 1,
+            "per_page": 20,
+            "total_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_status",
+              "message": "status must be one of open, issued, discarded, voided.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_return_events",
+      "goal": "Returns the append-only event trail for a case or ticket so a corrected odometer, replaced return time, withdrawn fault or voided ticket can be explained to BookingBoard, ChargeSheet and ServiceBay.",
+      "behavior": "Pure read, so writes is false; supply exactly one of case_reference or ticket_reference (missing_selector when neither, ambiguous_selector when both). Returns events oldest first with event_reference, subject_reference, subject_type, event_type, occurred_at, reason and changed_fields objects holding field, prior and new values. For a ticket_reference the trail includes the case's ticket_issued, ticket_corrected and ticket_voided events for that version. Refuses when the subject is unknown (case_not_found / ticket_not_found).",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case whose trail should be listed.",
+          "nullable": true,
+          "name": "case_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ticket version whose trail should be listed.",
+          "nullable": true,
+          "name": "ticket_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject_reference": "RC-000001",
+            "events": [
+              {
+                "event_reference": "EV-000003",
+                "subject_reference": "RC-000001",
+                "subject_type": "case",
+                "event_type": "case_updated",
+                "occurred_at": "2026-07-25T17:43:12-07:00",
+                "reason": null,
+                "changed_fields": [
+                  {
+                    "field": "odometer_miles",
+                    "prior": 41350.2,
+                    "new": 41530.2
+                  }
+                ]
+              }
+            ],
+            "total_count": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ambiguous_selector",
+              "message": "Supply either case_reference or ticket_reference, not both.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_return_case",
+      "goal": "Starts a check-in for a returning vehicle using the booking reference handed over by BookingBoard and the fleet number that left the yard, producing the case_reference that every other case-scoped tool needs.",
+      "behavior": "Creates a ReturnCase with status open, a fresh case_reference (RC-000001 style), opened_at and updated_at from the current clock, revision 1, the copied booking_reference and fleet_number, and return_yard_code (default AC_MAIN); appends a case_opened ReturnEvent, so writes is true. Refuses when booking_reference or fleet_number is missing or blank (blank_identifier), when that booking reference already has an open case or a current issued ticket (booking_already_open / booking_has_current_ticket), when that fleet number already has an open case (fleet_already_open), and when return_yard_code is not in the yard catalogue (unknown_yard_code). A fleet number may have many tickets over time; only an open case blocks a new one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque BookingBoard booking reference for the trip being checked in.",
+          "name": "booking_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque VehicleYard fleet number of the vehicle that was released, e.g. AC-07.",
+          "name": "fleet_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return point code from get_return_reference_data; defaults to AC_MAIN.",
+          "nullable": true,
+          "name": "return_yard_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "open",
+            "return_yard_code": "AC_MAIN",
+            "opened_at": "2026-07-25T17:30:05-07:00",
+            "updated_at": "2026-07-25T17:30:05-07:00",
+            "revision": 1,
+            "returned_at": null,
+            "odometer_miles": null,
+            "fuel_level_percent": null,
+            "cleanliness_grade": null,
+            "condition_codes": [],
+            "notes": null,
+            "issued_ticket_reference": null,
+            "discarded_at": null,
+            "discard_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "fleet_already_open",
+              "message": "Fleet number AC-07 already has open return case RC-000001.",
+              "field": "fleet_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_return_fault",
+      "goal": "Records one mechanical or safety fault the attendant observed during check-in so ServiceBay can classify it and decide a maintenance hold; the return attendant states only what was seen.",
+      "behavior": "Adds an active FaultObservation with a fresh fault_reference (FLT-000001 style), recorded_at from the current clock and the supplied component_code, description, observed_at, vehicle_operable and warning_indicator_lit; appends a fault_recorded ReturnEvent and bumps the case revision and updated_at, so writes is true. Refuses when the case is not open (case_not_open — an issued ticket is changed only by correct_return_ticket), when component_code is not in the fault component catalogue (unknown_component_code), when description is blank (blank_description), and when observed_at is later than the current clock (observed_at_in_future). Records no severity, priority, repair estimate or hold decision.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case the observation belongs to.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Single component code from the fault component catalogue.",
+          "name": "component_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What the attendant saw, heard or felt; must not be blank.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "When the fault was observed, ISO 8601 with -07:00 offset; not later than the current clock.",
+          "format": "date-time",
+          "name": "observed_at",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the vehicle could still be driven; an observation, not a severity.",
+          "name": "vehicle_operable",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether a warning indicator was lit at the time of observation.",
+          "name": "warning_indicator_lit",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fault_reference": "FLT-000001",
+            "case_reference": "RC-000001",
+            "component_code": "brakes",
+            "description": "Grinding noise from the front right wheel under braking.",
+            "observed_at": "2026-07-25T17:40:00-07:00",
+            "vehicle_operable": true,
+            "warning_indicator_lit": true,
+            "recorded_at": "2026-07-25T17:44:30-07:00",
+            "status": "active",
+            "withdrawal_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "observed_at_in_future",
+              "message": "observed_at 2026-07-26T09:00:00-07:00 is later than the current clock.",
+              "field": "observed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_return_case",
+      "goal": "Records or fixes the observations the attendant read off the vehicle during check-in: actual return time, odometer, fuel/charge level, cleanliness grade, condition codes and notes.",
+      "behavior": "Partial edit of an open case only, so writes is true; only supplied fields change and each changed field appends one case_updated ReturnEvent carrying prior and new values, while updated_at and revision advance. Refuses when the case is not open (case_not_open for issued, discarded or voided), when no editable field is supplied (no_fields_supplied), when returned_at is later than the current clock (returned_at_in_future), when odometer_miles is below the fleet number's current baseline or outside odometer_bounds (odometer_below_baseline / odometer_out_of_bounds), when fuel_level_percent is outside 0-100 (fuel_level_out_of_range), and when cleanliness_grade, a condition code or return_yard_code is not in the catalogue (unknown_cleanliness_grade / unknown_condition_code / unknown_yard_code). condition_codes replaces the whole list. Never edits booking_reference, fleet_number or any timestamp other than the business returned_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case to edit, from open_return_case or list_return_cases.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Actual business return time, ISO 8601 with -07:00 offset; not later than the current clock. ReturnBay never judges lateness.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "returned_at",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Return odometer in miles; at or above the fleet number's current baseline and within the reference bounds.",
+          "nullable": true,
+          "name": "odometer_miles",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Fuel or charge level at return, whole percent 0 to 100.",
+          "nullable": true,
+          "name": "fuel_level_percent",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Grade code from the cleanliness catalogue.",
+          "nullable": true,
+          "name": "cleanliness_grade",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Full replacement list of catalogue condition codes; [] clears the list.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "condition_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text attendant remark, carried onto the issued ticket.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Return point code from the yard catalogue, replacing the value set at open.",
+          "nullable": true,
+          "name": "return_yard_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "open",
+            "return_yard_code": "AC_MAIN",
+            "opened_at": "2026-07-25T17:30:05-07:00",
+            "updated_at": "2026-07-25T17:43:12-07:00",
+            "revision": 2,
+            "returned_at": "2026-07-25T17:42:00-07:00",
+            "odometer_miles": 41530.2,
+            "fuel_level_percent": 62,
+            "cleanliness_grade": "normal_use",
+            "condition_codes": [
+              "scratch",
+              "trash_left"
+            ],
+            "notes": "Returned to main lot, key fob in lockbox.",
+            "issued_ticket_reference": null,
+            "discarded_at": null,
+            "discard_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "odometer_below_baseline",
+              "message": "odometer_miles 41200 is below the current baseline 41530.2 miles for fleet number AC-07; correct or void the earlier ticket first.",
+              "field": "odometer_miles"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_return_ticket",
+      "goal": "Terminally retracts a ticket recorded against the wrong booking reference or wrong fleet number so the correct vehicle or booking can be checked in, without deleting the evidence.",
+      "behavior": "Sets the current issued version to voided with voided_at from the current clock and the supplied void_reason, sets its case to voided, appends a ticket_voided ReturnEvent and leaves the row readable, so writes is true. The version stops counting toward the fleet odometer baseline, and because the booking no longer has a current ticket, open_return_case may start a fresh check-in for that booking reference. Refuses when reason is blank (blank_reason), when the ticket is already voided (ticket_already_voided), and when it is superseded (ticket_not_current — void the current version).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The current issued version to retract.",
+          "name": "ticket_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the ticket is retracted, e.g. wrong fleet number; must not be blank.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "ticket_reference": "RT-000001",
+            "ticket_version": 1,
+            "case_reference": "RC-000001",
+            "booking_reference": "BK-4821",
+            "fleet_number": "AC-07",
+            "status": "voided",
+            "returned_at": "2026-07-25T17:42:00-07:00",
+            "received_at": "2026-07-25T17:45:10-07:00",
+            "odometer_miles": 41530.2,
+            "fuel_level_percent": 62,
+            "cleanliness_grade": "normal_use",
+            "condition_codes": [
+              "scratch",
+              "trash_left"
+            ],
+            "condition_summary": "normal_use; condition: scratch, trash_left",
+            "fault_reported": true,
+            "fault_summary": "1 fault(s) reported: brakes",
+            "fault_references": [
+              "FLT-000001"
+            ],
+            "return_yard_code": "AC_MAIN",
+            "notes": "Returned to main lot, key fob in lockbox.",
+            "issued_at": "2026-07-25T17:45:10-07:00",
+            "supersedes_ticket_reference": null,
+            "superseded_by_ticket_reference": null,
+            "correction_reason": null,
+            "voided_at": "2026-07-25T18:20:00-07:00",
+            "void_reason": "Checked in against the wrong fleet number; vehicle was AC-09."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ticket_already_voided",
+              "message": "Ticket RT-000001 is already voided.",
+              "field": "ticket_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_fault_observation",
+      "goal": "Retires a fault entered in error while the case is still open, keeping the withdrawn observation readable so the trail shows what was retracted and why.",
+      "behavior": "Sets the observation status to withdrawn with the supplied reason, appends a fault_withdrawn ReturnEvent and bumps the case revision, so writes is true; the row remains readable in get_return_case and is excluded from every later ticket's fault_references and fault_summary. Refuses when the case is not open (case_not_open), when the fault does not belong to that case (fault_not_found), when the fault is already withdrawn (fault_already_withdrawn), and when reason is blank (blank_reason).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open case that holds the observation.",
+          "name": "case_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Fault to withdraw, from record_return_fault or get_return_case.",
+          "name": "fault_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the observation is retracted; must not be blank.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "fault_reference": "FLT-000001",
+            "case_reference": "RC-000001",
+            "component_code": "brakes",
+            "description": "Grinding noise from the front right wheel under braking.",
+            "observed_at": "2026-07-25T17:40:00-07:00",
+            "vehicle_operable": true,
+            "warning_indicator_lit": true,
+            "recorded_at": "2026-07-25T17:44:30-07:00",
+            "status": "withdrawn",
+            "withdrawal_reason": "Noise came from the adjacent vehicle, not AC-07."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "fault_already_withdrawn",
+              "message": "Fault FLT-000001 is already withdrawn.",
+              "field": "fault_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

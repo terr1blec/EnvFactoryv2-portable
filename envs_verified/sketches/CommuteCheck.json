@@ -1,0 +1,1337 @@
+{
+  "name": "CommuteCheck",
+  "description": "The regional travel-demand analyst's versioned door-to-door travel-time registry for Madison, Wisconsin: publishes numbered, immutable weekday-window profiles from a named neighborhood to a named workplace anchor with whole minutes per mode code, and serves a public read that a relocation adviser cites at an exact version.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "Neighborhood",
+      "role": "Exact-spelling origin-area registry key shared with ListingBoard and SearchDesk; profile identities resolve only against these registered names.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_neighborhood; read by list_places and get_reference_data; amended by update_neighborhood for the service note or service flag only; never deleted. Setting in_service=false blocks new publications for this origin but does not hide existing profile versions. Opening records: Marquette and Wingra.",
+      "fields": [
+        {
+          "name": "neighborhood_name",
+          "type": "string",
+          "description": "Exact unique origin name; spelling is preserved without normalization and is the shared key used by ListingBoard and SearchDesk."
+        },
+        {
+          "name": "in_service",
+          "type": "boolean",
+          "description": "True allows new publications for this origin; false blocks publish and supersede calls while leaving existing profile versions readable."
+        },
+        {
+          "name": "transit_service_note",
+          "type": "string",
+          "description": "Weekday bus-service basis for the neighborhood, such as 'Weekday Metro service modeled; no weekend or holiday service.'; returned by list_places."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the neighborhood was registered, in ISO 8601 date-time form."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last note or service-flag update, in ISO 8601 date-time form."
+        }
+      ]
+    },
+    {
+      "name": "DestinationAnchor",
+      "role": "Exact-spelling workplace-anchor registry key; profile identities resolve only against these registered names.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_destination_anchor; read by list_places; amended by update_destination_anchor for coordinates or service flag only; never deleted. Setting in_service=false blocks new publications for this anchor but does not hide existing profile versions. Opening record: Capitol Square, 22 E. Mifflin Street.",
+      "fields": [
+        {
+          "name": "anchor_name",
+          "type": "string",
+          "description": "Exact unique workplace-anchor name; spelling is preserved without normalization and is the shared key used by ListingBoard and SearchDesk."
+        },
+        {
+          "name": "latitude",
+          "type": "number",
+          "description": "WGS84 latitude in decimal degrees used only for modeling; corrected through update_destination_anchor."
+        },
+        {
+          "name": "longitude",
+          "type": "number",
+          "description": "WGS84 longitude in decimal degrees used only for modeling; corrected through update_destination_anchor."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Anchor time zone, fixed to America/Chicago for this Madison environment."
+        },
+        {
+          "name": "in_service",
+          "type": "boolean",
+          "description": "True allows new publications for this anchor; false blocks publish and supersede calls while leaving existing profile versions readable."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the anchor was registered, in ISO 8601 date-time form."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the last coordinate or service-flag update, in ISO 8601 date-time form."
+        }
+      ]
+    },
+    {
+      "name": "DepartureWindow",
+      "role": "Closed catalogue of named weekday departure windows; the only temporal key accepted by publication and public read.",
+      "visibility": "indirect",
+      "lifecycle": "Seeded reference data; read through get_reference_data; no create, update or retire tool. publish_travel_time_profile accepts only an existing active window; read_commute_time accepts any existing window code and returns window_not_modeled when no profile is published for it. Opening windows: WEEKDAY_0745, WEEKDAY_1200 and WEEKDAY_1715.",
+      "fields": [
+        {
+          "name": "window_code",
+          "type": "string",
+          "description": "Catalogue key such as WEEKDAY_0745; supplied by callers instead of a free-text time."
+        },
+        {
+          "name": "day_type",
+          "type": "string",
+          "description": "Weekday, saturday or sunday; copied into a profile identity and returned by read_commute_time."
+        },
+        {
+          "name": "start_local",
+          "type": "string",
+          "description": "Local America/Chicago window start in HH:MM form, such as 07:45."
+        },
+        {
+          "name": "end_local",
+          "type": "string",
+          "description": "Local America/Chicago window end in HH:MM form, such as 08:15."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "Window time zone, fixed to America/Chicago."
+        },
+        {
+          "name": "representative_departure_local",
+          "type": "string",
+          "description": "Local departure instant at which the typical figure is modeled, such as 07:45; returned to the consumer."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Active or retired; all seeded windows are active and publish accepts only active windows."
+        }
+      ]
+    },
+    {
+      "name": "TravelTimeProfileVersion",
+      "role": "One immutable, numbered publication of door-to-door travel minutes for a single identity (origin neighborhood, destination anchor, departure window); the public read serves exactly the one published version per identity.",
+      "visibility": "direct",
+      "lifecycle": "Created by publish_travel_time_profile (version 1 for a never-published identity, or the next number above the identity's highest version, including after a withdrawal) and by supersede_travel_time_profile (correction of a wrong figure, which flips the previously published version to superseded); ended by withdraw_profile_version, which sets withdrawn with a reason code and makes the public read miss. A withdrawn or superseded version stays readable through get_profile_version and list_profile_versions with its original figures and never returns to published; a corrected figure is always a new version, never an in-place edit. When a published version is superseded and the replacement is later withdrawn, the older superseded version does not revive and the identity has no published version.",
+      "fields": [
+        {
+          "name": "profile_version_reference",
+          "type": "string",
+          "description": "Opaque member-minted reference such as TTP-2026-0003, unique per publication and cited by consumers together with version_number."
+        },
+        {
+          "name": "origin_neighborhood_name",
+          "type": "string",
+          "description": "Exact registered neighborhood spelling copied into the identity; no normalization on read."
+        },
+        {
+          "name": "destination_anchor_name",
+          "type": "string",
+          "description": "Exact registered workplace-anchor spelling copied into the identity."
+        },
+        {
+          "name": "departure_window_code",
+          "type": "string",
+          "description": "Catalogue window code from DepartureWindow, such as WEEKDAY_0745."
+        },
+        {
+          "name": "day_type",
+          "type": "string",
+          "description": "Weekday, saturday or sunday, copied from the window's catalogue entry rather than supplied by the caller."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic integer starting at 1 per identity, never reused even after a withdrawal, so a saved citation stays unambiguous."
+        },
+        {
+          "name": "profile_status",
+          "type": "string",
+          "description": "Published, superseded or withdrawn; at most one published version exists per identity at any time."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant of publication, ISO 8601 date-time, equal to current_time at the publishing call."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version number this publication replaces; null for a first publication or a fresh publication after withdrawal."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version number that replaced this one when its status became superseded; null otherwise."
+        },
+        {
+          "name": "correction_reason",
+          "type": "string",
+          "description": "Analyst's stated reason supplied to supersede_travel_time_profile, readable on the replacement version; null for a first publication."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Wrong_anchor, wrong_window, duplicate_publication or bad_source_basis when withdrawn; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "UTC instant the version was withdrawn; null while published or superseded."
+        },
+        {
+          "name": "basis_note",
+          "type": "string",
+          "description": "How the typical figure was modeled, e.g. 'weekday Metro service and street network, modeled at 07:45 local; typical figure, not a promise about a single morning'."
+        },
+        {
+          "name": "coverage_note",
+          "type": "string",
+          "description": "Coverage statement returned with every read, e.g. 'weekday Metro service modeled at 07:45 local; no weekend or holiday service modeled'."
+        },
+        {
+          "name": "missing_window_note",
+          "type": "string",
+          "description": "Which windows or modes are not modeled; required whenever any mode estimate is not modeled, otherwise null."
+        },
+        {
+          "name": "mode_estimates",
+          "type": "array",
+          "description": "Exactly one ModeEstimate per shared mode code walk, bus, bike and drive, in that order."
+        }
+      ]
+    },
+    {
+      "name": "ModeEstimate",
+      "role": "The whole-minute figure or explicit not-covered state for one shared mode code inside a profile version; carries the null-versus-zero distinction consumers rely on.",
+      "visibility": "indirect",
+      "lifecycle": "Created only as a nested part of a publication or superseding version and immutable thereafter; read back through read_commute_time, get_profile_version and list_profile_versions. A wrong figure is corrected by a superseding version, never by editing the estimate.",
+      "fields": [
+        {
+          "name": "mode_code",
+          "type": "string",
+          "description": "One of the shared codes walk, bus, bike or drive; each appears exactly once per profile version."
+        },
+        {
+          "name": "minutes",
+          "type": "integer",
+          "description": "Whole minutes from origin neighborhood to anchor at the window's representative departure, 1 to 240 when modeled; null when the mode is not covered and never 0."
+        },
+        {
+          "name": "coverage_state",
+          "type": "string",
+          "description": "Modeled, no_service or area_not_covered; modeled requires minutes, the other two require null minutes."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short explanation for a not-covered mode, such as 'no weekend Metro service modeled'; null when modeled."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "check_window_coverage",
+      "goal": "Pre-check before saving a comparison: tells the adviser which departure windows currently have a published profile for one neighborhood-to-anchor pair, so a lookup is not wasted on a window_not_modeled miss.",
+      "behavior": "Takes only names, never a listing, tenant or budget. Preconditions: origin_neighborhood_name and destination_anchor_name resolve exactly (else refusal unknown_neighborhood / unknown_anchor). Returns the pair with coverage_state covered or not_covered and modeled_windows listing every window that currently has a published version, each with window_code, day_type, local window times and the current profile_version_reference and version_number; unmodeled_windows lists active catalogue windows with no published version. A pair with no published version returns coverage_state not_covered and empty modeled_windows rather than an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered neighborhood name, e.g. 'Wingra'.",
+          "name": "origin_neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact registered anchor name, e.g. 'Capitol Square, 22 E. Mifflin Street'.",
+          "name": "destination_anchor_name",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "origin_neighborhood_name": "Wingra",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "coverage_state": "covered",
+            "modeled_windows": [
+              {
+                "window_code": "WEEKDAY_0745",
+                "day_type": "weekday",
+                "start_local": "07:45",
+                "end_local": "08:15",
+                "profile_version_reference": "TTP-2026-0004",
+                "version_number": 1
+              }
+            ],
+            "unmodeled_windows": [
+              {
+                "window_code": "WEEKDAY_1200",
+                "day_type": "weekday",
+                "start_local": "12:00",
+                "end_local": "12:30"
+              },
+              {
+                "window_code": "WEEKDAY_1715",
+                "day_type": "weekday",
+                "start_local": "17:15",
+                "end_local": "17:45"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_anchor",
+              "message": "No destination anchor is registered under that exact name.",
+              "field": "destination_anchor_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_profile_version",
+      "goal": "Reads one exact profile version by its reference, including superseded and withdrawn versions, so an analyst or an adviser holding a stale citation can see its original figures and what replaced it.",
+      "behavior": "Preconditions: profile_version_reference resolves to a stored version (else refusal unknown_version). Returns the full version record with its original mode_estimates, profile_status, published_at, supersedes_version_number, superseded_by_version_number, correction_reason, withdrawal_reason_code and withdrawn_at, plus supersession_chain listing the identity's versions in ascending order with reference, version_number, profile_status and published_at so the caller can see the current published version and every retired one. A withdrawn or superseded version is returned in full rather than hidden; an unknown reference is refused and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque version reference such as TTP-2026-0003, as cited by a consumer or returned by list_profile_versions.",
+          "name": "profile_version_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_version_reference": "TTP-2026-0003",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_0745",
+            "day_type": "weekday",
+            "version_number": 1,
+            "profile_status": "superseded",
+            "published_at": "2026-07-20T14:05:00+00:00",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": 2,
+            "correction_reason": null,
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "coverage_note": "weekday Metro service modeled at 07:45 local; no weekend or holiday service modeled",
+            "mode_estimates": [
+              {
+                "mode_code": "walk",
+                "minutes": 28,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bus",
+                "minutes": 12,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bike",
+                "minutes": 9,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "drive",
+                "minutes": 7,
+                "coverage_state": "modeled",
+                "note": null
+              }
+            ],
+            "supersession_chain": [
+              {
+                "profile_version_reference": "TTP-2026-0003",
+                "version_number": 1,
+                "profile_status": "superseded",
+                "published_at": "2026-07-20T14:05:00+00:00"
+              },
+              {
+                "profile_version_reference": "TTP-2026-0007",
+                "version_number": 2,
+                "profile_status": "published",
+                "published_at": "2026-07-22T16:40:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "No profile version exists under that reference.",
+              "field": "profile_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the analyst and any citing consumer the closed catalogues a publication or read must use: mode codes, departure windows with day types and local times, coverage states, withdrawal reason codes, day types, the timezone and the whole-minute rules.",
+      "behavior": "Pure read of seeded reference data; no parameters. Returns mode_codes in the fixed shared order walk, bus, bike, drive; departure_windows with window_code, day_type, start_local, end_local, representative_departure_local, timezone and status; coverage_states; withdrawal_reason_codes; day_types; timezone America/Chicago; minute_minimum 1 and minute_maximum 240 for modeled figures; rounding_rule 'nearest whole minute, floor of 1 for a routed mode'; profile_reference_format. The windows WEEKDAY_1200 and WEEKDAY_1715 are listed as active catalogue entries with no profile published, which is how a caller discovers a window_not_modeled miss.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timezone": "America/Chicago",
+            "mode_codes": [
+              "walk",
+              "bus",
+              "bike",
+              "drive"
+            ],
+            "day_types": [
+              "weekday",
+              "saturday",
+              "sunday"
+            ],
+            "coverage_states": [
+              "modeled",
+              "no_service",
+              "area_not_covered"
+            ],
+            "withdrawal_reason_codes": [
+              "wrong_anchor",
+              "wrong_window",
+              "duplicate_publication",
+              "bad_source_basis"
+            ],
+            "departure_windows": [
+              {
+                "window_code": "WEEKDAY_0745",
+                "day_type": "weekday",
+                "start_local": "07:45",
+                "end_local": "08:15",
+                "representative_departure_local": "07:45",
+                "timezone": "America/Chicago",
+                "status": "active"
+              },
+              {
+                "window_code": "WEEKDAY_1200",
+                "day_type": "weekday",
+                "start_local": "12:00",
+                "end_local": "12:30",
+                "representative_departure_local": "12:00",
+                "timezone": "America/Chicago",
+                "status": "active"
+              }
+            ],
+            "minute_minimum": 1,
+            "minute_maximum": 240,
+            "rounding_rule": "nearest whole minute; floor of 1 for a routed mode"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "reference_data_unavailable",
+              "message": "Reference data could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_places",
+      "goal": "Discovery route for the registered origin neighborhoods and workplace anchors, so an analyst can find the exact name to publish against and an adviser can confirm how a neighborhood or anchor is spelled before a public read.",
+      "behavior": "Pure read over the Neighborhood and DestinationAnchor registries. Optional kind filters to neighborhoods, anchors or both (default all). Optional name_query is a case-insensitive substring match only for finding candidates; it never normalizes or renames a returned name. Returns places with exact stored names, kind, in_service and service note or coordinates plus total count. An empty registry or an unmatched query returns an empty places array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restricts results to 'neighborhood', 'anchor' or 'all'; defaults to 'all'.",
+          "enum": [
+            "neighborhood",
+            "anchor",
+            "all",
+            null
+          ],
+          "nullable": true,
+          "name": "kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional case-insensitive substring used only to narrow the list; it never normalizes or renames a returned name.",
+          "nullable": true,
+          "name": "name_query",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 3,
+            "places": [
+              {
+                "kind": "neighborhood",
+                "neighborhood_name": "Marquette",
+                "in_service": true,
+                "transit_service_note": "Weekday Metro service modeled; no weekend or holiday service."
+              },
+              {
+                "kind": "anchor",
+                "anchor_name": "Capitol Square, 22 E. Mifflin Street",
+                "in_service": true,
+                "latitude": 43.0746,
+                "longitude": -89.3844,
+                "timezone": "America/Chicago"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "kind must be one of neighborhood, anchor, all.",
+              "field": "kind"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_profile_versions",
+      "goal": "Lists profile versions across identities with optional filters, giving the analyst an audit trail and giving a consumer the 'which version is current' path when a saved citation looks stale.",
+      "behavior": "Pure read over stored versions, newest publication first. Optional filters origin_neighborhood_name, destination_anchor_name, departure_window_code and profile_status (published|superseded|withdrawn) combine with AND; names must match exactly when supplied and an unmatched filter yields an empty array rather than an error. current_only restricts rows to published versions. limit defaults to 50 and accepts 1-200; offset defaults to 0; an out-of-range limit is refused. Each row carries reference, identity fields, day_type, version_number, profile_status, published_at, supersession and withdrawal links and the four mode minutes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact neighborhood name filter; omitted means any origin.",
+          "nullable": true,
+          "name": "origin_neighborhood_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact anchor name filter; omitted means any anchor.",
+          "nullable": true,
+          "name": "destination_anchor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Window code filter; omitted means any window.",
+          "nullable": true,
+          "name": "departure_window_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of published, superseded, withdrawn; omitted means any status.",
+          "enum": [
+            "published",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "profile_status",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "True restricts rows to published versions; defaults to false.",
+          "nullable": true,
+          "name": "current_only",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of rows to skip; defaults to 0.",
+          "nullable": true,
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 2,
+            "limit": 50,
+            "offset": 0,
+            "versions": [
+              {
+                "profile_version_reference": "TTP-2026-0007",
+                "origin_neighborhood_name": "Marquette",
+                "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+                "departure_window_code": "WEEKDAY_0745",
+                "day_type": "weekday",
+                "version_number": 2,
+                "profile_status": "published",
+                "published_at": "2026-07-22T16:40:00+00:00",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "withdrawal_reason_code": null,
+                "mode_estimates": [
+                  {
+                    "mode_code": "walk",
+                    "minutes": 28,
+                    "coverage_state": "modeled",
+                    "note": null
+                  },
+                  {
+                    "mode_code": "bus",
+                    "minutes": 16,
+                    "coverage_state": "modeled",
+                    "note": null
+                  },
+                  {
+                    "mode_code": "bike",
+                    "minutes": 9,
+                    "coverage_state": "modeled",
+                    "note": null
+                  },
+                  {
+                    "mode_code": "drive",
+                    "minutes": 7,
+                    "coverage_state": "modeled",
+                    "note": null
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_parameter",
+              "message": "limit must be between 1 and 200.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_travel_time_profile",
+      "goal": "Publishes the first travel-time profile version for a neighborhood-to-anchor window identity so advisers can read and cite whole-minute door-to-door figures for walk, bus, bike and drive.",
+      "behavior": "Preconditions: origin_neighborhood_name and destination_anchor_name resolve exactly to in-service registry records (else unknown_neighborhood, unknown_anchor or place_not_in_service); departure_window_code exists and is active (else unknown_window_code or window_retired); mode_estimates holds exactly one entry per shared mode code walk, bus, bike, drive with no unknown or duplicate code; a modeled entry carries an integer minutes from 1 to 240, while a no_service or area_not_covered entry carries minutes null and a non-blank note; basis_note and coverage_note are non-blank; missing_window_note is required when any entry is not modeled. If the identity already has a published version the call is refused with profile_already_published and must use supersede_travel_time_profile. Effect: day_type is copied from the window catalogue, version_number is 1 for an identity with no versions and otherwise one greater than its highest version number (a withdrawn-only identity gets a fresh publication, not a resurrection), supersedes_version_number is null, profile_status is published, published_at is current_time, and a new profile_version_reference is minted. Returns the complete new version; the public read then serves it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered neighborhood name, matched without normalization, e.g. 'Marquette'.",
+          "name": "origin_neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact registered anchor name, e.g. 'Capitol Square, 22 E. Mifflin Street'.",
+          "name": "destination_anchor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active window code from get_reference_data, e.g. WEEKDAY_0745.",
+          "name": "departure_window_code",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Four objects, one per mode code walk, bus, bike, drive, each with mode_code, minutes (whole integer 1-240, or null when not modeled), coverage_state (modeled|no_service|area_not_covered) and note (required when not modeled).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "mode_estimates",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank statement of how the typical figure was modeled.",
+          "name": "basis_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank coverage statement returned with every read.",
+          "name": "coverage_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Which windows or modes are not modeled; required when any mode estimate is not modeled.",
+          "nullable": true,
+          "name": "missing_window_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_version_reference": "TTP-2026-0003",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_0745",
+            "day_type": "weekday",
+            "version_number": 1,
+            "profile_status": "published",
+            "published_at": "2026-07-20T14:05:00+00:00",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "withdrawal_reason_code": null,
+            "basis_note": "weekday Metro service and street network, modeled at 07:45 local",
+            "coverage_note": "weekday Metro service modeled at 07:45 local; no weekend or holiday service modeled",
+            "missing_window_note": null,
+            "mode_estimates": [
+              {
+                "mode_code": "walk",
+                "minutes": 28,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bus",
+                "minutes": 12,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bike",
+                "minutes": 9,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "drive",
+                "minutes": 7,
+                "coverage_state": "modeled",
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "profile_already_published",
+              "message": "This identity already has a published version; use supersede_travel_time_profile to correct its figures.",
+              "field": "departure_window_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_commute_time",
+      "goal": "The public read an adviser cites: resolves one neighborhood name, one workplace anchor and one departure window to the currently published profile version with whole-minute figures per mode, so a saved comparison can record the exact version it read.",
+      "behavior": "Takes only names, a window code and an optional day type; it has no field for a tenant, household, listing, budget, rent or move date. Preconditions: origin_neighborhood_name and destination_anchor_name resolve exactly to registered records (else refusal unknown_neighborhood / unknown_anchor) and departure_window_code exists in the catalogue (else refusal unknown_window_code); a supplied day_type must equal the window's day_type (else refusal window_day_type_mismatch). When the identity has a published version, returns it with its names exactly as registered, day_type, window local times and representative departure, profile_version_reference, version_number, published_at, the four mode entries with minutes (null never 0) and coverage_state, coverage_note, missing_window_note and basis_note. When the window is in the catalogue but no version was ever published for that neighborhood, anchor and window, returns the coded miss window_not_modeled; when versions exist but none is published (all withdrawn), returns no_published_profile. Both misses name the windows actually modeled with a published version for that neighborhood-to-anchor pair, so the caller can choose a covered window; a miss never returns minutes and is never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered neighborhood name as the listing publisher spells it, e.g. 'Marquette'; matched without normalization.",
+          "name": "origin_neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact workplace-anchor name, e.g. 'Capitol Square, 22 E. Mifflin Street'.",
+          "name": "destination_anchor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Named window code from get_reference_data, e.g. WEEKDAY_0745; free-text times are not accepted.",
+          "name": "departure_window_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional weekday, saturday or sunday check; when supplied it must match the window's own day type.",
+          "enum": [
+            "weekday",
+            "saturday",
+            "sunday",
+            null
+          ],
+          "nullable": true,
+          "name": "day_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "result": "published_profile",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_0745",
+            "day_type": "weekday",
+            "start_local": "07:45",
+            "end_local": "08:15",
+            "representative_departure_local": "07:45",
+            "timezone": "America/Chicago",
+            "profile_version_reference": "TTP-2026-0003",
+            "version_number": 1,
+            "published_at": "2026-07-20T14:05:00+00:00",
+            "mode_estimates": [
+              {
+                "mode_code": "walk",
+                "minutes": 28,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bus",
+                "minutes": 12,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bike",
+                "minutes": 9,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "drive",
+                "minutes": 7,
+                "coverage_state": "modeled",
+                "note": null
+              }
+            ],
+            "coverage_note": "weekday Metro service modeled at 07:45 local; no weekend or holiday service modeled",
+            "missing_window_note": null,
+            "basis_note": "weekday Metro service and street network, modeled at 07:45 local"
+          }
+        },
+        {
+          "label": "miss",
+          "return": {
+            "result": "window_not_modeled",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_1200",
+            "modeled_windows": [
+              {
+                "window_code": "WEEKDAY_0745",
+                "day_type": "weekday",
+                "profile_version_reference": "TTP-2026-0003",
+                "version_number": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_neighborhood",
+              "message": "No neighborhood is registered under that exact name.",
+              "field": "origin_neighborhood_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_destination_anchor",
+      "goal": "Registers a new workplace anchor with its modeling coordinates, minting the exact anchor spelling that listings and commute lookups must cite.",
+      "behavior": "Preconditions: anchor_name is 1 to 120 characters of non-blank text; latitude between -90 and 90 and longitude between -180 and 180; timezone, when supplied, must be America/Chicago (the only supported zone) and otherwise defaults to it. Refuses a name whose punctuation-and-whitespace-normalized, case-folded form equals an existing anchor's (duplicate_place_name). On success stores the name exactly as supplied, sets in_service true, stamps created_at and updated_at with current_time and returns the stored record, which then resolves in list_places, publish_travel_time_profile and read_commute_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact workplace-anchor name, 1-120 characters of non-blank text, e.g. 'Capitol Square, 22 E. Mifflin Street'; stored and returned unnormalized.",
+          "name": "anchor_name",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "WGS84 latitude in decimal degrees, -90 to 90, used only for modeling.",
+          "name": "latitude",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "WGS84 longitude in decimal degrees, -180 to 180, used only for modeling.",
+          "name": "longitude",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only 'America/Chicago' is accepted; omitted defaults to America/Chicago.",
+          "nullable": true,
+          "name": "timezone",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "latitude": 43.0746,
+            "longitude": -89.3844,
+            "timezone": "America/Chicago",
+            "in_service": true,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_place_name",
+              "message": "An anchor with a matching spelling is already registered.",
+              "field": "anchor_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_neighborhood",
+      "goal": "Registers a new origin neighborhood so a listing's neighborhood name can be published against without free-text drift, minting the exact spelling the shared catalogue expects.",
+      "behavior": "Preconditions: neighborhood_name is 1 to 80 characters of non-blank text and transit_service_note is non-blank. Refuses a name whose punctuation-and-whitespace-normalized, case-folded form equals an existing neighborhood's, so near-duplicate spellings such as 'marquette ' or 'Wingra Terrace' vs 'wingra  terrace' cannot both exist (error duplicate_place_name); a different name is accepted even if it is merely similar. On success stores the name exactly as supplied, sets in_service true, stamps created_at and updated_at with current_time, and returns the stored record. The new name immediately resolves in list_places, publish_travel_time_profile and read_commute_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact origin-area name, 1-80 characters of non-blank text, stored and returned without normalization.",
+          "name": "neighborhood_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank weekday bus-service basis for the neighborhood.",
+          "name": "transit_service_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "neighborhood_name": "Nakoma",
+            "in_service": true,
+            "transit_service_note": "Weekday Metro service modeled; no weekend or holiday service.",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T14:00:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_place_name",
+              "message": "A neighborhood with a matching spelling is already registered.",
+              "field": "neighborhood_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_travel_time_profile",
+      "goal": "Corrects the figures or notes of an already-published profile by publishing the next numbered version of the same identity, so a consumer holding the old version keeps readable evidence while new reads get the corrected minutes.",
+      "behavior": "Preconditions: profile_version_reference resolves to a version whose profile_status is published (else version_not_published) — the identity, origin, anchor and window are taken from that version, so a correction cannot drift to another identity; the origin and anchor must still be in service (place_not_in_service) and the window active (window_retired); mode_estimates, basis_note, coverage_note and missing_window_note follow the same validation as publish_travel_time_profile; correction_reason is non-blank. Effect: a new version is stored with version_number one greater than the identity's highest existing version, profile_status published, published_at = current_time, supersedes_version_number = the cited version's number and correction_reason stored; the cited version becomes superseded with superseded_by_version_number set to the new number and keeps all its original figures. Returns the new version, which the public read then serves. No other identity or version is touched, and a caller cannot supersede a withdrawn version (publish a fresh version instead).",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the currently published version being corrected, as returned by read_commute_time or list_profile_versions.",
+          "name": "profile_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-blank statement of why the figures or notes change.",
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Replacement set of four entries, one per mode code walk, bus, bike, drive, each with mode_code, minutes (whole integer 1-240 or null), coverage_state and note (required when not modeled).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "mode_estimates",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement non-blank modeling basis note.",
+          "name": "basis_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement non-blank coverage statement.",
+          "name": "coverage_note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Which windows or modes are not modeled; required when any mode estimate is not modeled.",
+          "nullable": true,
+          "name": "missing_window_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_version_reference": "TTP-2026-0007",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_0745",
+            "day_type": "weekday",
+            "version_number": 2,
+            "profile_status": "published",
+            "published_at": "2026-07-22T16:40:00+00:00",
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null,
+            "correction_reason": "bus figure modeled from a discontinued route",
+            "withdrawal_reason_code": null,
+            "withdrawn_at": null,
+            "coverage_note": "weekday Metro service modeled at 07:45 local; no weekend or holiday service modeled",
+            "missing_window_note": null,
+            "mode_estimates": [
+              {
+                "mode_code": "walk",
+                "minutes": 28,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bus",
+                "minutes": 16,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bike",
+                "minutes": 9,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "drive",
+                "minutes": 7,
+                "coverage_state": "modeled",
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_not_published",
+              "message": "Only a published version can be superseded; publish a fresh version for a withdrawn identity.",
+              "field": "profile_version_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_destination_anchor",
+      "goal": "Amends an anchor's modeling coordinates or service flag, letting the analyst fix a misplaced point or stop new publications for a retired anchor while keeping existing versions readable.",
+      "behavior": "Preconditions: anchor_name resolves exactly; at least one of latitude, longitude or in_service is supplied, and supplied coordinates must be in range. Updates only the supplied fields, never the stored spelling, and stamps updated_at with current_time. Setting in_service false makes publish_travel_time_profile and supersede_travel_time_profile refuse that anchor with place_not_in_service while existing versions stay readable; true restores publication. Returns the amended record; an unknown name is refused and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered anchor name, as returned by list_places.",
+          "name": "anchor_name",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement WGS84 latitude, -90 to 90; omitted leaves the current value.",
+          "nullable": true,
+          "name": "latitude",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement WGS84 longitude, -180 to 180; omitted leaves the current value.",
+          "nullable": true,
+          "name": "longitude",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "False blocks new publications for the anchor while existing profile versions stay readable; omitted leaves the current flag unchanged.",
+          "nullable": true,
+          "name": "in_service",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "latitude": 43.0746,
+            "longitude": -89.3844,
+            "timezone": "America/Chicago",
+            "in_service": true,
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T15:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_anchor",
+              "message": "No destination anchor is registered under that exact name.",
+              "field": "anchor_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_neighborhood",
+      "goal": "Amends a registered neighborhood's transit-service note or service flag, letting the analyst retire a mis-spelled or out-of-service origin so it can no longer receive new publications while its existing versions stay readable.",
+      "behavior": "Preconditions: neighborhood_name resolves exactly; at least one of transit_service_note or in_service is supplied. Updates only the supplied fields, leaves the stored spelling unchanged, and stamps updated_at with current_time. Setting in_service false makes publish_travel_time_profile and supersede_travel_time_profile refuse that origin with place_not_in_service while existing profile versions remain readable; setting it back to true restores publication. Returns the amended record. An unknown name is refused and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact registered origin name, as returned by list_places.",
+          "name": "neighborhood_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement weekday bus-service note; omitted leaves the current note unchanged.",
+          "nullable": true,
+          "name": "transit_service_note",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "False blocks new publications for the origin while existing profile versions stay readable; omitted leaves the current flag unchanged.",
+          "nullable": true,
+          "name": "in_service",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "neighborhood_name": "Nakoma",
+            "in_service": false,
+            "transit_service_note": "Weekday Metro service modeled; no weekend or holiday service.",
+            "created_at": "2026-07-20T14:00:00+00:00",
+            "updated_at": "2026-07-20T15:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_neighborhood",
+              "message": "No neighborhood is registered under that exact name.",
+              "field": "neighborhood_name"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_profile_version",
+      "goal": "Retires a wrong or duplicate published figure with a reason code so the public read stops serving it, without deleting the evidence or blocking a corrected publication under the same or a corrected identity.",
+      "behavior": "Preconditions: profile_version_reference resolves to a version that is not already withdrawn (else version_already_withdrawn) and withdrawal_reason_code is one of wrong_anchor, wrong_window, duplicate_publication, bad_source_basis. Effect: profile_status becomes withdrawn, withdrawn_at = current_time, withdrawal_reason_code stored, and if the version was published it is no longer served by read_commute_time; the identity then has no published version until a fresh publish_travel_time_profile mints the next version number, which starts a new publication rather than reviving the withdrawn figures. Withdrawing a superseded version is allowed and changes no other version. Returns the withdrawn record with its figures intact.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the version to retire, as returned by read_commute_time, get_profile_version or list_profile_versions.",
+          "name": "profile_version_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_anchor, wrong_window, duplicate_publication, bad_source_basis.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "profile_version_reference": "TTP-2026-0003",
+            "origin_neighborhood_name": "Marquette",
+            "destination_anchor_name": "Capitol Square, 22 E. Mifflin Street",
+            "departure_window_code": "WEEKDAY_0745",
+            "version_number": 1,
+            "profile_status": "withdrawn",
+            "published_at": "2026-07-20T14:05:00+00:00",
+            "withdrawn_at": "2026-07-21T15:00:00+00:00",
+            "withdrawal_reason_code": "wrong_anchor",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "mode_estimates": [
+              {
+                "mode_code": "walk",
+                "minutes": 28,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bus",
+                "minutes": 12,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "bike",
+                "minutes": 9,
+                "coverage_state": "modeled",
+                "note": null
+              },
+              {
+                "mode_code": "drive",
+                "minutes": 7,
+                "coverage_state": "modeled",
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_already_withdrawn",
+              "message": "This version is already withdrawn.",
+              "field": "profile_version_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

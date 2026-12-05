@@ -1,0 +1,3130 @@
+{
+  "name": "CoachDesk",
+  "description": "The coach's session-planning desk for the Elmridge Running Club. The coach mirrors a shared GoalBoard progress-summary version and an EventCalendar event reference, stages and publishes a numbered session plan (workout, intensity, notes), then revises or cancels it as the planning basis changes, exposing the stable session reference and handoff fields ReminderDesk uses.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CoachProfile",
+      "role": "The single signed-in coach this desk serves; supplies the coach_reference that every incoming share must be addressed to, plus the club, time-zone and location context used on every read.",
+      "visibility": "direct",
+      "lifecycle": "Fixed record present at opening, read by get_coach_profile and echoed by get_reference_data; never created, edited or deleted through a tool. record_shared_summary, save_session_draft, publish_session and revise_session compare its coach_reference against a share's shared_with_coach_reference.",
+      "fields": [
+        {
+          "name": "coach_reference",
+          "type": "string",
+          "description": "Opaque coach identifier (for example coach_elmridge_0001); the value a GoalBoard share's shared_with_coach_reference must equal."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Coach name shown in readbacks and on published revisions."
+        },
+        {
+          "name": "club_name",
+          "type": "string",
+          "description": "Fixed as Elmridge Running Club."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York; every local date and time on this desk is expressed in this zone."
+        },
+        {
+          "name": "home_location",
+          "type": "string",
+          "description": "Elmridge, Massachusetts, USA."
+        }
+      ]
+    },
+    {
+      "name": "SharedSummaryMirror",
+      "role": "The coach's read-only copy of one GoalBoard summary share and the exact summary version it names; the only evidence a session plan may cite.",
+      "visibility": "direct",
+      "lifecycle": "Created and refreshed only by record_shared_summary (a withdrawal notice re-records an existing share_reference with status withdrawn). Read by get_shared_summary and list_shared_summaries. Sessions cite it through planning_share_reference / planning_summary_reference / planning_summary_version; supersession or withdrawal flips those sessions to a stale planning_basis_status. Rows are never deleted; a superseded or withdrawn share stays readable.",
+      "fields": [
+        {
+          "name": "share_reference",
+          "type": "string",
+          "description": "Opaque GoalBoard share identifier; the key for get_shared_summary and the value sessions store as planning_share_reference."
+        },
+        {
+          "name": "summary_reference",
+          "type": "string",
+          "description": "GoalBoard summary version family; a superseding version normally carries a new summary_reference."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Version within the summary_reference family; must increase per summary_reference."
+        },
+        {
+          "name": "member_reference",
+          "type": "string",
+          "description": "Runner whose entries the summary covers; becomes the session's planning_member_reference."
+        },
+        {
+          "name": "shared_with_coach_reference",
+          "type": "string",
+          "description": "Coach the share was addressed to; must equal CoachProfile.coach_reference or the intake is refused."
+        },
+        {
+          "name": "shared_at",
+          "type": "string",
+          "description": "ISO-8601 date-time at which GoalBoard issued the share, stored unchanged."
+        },
+        {
+          "name": "share_note",
+          "type": "string",
+          "description": "Optional note the runner attached to the share; null when absent."
+        },
+        {
+          "name": "share_status",
+          "type": "string",
+          "description": "issued or withdrawn; only an issued share can be a planning basis."
+        },
+        {
+          "name": "summary_status",
+          "type": "string",
+          "description": "current, superseded or withdrawn; current only when issued and not replaced."
+        },
+        {
+          "name": "supersedes_summary_reference",
+          "type": "string",
+          "description": "summary_reference this share replaces; null on a first share. Drives the supersession flip of citing sessions."
+        },
+        {
+          "name": "superseded_by_summary_reference",
+          "type": "string",
+          "description": "summary_reference that replaced this one; null while current."
+        },
+        {
+          "name": "window_start",
+          "type": "string",
+          "description": "First date of the summary window (YYYY-MM-DD, local), for example 2026-07-01."
+        },
+        {
+          "name": "window_end",
+          "type": "string",
+          "description": "Last date of the summary window (YYYY-MM-DD, local), for example 2026-07-19."
+        },
+        {
+          "name": "week_buckets",
+          "type": "array",
+          "description": "Per-week rows of week_start (date), week_end (date), distance_km (number, km) and session_count (integer); source for average weekly distance."
+        },
+        {
+          "name": "total_distance_km",
+          "type": "number",
+          "description": "Total distance over the window in kilometres, stored as GoalBoard published it."
+        },
+        {
+          "name": "session_count",
+          "type": "integer",
+          "description": "Number of sessions in the window."
+        },
+        {
+          "name": "distance_bearing_session_count",
+          "type": "integer",
+          "description": "Sessions carrying a distance; the pace denominator context."
+        },
+        {
+          "name": "average_pace_min_per_km",
+          "type": "number",
+          "description": "Average pace in minutes per kilometre over distance-bearing sessions; null when none."
+        },
+        {
+          "name": "average_pace_display",
+          "type": "string",
+          "description": "GoalBoard's formatted pace string, mirrored unchanged; null when no pace exists."
+        },
+        {
+          "name": "longest_run_km",
+          "type": "number",
+          "description": "Longest single run in the window, in kilometres; null when no distance was recorded."
+        },
+        {
+          "name": "sessions_by_workout_type",
+          "type": "object",
+          "description": "Map of RunnerLog workout type to session count, for example track_interval: 1, easy_run: 4; source for the interval-session count shown to the coach."
+        },
+        {
+          "name": "voided_entry_count",
+          "type": "integer",
+          "description": "RunnerLog entries voided in the window, excluded from the metrics above."
+        },
+        {
+          "name": "pinned_entries",
+          "type": "array",
+          "description": "RunnerLog entries the summary was built from: entry_id (string), source_revision_number (integer), entry_date (date), workout_type (string), distance_km (number or null)."
+        },
+        {
+          "name": "runner_note",
+          "type": "string",
+          "description": "Runner's own note for the coach; null when absent."
+        },
+        {
+          "name": "goal_reference",
+          "type": "string",
+          "description": "GoalBoard goal identifier the summary was computed against."
+        },
+        {
+          "name": "goal_version",
+          "type": "integer",
+          "description": "Version of that goal at summary time."
+        },
+        {
+          "name": "goal_kind",
+          "type": "string",
+          "description": "Goal kind as GoalBoard publishes it, for example finish_time_10k."
+        },
+        {
+          "name": "target_event_reference",
+          "type": "string",
+          "description": "EventCalendar reference of the goal race, for example the Elmridge Harvest 10K."
+        },
+        {
+          "name": "target_event_name",
+          "type": "string",
+          "description": "Goal race name, for example Elmridge Harvest 10K."
+        },
+        {
+          "name": "target_event_date",
+          "type": "string",
+          "description": "Goal race date (YYYY-MM-DD), for example 2026-10-04."
+        },
+        {
+          "name": "target_finish_time",
+          "type": "string",
+          "description": "Goal finish time as displayed, for example 54:59."
+        },
+        {
+          "name": "target_finish_seconds",
+          "type": "integer",
+          "description": "Goal finish time in whole seconds, for example 3299."
+        },
+        {
+          "name": "planned_weekly_distance_km",
+          "type": "number",
+          "description": "Weekly distance the goal plan calls for, in kilometres; the comparison baseline."
+        },
+        {
+          "name": "planned_sessions_per_week",
+          "type": "integer",
+          "description": "Sessions per week the goal plan calls for; the comparison baseline."
+        },
+        {
+          "name": "goal_note",
+          "type": "string",
+          "description": "Runner's goal note; null when absent."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the coach recorded the share in this desk (ISO-8601, from current_time)."
+        }
+      ]
+    },
+    {
+      "name": "EventReferenceMirror",
+      "role": "The coach's read-only copy of EventCalendar event revisions; the sole authority for a session's date, start and end time, time zone, offset and location.",
+      "visibility": "direct",
+      "lifecycle": "Opening state holds revision 1 of the four published summer-block events (23 July 2026 track session, 25 July 2026 social run, 8 August 2026 time trial, 4 October 2026 Harvest 10K). Later revisions arrive only through record_event_reference, which makes the new revision current and retains the previous one; sessions citing an older revision flip to stale_event_revised, and a cancelled lifecycle status flips them to stale_event_cancelled. Rows are never deleted and older revisions stay readable.",
+      "fields": [
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Opaque EventCalendar event identifier; the value the coach cites on a session and the filter for list_event_references."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "EventCalendar revision, starting at 1 and strictly increasing per event_reference."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the newest mirrored revision of that event; older revisions are retained with is_current false."
+        },
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "club_session, time_trial or race as EventCalendar publishes it."
+        },
+        {
+          "name": "lifecycle_status",
+          "type": "string",
+          "description": "published or cancelled; a session can only be published or revised against a published revision."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Event title, for example Thursday track session."
+        },
+        {
+          "name": "local_date",
+          "type": "string",
+          "description": "Local event date (YYYY-MM-DD), for example 2026-07-23; copied to the session as session_local_date."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start time (HH:MM, America/New_York), for example 18:30; copied to the session."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local end time (HH:MM) or null; copied to the session."
+        },
+        {
+          "name": "start_at_utc",
+          "type": "string",
+          "description": "Start instant in UTC (ISO-8601), stored unchanged and used for the SESSION_STARTED boundary."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York as published by EventCalendar."
+        },
+        {
+          "name": "utc_offset",
+          "type": "string",
+          "description": "Offset in force, for example -04:00 (EDT) through the summer block and on 4 October 2026."
+        },
+        {
+          "name": "venue_code",
+          "type": "string",
+          "description": "EventCalendar venue code, for example elmridge_track; copied to the session."
+        },
+        {
+          "name": "location_text",
+          "type": "string",
+          "description": "Venue text exactly as EventCalendar holds it; copied to the session as location_name."
+        },
+        {
+          "name": "session_focus",
+          "type": "string",
+          "description": "Organizer's focus label for the event, for example track_interval; null when none."
+        },
+        {
+          "name": "distance_km",
+          "type": "number",
+          "description": "Published event distance in kilometres for a time trial or race; null for a club session."
+        },
+        {
+          "name": "registration_deadline_local",
+          "type": "string",
+          "description": "Local registration deadline (YYYY-MM-DD HH:MM) or null; informational context for the coach."
+        },
+        {
+          "name": "public_notes",
+          "type": "string",
+          "description": "Organizer notes published with the revision; null when absent."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the revision was mirrored (ISO-8601; opening fixtures carry 2026-07-20T14:00:00+00:00)."
+        }
+      ]
+    },
+    {
+      "name": "CoachSession",
+      "role": "One club session's plan identity, keyed by the session_reference ReminderDesk carries; holds the citation set, the schedule derived from the cited event revision, and the current planning-basis currency.",
+      "visibility": "direct",
+      "lifecycle": "Created only by publish_session (which mints session_reference and writes revision 1, status scheduled); changed only by revise_session (advances current_revision_number, re-derives schedule from the current cited event revision, clears planning_basis_status to current) and cancel_session (status cancelled with a coded reason, keeps the workout text, and is terminal for that event). planning_basis_status flips to a stale value when record_shared_summary or record_event_reference retires the cited basis. Read by get_session and list_sessions; never deleted. At most one session_reference exists per event_reference, so an adjustment is always a new revision of the same reference; a wrong event cited is recovered by cancelling that session with wrong_event_cited and publishing a new session against the correct event.",
+      "fields": [
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Opaque session identifier minted at publish, for example sess_elmridge_0001; stable across revisions and the key ReminderDesk stores."
+        },
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "The EventCalendar event this session is planned for; at most one session exists per event_reference, cancelled or scheduled."
+        },
+        {
+          "name": "coach_reference",
+          "type": "string",
+          "description": "Owner coach (CoachProfile.coach_reference); the only writer of this session."
+        },
+        {
+          "name": "planning_member_reference",
+          "type": "string",
+          "description": "Member reference copied from the cited share; the runner the plan was built for."
+        },
+        {
+          "name": "planning_share_reference",
+          "type": "string",
+          "description": "Share reference of the planning basis at the current revision."
+        },
+        {
+          "name": "planning_summary_reference",
+          "type": "string",
+          "description": "Summary reference of the planning basis at the current revision."
+        },
+        {
+          "name": "planning_summary_version",
+          "type": "integer",
+          "description": "Summary version number of the planning basis at the current revision."
+        },
+        {
+          "name": "session_local_date",
+          "type": "string",
+          "description": "Local date derived from the cited event revision (YYYY-MM-DD), for example 2026-07-23."
+        },
+        {
+          "name": "start_local_time",
+          "type": "string",
+          "description": "Local start time derived from the cited event revision (HH:MM), for example 18:30."
+        },
+        {
+          "name": "end_local_time",
+          "type": "string",
+          "description": "Local end time derived from the cited event revision, or null."
+        },
+        {
+          "name": "start_at_utc",
+          "type": "string",
+          "description": "Start instant in UTC from the cited event revision; publish, revise and cancel are refused once current_time reaches it."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/New_York, from the cited event revision."
+        },
+        {
+          "name": "utc_offset",
+          "type": "string",
+          "description": "Offset from the cited event revision, for example -04:00."
+        },
+        {
+          "name": "venue_code",
+          "type": "string",
+          "description": "Venue code from the cited event revision."
+        },
+        {
+          "name": "location_name",
+          "type": "string",
+          "description": "Location text from the cited event revision, for example Elmridge Track, Elmridge, MA; the value ReminderDesk shows."
+        },
+        {
+          "name": "current_revision_number",
+          "type": "integer",
+          "description": "Number of the current SessionRevision; starts at 1 and advances by exactly 1 per revise or cancel."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "scheduled or cancelled; cancelled is terminal and is carried on the current revision too."
+        },
+        {
+          "name": "planning_basis_status",
+          "type": "string",
+          "description": "current, stale_summary_superseded, stale_summary_withdrawn, stale_event_revised or stale_event_cancelled; set by upstream intake, cleared to current only by a revise citing the current basis."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant the current revision was published (ISO-8601)."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Instant of cancellation, or null while scheduled."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "event_cancelled, weather, venue_unavailable, low_takeup, coach_unavailable or wrong_event_cited; null unless cancelled."
+        },
+        {
+          "name": "cancel_note",
+          "type": "string",
+          "description": "Coach note recorded with the cancellation; null unless cancelled."
+        }
+      ]
+    },
+    {
+      "name": "SessionRevision",
+      "role": "Immutable numbered version of a session and the only carrier of the workout, intensity, notes and citations; earlier revisions stay readable with their supersession link.",
+      "visibility": "direct",
+      "lifecycle": "Written by publish_session (revision 1), revise_session and cancel_session (a cancellation writes a revision that keeps the workout text so ReminderDesk can show what was cancelled). Never edited or deleted; when a newer revision is written the previous row flips revision_status to superseded and gains superseded_by_revision_number. Read inside get_session and list_session_events.",
+      "fields": [
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Owning session."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1-based, strictly increasing per session_reference; a revise/cancel must match the caller's expected_revision_number."
+        },
+        {
+          "name": "revision_status",
+          "type": "string",
+          "description": "current or superseded."
+        },
+        {
+          "name": "supersedes_revision_number",
+          "type": "integer",
+          "description": "Revision this one replaced; null for revision 1."
+        },
+        {
+          "name": "superseded_by_revision_number",
+          "type": "integer",
+          "description": "Revision that replaced this one; null while current."
+        },
+        {
+          "name": "session_status",
+          "type": "string",
+          "description": "scheduled or cancelled as recorded by this revision."
+        },
+        {
+          "name": "session_focus_code",
+          "type": "string",
+          "description": "track_interval, hill_repeats, tempo, easy_run, long_run, time_trial, race, social_run or recovery_run."
+        },
+        {
+          "name": "workout_type_code",
+          "type": "string",
+          "description": "Workout structure type, drawn from the same catalog as session_focus_code."
+        },
+        {
+          "name": "rep_count",
+          "type": "integer",
+          "description": "Number of repetitions, for example 6; null for continuous sessions."
+        },
+        {
+          "name": "rep_distance_m",
+          "type": "integer",
+          "description": "Rep distance in whole metres, for example 800; null for continuous sessions."
+        },
+        {
+          "name": "target_pace_reference_code",
+          "type": "string",
+          "description": "goal_10k_pace, threshold_pace, 5k_pace, easy_pace or effort_only."
+        },
+        {
+          "name": "target_pace_min_per_km",
+          "type": "number",
+          "description": "Explicit pace target in minutes per kilometre (2 dp), for example 5.5; null when the session is prescribed by feel."
+        },
+        {
+          "name": "target_rpe_low",
+          "type": "integer",
+          "description": "Lower bound of the Borg CR-10 band, for example 7."
+        },
+        {
+          "name": "target_rpe_high",
+          "type": "integer",
+          "description": "Upper bound of the Borg CR-10 band, for example 8."
+        },
+        {
+          "name": "recovery_kind",
+          "type": "string",
+          "description": "jog, walk, float or rest; null when the session has no recoveries."
+        },
+        {
+          "name": "recovery_minutes",
+          "type": "number",
+          "description": "Recovery duration in minutes between reps, for example 2."
+        },
+        {
+          "name": "warmup_note",
+          "type": "string",
+          "description": "Warm-up instruction; null when absent."
+        },
+        {
+          "name": "cooldown_note",
+          "type": "string",
+          "description": "Cool-down instruction; null when absent."
+        },
+        {
+          "name": "session_distance_km",
+          "type": "number",
+          "description": "Planned total session distance in kilometres (3 dp max) supplied by the coach; null when not stated."
+        },
+        {
+          "name": "workout_summary",
+          "type": "string",
+          "description": "The single line handed downstream, for example 6 x 800 m at 10K pace, 2 min jog recovery."
+        },
+        {
+          "name": "intensity_note",
+          "type": "string",
+          "description": "Coach's intensity instruction, for example 10K pace, controlled not all out."
+        },
+        {
+          "name": "coach_note",
+          "type": "string",
+          "description": "Logistics or guidance note, for example meet at the track gate at 18:15 with spikes."
+        },
+        {
+          "name": "planning_share_reference",
+          "type": "string",
+          "description": "Share cited by this revision."
+        },
+        {
+          "name": "planning_summary_reference",
+          "type": "string",
+          "description": "Summary reference cited by this revision."
+        },
+        {
+          "name": "planning_summary_version",
+          "type": "integer",
+          "description": "Summary version cited by this revision, for example 2."
+        },
+        {
+          "name": "planning_member_reference",
+          "type": "string",
+          "description": "Member reference cited by this revision."
+        },
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "EventCalendar event cited by this revision."
+        },
+        {
+          "name": "event_revision_number",
+          "type": "integer",
+          "description": "Event revision number current at the time of this revision."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "initial_plan, volume_below_plan, interval_shortfall, summary_superseded, event_revised, workout_rebalance, injury_precaution, weather, coach_correction, citation_corrected or member_feedback; cancel revisions use cancel_reason_code."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "One-line description of what changed and why, for example Volume revised down after corrected long run; 6x800 m to 5x800 m."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant this revision was published (ISO-8601, from current_time)."
+        }
+      ]
+    },
+    {
+      "name": "SessionDraft",
+      "role": "An unsent staged plan the coach can correct before publication; holds no session_reference so nothing downstream can cite it.",
+      "visibility": "direct",
+      "lifecycle": "Created by save_session_draft (which pins the current event revision and validates that the cited share is issued, current and addressed to this coach), edited by update_session_draft (which re-pins the event revision and re-validates the whole resulting record), and removed by discard_session_draft. Consumed by publish_session, which mints the session_reference and writes revision 1 from the draft's final fields and citations, setting draft_status published. A discarded draft leaves no downstream trace and consumes no session reference.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Opaque draft identifier, for example draft_0001."
+        },
+        {
+          "name": "draft_status",
+          "type": "string",
+          "description": "staged while editable; published once publish_session has consumed it."
+        },
+        {
+          "name": "published_session_reference",
+          "type": "string",
+          "description": "Session minted from this draft; null until published."
+        },
+        {
+          "name": "event_reference",
+          "type": "string",
+          "description": "Intended EventCalendar event."
+        },
+        {
+          "name": "event_revision_number",
+          "type": "integer",
+          "description": "Event revision pinned when the draft was staged or last updated; publish_session refuses with EVENT_REVISION_STALE when a newer revision has since arrived."
+        },
+        {
+          "name": "planning_share_reference",
+          "type": "string",
+          "description": "Intended share citation; must be issued and addressed to this coach."
+        },
+        {
+          "name": "planning_summary_reference",
+          "type": "string",
+          "description": "Intended summary citation, taken from the share."
+        },
+        {
+          "name": "planning_summary_version",
+          "type": "integer",
+          "description": "Intended summary version citation, taken from the share."
+        },
+        {
+          "name": "planning_member_reference",
+          "type": "string",
+          "description": "Intended member citation, copied from the share."
+        },
+        {
+          "name": "session_focus_code",
+          "type": "string",
+          "description": "Intended focus code from the reference catalog."
+        },
+        {
+          "name": "workout_type_code",
+          "type": "string",
+          "description": "Intended workout type code."
+        },
+        {
+          "name": "rep_count",
+          "type": "integer",
+          "description": "Intended repetitions; null for continuous sessions."
+        },
+        {
+          "name": "rep_distance_m",
+          "type": "integer",
+          "description": "Intended rep distance in metres; null for continuous sessions."
+        },
+        {
+          "name": "target_pace_reference_code",
+          "type": "string",
+          "description": "Intended pace reference code."
+        },
+        {
+          "name": "target_pace_min_per_km",
+          "type": "number",
+          "description": "Intended explicit pace in min/km; null when by feel."
+        },
+        {
+          "name": "target_rpe_low",
+          "type": "integer",
+          "description": "Intended lower CR-10 bound."
+        },
+        {
+          "name": "target_rpe_high",
+          "type": "integer",
+          "description": "Intended upper CR-10 bound."
+        },
+        {
+          "name": "recovery_kind",
+          "type": "string",
+          "description": "Intended recovery kind; null when none."
+        },
+        {
+          "name": "recovery_minutes",
+          "type": "number",
+          "description": "Intended recovery minutes."
+        },
+        {
+          "name": "warmup_note",
+          "type": "string",
+          "description": "Intended warm-up note."
+        },
+        {
+          "name": "cooldown_note",
+          "type": "string",
+          "description": "Intended cool-down note."
+        },
+        {
+          "name": "session_distance_km",
+          "type": "number",
+          "description": "Intended planned total distance in km; null when not stated."
+        },
+        {
+          "name": "workout_summary",
+          "type": "string",
+          "description": "Intended downstream one-liner."
+        },
+        {
+          "name": "intensity_note",
+          "type": "string",
+          "description": "Intended intensity note."
+        },
+        {
+          "name": "coach_note",
+          "type": "string",
+          "description": "Intended coach note."
+        },
+        {
+          "name": "change_reason_code",
+          "type": "string",
+          "description": "Reason code to record on publication, for example volume_below_plan."
+        },
+        {
+          "name": "change_summary",
+          "type": "string",
+          "description": "Reason line to record on publication."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was staged (ISO-8601)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the latest edit."
+        }
+      ]
+    },
+    {
+      "name": "SessionEvent",
+      "role": "Append-only audit row recording each intake, draft action, publication, revision and cancellation so the coach can show how a plan changed.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_shared_summary, record_event_reference, save_session_draft, update_session_draft, discard_session_draft, publish_session, revise_session and cancel_session; read by list_session_events. Never edited or deleted.",
+      "fields": [
+        {
+          "name": "event_kind",
+          "type": "string",
+          "description": "share_recorded, share_withdrawn, event_recorded, draft_saved, draft_updated, draft_discarded, session_published, session_revised or session_cancelled."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "Session affected; null for draft and intake events."
+        },
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Draft affected; null for session and intake events."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Revision created by the event; null for intake and draft events."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant of the event (ISO-8601, from current_time)."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Change or cancel reason code carried by the event, when applicable."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short description of the event."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Field names changed by this event, for example [\"rep_count\",\"recovery_minutes\"]."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_session",
+      "goal": "Cancels a session up to its start instant, keeping the workout text and the same session reference so ReminderDesk can reflect the cancellation instead of the plan silently disappearing.",
+      "behavior": "Requires expected_revision_number to match (REVISION_CONFLICT) and session_status scheduled (SESSION_ALREADY_CANCELLED). Refuses at or after start_at_utc (SESSION_STARTED); the last published revision then stands as the record. Writes a new revision that keeps the prior workout, intensity, notes and citations, sets session_status cancelled, and records cancel_reason_code and cancel_note on the session with cancelled_at. The previous revision becomes superseded, current_revision_number advances, planning_basis_status is left as it was (a stale basis is preserved), and a session_cancelled SessionEvent is appended. Returns the full session including the cancellation revision and the handoff projection, which now carries session_status cancelled.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session to cancel.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number the coach believes is current.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "event_cancelled, weather, venue_unavailable, low_takeup, coach_unavailable or wrong_event_cited.",
+          "enum": [
+            "event_cancelled",
+            "weather",
+            "venue_unavailable",
+            "low_takeup",
+            "coach_unavailable",
+            "wrong_event_cited"
+          ],
+          "name": "cancel_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Coach explanation recorded with the cancellation.",
+          "name": "cancel_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "sess_elmridge_0001",
+            "current_revision_number": 3,
+            "session_status": "cancelled",
+            "cancelled_at": "2026-07-22T12:00:00+00:00",
+            "cancel_reason_code": "weather",
+            "cancel_note": "Thunderstorms forecast; session cancelled.",
+            "current_revision": {
+              "revision_number": 3,
+              "revision_status": "current",
+              "supersedes_revision_number": 2,
+              "session_status": "cancelled",
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery"
+            },
+            "handoff": {
+              "session_reference": "sess_elmridge_0001",
+              "session_revision_number": 3,
+              "event_reference": "evt_elmridge_track_20260723",
+              "session_local_date": "2026-07-23",
+              "start_local_time": "18:30",
+              "location_name": "Elmridge Track, Elmridge, MA",
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+              "session_status": "cancelled",
+              "published_at": "2026-07-22T12:00:00+00:00",
+              "coach_note": "Thunderstorms forecast; session cancelled."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_STARTED",
+              "message": "The session start time has passed; the last published revision stands.",
+              "field": "session_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_session_draft",
+      "goal": "Removes a staged draft the coach no longer wants, leaving no session reference and no downstream trace, so a wrong draft never has to be published first.",
+      "behavior": "Deletes the draft row, records a draft_discarded SessionEvent and returns the discarded draft_id with discarded_at. A published draft cannot be discarded (DRAFT_ALREADY_PUBLISHED); its plan must be revised or cancelled instead. Unknown draft returns DRAFT_NOT_FOUND. No session reference is consumed, so a later publish against the same event still mints the next free reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to discard, from save_session_draft or list_session_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_0001",
+            "discarded": true,
+            "discarded_at": "2026-07-20T14:30:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "No draft matches that identifier.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_coach_profile",
+      "goal": "Returns the signed-in coach's reference and club context; the coach_reference is the value an incoming GoalBoard share's shared_with_coach_reference must match, and the identifier recorded as owner of every session.",
+      "behavior": "Pure read. Returns the single fixed CoachProfile: coach_reference, display_name, club_name, time_zone and home_location. No parameters; the desk serves exactly one signed-in coach.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "coach_reference": "coach_elmridge_0001",
+            "display_name": "Dana Whitfield",
+            "club_name": "Elmridge Running Club",
+            "time_zone": "America/New_York",
+            "home_location": "Elmridge, Massachusetts, USA"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Coach profile unavailable.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_event_reference",
+      "goal": "Resolves one event reference to its current mirrored revision (date, start and end time, offset, venue and location) so the coach can confirm what a session will be scheduled against before drafting or revising.",
+      "behavior": "Pure read by event_reference. Returns the current revision (is_current true) with every mirrored field, plus revision_history (array of {revision_number, lifecycle_status, local_date, start_local_time, received_at}) and cited_by_sessions (array of {session_reference, revision_number, planning_basis_status}). Optional revision_number returns that specific retained revision and flags whether it is current. Unknown reference returns EVENT_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event to resolve, from list_event_references.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Return this retained revision instead of the current one.",
+          "nullable": true,
+          "name": "revision_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "evt_elmridge_track_20260723",
+            "revision_number": 1,
+            "is_current": true,
+            "lifecycle_status": "published",
+            "event_kind": "club_session",
+            "title": "Thursday track session",
+            "local_date": "2026-07-23",
+            "start_local_time": "18:30",
+            "end_local_time": "19:45",
+            "start_at_utc": "2026-07-23T22:30:00+00:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "venue_code": "elmridge_track",
+            "location_text": "Elmridge Track, Elmridge, MA",
+            "session_focus": "track_interval",
+            "distance_km": null,
+            "registration_deadline_local": null,
+            "public_notes": "Club track session, all paces welcome.",
+            "revision_history": [
+              {
+                "revision_number": 1,
+                "lifecycle_status": "published",
+                "local_date": "2026-07-23",
+                "start_local_time": "18:30",
+                "received_at": "2026-07-20T14:00:00+00:00"
+              }
+            ],
+            "cited_by_sessions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVENT_NOT_FOUND",
+              "message": "No mirrored event matches that reference.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the coach the closed catalogs and fixed unit/time rules used by every write, so valid codes can be chosen without guessing; call it before save_session_draft, publish_session, revise_session or cancel_session.",
+      "behavior": "Pure read, no state change. Returns the fixed unit and time-zone rules plus these closed catalogs: session_status [scheduled, cancelled]; revision_status [current, superseded]; session_focus_code and workout_type_code [track_interval, hill_repeats, tempo, easy_run, long_run, time_trial, race, social_run, recovery_run]; target_pace_reference_code [goal_10k_pace, threshold_pace, 5k_pace, easy_pace, effort_only]; recovery_kind [jog, walk, float, rest]; change_reason_code [initial_plan, volume_below_plan, interval_shortfall, summary_superseded, event_revised, workout_rebalance, injury_precaution, weather, coach_correction, citation_corrected, member_feedback]; cancel_reason_code [event_cancelled, weather, venue_unavailable, low_takeup, coach_unavailable, wrong_event_cited]; target_rpe_bands (Borg CR-10: easy 2-4, steady 5-6, threshold 7, interval/10K pace 8, hard 9); event_kind [club_session, time_trial, race]; and units (distance km to 3 dp, rep distance whole metres, pace min/km to 2 dp, recovery minutes, body mass kg read-only from the share; time zone America/New_York, offset -04:00 EDT through the summer block and on 4 October 2026).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "units": {
+              "distance": "km",
+              "pace": "min_per_km",
+              "rep_distance": "metres",
+              "body_mass": "kg"
+            },
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "session_status": [
+              "scheduled",
+              "cancelled"
+            ],
+            "revision_status": [
+              "current",
+              "superseded"
+            ],
+            "session_focus_code": [
+              "track_interval",
+              "hill_repeats",
+              "tempo",
+              "easy_run",
+              "long_run",
+              "time_trial",
+              "race",
+              "social_run",
+              "recovery_run"
+            ],
+            "target_pace_reference_code": [
+              "goal_10k_pace",
+              "threshold_pace",
+              "5k_pace",
+              "easy_pace",
+              "effort_only"
+            ],
+            "recovery_kind": [
+              "jog",
+              "walk",
+              "float",
+              "rest"
+            ],
+            "change_reason_code": [
+              "initial_plan",
+              "volume_below_plan",
+              "interval_shortfall",
+              "summary_superseded",
+              "event_revised",
+              "workout_rebalance",
+              "injury_precaution",
+              "weather",
+              "coach_correction",
+              "citation_corrected",
+              "member_feedback"
+            ],
+            "cancel_reason_code": [
+              "event_cancelled",
+              "weather",
+              "venue_unavailable",
+              "low_takeup",
+              "coach_unavailable",
+              "wrong_event_cited"
+            ],
+            "target_rpe_bands": [
+              {
+                "label": "interval_10k_pace",
+                "low": 8,
+                "high": 8
+              }
+            ],
+            "event_kind": [
+              "club_session",
+              "time_trial",
+              "race"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTERNAL_ERROR",
+              "message": "Reference data could not be assembled.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_session",
+      "goal": "Full readback for the coach and the source of the downstream handoff: the current revision, every earlier revision with its supersession link, the citations, the planning-basis currency and the cancellation state.",
+      "behavior": "Pure read by session_reference. Returns the session header (event reference, coach, planning member, schedule derived from the event, current_revision_number, session_status, planning_basis_status, published_at, cancellation fields), the current_revision object with the full workout structure and citations, revisions (array of every revision oldest first with revision_status, supersedes_revision_number, superseded_by_revision_number, workout_summary, change_reason_code, published_at), the cited share's summary_status and whether it is still the planning basis, and a handoff block carrying exactly the fields ReminderDesk's record_session_handoff accepts: session_reference, session_revision_number, event_reference, session_local_date, start_local_time, location_name, workout_summary, session_status, published_at, coach_note. Unknown reference returns SESSION_NOT_FOUND.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session to read, from publish_session or list_sessions.",
+          "name": "session_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "sess_elmridge_0001",
+            "event_reference": "evt_elmridge_track_20260723",
+            "coach_reference": "coach_elmridge_0001",
+            "planning_member_reference": "mem_priya_0007",
+            "current_revision_number": 2,
+            "session_status": "scheduled",
+            "planning_basis_status": "current",
+            "session_local_date": "2026-07-23",
+            "start_local_time": "18:30",
+            "end_local_time": "19:45",
+            "start_at_utc": "2026-07-23T22:30:00+00:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "venue_code": "elmridge_track",
+            "location_name": "Elmridge Track, Elmridge, MA",
+            "published_at": "2026-07-20T16:50:00+00:00",
+            "cancelled_at": null,
+            "cancel_reason_code": null,
+            "cancel_note": null,
+            "current_revision": {
+              "revision_number": 2,
+              "revision_status": "current",
+              "supersedes_revision_number": 1,
+              "session_focus_code": "track_interval",
+              "workout_type_code": "track_interval",
+              "rep_count": 5,
+              "rep_distance_m": 800,
+              "target_pace_reference_code": "goal_10k_pace",
+              "target_pace_min_per_km": 5.5,
+              "target_rpe_low": 7,
+              "target_rpe_high": 8,
+              "recovery_kind": "jog",
+              "recovery_minutes": 2.0,
+              "warmup_note": "15 min easy plus 4 x 60 m strides.",
+              "cooldown_note": "10 min easy jog.",
+              "session_distance_km": 8.5,
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+              "intensity_note": "10K pace, controlled not all out.",
+              "coach_note": "Extra recovery between reps after the corrected volume.",
+              "planning_share_reference": "share_priya_20260720_2",
+              "planning_summary_reference": "sum_priya_20260720b",
+              "planning_summary_version": 2,
+              "planning_member_reference": "mem_priya_0007",
+              "event_reference": "evt_elmridge_track_20260723",
+              "event_revision_number": 1,
+              "change_reason_code": "summary_superseded",
+              "change_summary": "Corrected long run lowered weekly volume; 6x800 m to 5x800 m.",
+              "published_at": "2026-07-20T16:50:00+00:00"
+            },
+            "revisions": [
+              {
+                "revision_number": 1,
+                "revision_status": "superseded",
+                "superseded_by_revision_number": 2,
+                "workout_summary": "6 x 800 m at 10K pace, 2 min jog recovery",
+                "planning_summary_version": 1,
+                "change_reason_code": "volume_below_plan",
+                "published_at": "2026-07-20T14:35:00+00:00"
+              }
+            ],
+            "cited_summary_status": "current",
+            "is_planning_basis": true,
+            "handoff": {
+              "session_reference": "sess_elmridge_0001",
+              "session_revision_number": 2,
+              "event_reference": "evt_elmridge_track_20260723",
+              "session_local_date": "2026-07-23",
+              "start_local_time": "18:30",
+              "location_name": "Elmridge Track, Elmridge, MA",
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+              "session_status": "scheduled",
+              "published_at": "2026-07-20T16:50:00+00:00",
+              "coach_note": "Extra recovery between reps after the corrected volume."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_NOT_FOUND",
+              "message": "No session matches that reference.",
+              "field": "session_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_shared_summary",
+      "goal": "Reads one mirrored share as the coach plans from it: the pinned summary version, window metrics, per-week buckets, workout-type counts, pinned RunnerLog entry revisions, runner note, goal plan attributes, and a comparison of achieved volume against the plan.",
+      "behavior": "Pure read by share_reference (or by summary_reference plus version_number). Returns every mirrored share and summary field, plus a comparison block: average_weekly_distance_km (mean of week_buckets distance_km, unrounded), weekly_distance_gap_km (average minus planned_weekly_distance_km, negative when below plan), average_weekly_session_count, session_count_gap, interval_session_count (sum of track_interval and hill_repeats counts in sessions_by_workout_type), is_planning_basis (true only when share_status is issued and summary_status is current), and cited_by_sessions (array of {session_reference, revision_number} that cite this summary). Unknown reference returns SUMMARY_NOT_FOUND; it never mutates state, so a superseded share stays readable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Share to read; supply this, or summary_reference with version_number.",
+          "nullable": true,
+          "name": "share_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Summary family to read when share_reference is omitted.",
+          "nullable": true,
+          "name": "summary_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version to read with summary_reference.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "share_reference": "share_priya_20260720_1",
+            "summary_reference": "sum_priya_20260720",
+            "version_number": 1,
+            "member_reference": "mem_priya_0007",
+            "share_status": "issued",
+            "summary_status": "current",
+            "window_start": "2026-07-01",
+            "window_end": "2026-07-19",
+            "week_buckets": [
+              {
+                "week_start": "2026-07-01",
+                "week_end": "2026-07-05",
+                "distance_km": 18.5,
+                "session_count": 3
+              }
+            ],
+            "total_distance_km": 41.0,
+            "session_count": 9,
+            "sessions_by_workout_type": {
+              "easy_run": 5,
+              "long_run": 2,
+              "track_interval": 1
+            },
+            "average_pace_min_per_km": 6.05,
+            "longest_run_km": 16.0,
+            "pinned_entries": [
+              {
+                "entry_id": "rl_20260712_01",
+                "source_revision_number": 1,
+                "entry_date": "2026-07-12",
+                "workout_type": "long_run",
+                "distance_km": 16.0
+              }
+            ],
+            "runner_note": "Legs tired after the long run.",
+            "goal": {
+              "goal_kind": "finish_time_10k",
+              "target_event_name": "Elmridge Harvest 10K",
+              "target_event_date": "2026-10-04",
+              "target_finish_time": "54:59",
+              "planned_weekly_distance_km": 25.0,
+              "planned_sessions_per_week": 4
+            },
+            "comparison": {
+              "average_weekly_distance_km": 13.667,
+              "weekly_distance_gap_km": -11.333,
+              "average_weekly_session_count": 3.0,
+              "session_count_gap": -1.0,
+              "interval_session_count": 1
+            },
+            "is_planning_basis": true,
+            "cited_by_sessions": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_NOT_FOUND",
+              "message": "No mirrored share matches that reference.",
+              "field": "share_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_event_references",
+      "goal": "Discovery for the club schedule: browse the mirrored events by local date window, event kind and lifecycle status so the coach can pick the next session or the target race before planning.",
+      "behavior": "Pure read returning one row per event (its current mirrored revision only) sorted by local_date then start_local_time. Optional filters combine with AND. Each row carries event_reference, event_kind, title, local_date, start_local_time, lifecycle_status, venue_code, location_text, distance_km, revision_number and whether a session already exists for it (session_reference or null). Opening state already holds revision 1 of the Thursday 23 July 2026 track session at 18:30 at the Elmridge track, the Saturday 25 July 2026 social run, the 8 August 2026 time trial and the 4 October 2026 Elmridge Harvest 10K; later revisions and cancellations arrive through record_event_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events on or after this local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events on or before this local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "club_session, time_trial or race.",
+          "enum": [
+            "club_session",
+            "time_trial",
+            "race",
+            null
+          ],
+          "nullable": true,
+          "name": "event_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "published or cancelled.",
+          "enum": [
+            "published",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "lifecycle_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_reference": "evt_elmridge_track_20260723",
+                "event_kind": "club_session",
+                "title": "Thursday track session",
+                "local_date": "2026-07-23",
+                "start_local_time": "18:30",
+                "lifecycle_status": "published",
+                "venue_code": "elmridge_track",
+                "location_text": "Elmridge Track, Elmridge, MA",
+                "distance_km": null,
+                "revision_number": 1,
+                "session_reference": null
+              }
+            ],
+            "total": 4,
+            "page": 1,
+            "page_size": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "from_date must be on or before to_date.",
+              "field": "from_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_session_drafts",
+      "goal": "Discovery for staged drafts so the coach can find a draft_id to update, publish or discard, and confirm nothing is left unsent.",
+      "behavior": "Pure read over SessionDraft, newest first. Optional event_reference and member_reference filters. Returns draft rows with draft_id, event_reference, planning_share_reference, planning_summary_version, planning_member_reference, workout_summary, rep_count, rep_distance_m, change_reason_code, created_at and updated_at, plus a total count.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to drafts for one event.",
+          "nullable": true,
+          "name": "event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to drafts citing one runner's summary.",
+          "nullable": true,
+          "name": "member_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "draft_id": "draft_0001",
+                "event_reference": "evt_elmridge_track_20260723",
+                "planning_share_reference": "share_priya_20260720_1",
+                "planning_summary_version": 1,
+                "planning_member_reference": "mem_priya_0007",
+                "workout_summary": "6 x 800 m at 10K pace, 2 min jog recovery",
+                "rep_count": 6,
+                "rep_distance_m": 800,
+                "change_reason_code": "volume_below_plan",
+                "created_at": "2026-07-20T14:20:00+00:00",
+                "updated_at": "2026-07-20T14:24:00+00:00"
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "event_reference does not match any mirrored event.",
+              "field": "event_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_session_events",
+      "goal": "Append-only audit for the coach: shows how a session's plan was built, superseded or cancelled, and which shares and event revisions were mirrored, so the original evidence and each numbered revision stay traceable.",
+      "behavior": "Pure read over SessionEvent, oldest first. Filter by session_reference, or by draft_id, or by an occurred_from/occurred_to instant window; with no filter it returns the most recent events page. Each row carries event_kind, session_reference, draft_id, revision_number, occurred_at, reason_code, note and changed_fields. Events are never edited or deleted, so intake, draft and revision history remain readable after a cancellation.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one session's history.",
+          "nullable": true,
+          "name": "session_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one draft's history.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events at or after this ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only events at or before this ISO-8601 instant.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_kind": "session_published",
+                "session_reference": "sess_elmridge_0001",
+                "draft_id": "draft_0001",
+                "revision_number": 1,
+                "occurred_at": "2026-07-20T14:35:00+00:00",
+                "reason_code": "volume_below_plan",
+                "note": "Published revision 1 citing share_priya_20260720_1 version 1.",
+                "changed_fields": [
+                  "session_status",
+                  "current_revision_number"
+                ]
+              },
+              {
+                "event_kind": "session_revised",
+                "session_reference": "sess_elmridge_0001",
+                "draft_id": null,
+                "revision_number": 2,
+                "occurred_at": "2026-07-20T16:50:00+00:00",
+                "reason_code": "summary_superseded",
+                "note": "Revision 2 cites summary version 2.",
+                "changed_fields": [
+                  "rep_count",
+                  "planning_share_reference",
+                  "planning_summary_version"
+                ]
+              }
+            ],
+            "total": 2,
+            "page": 1,
+            "page_size": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "occurred_from must be on or before occurred_to.",
+              "field": "occurred_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_sessions",
+      "goal": "Discovery for published sessions: browse by local date window, status, event, member or staleness so the coach can find the session reference to revise, cancel or hand off.",
+      "behavior": "Pure read, sorted by session_local_date then start_local_time. Optional filters combine with AND; stale_only returns sessions whose planning_basis_status is not current. Each row carries session_reference, event_reference, session_local_date, start_local_time, location_name, current_revision_number, workout_summary, session_status, planning_basis_status, planning_member_reference and published_at. Cancelled and stale sessions are included so they stay findable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only sessions on or after this local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only sessions on or before this local date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "scheduled or cancelled.",
+          "enum": [
+            "scheduled",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "session_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only sessions for one event.",
+          "nullable": true,
+          "name": "event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only sessions planned from one runner's summary.",
+          "nullable": true,
+          "name": "member_reference",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only sessions whose planning basis is not current.",
+          "name": "stale_only",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "session_reference": "sess_elmridge_0001",
+                "event_reference": "evt_elmridge_track_20260723",
+                "session_local_date": "2026-07-23",
+                "start_local_time": "18:30",
+                "location_name": "Elmridge Track, Elmridge, MA",
+                "current_revision_number": 2,
+                "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+                "session_status": "scheduled",
+                "planning_basis_status": "current",
+                "planning_member_reference": "mem_priya_0007",
+                "published_at": "2026-07-20T16:50:00+00:00"
+              }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "session_status must be scheduled or cancelled.",
+              "field": "session_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shared_summaries",
+      "goal": "Discovery for the coach's mirrored shares when the exact reference is not known: browse shares by member, window and currency so a current planning basis can be chosen before drafting or revising a session.",
+      "behavior": "Pure read over SharedSummaryMirror, newest received_at first. Optional filters combine with AND. Returns a page of share rows (each with share_reference, summary_reference, version_number, member_reference, window_start, window_end, total_distance_km, session_count, summary_status, share_status, is_planning_basis, received_at), plus a total count and the applied filters. A superseded or withdrawn share is still listed so the earlier basis stays discoverable.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one runner's shares.",
+          "nullable": true,
+          "name": "member_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only shares whose summary window starts on or after this date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "window_start",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only shares whose summary window ends on or before this date (YYYY-MM-DD).",
+          "nullable": true,
+          "name": "window_end",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "current, superseded or withdrawn.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "summary_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, keep only shares that are issued and current.",
+          "name": "only_planning_basis",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1-50; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "share_reference": "share_priya_20260720_2",
+                "summary_reference": "sum_priya_20260720b",
+                "version_number": 2,
+                "member_reference": "mem_priya_0007",
+                "window_start": "2026-07-01",
+                "window_end": "2026-07-19",
+                "total_distance_km": 35.0,
+                "session_count": 9,
+                "share_status": "issued",
+                "summary_status": "current",
+                "is_planning_basis": true,
+                "received_at": "2026-07-20T16:40:00+00:00"
+              }
+            ],
+            "total": 2,
+            "page": 1,
+            "page_size": 20
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_FILTER",
+              "message": "window_start must be on or before window_end.",
+              "field": "window_start"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_session",
+      "goal": "The only tool that mints a session reference: turns a staged draft into the published session revision 1 that ReminderDesk turns into reminders.",
+      "behavior": "Reads the draft by draft_id and writes revision 1 (revision_status current, session_status scheduled) with the draft's workout, intensity, notes and citations. Schedule fields are copied from the current mirrored revision of the draft's event_reference; the caller supplies no date, time or location, so the organizer's schedule cannot be overridden. Refuses when the draft does not exist (DRAFT_NOT_FOUND), when its share is no longer issued/current (SUMMARY_SUPERSEDED, SUMMARY_WITHDRAWN), when the share is not addressed to this coach (SHARE_NOT_ADDRESSED_TO_COACH), when the event is not mirrored and published (EVENT_NOT_FOUND, EVENT_NOT_LIVE), when a newer event revision has arrived since the draft was staged (EVENT_REVISION_STALE — update the draft first), when current_time is at or past the event's start instant (SESSION_STARTED), and when any session already exists for that event, scheduled or cancelled (SESSION_EXISTS — use revise_session for a scheduled plan). On success mints session_reference, sets current_revision_number 1, planning_basis_status current and published_at, marks the draft published, appends a session_published SessionEvent, and returns the full session with its handoff projection.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Staged draft to publish, from save_session_draft or list_session_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "sess_elmridge_0001",
+            "event_reference": "evt_elmridge_track_20260723",
+            "current_revision_number": 1,
+            "session_status": "scheduled",
+            "planning_basis_status": "current",
+            "session_local_date": "2026-07-23",
+            "start_local_time": "18:30",
+            "location_name": "Elmridge Track, Elmridge, MA",
+            "workout_summary": "6 x 800 m at 10K pace, 2 min jog recovery",
+            "planning_share_reference": "share_priya_20260720_1",
+            "planning_summary_version": 1,
+            "event_revision_number": 1,
+            "published_at": "2026-07-20T14:35:00+00:00",
+            "handoff": {
+              "session_reference": "sess_elmridge_0001",
+              "session_revision_number": 1,
+              "event_reference": "evt_elmridge_track_20260723",
+              "session_local_date": "2026-07-23",
+              "start_local_time": "18:30",
+              "location_name": "Elmridge Track, Elmridge, MA",
+              "workout_summary": "6 x 800 m at 10K pace, 2 min jog recovery",
+              "session_status": "scheduled",
+              "published_at": "2026-07-20T14:35:00+00:00",
+              "coach_note": "Meet at the track gate at 18:15 with spikes."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SESSION_EXISTS",
+              "message": "A session already exists for this event; revise it instead.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_event_reference",
+      "goal": "The intake path for EventCalendar event revisions (the Thursday track session, the 8 August time trial, the Harvest 10K, or a revision or cancellation of any of them), so the schedule a session cites is always the organizer's, never the coach's.",
+      "behavior": "Records one EventReferenceMirror revision. Refuses when revision_number is not greater than the newest mirrored revision for that event_reference (EVENT_REVISION_OUT_OF_ORDER), when time_zone is not America/New_York (UNSUPPORTED_TIME_ZONE), and when start_at_utc does not match local_date + start_local_time at utc_offset (SCHEDULE_INCONSISTENT). On success the new revision becomes current and the previous one is retained with is_current false; sessions citing an older revision flip planning_basis_status to stale_event_revised, and a lifecycle_status of cancelled flips them to stale_event_cancelled. Peer values are stored unchanged. Appends an event_recorded SessionEvent. Returns the mirrored revision with is_current, stale_sessions_flagged and received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "EventCalendar event identifier.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "EventCalendar revision, starting at 1 and strictly increasing.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published or cancelled.",
+          "enum": [
+            "published",
+            "cancelled"
+          ],
+          "name": "lifecycle_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "club_session, time_trial or race.",
+          "enum": [
+            "club_session",
+            "time_trial",
+            "race"
+          ],
+          "name": "event_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Event title as published.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local event date (YYYY-MM-DD).",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start time (HH:MM, America/New_York).",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Start instant in UTC (ISO-8601); must equal local date and start time at utc_offset.",
+          "format": "date-time",
+          "name": "start_at_utc",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Offset in force, e.g. -04:00.",
+          "name": "utc_offset",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EventCalendar venue code.",
+          "name": "venue_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Venue text exactly as published.",
+          "name": "location_text",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local end time (HH:MM); null when not published.",
+          "nullable": true,
+          "name": "end_local_time",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Organizer focus label; null when none.",
+          "nullable": true,
+          "name": "session_focus",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Published distance in km for a time trial or race; null for a club session.",
+          "nullable": true,
+          "name": "distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local deadline as 'YYYY-MM-DD HH:MM'; null when none.",
+          "nullable": true,
+          "name": "registration_deadline_local",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Organizer notes; null when none.",
+          "nullable": true,
+          "name": "public_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "event_reference": "evt_elmridge_track_20260723",
+            "revision_number": 2,
+            "is_current": true,
+            "lifecycle_status": "published",
+            "event_kind": "club_session",
+            "title": "Thursday track session",
+            "local_date": "2026-07-23",
+            "start_local_time": "18:30",
+            "end_local_time": "19:45",
+            "start_at_utc": "2026-07-23T22:30:00+00:00",
+            "time_zone": "America/New_York",
+            "utc_offset": "-04:00",
+            "venue_code": "elmridge_track",
+            "location_text": "Elmridge Track, Elmridge, MA",
+            "stale_sessions_flagged": [
+              {
+                "session_reference": "sess_elmridge_0001",
+                "planning_basis_status": "stale_event_revised"
+              }
+            ],
+            "received_at": "2026-07-21T13:10:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EVENT_REVISION_OUT_OF_ORDER",
+              "message": "Revision number must exceed the newest mirrored revision for this event.",
+              "field": "revision_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_shared_summary",
+      "goal": "The only intake path for a GoalBoard summary share: mirrors the exact share and summary version the coach is given so it can be cited by save_session_draft, publish_session and revise_session, and so supersession or withdrawal can be detected.",
+      "behavior": "Records or refreshes one SharedSummaryMirror. Refuses when shared_with_coach_reference differs from the desk's coach_reference (SHARE_NOT_ADDRESSED_TO_COACH), when share_reference already exists with a different summary_reference or version_number (SHARE_ALREADY_RECORDED), and when version_number is lower than one already held for the same summary_reference (SUMMARY_VERSION_OUT_OF_ORDER). Re-recording the same share_reference with the same identity refreshes share_status, share_note and the copied metrics, and is how a withdrawal (share_status=withdrawn) reaches this desk. When supersedes_summary_reference matches a held share's summary_reference, that older share becomes summary_status=superseded with superseded_by_summary_reference set, and every session citing it flips planning_basis_status to stale_summary_superseded; a withdrawal flips citing sessions to stale_summary_withdrawn. Peer-owned numbers are stored unchanged, never recomputed. Appends a share_recorded or share_withdrawn SessionEvent. Returns the mirrored record with summary_status, is_planning_basis, stale_sessions_flagged and received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "GoalBoard share identifier; sessions store it as planning_share_reference.",
+          "name": "share_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Coach the share is addressed to; must equal this desk's coach_reference.",
+          "name": "shared_with_coach_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GoalBoard summary version family identifier.",
+          "name": "summary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version within that family, starting at 1.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Runner whose entries the summary covers.",
+          "name": "member_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 date-time GoalBoard issued the share, stored unchanged.",
+          "format": "date-time",
+          "name": "shared_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "issued or withdrawn; withdrawn makes the share unusable as a basis.",
+          "enum": [
+            "issued",
+            "withdrawn"
+          ],
+          "name": "share_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "current, superseded or withdrawn as GoalBoard reports it.",
+          "enum": [
+            "current",
+            "superseded",
+            "withdrawn"
+          ],
+          "name": "summary_status",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Copied body with window_start, window_end, week_buckets, total_distance_km, session_count, distance_bearing_session_count, average_pace_min_per_km, average_pace_display, longest_run_km, sessions_by_workout_type, voided_entry_count, pinned_entries and runner_note.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Goal context with goal_reference, goal_version, goal_kind, target_event_reference, target_event_name, target_event_date, target_finish_time, target_finish_seconds, planned_weekly_distance_km, planned_sessions_per_week and goal_note.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": [
+                      "boolean",
+                      "integer",
+                      "number",
+                      "string",
+                      "null"
+                    ],
+                    "nullable": true
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "nullable": true
+          },
+          "name": "goal",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Runner's note attached to the share; null when none.",
+          "nullable": true,
+          "name": "share_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "summary_reference this share replaces; null on a first share.",
+          "nullable": true,
+          "name": "supersedes_summary_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "share_reference": "share_priya_20260720_1",
+            "summary_reference": "sum_priya_20260720",
+            "version_number": 1,
+            "member_reference": "mem_priya_0007",
+            "shared_with_coach_reference": "coach_elmridge_0001",
+            "share_status": "issued",
+            "summary_status": "current",
+            "is_planning_basis": true,
+            "supersedes_summary_reference": null,
+            "superseded_by_summary_reference": null,
+            "window_start": "2026-07-01",
+            "window_end": "2026-07-19",
+            "stale_sessions_flagged": [],
+            "received_at": "2026-07-20T14:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHARE_NOT_ADDRESSED_TO_COACH",
+              "message": "The share is addressed to a different coach reference.",
+              "field": "shared_with_coach_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_session",
+      "goal": "Publishes the next numbered revision of an existing session after the coach reads the current summary version and the current event revision, for example 6 x 800 m becoming 5 x 800 m once corrected volume arrives.",
+      "behavior": "Requires the current revision number to match expected_revision_number (REVISION_CONFLICT otherwise) and session_status scheduled (SESSION_CANCELLED for a cancelled session; its revisions stay readable). Refuses when planning_share_reference is not issued and current, or is not the planning basis the coach should now use (SUMMARY_SUPERSEDED, SUMMARY_WITHDRAWN, SHARE_NOT_ADDRESSED_TO_COACH) — a revision citing a superseded version is never accepted, so the coach must read the current share first. Refuses once current_time is at or past start_at_utc (SESSION_STARTED) and when the event's current revision is cancelled (EVENT_NOT_LIVE — cancel the session instead). On success writes revision n+1 with the new workout, intensity, notes and citations, re-derives date, start and end time, time zone, offset, venue and location from the current revision of the session's event reference, flips revision n to superseded with superseded_by_revision_number, sets planning_basis_status current, advances current_revision_number and published_at, and appends a session_revised SessionEvent listing changed fields. Returns the full session with all revisions and the handoff projection.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session to revise, from list_sessions or get_session.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The revision number the coach believes is current.",
+          "name": "expected_revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Current share being cited; its summary reference, version and member reference are copied from the share.",
+          "name": "planning_share_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Focus code for the new revision.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run"
+          ],
+          "name": "session_focus_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workout type code for the new revision.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run"
+          ],
+          "name": "workout_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New downstream one-liner.",
+          "name": "workout_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pace reference code for the new revision.",
+          "enum": [
+            "goal_10k_pace",
+            "threshold_pace",
+            "5k_pace",
+            "easy_pace",
+            "effort_only"
+          ],
+          "name": "target_pace_reference_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lower CR-10 bound, 0-10.",
+          "name": "target_rpe_low",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upper CR-10 bound, 0-10, not below target_rpe_low.",
+          "name": "target_rpe_high",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intensity instruction for the new revision.",
+          "name": "intensity_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason code for the change.",
+          "enum": [
+            "initial_plan",
+            "volume_below_plan",
+            "interval_shortfall",
+            "summary_superseded",
+            "event_revised",
+            "workout_rebalance",
+            "injury_precaution",
+            "weather",
+            "coach_correction",
+            "citation_corrected",
+            "member_feedback"
+          ],
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One-line description of what changed and why.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Repetitions; required for track_interval and hill_repeats.",
+          "nullable": true,
+          "name": "rep_count",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rep distance in metres; required for interval work.",
+          "nullable": true,
+          "name": "rep_distance_m",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Explicit pace in min/km to 2 dp; null when by feel.",
+          "nullable": true,
+          "name": "target_pace_min_per_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "jog, walk, float or rest; required for interval work.",
+          "enum": [
+            "jog",
+            "walk",
+            "float",
+            "rest",
+            null
+          ],
+          "nullable": true,
+          "name": "recovery_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Recovery minutes between reps; required for interval work.",
+          "nullable": true,
+          "name": "recovery_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Warm-up instruction; null when none.",
+          "nullable": true,
+          "name": "warmup_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cool-down instruction; null when none.",
+          "nullable": true,
+          "name": "cooldown_note",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Planned total distance in km to 3 dp; null when not stated.",
+          "nullable": true,
+          "name": "session_distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Logistics or guidance note; null when none.",
+          "nullable": true,
+          "name": "coach_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "sess_elmridge_0001",
+            "current_revision_number": 2,
+            "session_status": "scheduled",
+            "planning_basis_status": "current",
+            "session_local_date": "2026-07-23",
+            "start_local_time": "18:30",
+            "location_name": "Elmridge Track, Elmridge, MA",
+            "planning_share_reference": "share_priya_20260720_2",
+            "planning_summary_version": 2,
+            "event_revision_number": 1,
+            "current_revision": {
+              "revision_number": 2,
+              "revision_status": "current",
+              "supersedes_revision_number": 1,
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+              "rep_count": 5,
+              "rep_distance_m": 800,
+              "recovery_kind": "jog",
+              "recovery_minutes": 2.0,
+              "change_reason_code": "summary_superseded",
+              "published_at": "2026-07-20T16:50:00+00:00"
+            },
+            "handoff": {
+              "session_reference": "sess_elmridge_0001",
+              "session_revision_number": 2,
+              "event_reference": "evt_elmridge_track_20260723",
+              "session_local_date": "2026-07-23",
+              "start_local_time": "18:30",
+              "location_name": "Elmridge Track, Elmridge, MA",
+              "workout_summary": "5 x 800 m at 10K pace, 2 min jog recovery",
+              "session_status": "scheduled",
+              "published_at": "2026-07-20T16:50:00+00:00",
+              "coach_note": "Extra recovery between reps after the corrected volume."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_SUPERSEDED",
+              "message": "The cited summary version is no longer the planning basis; read the current version first.",
+              "field": "planning_share_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_session_draft",
+      "goal": "Stages an adjusted session plan against one mirrored share and one mirrored event revision so mistakes in the workout, rep count or citation are caught before anything reaches ReminderDesk.",
+      "behavior": "Creates a SessionDraft with a new draft_id and no session_reference. Preconditions: planning_share_reference must exist, be share_status issued with summary_status current and be addressed to this coach (SUMMARY_NOT_FOUND, SUMMARY_SUPERSEDED, SUMMARY_WITHDRAWN, SHARE_NOT_ADDRESSED_TO_COACH); planning_summary_reference and planning_summary_version must match that share (SUMMARY_VERSION_MISMATCH); event_reference must be mirrored with a current revision whose lifecycle_status is published (EVENT_NOT_FOUND, EVENT_NOT_LIVE); catalog codes must be valid (INVALID_CODE); target_rpe_low must not exceed target_rpe_high (INVALID_RPE_BAND); an interval workout must carry rep_count, rep_distance_m, recovery_kind and recovery_minutes (INCOMPLETE_WORKOUT). planning_member_reference is copied from the share, never accepted from the caller. Appends a draft_saved SessionEvent. Returns the draft record with created_at and updated_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Event the session is planned for, from list_event_references.",
+          "name": "event_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Share to cite, from get_shared_summary; it must be issued, current and addressed to this coach.",
+          "name": "planning_share_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Summary reference the cited share names; must match it.",
+          "name": "planning_summary_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Summary version the cited share names; must match it.",
+          "name": "planning_summary_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Focus code from get_reference_data.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run"
+          ],
+          "name": "session_focus_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Workout structure type from the same catalog.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run"
+          ],
+          "name": "workout_type_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One-line description handed downstream, e.g. '6 x 800 m at 10K pace, 2 min jog recovery'.",
+          "name": "workout_summary",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "goal_10k_pace, threshold_pace, 5k_pace, easy_pace or effort_only.",
+          "enum": [
+            "goal_10k_pace",
+            "threshold_pace",
+            "5k_pace",
+            "easy_pace",
+            "effort_only"
+          ],
+          "name": "target_pace_reference_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lower Borg CR-10 bound, 0-10.",
+          "name": "target_rpe_low",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upper Borg CR-10 bound, 0-10, not below target_rpe_low.",
+          "name": "target_rpe_high",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Intensity instruction, e.g. '10K pace, controlled not all out'.",
+          "name": "intensity_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason recorded with the publication.",
+          "enum": [
+            "initial_plan",
+            "volume_below_plan",
+            "interval_shortfall",
+            "summary_superseded",
+            "event_revised",
+            "workout_rebalance",
+            "injury_precaution",
+            "weather",
+            "coach_correction",
+            "citation_corrected",
+            "member_feedback"
+          ],
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One-line explanation recorded with the publication.",
+          "name": "change_summary",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Repetitions, e.g. 6; required for track_interval and hill_repeats.",
+          "nullable": true,
+          "name": "rep_count",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rep distance in whole metres, e.g. 800; required for interval work.",
+          "nullable": true,
+          "name": "rep_distance_m",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Explicit pace in min/km to 2 dp; null when by feel.",
+          "nullable": true,
+          "name": "target_pace_min_per_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "jog, walk, float or rest; required for interval work.",
+          "enum": [
+            "jog",
+            "walk",
+            "float",
+            "rest",
+            null
+          ],
+          "nullable": true,
+          "name": "recovery_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Recovery minutes between reps; required for interval work.",
+          "nullable": true,
+          "name": "recovery_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Warm-up instruction; null when none.",
+          "nullable": true,
+          "name": "warmup_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cool-down instruction; null when none.",
+          "nullable": true,
+          "name": "cooldown_note",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Planned total distance in km to 3 dp; null when not stated.",
+          "nullable": true,
+          "name": "session_distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Logistics or guidance for the group; null when none.",
+          "nullable": true,
+          "name": "coach_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_0001",
+            "event_reference": "evt_elmridge_track_20260723",
+            "planning_share_reference": "share_priya_20260720_1",
+            "planning_summary_reference": "sum_priya_20260720",
+            "planning_summary_version": 1,
+            "planning_member_reference": "mem_priya_0007",
+            "session_focus_code": "track_interval",
+            "workout_type_code": "track_interval",
+            "rep_count": 6,
+            "rep_distance_m": 800,
+            "target_pace_reference_code": "goal_10k_pace",
+            "target_pace_min_per_km": 5.5,
+            "target_rpe_low": 7,
+            "target_rpe_high": 8,
+            "recovery_kind": "jog",
+            "recovery_minutes": 2.0,
+            "workout_summary": "6 x 800 m at 10K pace, 2 min jog recovery",
+            "change_reason_code": "volume_below_plan",
+            "created_at": "2026-07-20T14:20:00+00:00",
+            "updated_at": "2026-07-20T14:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUMMARY_SUPERSEDED",
+              "message": "The cited summary version is no longer the planning basis.",
+              "field": "planning_share_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_session_draft",
+      "goal": "Corrects a staged draft that has not been published, so a wrong rep count, pace, recovery or citation is fixed before any session reference exists downstream.",
+      "behavior": "Patches the named fields of an existing draft; omitted fields keep their stored values, and the draft's pinned event_revision_number is refreshed to the event's current mirrored revision on every update. Re-runs every save_session_draft validation against the resulting record, so a draft cannot be left with an invalid code, an incomplete interval workout or an rpe band whose low exceeds its high. Changing planning_share_reference requires the new share to be issued, current and addressed to this coach, and re-derives planning_summary_reference, planning_summary_version and planning_member_reference from it (SUMMARY_SUPERSEDED, SUMMARY_WITHDRAWN, SHARE_NOT_ADDRESSED_TO_COACH, SUMMARY_NOT_FOUND). A published draft cannot be edited (DRAFT_ALREADY_PUBLISHED). Appends a draft_updated SessionEvent with the changed field names. Returns the full updated draft including changed_fields and updated_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to correct, from save_session_draft or list_session_drafts.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement event; must be a mirrored published event.",
+          "nullable": true,
+          "name": "event_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement share; summary reference, version and member reference are re-derived from it.",
+          "nullable": true,
+          "name": "planning_share_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement focus code.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run",
+            null
+          ],
+          "nullable": true,
+          "name": "session_focus_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement workout type code.",
+          "enum": [
+            "track_interval",
+            "hill_repeats",
+            "tempo",
+            "easy_run",
+            "long_run",
+            "time_trial",
+            "race",
+            "social_run",
+            "recovery_run",
+            null
+          ],
+          "nullable": true,
+          "name": "workout_type_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement downstream one-liner.",
+          "nullable": true,
+          "name": "workout_summary",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement repetition count.",
+          "nullable": true,
+          "name": "rep_count",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement rep distance in metres.",
+          "nullable": true,
+          "name": "rep_distance_m",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement pace reference code.",
+          "enum": [
+            "goal_10k_pace",
+            "threshold_pace",
+            "5k_pace",
+            "easy_pace",
+            "effort_only",
+            null
+          ],
+          "nullable": true,
+          "name": "target_pace_reference_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement pace in min/km to 2 dp.",
+          "nullable": true,
+          "name": "target_pace_min_per_km",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement lower CR-10 bound.",
+          "nullable": true,
+          "name": "target_rpe_low",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Replacement upper CR-10 bound.",
+          "nullable": true,
+          "name": "target_rpe_high",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement recovery kind.",
+          "enum": [
+            "jog",
+            "walk",
+            "float",
+            "rest",
+            null
+          ],
+          "nullable": true,
+          "name": "recovery_kind",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement recovery minutes.",
+          "nullable": true,
+          "name": "recovery_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement warm-up note.",
+          "nullable": true,
+          "name": "warmup_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement cool-down note.",
+          "nullable": true,
+          "name": "cooldown_note",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement planned total distance in km.",
+          "nullable": true,
+          "name": "session_distance_km",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement intensity instruction.",
+          "nullable": true,
+          "name": "intensity_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement coach note.",
+          "nullable": true,
+          "name": "coach_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reason code recorded at publication.",
+          "enum": [
+            "initial_plan",
+            "volume_below_plan",
+            "interval_shortfall",
+            "summary_superseded",
+            "event_revised",
+            "workout_rebalance",
+            "injury_precaution",
+            "weather",
+            "coach_correction",
+            "citation_corrected",
+            "member_feedback",
+            null
+          ],
+          "nullable": true,
+          "name": "change_reason_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reason line.",
+          "nullable": true,
+          "name": "change_summary",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "draft_0001",
+            "draft_status": "staged",
+            "event_reference": "evt_elmridge_track_20260723",
+            "event_revision_number": 1,
+            "planning_share_reference": "share_priya_20260720_2",
+            "planning_summary_reference": "sum_priya_20260720b",
+            "planning_summary_version": 2,
+            "planning_member_reference": "mem_priya_0007",
+            "rep_count": 5,
+            "rep_distance_m": 800,
+            "recovery_kind": "jog",
+            "recovery_minutes": 2.5,
+            "workout_summary": "5 x 800 m at 10K pace, 2.5 min jog recovery",
+            "changed_fields": [
+              "planning_share_reference",
+              "rep_count",
+              "recovery_minutes"
+            ],
+            "updated_at": "2026-07-20T16:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_RPE_BAND",
+              "message": "target_rpe_low must not exceed target_rpe_high.",
+              "field": "target_rpe_low"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

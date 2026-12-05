@@ -1,0 +1,1822 @@
+{
+  "name": "LeadForms",
+  "description": "LeadForms is Camino Media's lead-form register in Santa Fe, New Mexico, used by the campaign-operations coordinator. It maintains numbered, publish-once form versions with one tracking source code, consent wording and fields, records submissions against the live version, and keeps corrections, withdrawals and restorations readable against the original capture for the tracking desk.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LeadForm",
+      "role": "Stable identity of one published lead-capture form the agency runs for a client, holding the numbering cursor and which numbered version is currently accepting submissions. It deliberately carries no campaign, channel or attribution reference, so nothing here can be mistaken for MediaDesk or ConversionDesk state.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_form. latest_version_number moves when create_form_version_draft mints a number and back when discard_form_version_draft drops the newest draft. live_version_number is set by publish_form_version and cleared by withdraw_form_version, and record_submission refuses capture while it is null. Read by get_form and list_forms. The register ships with TRAIL-GUIDE (Rio Grande Outfitters) at latest_version_number 1 and live_version_number 1.",
+      "fields": [
+        {
+          "name": "form_code",
+          "type": "string",
+          "description": "Natural key of the form, immutable for life, uppercase letters, digits and single hyphens matching ^[A-Z0-9]+(-[A-Z0-9]+)*$, e.g. TRAIL-GUIDE."
+        },
+        {
+          "name": "form_name",
+          "type": "string",
+          "description": "Human label of the form, e.g. Trail Days Guide Download."
+        },
+        {
+          "name": "client_reference",
+          "type": "string",
+          "description": "Client the form is run for, e.g. Rio Grande Outfitters; a plain client name, never a campaign or channel reference."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest existing version number for this form, 0 before any draft; a discarded draft returns it to the highest remaining version so published numbers stay contiguous."
+        },
+        {
+          "name": "live_version_number",
+          "type": "integer",
+          "description": "Version currently accepting submissions, or null when no version is live (never published, or the live version was withdrawn). Exactly one version can be live at a time."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the form identity was registered, ISO-8601 with the America/Denver offset (UTC-06:00 in July)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last change to latest_version_number or live_version_number."
+        }
+      ]
+    },
+    {
+      "name": "FormVersion",
+      "role": "Numbered, immutable-once-published definition of a form at one point in time: the single tracking source code the version is published under, the consent wording shown to submitters, the field list, and the publish/supersede/withdraw stamps that establish capture authority. It is the citation every submission points back to.",
+      "visibility": "direct",
+      "lifecycle": "Opened in DRAFT by create_form_version_draft, edited only while DRAFT by update_form_version_draft, dropped by discard_form_version_draft. publish_form_version makes it LIVE at current_time and marks the previously LIVE version SUPERSEDED with superseded_by_version. withdraw_form_version moves a LIVE version to WITHDRAWN with a reason code and note and clears the form live pointer. SUPERSEDED and WITHDRAWN versions stay readable forever through get_form_version and list_form_versions and remain the citation for submissions captured under them. The register ships with TRAIL-GUIDE version 1 LIVE under TRAIL-SEARCH with consent_required true.",
+      "fields": [
+        {
+          "name": "form_code",
+          "type": "string",
+          "description": "Owning form's natural key."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Contiguous per-form number starting at 1; assigned when the draft opens and frozen from publication onward."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT (editable, accepts nothing), LIVE (sole capture authority for the form), SUPERSEDED (replaced by a later live version), WITHDRAWN (retired before replacement)."
+        },
+        {
+          "name": "tracking_source_code",
+          "type": "string",
+          "description": "The one tracking source code this version is published under, from the tracking_source_codes catalogue, e.g. TRAIL-SEARCH; submissions must carry exactly this code at capture."
+        },
+        {
+          "name": "consent_wording_text",
+          "type": "string",
+          "description": "Wording displayed to the submitter when stating consent; must be non-empty when consent_required is true."
+        },
+        {
+          "name": "consent_required",
+          "type": "boolean",
+          "description": "When true, record_submission refuses a NOT_GRANTED consent decision with CONSENT_REQUIRED; when false, NOT_GRANTED is recorded and handed on unchanged."
+        },
+        {
+          "name": "fields",
+          "type": "array",
+          "description": "Ordered field definitions, each an object {field_key, label, field_type, required, display_order, options}. field_key is lowercase snake_case and unique; field_type is one of TEXT, EMAIL, PHONE, TEXTAREA, SELECT, CHECKBOX, HIDDEN; display_order is a unique positive integer; options is a non-empty array of allowed strings for SELECT and CHECKBOX and an empty array otherwise. Exactly one field has field_type EMAIL and that field must be required before publication."
+        },
+        {
+          "name": "submit_label",
+          "type": "string",
+          "description": "Button label shown on the published form, e.g. Send me the guide."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Coordinator's note on what this version changes, readable in the version chain."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Instant the version became LIVE, or null while DRAFT; the earliest permitted submitted_at for a submission citing this version."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that replaced this one when it became SUPERSEDED, otherwise null."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant a LIVE version was withdrawn, otherwise null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "One of WRONG_SOURCE_CODE, WRONG_CONSENT_WORDING, WRONG_FIELDS, FORM_RETIRED when withdrawn, otherwise null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Coordinator's explanation of the withdrawal, readable in the version chain."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the draft was opened."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last edit or status change on this version."
+        }
+      ]
+    },
+    {
+      "name": "Submission",
+      "role": "One recorded arrival of a form, the record the tracking specialist works from: submission reference, email, submission time, source code and stated consent, with the exact form version and consent wording cited and every later repair visible against the original capture.",
+      "visibility": "direct",
+      "lifecycle": "Minted by record_submission against the form's LIVE version in state RECORDED at revision 1. correct_submission appends a revision and raises revision_number. withdraw_submission moves it to WITHDRAWN while keeping the record readable; restore_submission returns it to RECORDED. original_values is frozen at capture and never rewritten. Read by get_submission and list_submissions. The register ships with one RECORDED submission SUB-000001 captured at 2026-07-20T08:12:00-06:00 under TRAIL-GUIDE version 1 with consent GRANTED.",
+      "fields": [
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Desk-minted stable identifier in the form SUB-000001, unique for life and never reused after withdrawal."
+        },
+        {
+          "name": "form_code",
+          "type": "string",
+          "description": "Form the arrival was recorded against."
+        },
+        {
+          "name": "form_version_number",
+          "type": "integer",
+          "description": "The version that was LIVE at capture; frozen and cited forever, even after that version is superseded or withdrawn."
+        },
+        {
+          "name": "email_address",
+          "type": "string",
+          "description": "The email field answer as captured or last corrected, original casing retained; the matching key handed to the tracking desk."
+        },
+        {
+          "name": "email_normalized",
+          "type": "string",
+          "description": "Lower-cased, trimmed form of email_address used for list_submissions email filtering; derived, never caller-set."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "The submitter's stated or observed instant, stored and returned in America/Denver offset, e.g. 2026-07-20T08:12:00-06:00."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Instant the desk recorded the arrival, equal to current_time at capture."
+        },
+        {
+          "name": "tracking_source_code",
+          "type": "string",
+          "description": "Source code captured with the arrival; equals the cited version's code at capture and may be repaired later under reason WRONG_SOURCE_CODE."
+        },
+        {
+          "name": "consent_decision",
+          "type": "string",
+          "description": "GRANTED or NOT_GRANTED, as stated by the submitter."
+        },
+        {
+          "name": "consent_wording_version",
+          "type": "integer",
+          "description": "The version number whose consent wording was displayed; set equal to form_version_number at capture and frozen."
+        },
+        {
+          "name": "consent_stated_at",
+          "type": "string",
+          "description": "Instant consent was stated; equal to submitted_at at capture."
+        },
+        {
+          "name": "field_answers",
+          "type": "object",
+          "description": "Map of field_key to string value, including the EMAIL field; SELECT and CHECKBOX values must be one of the field's options, and required fields must be present and non-empty."
+        },
+        {
+          "name": "external_submission_reference",
+          "type": "string",
+          "description": "Platform identifier such as a leadgen id or response id when the lead synced from a channel platform, otherwise null; unique per form while the submission exists."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "RECORDED or WITHDRAWN; withdrawal never deletes the record or its reference."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "1 at capture, increased by one per accepted correction; withdrawals and restores do not change it."
+        },
+        {
+          "name": "original_values",
+          "type": "object",
+          "description": "Frozen first-captured snapshot {email_address, submitted_at, tracking_source_code, consent_decision, field_answers}, never rewritten by corrections."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "One of TEST_SUBMISSION, DUPLICATE_SUBMISSION, SPAM, SUBJECT_REMOVAL_REQUEST, WRONG_FORM, CAPTURED_IN_ERROR when WITHDRAWN, otherwise null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Explanation recorded with the withdrawal, readable after the fact."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Instant of the most recent withdrawal, or null."
+        },
+        {
+          "name": "restored_at",
+          "type": "string",
+          "description": "Instant of the most recent restoration back to RECORDED, or null."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Instant the record was minted (equal to received_at)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Instant of the last correction, withdrawal or restoration."
+        }
+      ]
+    },
+    {
+      "name": "SubmissionEvent",
+      "role": "Append-only audit trail of what happened to a submission, so a downstream reader can see the as-captured values, each correction's prior and new values, and the withdrawal/restore history in order.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by record_submission (RECORDED), correct_submission (CORRECTED), withdraw_submission (WITHDRAWN) and restore_submission (RESTORED); never edited or deleted. Read as the events array of get_submission.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential identifier in the form EVT-000001, assigned at append time."
+        },
+        {
+          "name": "submission_reference",
+          "type": "string",
+          "description": "Submission this event belongs to."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "RECORDED, CORRECTED, WITHDRAWN or RESTORED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Instant of the event, equal to current_time when it was appended."
+        },
+        {
+          "name": "revision_number_after",
+          "type": "integer",
+          "description": "The submission's revision_number after the event; unchanged by withdrawals and restores."
+        },
+        {
+          "name": "changed_fields",
+          "type": "object",
+          "description": "Map of changed field name to {from, to}; empty for RECORDED."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Correction, withdrawal or restore reason code supplied by the operator, or null for RECORDED."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator note supplied with the event, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "correct_submission",
+      "goal": "Append a revision that repairs a mistyped email, wrong submission time, wrongly captured source code, restated consent decision or wrong answer, so the record the tracking desk reads carries the right matching values while the as-captured evidence stays readable.",
+      "behavior": "Preconditions: the submission exists (SUBMISSION_NOT_FOUND) and is RECORDED — a WITHDRAWN submission refuses SUBMISSION_WITHDRAWN until restore_submission runs. At least one of email_address, submitted_at, tracking_source_code, consent_decision or field_answers must be supplied (NO_CHANGES_SUPPLIED), and correction_reason_code must be one of EMAIL_TYPO, NAME_TYPO, WRONG_SUBMISSION_TIME, WRONG_SOURCE_CODE, CONSENT_RESTATED, WRONG_FIELD_VALUE (UNKNOWN_CORRECTION_REASON). The merged record is re-validated against the version it cites: valid email (INVALID_EMAIL), submitted_at with explicit offset and not after current_time (FUTURE_SUBMISSION_TIME, INVALID_SUBMITTED_AT) nor before that version's published_at (SUBMISSION_BEFORE_FORM_VERSION), source code in the catalogue and equal to the cited version's code (UNKNOWN_SOURCE_CODE, SOURCE_CODE_MISMATCH), consent_decision GRANTED or NOT_GRANTED with NOT_GRANTED refused CONSENT_REQUIRED when the cited version requires consent, and answers valid against the cited version's fields (UNKNOWN_FIELD, REQUIRED_ANSWER_MISSING, INVALID_OPTION, EMAIL_ANSWER_MISMATCH). Increments revision_number, sets updated_at to current_time, leaves form_version_number, consent_wording_version and original_values untouched, and appends a CORRECTED event listing each changed field as {from, to}. Returns the updated submission; a downstream reader sees the correction through revision_number greater than 1 and the event trail.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the submission to correct, e.g. SUB-000001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of EMAIL_TYPO, NAME_TYPO, WRONG_SUBMISSION_TIME, WRONG_SOURCE_CODE, CONSENT_RESTATED, WRONG_FIELD_VALUE.",
+          "enum": [
+            "EMAIL_TYPO",
+            "NAME_TYPO",
+            "WRONG_SUBMISSION_TIME",
+            "WRONG_SOURCE_CODE",
+            "CONSENT_RESTATED",
+            "WRONG_FIELD_VALUE"
+          ],
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Operator explanation stored on the CORRECTED event.",
+          "name": "note",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement email address.",
+          "nullable": true,
+          "name": "email_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement submission instant, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "submitted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement source code; when it is the code of a later published version of the same form, the citation moves to that version, otherwise it must equal the cited version's code.",
+          "nullable": true,
+          "name": "tracking_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement stated consent decision, GRANTED or NOT_GRANTED.",
+          "enum": [
+            "GRANTED",
+            "NOT_GRANTED",
+            null
+          ],
+          "nullable": true,
+          "name": "consent_decision",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement full answer map for the cited version's fields.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "field_answers",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional later published version of the same form to re-cite explicitly, e.g. the replacement for a withdrawn wrong-wording or wrong-fields version; the captured arrival instant is preserved.",
+          "nullable": true,
+          "name": "form_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000001",
+            "form_code": "TRAIL-GUIDE",
+            "form_version_number": 1,
+            "email_address": "marisol.quintana@example.com",
+            "email_normalized": "marisol.quintana@example.com",
+            "submitted_at": "2026-07-20T08:12:00-06:00",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_decision": "GRANTED",
+            "consent_wording_version": 1,
+            "field_answers": {
+              "email": "marisol.quintana@example.com",
+              "full_name": "Marisol Quintana"
+            },
+            "state": "RECORDED",
+            "revision_number": 2,
+            "original_values": {
+              "email_address": "marisol.quintan@example.com",
+              "submitted_at": "2026-07-20T08:12:00-06:00",
+              "tracking_source_code": "TRAIL-SEARCH",
+              "consent_decision": "GRANTED",
+              "field_answers": {
+                "email": "marisol.quintan@example.com",
+                "full_name": "Marisol Quintana"
+              }
+            },
+            "updated_at": "2026-07-20T09:50:00-06:00",
+            "last_event": {
+              "event_id": "EVT-000002",
+              "event_type": "CORRECTED",
+              "revision_number_after": 2,
+              "changed_fields": {
+                "email_address": {
+                  "from": "marisol.quintan@example.com",
+                  "to": "marisol.quintana@example.com"
+                },
+                "field_answers": {
+                  "from": {
+                    "email": "marisol.quintan@example.com",
+                    "full_name": "Marisol Quintana"
+                  },
+                  "to": {
+                    "email": "marisol.quintana@example.com",
+                    "full_name": "Marisol Quintana"
+                  }
+                }
+              },
+              "reason_code": "EMAIL_TYPO",
+              "note": "Submitter typed the address without the final a.",
+              "occurred_at": "2026-07-20T09:50:00-06:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_WITHDRAWN",
+              "message": "SUB-000003 is WITHDRAWN; restore it before correcting.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_form_version_draft",
+      "goal": "Open the next numbered version of a form in DRAFT with its tracking source code, consent wording, fields and submit label, so a corrected or new definition can be prepared and reviewed before it becomes capture authority.",
+      "behavior": "Preconditions: the form exists (FORM_NOT_FOUND) and has no open draft — a form holds at most one DRAFT version, so a second attempt refuses FORM_DRAFT_EXISTS. Validates tracking_source_code against the served catalogue (UNKNOWN_SOURCE_CODE), the fields array (INVALID_FIELDS: unique lowercase snake_case field_key, known field_type, unique positive display_order, non-empty options for SELECT and CHECKBOX only, at least one field), and consent_wording_text when consent_required is true (CONSENT_WORDING_REQUIRED). The single-EMAIL-field rule is enforced at publish, not here. Allocates version_number = latest_version_number + 1, sets status DRAFT and created_at/updated_at to current_time, and raises the form's latest_version_number. Returns the draft version object; it accepts no submissions until published.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single source code this version will publish under, from get_reference_data, e.g. TRAIL-SOCIAL.",
+          "name": "tracking_source_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Consent wording shown to submitters; required non-empty when consent_required is true.",
+          "name": "consent_wording_text",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered field definitions, each an object with field_key (lowercase snake_case, unique), label, field_type (TEXT, EMAIL, PHONE, TEXTAREA, SELECT, CHECKBOX, HIDDEN), required (boolean), display_order (unique positive integer) and options (non-empty for SELECT and CHECKBOX).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "name": "fields",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Button label, e.g. Send me the guide.",
+          "name": "submit_label",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "What this version changes, shown in the version chain.",
+          "name": "change_note",
+          "required": true
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether a NOT_GRANTED decision is refused at capture; default true.",
+          "nullable": true,
+          "name": "consent_required",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "version_number": 2,
+            "status": "DRAFT",
+            "tracking_source_code": "TRAIL-SOCIAL",
+            "consent_required": true,
+            "consent_wording_text": "I agree that Camino Media may share my details with Rio Grande Outfitters and contact me about my enquiry.",
+            "fields": [
+              {
+                "field_key": "email",
+                "label": "Email address",
+                "field_type": "EMAIL",
+                "required": true,
+                "display_order": 1,
+                "options": []
+              }
+            ],
+            "submit_label": "Send me the guide",
+            "change_note": "Social variant for the paid social account.",
+            "published_at": null,
+            "superseded_by_version": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "created_at": "2026-07-20T09:20:00-06:00",
+            "updated_at": "2026-07-20T09:20:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FORM_DRAFT_EXISTS",
+              "message": "Form TRAIL-GUIDE already has an open draft at version 2.",
+              "field": "form_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_form_version_draft",
+      "goal": "Drop an unpublished draft so a mistaken or abandoned version never consumes a version number or becomes capture authority, letting the next draft reuse the number.",
+      "behavior": "Preconditions: form exists (FORM_NOT_FOUND), version exists (VERSION_NOT_FOUND), version is DRAFT (VERSION_NOT_DRAFT otherwise). Deletes the draft and, when it was the form's latest_version_number, lowers latest_version_number back to the highest remaining version (0 if none), so numbering stays contiguous; live_version_number is untouched. Returns the form identity with the new numbering and the discarded version number. Discarded drafts appear in no read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft version number to discard.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "discarded_version_number": 2,
+            "latest_version_number": 1,
+            "live_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_DRAFT",
+              "message": "Version 1 of TRAIL-GUIDE is LIVE and cannot be discarded; withdraw it instead.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_form",
+      "goal": "The coordinator's confirm-the-live-version read: one form's identity, its live and latest version numbers, whether capture is currently open, and the summary of every version so the exact version a submission will cite can be identified before recording it.",
+      "behavior": "Pure read. Refuses an unknown form_code (FORM_NOT_FOUND). Returns the form plus a versions array ordered by version_number ascending with each version's status, tracking_source_code, consent_required, published_at, superseded_by_version and withdrawn_at. capture_open is true only when live_version_number is non-null; when false, record_submission will refuse FORM_NOT_LIVE for arrivals after the last withdrawal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "form_name": "Trail Days Guide Download",
+            "client_reference": "Rio Grande Outfitters",
+            "latest_version_number": 1,
+            "live_version_number": 1,
+            "capture_open": true,
+            "created_at": "2026-07-14T16:20:00-06:00",
+            "updated_at": "2026-07-15T09:40:00-06:00",
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "LIVE",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "consent_required": true,
+                "published_at": "2026-07-15T09:40:00-06:00",
+                "superseded_by_version": null,
+                "withdrawn_at": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FORM_NOT_FOUND",
+              "message": "No form is registered under form_code TRAIL-GUIDE-X.",
+              "field": "form_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_form_version",
+      "goal": "Read one exact frozen version definition — tracking source code, consent wording, consent_required, field list, submit label and status stamps — including after the version is superseded or withdrawn, so a submission's citation can be verified against the definition it was captured under.",
+      "behavior": "Pure read. Refuses an unknown form_code (FORM_NOT_FOUND) or an unknown version (VERSION_NOT_FOUND). Returns the complete version object including the full fields array and, when withdrawn, the reason code and note. A DRAFT version is readable here but is not capture authority.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to read, as listed by list_form_versions or cited by a submission's form_version_number.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "version_number": 1,
+            "status": "SUPERSEDED",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_wording_text": "I agree that Camino Media may share my details with Rio Grande Outfitters and contact me about my enquiry.",
+            "consent_required": true,
+            "fields": [
+              {
+                "field_key": "email",
+                "label": "Email address",
+                "field_type": "EMAIL",
+                "required": true,
+                "display_order": 1,
+                "options": []
+              },
+              {
+                "field_key": "full_name",
+                "label": "Full name",
+                "field_type": "TEXT",
+                "required": false,
+                "display_order": 2,
+                "options": []
+              }
+            ],
+            "submit_label": "Send me the guide",
+            "change_note": "Initial Trail Days guide form.",
+            "published_at": "2026-07-15T09:40:00-06:00",
+            "superseded_by_version": 2,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "created_at": "2026-07-14T16:30:00-06:00",
+            "updated_at": "2026-07-20T09:30:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "Form TRAIL-GUIDE has no version 9.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Serve the closed catalogues every write validates against — tracking source codes mirrored from the live campaign plan, field types, consent decisions, version statuses, submission states and the correction/withdrawal/restore reason codes — so an operator can discover legal values before publishing a version or recording a submission.",
+      "behavior": "Pure read, no preconditions, no state change. Returns every catalogue in one payload. tracking_source_codes is the mirrored set the campaign plan declares for RGO-TRAIL26 (TRAIL-SEARCH, TRAIL-SOCIAL, TRAIL-RADIO) with a read-only channel_code label; LeadForms never computes or enforces attribution from that label. This served set is the set validated on every write: a code the plan has not declared cannot be published or captured, and no tool here adds a code because plan versions belong to CampaignBoard.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tracking_source_codes": [
+              {
+                "code": "TRAIL-SEARCH",
+                "channel_code": "PAID_SEARCH"
+              },
+              {
+                "code": "TRAIL-SOCIAL",
+                "channel_code": "PAID_SOCIAL"
+              },
+              {
+                "code": "TRAIL-RADIO",
+                "channel_code": "LOCAL_RADIO"
+              }
+            ],
+            "field_types": [
+              "TEXT",
+              "EMAIL",
+              "PHONE",
+              "TEXTAREA",
+              "SELECT",
+              "CHECKBOX",
+              "HIDDEN"
+            ],
+            "consent_decisions": [
+              "GRANTED",
+              "NOT_GRANTED"
+            ],
+            "form_version_statuses": [
+              "DRAFT",
+              "LIVE",
+              "SUPERSEDED",
+              "WITHDRAWN"
+            ],
+            "submission_states": [
+              "RECORDED",
+              "WITHDRAWN"
+            ],
+            "correction_reason_codes": [
+              "EMAIL_TYPO",
+              "NAME_TYPO",
+              "WRONG_SUBMISSION_TIME",
+              "WRONG_SOURCE_CODE",
+              "CONSENT_RESTATED",
+              "WRONG_FIELD_VALUE"
+            ],
+            "withdrawal_reason_codes": [
+              "TEST_SUBMISSION",
+              "DUPLICATE_SUBMISSION",
+              "SPAM",
+              "SUBJECT_REMOVAL_REQUEST",
+              "WRONG_FORM",
+              "CAPTURED_IN_ERROR"
+            ],
+            "restore_reason_codes": [
+              "WITHDRAWN_IN_ERROR",
+              "SUBJECT_RECONSIDERED"
+            ],
+            "form_version_withdrawal_reason_codes": [
+              "WRONG_SOURCE_CODE",
+              "WRONG_CONSENT_WORDING",
+              "WRONG_FIELDS",
+              "FORM_RETIRED"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_submission",
+      "goal": "The handoff and verification read: current email, submission time, source code, consent decision with the wording version and wording text, cited form version, state, revision number, frozen original values, withdrawal details and the full event trail for one submission.",
+      "behavior": "Pure read. Refuses an unknown reference (SUBMISSION_NOT_FOUND). Returns the complete submission as last corrected, including email_normalized, original_values and withdrawal/restore stamps, plus the consent_wording_text resolved from consent_wording_version and an events array ordered by occurred_at ascending. A WITHDRAWN submission is returned in full with its withdrawal reason and note rather than hidden, so the record remains readable after withdrawal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Desk-minted reference such as SUB-000001, from record_submission or list_submissions.",
+          "name": "submission_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000001",
+            "form_code": "TRAIL-GUIDE",
+            "form_version_number": 1,
+            "email_address": "marisol.quintana@example.com",
+            "email_normalized": "marisol.quintana@example.com",
+            "submitted_at": "2026-07-20T08:12:00-06:00",
+            "received_at": "2026-07-20T08:12:30-06:00",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_decision": "GRANTED",
+            "consent_wording_version": 1,
+            "consent_wording_text": "I agree that Camino Media may share my details with Rio Grande Outfitters and contact me about my enquiry.",
+            "consent_stated_at": "2026-07-20T08:12:00-06:00",
+            "field_answers": {
+              "email": "marisol.quintana@example.com",
+              "full_name": "Marisol Quintana"
+            },
+            "external_submission_reference": null,
+            "state": "RECORDED",
+            "revision_number": 1,
+            "original_values": {
+              "email_address": "marisol.quintana@example.com",
+              "submitted_at": "2026-07-20T08:12:00-06:00",
+              "tracking_source_code": "TRAIL-SEARCH",
+              "consent_decision": "GRANTED",
+              "field_answers": {
+                "email": "marisol.quintana@example.com",
+                "full_name": "Marisol Quintana"
+              }
+            },
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "withdrawn_at": null,
+            "restored_at": null,
+            "created_at": "2026-07-20T08:12:30-06:00",
+            "updated_at": "2026-07-20T08:12:30-06:00",
+            "events": [
+              {
+                "event_id": "EVT-000001",
+                "event_type": "RECORDED",
+                "occurred_at": "2026-07-20T08:12:30-06:00",
+                "revision_number_after": 1,
+                "changed_fields": {},
+                "reason_code": null,
+                "note": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_NOT_FOUND",
+              "message": "No submission exists with reference SUB-999999.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_form_versions",
+      "goal": "Read the full numbered version chain of one form with publish, supersede and withdraw stamps and change notes, so the coordinator can see which version is live and which retired versions remain the citation for older submissions.",
+      "behavior": "Pure read. Refuses an unknown form_code (FORM_NOT_FOUND). Optional status filters to one of DRAFT, LIVE, SUPERSEDED, WITHDRAWN. Returns versions ordered by version_number ascending; every version ever created is listed, including discarded drafts are absent because they were deleted, and withdrawn/superseded versions stay listed forever. Includes each version's withdrawal_reason_code, withdrawal_note and superseded_by_version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: DRAFT, LIVE, SUPERSEDED or WITHDRAWN.",
+          "enum": [
+            "DRAFT",
+            "LIVE",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "total": 2,
+            "versions": [
+              {
+                "version_number": 1,
+                "status": "SUPERSEDED",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "consent_required": true,
+                "change_note": "Initial Trail Days guide form.",
+                "published_at": "2026-07-15T09:40:00-06:00",
+                "superseded_by_version": 2,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null
+              },
+              {
+                "version_number": 2,
+                "status": "LIVE",
+                "tracking_source_code": "TRAIL-SOCIAL",
+                "consent_required": true,
+                "change_note": "Social variant for the paid social account.",
+                "published_at": "2026-07-20T09:30:00-06:00",
+                "superseded_by_version": null,
+                "withdrawn_at": null,
+                "withdrawal_reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FORM_NOT_FOUND",
+              "message": "No form is registered under form_code TRAIL-GUIDE-X.",
+              "field": "form_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_forms",
+      "goal": "Discovery of every form identity in the register, so the coordinator can find a form code to read, publish against or record a submission for without knowing it in advance.",
+      "behavior": "Pure read. Returns forms newest-first in pages; optional client_reference filters exactly (case-insensitive). Each row carries the identity and version pointers; the full version chain comes from get_form or list_form_versions. page defaults to 1 and page_size to 50 (maximum 200); a page beyond the total returns an empty items array with the real total.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact client filter, matched case-insensitively.",
+          "nullable": true,
+          "name": "client_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 50, maximum 200.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "form_code": "TRAIL-GUIDE",
+                "form_name": "Trail Days Guide Download",
+                "client_reference": "Rio Grande Outfitters",
+                "latest_version_number": 1,
+                "live_version_number": 1
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submission_events",
+      "goal": "Audit read of the append-only event trail across submissions, so the coordinator can show the as-captured values, each correction's prior and new values and the withdrawal/restore history in order for one submission or a window.",
+      "behavior": "Pure read, no preconditions. All filters optional and combined with AND: submission_reference, form_code (resolved through the submissions it belongs to), event_type (RECORDED, CORRECTED, WITHDRAWN, RESTORED) and occurred_from/occurred_to (inclusive bounds on occurred_at, ISO-8601 with offset). Returns events ordered by occurred_at ascending then event_id ascending, in pages; page defaults to 1 and page_size to 50 (maximum 200). An unknown submission_reference yields an empty items array rather than a refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional single-submission filter, e.g. SUB-000001.",
+          "nullable": true,
+          "name": "submission_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional form filter covering every submission of that form.",
+          "nullable": true,
+          "name": "form_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: RECORDED, CORRECTED, WITHDRAWN or RESTORED.",
+          "enum": [
+            "RECORDED",
+            "CORRECTED",
+            "WITHDRAWN",
+            "RESTORED",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on occurred_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on occurred_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 50, maximum 200.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-000001",
+                "submission_reference": "SUB-000001",
+                "event_type": "RECORDED",
+                "occurred_at": "2026-07-20T08:12:30-06:00",
+                "revision_number_after": 1,
+                "changed_fields": {},
+                "reason_code": null,
+                "note": null
+              },
+              {
+                "event_id": "EVT-000002",
+                "submission_reference": "SUB-000001",
+                "event_type": "CORRECTED",
+                "occurred_at": "2026-07-20T09:50:00-06:00",
+                "revision_number_after": 2,
+                "changed_fields": {
+                  "email_address": {
+                    "from": "marisol.quintan@example.com",
+                    "to": "marisol.quintana@example.com"
+                  }
+                },
+                "reason_code": "EMAIL_TYPO",
+                "note": "Submitter typed the address without the final a."
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_submissions",
+      "goal": "Discovery of recorded arrivals — most importantly the email-address filter by which the same case is found again after a correction — returning references the tracking specialist and coordinator can read with get_submission.",
+      "behavior": "Pure read, no preconditions. All filters are optional and combined with AND: form_code, email_address (compared against email_normalized, case-insensitive and trimmed), tracking_source_code, submitted_from and submitted_to (inclusive bounds on submitted_at, ISO-8601 with offset), and state (RECORDED or WITHDRAWN). Returns rows newest submitted_at first with reference, form and version, email, submitted_at, source code, consent decision, state and revision_number, in pages; page defaults to 1 and page_size to 50 (maximum 200). Withdrawn submissions are listed when no state filter is given. No filter returns the whole register.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact form filter, e.g. TRAIL-GUIDE.",
+          "nullable": true,
+          "name": "form_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional email filter, matched case-insensitively and trimmed.",
+          "nullable": true,
+          "name": "email_address",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact source-code filter, e.g. TRAIL-SEARCH.",
+          "nullable": true,
+          "name": "tracking_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on submitted_at, ISO-8601 with offset, e.g. 2026-07-20T00:00:00-06:00.",
+          "nullable": true,
+          "name": "submitted_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on submitted_at, ISO-8601 with offset, e.g. 2026-07-20T23:59:59-06:00.",
+          "nullable": true,
+          "name": "submitted_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional state filter: RECORDED or WITHDRAWN.",
+          "enum": [
+            "RECORDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number, default 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, default 50, maximum 200.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "submission_reference": "SUB-000001",
+                "form_code": "TRAIL-GUIDE",
+                "form_version_number": 1,
+                "email_address": "marisol.quintana@example.com",
+                "submitted_at": "2026-07-20T08:12:00-06:00",
+                "tracking_source_code": "TRAIL-SEARCH",
+                "consent_decision": "GRANTED",
+                "state": "RECORDED",
+                "revision_number": 1
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_form_version",
+      "goal": "Make one DRAFT version the form's only LIVE version at the current clock, so it becomes the capture authority that record_submission pins, and retire the previously live version as SUPERSEDED.",
+      "behavior": "Preconditions: form exists (FORM_NOT_FOUND); version exists (VERSION_NOT_FOUND) and is DRAFT (VERSION_NOT_DRAFT otherwise). Re-validates the frozen draft: exactly one field with field_type EMAIL and that field required (EMAIL_FIELD_INVALID), consent_wording_text non-empty when consent_required (CONSENT_WORDING_REQUIRED), tracking_source_code in the served catalogue (UNKNOWN_SOURCE_CODE). On success sets the version LIVE with published_at and updated_at = current_time, marks any previously LIVE version SUPERSEDED with superseded_by_version set to the new version number, and points the form's live_version_number at the new version. Returns the published version with the form pointers and the superseded version number when one existed; it accepts submissions whose submitted_at is at or after published_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "DRAFT version number to publish.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "version_number": 2,
+            "status": "LIVE",
+            "tracking_source_code": "TRAIL-SOCIAL",
+            "consent_required": true,
+            "published_at": "2026-07-20T09:30:00-06:00",
+            "superseded_by_version": null,
+            "withdrawn_at": null,
+            "updated_at": "2026-07-20T09:30:00-06:00",
+            "form": {
+              "latest_version_number": 2,
+              "live_version_number": 2
+            },
+            "superseded_version_number": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMAIL_FIELD_INVALID",
+              "message": "Version 2 must contain exactly one required EMAIL field; found 0.",
+              "field": "fields"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_submission",
+      "goal": "Capture one arrival against the form's LIVE version and mint the submission reference the tracking specialist works from, pinning the version and consent wording that were in force so the email, submission time, source code and stated consent can be handed on unchanged.",
+      "behavior": "Preconditions: form exists (FORM_NOT_FOUND); a version is LIVE (FORM_NOT_LIVE when the live pointer is null, e.g. after withdraw_form_version); tracking_source_code is in the served catalogue (UNKNOWN_SOURCE_CODE) and equals the live version's single code (SOURCE_CODE_MISMATCH — a social-delivered lead needs a version published under TRAIL-SOCIAL, never a re-keyed submission); submitted_at carries an explicit ISO-8601 offset (INVALID_SUBMITTED_AT) and is normalized to America/Denver for storage and return, is not after current_time (FUTURE_SUBMISSION_TIME) and is not before the live version's published_at (SUBMISSION_BEFORE_FORM_VERSION); email_address is a valid address (INVALID_EMAIL); consent_decision is GRANTED or NOT_GRANTED (INVALID_CONSENT_DECISION) and NOT_GRANTED is refused CONSENT_REQUIRED when the live version sets consent_required; field_answers keys must be fields of the live version (UNKNOWN_FIELD), required fields must be present and non-empty (REQUIRED_ANSWER_MISSING), SELECT/CHECKBOX values must be in the field options (INVALID_OPTION), and the EMAIL field key is filled from email_address, so supplying a different value for it is EMAIL_ANSWER_MISMATCH; external_submission_reference must not already exist on this form (DUPLICATE_EXTERNAL_REFERENCE) — submissions are never deduplicated by email or time. On success mints submission_reference SUB-nnnnnn, sets form_version_number and consent_wording_version to the live version number, consent_stated_at to submitted_at, received_at and created_at to current_time, state RECORDED, revision_number 1, freezes original_values, and appends a RECORDED event. Returns the stored submission with the cited consent wording text.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Submitter's email as given; validated, kept with original casing and used to fill the version's EMAIL field.",
+          "name": "email_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with explicit offset, e.g. 2026-07-20T08:12:00-06:00; stored in America/Denver offset.",
+          "name": "submitted_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Source code captured with the arrival; must equal the live version's code, e.g. TRAIL-SEARCH.",
+          "name": "tracking_source_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GRANTED or NOT_GRANTED as stated by the submitter.",
+          "enum": [
+            "GRANTED",
+            "NOT_GRANTED"
+          ],
+          "name": "consent_decision",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "Object mapping field_key to string answer, excluding the EMAIL key which is filled from email_address.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "field_answers",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional platform identifier; unique per form among RECORDED submissions, because a WITHDRAWN record releases it.",
+          "nullable": true,
+          "name": "external_submission_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000002",
+            "form_code": "TRAIL-GUIDE",
+            "form_version_number": 1,
+            "email_address": "marisol.quintana@example.com",
+            "email_normalized": "marisol.quintana@example.com",
+            "submitted_at": "2026-07-20T08:12:00-06:00",
+            "received_at": "2026-07-20T09:04:00-06:00",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_decision": "GRANTED",
+            "consent_wording_version": 1,
+            "consent_wording_text": "I agree that Camino Media may share my details with Rio Grande Outfitters and contact me about my enquiry.",
+            "consent_stated_at": "2026-07-20T08:12:00-06:00",
+            "field_answers": {
+              "email": "marisol.quintana@example.com",
+              "full_name": "Marisol Quintana"
+            },
+            "external_submission_reference": null,
+            "state": "RECORDED",
+            "revision_number": 1,
+            "created_at": "2026-07-20T09:04:00-06:00",
+            "updated_at": "2026-07-20T09:04:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SOURCE_CODE_MISMATCH",
+              "message": "Live version 1 of TRAIL-GUIDE accepts TRAIL-SEARCH, not TRAIL-SOCIAL.",
+              "field": "tracking_source_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_form",
+      "goal": "Mint a new form identity for a client so a later lead form can exist beside TRAIL-GUIDE; the returned form_code is the key every version, submission and listing call takes.",
+      "behavior": "Validates form_code against ^[A-Z0-9]+(-[A-Z0-9]+)*$ (INVALID_FORM_CODE) and refuses an existing code (FORM_CODE_EXISTS); form_name and client_reference must be non-empty (REQUIRED_FIELD_MISSING). Creates the form with latest_version_number 0 and live_version_number null, created_at and updated_at set to current_time, and returns the stored form. The new form accepts no submissions until a version is published, and its first draft will be version 1.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Immutable natural key, uppercase letters, digits and single hyphens, e.g. SUMMER-CLUB.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human label, e.g. Summer Club Signup.",
+          "name": "form_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain client name, e.g. Rio Grande Outfitters.",
+          "name": "client_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "SUMMER-CLUB",
+            "form_name": "Summer Club Signup",
+            "client_reference": "Rio Grande Outfitters",
+            "latest_version_number": 0,
+            "live_version_number": null,
+            "created_at": "2026-07-20T09:05:00-06:00",
+            "updated_at": "2026-07-20T09:05:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FORM_CODE_EXISTS",
+              "message": "Form code SUMMER-CLUB is already registered.",
+              "field": "form_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_submission",
+      "goal": "Reverse a wrong withdrawal back to RECORDED with a reason code, so a genuine arrival that was voided in error becomes readable as live evidence again without minting a new reference.",
+      "behavior": "Preconditions: the submission exists (SUBMISSION_NOT_FOUND) and is WITHDRAWN (SUBMISSION_NOT_WITHDRAWN otherwise). Requires restore_reason_code WITHDRAWN_IN_ERROR or SUBJECT_RECONSIDERED (UNKNOWN_RESTORE_REASON) and a non-empty note. Sets state RECORDED, restored_at and updated_at to current_time, clears withdrawal_reason_code, withdrawal_note and withdrawn_at from the current view (the earlier values stay in the WITHDRAWN event), keeps revision_number unchanged, and appends a RESTORED event. Returns the submission with the prior withdrawal still visible in its event trail; correcting is possible again afterwards.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the withdrawn submission, e.g. SUB-000003.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of WITHDRAWN_IN_ERROR, SUBJECT_RECONSIDERED.",
+          "enum": [
+            "WITHDRAWN_IN_ERROR",
+            "SUBJECT_RECONSIDERED"
+          ],
+          "name": "restore_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation stored on the RESTORED event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000003",
+            "form_code": "TRAIL-GUIDE",
+            "form_version_number": 1,
+            "email_address": "test.account@example.com",
+            "submitted_at": "2026-07-20T08:40:00-06:00",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_decision": "GRANTED",
+            "state": "RECORDED",
+            "revision_number": 1,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "withdrawn_at": null,
+            "restored_at": "2026-07-20T10:12:00-06:00",
+            "updated_at": "2026-07-20T10:12:00-06:00",
+            "last_event": {
+              "event_id": "EVT-000005",
+              "event_type": "RESTORED",
+              "revision_number_after": 1,
+              "changed_fields": {
+                "state": {
+                  "from": "WITHDRAWN",
+                  "to": "RECORDED"
+                }
+              },
+              "reason_code": "WITHDRAWN_IN_ERROR",
+              "note": "Withdrawn by mistake; the arrival was a real guide request.",
+              "occurred_at": "2026-07-20T10:12:00-06:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_NOT_WITHDRAWN",
+              "message": "SUB-000001 is RECORDED, not WITHDRAWN.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_form_version_draft",
+      "goal": "Correct any part of an unpublished draft version — source code, consent wording, consent_required, fields, submit label or change note — so a mistake is fixed before publication instead of being published and then withdrawn.",
+      "behavior": "Preconditions: the form exists (FORM_NOT_FOUND) and the version exists (VERSION_NOT_FOUND). Refuses VERSION_NOT_DRAFT when the version is LIVE, SUPERSEDED or WITHDRAWN — a published version is frozen and must be replaced by a new numbered version instead. Only supplied parameters change; omitted ones keep their draft values, and the resulting draft must still satisfy the same validations as create_form_version_draft (UNKNOWN_SOURCE_CODE, INVALID_FIELDS, CONSENT_WORDING_REQUIRED), evaluated against the merged result. Sets updated_at to current_time and returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Draft version number from create_form_version_draft.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement source code from get_reference_data.",
+          "nullable": true,
+          "name": "tracking_source_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement consent wording.",
+          "nullable": true,
+          "name": "consent_wording_text",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Replacement consent requirement flag.",
+          "nullable": true,
+          "name": "consent_required",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement full field list in the create_form_version_draft shape.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            }
+          },
+          "nullable": true,
+          "name": "fields",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement button label.",
+          "nullable": true,
+          "name": "submit_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement change note.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "version_number": 2,
+            "status": "DRAFT",
+            "tracking_source_code": "TRAIL-SOCIAL",
+            "consent_required": true,
+            "consent_wording_text": "I agree that Camino Media may share my details with Rio Grande Outfitters.",
+            "fields": [
+              {
+                "field_key": "email",
+                "label": "Email address",
+                "field_type": "EMAIL",
+                "required": true,
+                "display_order": 1,
+                "options": []
+              }
+            ],
+            "submit_label": "Send me the guide",
+            "change_note": "Social variant for the paid social account.",
+            "published_at": null,
+            "created_at": "2026-07-20T09:20:00-06:00",
+            "updated_at": "2026-07-20T09:26:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_DRAFT",
+              "message": "Version 1 of TRAIL-GUIDE is LIVE and cannot be edited; publish a new version instead.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_form_version",
+      "goal": "Stop a LIVE version from accepting further submissions when its source code, consent wording or fields are wrong, leaving the form without capture authority until a replacement version is published.",
+      "behavior": "Preconditions: form exists (FORM_NOT_FOUND), version exists (VERSION_NOT_FOUND) and is LIVE (VERSION_NOT_LIVE otherwise). Requires withdrawal_reason_code from WRONG_SOURCE_CODE, WRONG_CONSENT_WORDING, WRONG_FIELDS, FORM_RETIRED (UNKNOWN_WITHDRAWAL_REASON) and a non-empty withdrawal_note. Sets status WITHDRAWN, withdrawn_at and updated_at = current_time, and clears the form's live_version_number to null so record_submission refuses FORM_NOT_LIVE. Submissions already captured keep their form_version_number citation and stay fully readable; the version itself stays readable through get_form_version. Returns the withdrawn version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Natural key of the form, e.g. TRAIL-GUIDE.",
+          "name": "form_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "LIVE version number to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of WRONG_SOURCE_CODE, WRONG_CONSENT_WORDING, WRONG_FIELDS, FORM_RETIRED.",
+          "enum": [
+            "WRONG_SOURCE_CODE",
+            "WRONG_CONSENT_WORDING",
+            "WRONG_FIELDS",
+            "FORM_RETIRED"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation kept in the version chain.",
+          "name": "withdrawal_note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "form_code": "TRAIL-GUIDE",
+            "version_number": 2,
+            "status": "WITHDRAWN",
+            "withdrawn_at": "2026-07-20T10:05:00-06:00",
+            "withdrawal_reason_code": "WRONG_SOURCE_CODE",
+            "withdrawal_note": "Published under TRAIL-SOCIAL but the clicks came from the search account.",
+            "form": {
+              "latest_version_number": 2,
+              "live_version_number": null
+            },
+            "capture_open": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_LIVE",
+              "message": "Version 1 of TRAIL-GUIDE is SUPERSEDED, not LIVE.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_submission",
+      "goal": "Mark a submission that should never have counted — a test, spam, a duplicate, a subject removal request or a wrong form — as WITHDRAWN so the tracking desk can see it is void, while the record, its evidence and its reference stay readable.",
+      "behavior": "Preconditions: the submission exists (SUBMISSION_NOT_FOUND) and is RECORDED (SUBMISSION_NOT_WITHDRAWN otherwise). Requires withdrawal_reason_code from TEST_SUBMISSION, DUPLICATE_SUBMISSION, SPAM, SUBJECT_REMOVAL_REQUEST, WRONG_FORM, CAPTURED_IN_ERROR (UNKNOWN_WITHDRAWAL_REASON) and a non-empty note. Sets state WITHDRAWN, withdrawal_reason_code, withdrawal_note, withdrawn_at and updated_at to current_time, leaves revision_number and every captured value untouched, and appends a WITHDRAWN event. Returns the submission; it remains readable through get_submission and list_submissions with state WITHDRAWN, and the reference is never reused.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the submission to withdraw, e.g. SUB-000001.",
+          "name": "submission_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of TEST_SUBMISSION, DUPLICATE_SUBMISSION, SPAM, SUBJECT_REMOVAL_REQUEST, WRONG_FORM, CAPTURED_IN_ERROR.",
+          "enum": [
+            "TEST_SUBMISSION",
+            "DUPLICATE_SUBMISSION",
+            "SPAM",
+            "SUBJECT_REMOVAL_REQUEST",
+            "WRONG_FORM",
+            "CAPTURED_IN_ERROR"
+          ],
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Explanation stored on the record and the WITHDRAWN event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "submission_reference": "SUB-000003",
+            "form_code": "TRAIL-GUIDE",
+            "form_version_number": 1,
+            "email_address": "test.account@example.com",
+            "submitted_at": "2026-07-20T08:40:00-06:00",
+            "tracking_source_code": "TRAIL-SEARCH",
+            "consent_decision": "GRANTED",
+            "state": "WITHDRAWN",
+            "revision_number": 1,
+            "withdrawal_reason_code": "TEST_SUBMISSION",
+            "withdrawal_note": "Coordinator's own test of the live form.",
+            "withdrawn_at": "2026-07-20T09:58:00-06:00",
+            "restored_at": null,
+            "updated_at": "2026-07-20T09:58:00-06:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMISSION_NOT_WITHDRAWN",
+              "message": "SUB-000003 is already WITHDRAWN.",
+              "field": "submission_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

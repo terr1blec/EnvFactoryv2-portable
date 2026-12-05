@@ -1,0 +1,1174 @@
+{
+  "name": "FrontRangeChildCareLicensing",
+  "description": "FrontRangeChildCareLicensing is the Colorado state child care licensing inspector's desk for Juniper County. The inspector receives Maple Grove Early Learning's versioned license applications for site MGEL-0142, records site and capacity reviews, and issues versioned APPROVED, CONDITIONAL, DENIED or REVOKED decisions back to the center.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "LicenseApplicationReceipt",
+      "role": "Immutable inbound record of each license application version sent by Maple Grove for site MGEL-0142; it supplies the requested capacity, site facts and application status used by reviews and decisions.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_license_application; every application_id/application_version pair is stored once and never edited or deleted. The highest received application_version for an application_id is current; higher versions correct lower versions, and a late lower version remains historical. list_license_applications reads all versions; record_site_capacity_review and decision drafts require the current version; a current WITHDRAWN version blocks grants and denials.",
+      "fields": [
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Business ID supplied by the center; groups all versions of one application."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Version within application_id; at least 1; the highest received version is current."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Provider site named on the wire; only MGEL-0142 is accepted."
+        },
+        {
+          "name": "provider_legal_name",
+          "type": "string",
+          "description": "Legal name supplied by the center on this application version."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "License type named on the wire; only CENTER-LICENSED is accepted."
+        },
+        {
+          "name": "requested_capacity",
+          "type": "integer",
+          "description": "Children requested by the center; non-negative and the upper bound for licensed_capacity."
+        },
+        {
+          "name": "age_range",
+          "type": "string",
+          "description": "Free-text age range supplied by the center; no closed catalog is applied."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Site address supplied on this application version."
+        },
+        {
+          "name": "submitted_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; must equal the Denver calendar date of submitted_at."
+        },
+        {
+          "name": "application_status",
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN; WITHDRAWN blocks APPROVED, CONDITIONAL and DENIED decisions, while REVOKED may cite it."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO 8601 UTC version event time; cannot be after current_time at import and must respect application_version order."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC local receipt time set at import; local audit only, not a wire field."
+        }
+      ]
+    },
+    {
+      "name": "SiteCapacityReview",
+      "role": "Inspector-recorded site and capacity evidence for one application version; it is the review basis for a decision and bounds the licensed capacity of a grant.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_site_capacity_review only for the current SUBMITTED version of an application; immutable. The highest review_sequence for an application_id/application_version is the current review; a later review supersedes earlier reviews for that version. A review never carries to another application version. create_license_decision_draft and update_license_decision_draft link the current review; export_license_decision refuses if a newer review has appeared. list_site_capacity_reviews reads current and superseded reviews.",
+      "fields": [
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local review identifier; not on the wire."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application chain reviewed."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version reviewed; evidence does not carry to another version."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Derived from the application receipt; always MGEL-0142."
+        },
+        {
+          "name": "observed_site_address",
+          "type": "string",
+          "description": "Site address observed during the review."
+        },
+        {
+          "name": "indoor_play_space_sq_ft",
+          "type": "number",
+          "description": "Observed usable indoor space in decimal square feet; illustrative local evidence with no statutory threshold encoded."
+        },
+        {
+          "name": "outdoor_play_space_sq_ft",
+          "type": "number",
+          "description": "Observed usable outdoor space in decimal square feet; illustrative local evidence with no statutory threshold encoded."
+        },
+        {
+          "name": "capacity_finding",
+          "type": "integer",
+          "description": "Children the reviewer finds supportable; non-negative and the upper bound for a grant's licensed_capacity."
+        },
+        {
+          "name": "reviewed_at",
+          "type": "string",
+          "description": "ISO 8601 UTC current_time when the review was recorded."
+        },
+        {
+          "name": "review_sequence",
+          "type": "integer",
+          "description": "Local monotonic sequence; the highest sequence for an application version identifies the current review."
+        }
+      ]
+    },
+    {
+      "name": "License",
+      "role": "Local authority record for one license_id and one application_id chain; it anchors decision versions and exposes the current decision state.",
+      "visibility": "direct",
+      "lifecycle": "Created only by export_license_decision on the first sent decision version; never deleted. current_decision_version advances when a higher sent decision_version is exported. A current DENIED or REVOKED decision makes the license_id terminal and blocks further decision versions on that license_id. Application-version or review changes can make the current decision visibly stale without changing the license identity. list_licenses reads the current state; list_license_decisions reads all versions.",
+      "fields": [
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Agency business key chosen by the inspector; one per application_id chain and shared by all decision versions."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application chain fixed at first export; a different application_id requires a different license_id."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Always MGEL-0142."
+        },
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "Always CENTER-LICENSED."
+        },
+        {
+          "name": "current_decision_version",
+          "type": "integer",
+          "description": "Highest sent decision_version for this license_id; points to the current decision."
+        }
+      ]
+    },
+    {
+      "name": "LicenseDecisionVersion",
+      "role": "Versioned outbound decision record; drafts are editable, sent versions are immutable, and the highest sent version is the license's current authority.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by create_license_decision_draft, edited by update_license_decision_draft, or deleted by discard_license_decision_draft. export_license_decision assigns the next decision_version for the license_id, sets decision_at, marks the record SENT, and never mutates it again. A higher sent version on the same license_id corrects or supersedes lower versions; a different application_id requires a different license_id. list_license_decisions reads drafts, sent versions and superseded versions; list_licenses projects the highest sent version.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local record identifier for a draft or sent version; not on the wire."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT or SENT; sent versions are immutable."
+        },
+        {
+          "name": "license_id",
+          "type": "string",
+          "description": "Business license key; all versions of one license share it."
+        },
+        {
+          "name": "decision_version",
+          "type": "integer",
+          "description": "Assigned at export; null while DRAFT; the highest sent version for a license_id is current."
+        },
+        {
+          "name": "application_id",
+          "type": "string",
+          "description": "Application chain cited by the decision; must match the license application_id."
+        },
+        {
+          "name": "application_version",
+          "type": "integer",
+          "description": "Exact application version this decision authorizes; must be current at export."
+        },
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "Derived from the cited application; always MGEL-0142."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or REVOKED."
+        },
+        {
+          "name": "effective_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; set before export for grants and REVOKED; null while a DENIED draft is unsent, then derived from the Denver date of decision_at."
+        },
+        {
+          "name": "expiration_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; set for grants; equal to effective_date for REVOKED and DENIED."
+        },
+        {
+          "name": "licensed_capacity",
+          "type": "integer",
+          "description": "Children authorized; non-negative; for grants bounded by requested_capacity and the current review's capacity_finding; exported as 0 for DENIED and REVOKED."
+        },
+        {
+          "name": "conditions",
+          "type": "array",
+          "description": "Free-text condition strings; non-empty for CONDITIONAL and empty for APPROVED, DENIED and REVOKED."
+        },
+        {
+          "name": "decision_at",
+          "type": "string",
+          "description": "ISO 8601 UTC export time assigned from current_time; null while DRAFT."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Local current review basis used for APPROVED, CONDITIONAL or DENIED; null for REVOKED."
+        }
+      ]
+    },
+    {
+      "name": "ProviderSite",
+      "role": "Seeded shared reference row for the only provider site this desk licenses.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and immutable; used to validate provider_site_id and read by list_reference_catalogs.",
+      "fields": [
+        {
+          "name": "provider_site_id",
+          "type": "string",
+          "description": "MGEL-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Maple Grove Early Learning."
+        },
+        {
+          "name": "county_code",
+          "type": "string",
+          "description": "JUNIPER-CO."
+        }
+      ]
+    },
+    {
+      "name": "County",
+      "role": "Seeded jurisdiction reference for Juniper County and its time zone.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and immutable; read by list_reference_catalogs; its America/Denver time zone governs all calendar-date calculations.",
+      "fields": [
+        {
+          "name": "county_code",
+          "type": "string",
+          "description": "JUNIPER-CO."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Juniper County."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "CO."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Denver."
+        }
+      ]
+    },
+    {
+      "name": "ProgramYear",
+      "role": "Seeded 2026-27 program-year reference row used to identify the working year and time zone; no license-term maximum is derived from it.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and immutable; read by list_reference_catalogs.",
+      "fields": [
+        {
+          "name": "program_code",
+          "type": "string",
+          "description": "JCC-2026-27."
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "description": "2026-07-01."
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "description": "2027-06-30."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "America/Denver."
+        }
+      ]
+    },
+    {
+      "name": "LicenseType",
+      "role": "Seeded catalog of license types the desk can process; only CENTER-LICENSED is valid.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at opening and immutable; validates application license_type and read by list_reference_catalogs.",
+      "fields": [
+        {
+          "name": "license_type",
+          "type": "string",
+          "description": "CENTER-LICENSED."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Child Care Center License."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_license_decision_draft",
+      "goal": "Prepare an unsent license decision for a license_id, citing a held current application version and the latest review; the draft can be edited or discarded before it is sent to Maple Grove.",
+      "behavior": "Requires the cited application receipt to exist and to be the highest received version for its application_id. APPROVED, CONDITIONAL and DENIED require application_status SUBMITTED and a current site/capacity review for the exact application version; the draft links that review_id. REVOKED requires an existing license with a current decision of APPROVED or CONDITIONAL, may cite a current SUBMITTED or WITHDRAWN application version, needs no review, and is the only decision allowed over a withdrawn current version. No active draft may already exist for license_id. A new license_id is allowed for DENIED, APPROVED or CONDITIONAL only after all existing licenses for provider site MGEL-0142 are terminal; a same-application replacement after REVOKED is allowed, but a same-application replacement after DENIED is refused because re-application needs a new application_id. An existing license_id must have the same application_id and must not be terminal; an existing grant may be drafted as APPROVED, CONDITIONAL or REVOKED, never as DENIED. For APPROVED and CONDITIONAL, effective_date and expiration_date are required, effective_date must not be after expiration_date, and licensed_capacity is required, at least 0, no greater than requested_capacity, and no greater than the current review's capacity_finding. For REVOKED, effective_date is required; expiration_date is derived as the same date and licensed_capacity as 0. For DENIED, dates and capacity are derived at export from the Denver date of decision_at, with capacity 0. conditions must be a non-empty array of non-empty strings for CONDITIONAL and an empty array for APPROVED, DENIED and REVOKED. provider_site_id is derived from the application. No rounding is applied; licensed_capacity is an integer children count. Creates a DRAFT with draft_id, decision_version null, decision_at null, review_id or null for REVOKED, and projected_decision_version equal to the next sent version for license_id. Refuses without writing if any complete-record rule fails.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Agency business license ID; a new value creates a new license on export.",
+          "name": "license_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Application ID from list_license_applications; must match an existing license.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current application version from list_license_applications.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or REVOKED.",
+          "enum": [
+            "APPROVED",
+            "CONDITIONAL",
+            "DENIED",
+            "REVOKED"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; required for APPROVED, CONDITIONAL and REVOKED.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; required for APPROVED and CONDITIONAL.",
+          "nullable": true,
+          "name": "expiration_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Children authorized; required for APPROVED and CONDITIONAL.",
+          "nullable": true,
+          "name": "licensed_capacity",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Free-text condition strings; non-empty for CONDITIONAL, empty otherwise. Defaults to [].",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRAFT-2026-0001",
+              "status": "DRAFT",
+              "license_id": "LIC-2026-0143",
+              "decision_version": null,
+              "application_id": "LIC-APP-2026-015",
+              "application_version": 1,
+              "provider_site_id": "MGEL-0142",
+              "decision": "APPROVED",
+              "effective_date": "2026-08-01",
+              "expiration_date": "2027-07-31",
+              "licensed_capacity": 48,
+              "conditions": [],
+              "decision_at": null,
+              "review_id": "REV-2026-0001",
+              "projected_decision_version": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "review_not_found",
+              "message": "A current site and capacity review is required for the cited application version.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_license_decision_draft",
+      "goal": "Discard a known-wrong unsent decision draft so it is never exported and its decision_version is not consumed.",
+      "behavior": "Requires draft_id to identify a DRAFT. Deletes the draft and returns its draft_id with status DISCARDED. A missing draft or a SENT decision is refused without writing; sent decisions can only be corrected by a higher decision_version on the same license_id.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from create_license_decision_draft or list_license_decisions.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRAFT-2026-0001",
+            "status": "DISCARDED"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_editable",
+              "message": "Only an unsent draft can be discarded.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_license_decision",
+      "goal": "Issue the next immutable license decision version to Maple Grove Early Learning through the declared staff-to-staff handoff, after revalidating the current application and review evidence.",
+      "behavior": "Requires draft_id to identify a DRAFT. Revalidates the complete draft at export: the cited application receipt exists and is the highest version for its application_id; APPROVED, CONDITIONAL and DENIED require application_status SUBMITTED; REVOKED permits SUBMITTED or WITHDRAWN; APPROVED, CONDITIONAL and DENIED require draft.review_id to be the latest review for the exact application version, otherwise stale_review is refused; capacity, dates, conditions and the one non-terminal license rule for MGEL-0142 are rechecked. A new license_id is created on first export; an existing license must match application_id and must not be terminal. DENIED is allowed only on first export for a new license_id; REVOKED only on an existing grant. Assigns decision_version equal to the highest sent decision_version for license_id plus one, or 1 for a new license_id; sets decision_at to current_time and refuses if that would precede the cited application's submitted_at. For DENIED, sets effective_date and expiration_date to the America/Denver calendar date of decision_at and licensed_capacity to 0. For REVOKED, sets expiration_date equal to effective_date and licensed_capacity to 0. Conditions are empty for APPROVED, DENIED and REVOKED and non-empty for CONDITIONAL. Marks the draft SENT and immutable, creates or updates the license current pointer, and returns exactly the eleven fixed wire keys with no local fields. Refusal leaves the draft DRAFT and all state unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from create_license_decision_draft or list_license_decisions.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "license_id": "LIC-2026-0143",
+            "decision_version": 1,
+            "application_id": "LIC-APP-2026-015",
+            "application_version": 1,
+            "provider_site_id": "MGEL-0142",
+            "decision": "APPROVED",
+            "effective_date": "2026-08-01",
+            "expiration_date": "2027-07-31",
+            "licensed_capacity": 48,
+            "conditions": [],
+            "decision_at": "2026-07-28T18:15:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_review",
+              "message": "A newer site and capacity review exists for the cited application version.",
+              "field": "review_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_license_application",
+      "goal": "Receive and preserve one versioned license application from Maple Grove for provider site MGEL-0142; imported receipts are the only source for site and capacity review and for decision drafts.",
+      "behavior": "Accepts exactly the fixed wire keys. Validates provider_site_id MGEL-0142, license_type CENTER-LICENSED, application_version at least 1, requested_capacity non-negative, application_status SUBMITTED or WITHDRAWN, submitted_date equal to the America/Denver calendar date of submitted_at, submitted_at not after current_time, and causal version order: a higher application_version must have submitted_at no earlier than every lower version, and a lower version arriving late must have submitted_at no later than every higher version. If the application_id/application_version pair already exists, refuses with duplicate_application_version when every wire value matches or application_version_conflict when values differ, with no write. Otherwise appends an immutable receipt with received_at set to current_time; a new pair is accepted even when its version is lower than the current highest, but is_current_version is true only for the highest version. Returns the stored receipt plus received_at and is_current_version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business application ID from the center's wire; groups all versions.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version within application_id; at least 1.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider site ID; only MGEL-0142 is accepted.",
+          "name": "provider_site_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Legal name supplied by the center on this version.",
+          "name": "provider_legal_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "License type; only CENTER-LICENSED is accepted.",
+          "name": "license_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Children requested; non-negative integer.",
+          "name": "requested_capacity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Free-text age range supplied by the center.",
+          "name": "age_range",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site address supplied by the center.",
+          "name": "site_address",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Denver; must equal the Denver date of submitted_at.",
+          "name": "submitted_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN.",
+          "name": "application_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 UTC version event time; not after current_time and ordered by version.",
+          "name": "submitted_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "application_id": "string",
+            "application_version": 1,
+            "provider_site_id": "MGEL-0142",
+            "provider_legal_name": "string",
+            "license_type": "CENTER-LICENSED",
+            "requested_capacity": 48,
+            "age_range": "string",
+            "site_address": "string",
+            "submitted_date": "YYYY-MM-DD",
+            "application_status": "SUBMITTED",
+            "submitted_at": "ISO-8601-UTC",
+            "received_at": "ISO-8601-UTC",
+            "is_current_version": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "duplicate_application_version",
+              "message": "Application LIC-APP-2026-015 version 1 has already been received.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_license_applications",
+      "goal": "Discover and read imported application versions, including every wire field and currentness, before recording a review or citing an application version in a decision draft.",
+      "behavior": "Returns all matching receipts sorted by application_id and application_version ascending. Each row includes every stored wire field plus received_at and is_current_version, where is_current_version is true only for the highest received version of its application_id. Filters are optional; current_only true restricts results to one current version per application_id. Unknown filter values return an empty list rather than writing state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact application ID to filter; omit for all applications.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version to filter; omit for all versions.",
+          "nullable": true,
+          "name": "application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Provider site filter; only MGEL-0142 is meaningful.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "SUBMITTED or WITHDRAWN filter; omit for both.",
+          "nullable": true,
+          "name": "application_status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version per application_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "applications": [
+              {
+                "application_id": "string",
+                "application_version": 1,
+                "provider_site_id": "MGEL-0142",
+                "provider_legal_name": "string",
+                "license_type": "CENTER-LICENSED",
+                "requested_capacity": 48,
+                "age_range": "string",
+                "site_address": "string",
+                "submitted_date": "YYYY-MM-DD",
+                "application_status": "SUBMITTED",
+                "submitted_at": "ISO-8601-UTC",
+                "received_at": "ISO-8601-UTC",
+                "is_current_version": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value.",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_license_decisions",
+      "goal": "Read all decision drafts and sent decision versions, including superseded versions, with every wire value and local currentness indicators.",
+      "behavior": "Returns matching records sorted by license_id and decision_version ascending, with drafts after sent versions for the same license. Each item includes local draft_id, status DRAFT or SENT, review_id, every wire field, is_current_decision, and application_version_is_current. For DRAFT records decision_version and decision_at are null. is_current_decision is true only for the highest sent decision_version of its license_id. application_version_is_current is true when the cited application_version is the highest received version for its application_id. Optional filters select by license_id, decision_version, provider_site_id, decision, application_id, application_version or status; unknown values return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business license ID filter; omit for all licenses.",
+          "nullable": true,
+          "name": "license_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Sent decision version filter; omit for all versions.",
+          "nullable": true,
+          "name": "decision_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Provider site filter; only MGEL-0142 is meaningful.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "APPROVED, CONDITIONAL, DENIED or REVOKED filter; omit for all.",
+          "enum": [
+            "APPROVED",
+            "CONDITIONAL",
+            "DENIED",
+            "REVOKED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Cited application ID filter; omit for all.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Cited application version filter; omit for all.",
+          "nullable": true,
+          "name": "application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "DRAFT or SENT filter; omit for both.",
+          "enum": [
+            "DRAFT",
+            "SENT"
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "decisions": [
+              {
+                "draft_id": "DRAFT-2026-0001",
+                "status": "SENT",
+                "license_id": "LIC-2026-0143",
+                "decision_version": 1,
+                "application_id": "LIC-APP-2026-015",
+                "application_version": 1,
+                "provider_site_id": "MGEL-0142",
+                "decision": "APPROVED",
+                "effective_date": "2026-08-01",
+                "expiration_date": "2027-07-31",
+                "licensed_capacity": 48,
+                "conditions": [],
+                "decision_at": "2026-07-28T18:15:00Z",
+                "is_current_decision": true,
+                "application_version_is_current": true,
+                "review_id": "REV-2026-0001"
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value.",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_licenses",
+      "goal": "Read the current license state for MGEL-0142, derived from each license's highest sent decision version, including full current wire values and visible staleness.",
+      "behavior": "Returns matching licenses sorted by license_id. Each row includes license_id, application_id, provider_site_id, license_type, current_decision_version, the full current_decision object with all eleven wire fields, application_version_is_current, review_is_current and is_terminal. application_version_is_current is true when the current decision cites the highest received application version for the license application_id. review_is_current is true when the current decision's review_id is still the latest review for its cited application version, or when the current decision is REVOKED and has no review. is_terminal is true when current_decision is DENIED or REVOKED. Optional filters select by license_id or provider_site_id; unknown values return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business license ID filter; omit for all licenses.",
+          "nullable": true,
+          "name": "license_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Provider site filter; only MGEL-0142 is meaningful.",
+          "nullable": true,
+          "name": "provider_site_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "licenses": [
+              {
+                "license_id": "LIC-2026-0143",
+                "application_id": "LIC-APP-2026-015",
+                "provider_site_id": "MGEL-0142",
+                "license_type": "CENTER-LICENSED",
+                "current_decision_version": 1,
+                "current_decision": {
+                  "license_id": "LIC-2026-0143",
+                  "decision_version": 1,
+                  "application_id": "LIC-APP-2026-015",
+                  "application_version": 1,
+                  "provider_site_id": "MGEL-0142",
+                  "decision": "APPROVED",
+                  "effective_date": "2026-08-01",
+                  "expiration_date": "2027-07-31",
+                  "licensed_capacity": 48,
+                  "conditions": [],
+                  "decision_at": "2026-07-28T18:15:00Z"
+                },
+                "application_version_is_current": true,
+                "review_is_current": true,
+                "is_terminal": false
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value.",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_reference_catalogs",
+      "goal": "Read the seeded provider site, county, program year and license type reference catalogs used to validate applications and decisions.",
+      "behavior": "Returns the requested catalog arrays or all four arrays when catalog is omitted. No state changes. provider_sites contains provider_site_id, name and county_code; counties contains county_code, name, state and time_zone; program_years contains program_code, start_date, end_date and time_zone; license_types contains license_type and name.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Optional filter PROVIDER_SITE, COUNTY, PROGRAM_YEAR or LICENSE_TYPE; omit for all four.",
+          "enum": [
+            "PROVIDER_SITE",
+            "COUNTY",
+            "PROGRAM_YEAR",
+            "LICENSE_TYPE"
+          ],
+          "nullable": true,
+          "name": "catalog",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "provider_sites": [
+              {
+                "provider_site_id": "MGEL-0142",
+                "name": "Maple Grove Early Learning",
+                "county_code": "JUNIPER-CO"
+              }
+            ],
+            "counties": [
+              {
+                "county_code": "JUNIPER-CO",
+                "name": "Juniper County",
+                "state": "CO",
+                "time_zone": "America/Denver"
+              }
+            ],
+            "program_years": [
+              {
+                "program_code": "JCC-2026-27",
+                "start_date": "2026-07-01",
+                "end_date": "2027-06-30",
+                "time_zone": "America/Denver"
+              }
+            ],
+            "license_types": [
+              {
+                "license_type": "CENTER-LICENSED",
+                "name": "Child Care Center License"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_catalog",
+              "message": "Unknown reference catalog.",
+              "field": "catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_site_capacity_reviews",
+      "goal": "Read recorded review evidence, including superseded reviews, so the inspector can verify the current review and the basis used by a decision.",
+      "behavior": "Returns matching reviews sorted by review_sequence ascending. Each row includes review_id, application_id, application_version, provider_site_id, observed_site_address, indoor_play_space_sq_ft, outdoor_play_space_sq_ft, capacity_finding, reviewed_at, and is_current_review. is_current_review is true only for the highest review_sequence for its application_id/application_version. Optional filters select by review_id, application_id, or application_version; unknown values return an empty list.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact local review ID from record_site_capacity_review; omit for all reviews.",
+          "nullable": true,
+          "name": "review_id",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "Application ID filter; omit for all applications.",
+          "nullable": true,
+          "name": "application_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Exact application version filter; omit for all versions.",
+          "nullable": true,
+          "name": "application_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reviews": [
+              {
+                "review_id": "REV-2026-0001",
+                "application_id": "string",
+                "application_version": 1,
+                "provider_site_id": "MGEL-0142",
+                "observed_site_address": "string",
+                "indoor_play_space_sq_ft": 1200.0,
+                "outdoor_play_space_sq_ft": 2400.0,
+                "capacity_finding": 48,
+                "reviewed_at": "ISO-8601-UTC",
+                "is_current_review": true
+              }
+            ],
+            "count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_filter",
+              "message": "Invalid filter value.",
+              "field": "string"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_site_capacity_review",
+      "goal": "Record the inspector's site and capacity evidence for one held current application version; the review becomes the evidence basis and capacity bound for a decision.",
+      "behavior": "Requires the application receipt for application_id/application_version to exist, to be the highest received version for that application_id, and to have application_status SUBMITTED. Validates observed_site_address as a string, indoor_play_space_sq_ft and outdoor_play_space_sq_ft as non-negative numbers, and capacity_finding as a non-negative integer. Creates an immutable review with a local review_id, provider_site_id derived as MGEL-0142, reviewed_at set to current_time, and the next review_sequence; it becomes the current review for that exact application version. Returns the review with is_current_review true. Refuses without writing if the version is not held, is not current, is withdrawn, or has invalid review values.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Application ID from list_license_applications.",
+          "name": "application_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact current application version from list_license_applications.",
+          "name": "application_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Site address observed during the review.",
+          "name": "observed_site_address",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Observed usable indoor space in decimal square feet; non-negative.",
+          "name": "indoor_play_space_sq_ft",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Observed usable outdoor space in decimal square feet; non-negative.",
+          "name": "outdoor_play_space_sq_ft",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Children the reviewer finds supportable; non-negative integer.",
+          "name": "capacity_finding",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "review": {
+              "review_id": "REV-2026-0001",
+              "application_id": "string",
+              "application_version": 1,
+              "provider_site_id": "MGEL-0142",
+              "observed_site_address": "string",
+              "indoor_play_space_sq_ft": 1200.0,
+              "outdoor_play_space_sq_ft": 2400.0,
+              "capacity_finding": 48,
+              "reviewed_at": "ISO-8601-UTC",
+              "is_current_review": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "application_version_not_current",
+              "message": "The cited application version is not current.",
+              "field": "application_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_license_decision_draft",
+      "goal": "Edit an unsent decision draft in place, including its cited application version, decision, dates, capacity or conditions, while revalidating the complete record and refreshing the linked review.",
+      "behavior": "Requires draft_id to identify a DRAFT. license_id and application_id are immutable; to fix a wrong license or application identity, discard the draft and create a new one. Supplied optional values replace current values; null for effective_date, expiration_date or licensed_capacity clears that value. Revalidates the complete resulting draft against the same rules as create_license_decision_draft, including current application version, license identity, one non-terminal license per site, review requirement, capacity bounds and condition rules, and always re-links the latest review for the cited application version when the decision is APPROVED, CONDITIONAL or DENIED. Refuses without writing if the draft is missing, is not DRAFT, or any complete-record rule fails.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft ID from create_license_decision_draft or list_license_decisions.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "New current application version within the same application_id; omit to retain.",
+          "nullable": true,
+          "name": "application_version",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New APPROVED, CONDITIONAL, DENIED or REVOKED value; omit to retain.",
+          "enum": [
+            "APPROVED",
+            "CONDITIONAL",
+            "DENIED",
+            "REVOKED"
+          ],
+          "nullable": true,
+          "name": "decision",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New YYYY-MM-DD America/Denver effective date; omit to retain, null to clear.",
+          "nullable": true,
+          "name": "effective_date",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "New YYYY-MM-DD America/Denver expiration date; omit to retain, null to clear.",
+          "nullable": true,
+          "name": "expiration_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "New integer children capacity; omit to retain, null to clear.",
+          "nullable": true,
+          "name": "licensed_capacity",
+          "required": false
+        },
+        {
+          "type": "array",
+          "description": "Replacement condition strings; omit to retain, empty array to clear.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "conditions",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DRAFT-2026-0001",
+              "status": "DRAFT",
+              "license_id": "LIC-2026-0143",
+              "decision_version": null,
+              "application_id": "LIC-APP-2026-015",
+              "application_version": 1,
+              "provider_site_id": "MGEL-0142",
+              "decision": "CONDITIONAL",
+              "effective_date": "2026-08-01",
+              "expiration_date": "2027-07-31",
+              "licensed_capacity": 44,
+              "conditions": [
+                "Capacity limited to 44 children until additional outdoor space is verified."
+              ],
+              "decision_at": null,
+              "review_id": "REV-2026-0002",
+              "projected_decision_version": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "The draft does not exist or is no longer editable.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

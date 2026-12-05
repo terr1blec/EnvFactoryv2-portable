@@ -1,0 +1,1727 @@
+{
+  "name": "AssignmentBoard",
+  "description": "Northbridge Evening School's tutor-side assignment publishing desk for the Summer 2026 term. Tutor Daniel Ortiz stages and publishes numbered, frozen assignment versions for DATA-110-EN section 01 — brief attachments with SHA-256 digests, rubric, base due instant and submission window — corrects them through new versions, withdraws a bad basis, and serves the citable marking basis that submission and grading peers read.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "SectionReference",
+      "role": "Read-only catalogue of the course sections an assignment can belong to, plus the school time-zone convention; it tells every write which course_code/section_code pair is legal and holds no learner or tutor-of-section fact (RosterDesk owns those).",
+      "visibility": "direct",
+      "lifecycle": "Seeded with the Summer 2026 evening term; never created, edited or deleted by any tool. Read through get_reference_data and re-read inside create_assignment to validate the section.",
+      "fields": [
+        {
+          "name": "course_code",
+          "type": "string",
+          "description": "Course identifier, e.g. \"DATA-110-EN\"; half of the section key accepted by create_assignment."
+        },
+        {
+          "name": "section_code",
+          "type": "string",
+          "description": "Section identifier within the course, e.g. \"01\"."
+        },
+        {
+          "name": "course_title",
+          "type": "string",
+          "description": "Human title, \"Practical Data Analysis\"."
+        },
+        {
+          "name": "term_code",
+          "type": "string",
+          "description": "Term the section runs in, \"SUMMER-2026\"."
+        },
+        {
+          "name": "term_start_date",
+          "type": "date",
+          "description": "First day of the term, 2026-07-06, America/New_York calendar date."
+        },
+        {
+          "name": "term_end_date",
+          "type": "date",
+          "description": "Last day of the term, 2026-08-28, America/New_York calendar date."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "IANA zone all deadline comparisons use, \"America/New_York\"; stored instants still carry an explicit UTC offset."
+        }
+      ]
+    },
+    {
+      "name": "Assignment",
+      "role": "Stable assignment identity (e.g. A3) that HandInBox and GradingDesk name, owning the ordered version chain, the open draft pointer and the current published marking basis.",
+      "visibility": "direct",
+      "lifecycle": "Created in DRAFT with version 1 by create_assignment; becomes PUBLISHED when publish_version first succeeds; PUBLISHED to CLOSED and back via set_assignment_status; open_revision and discard_draft_version move the open-draft pointer. Read by get_assignment, list_assignments and get_marking_basis. It never stores a learner, extension or grade.",
+      "fields": [
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Stable operator-supplied identity, e.g. \"A3\"; unique school-wide and the prefix of every version_label."
+        },
+        {
+          "name": "section",
+          "type": "object",
+          "description": "{\"course_code\", \"section_code\"} copied from SectionReference at creation; never changes afterwards."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Header title; always mirrors the title of the highest-numbered non-discarded version."
+        },
+        {
+          "name": "work_type",
+          "type": "string",
+          "description": "Closed code ASSIGNMENT (default), SHORT_ANSWER_QUESTION or MULTIPLE_CHOICE_QUESTION; fixed at creation."
+        },
+        {
+          "name": "publisher_staff_ref",
+          "type": "string",
+          "description": "Staff reference of the signed-in tutor who created the assignment, e.g. \"STF-DORTIZ\"; records who published, not who is assigned to the section."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT (nothing citable yet), PUBLISHED (a current published version exists) or CLOSED (no new drafting, publishing or submission; the current published version stays citable)."
+        },
+        {
+          "name": "current_published_version_number",
+          "type": "integer",
+          "description": "The single citable marking basis; null while DRAFT and null again after the current version is withdrawn."
+        },
+        {
+          "name": "open_draft_version_number",
+          "type": "integer",
+          "description": "The one editable version, or null when no draft is open."
+        },
+        {
+          "name": "latest_version_number",
+          "type": "integer",
+          "description": "Highest non-discarded version number; 0 when every version so far was discarded. The next draft is latest_version_number + 1."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offset-bearing instant the assignment was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Offset-bearing instant of the last header change (status, pointers, title mirror)."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentVersion",
+      "role": "Numbered frozen snapshot that is the citable marking basis: brief text, base due instant, submission window, maximum points, grading scheme, rubric and attachment set for exactly one version_label such as A3-v1.",
+      "visibility": "direct",
+      "lifecycle": "Created as DRAFT by create_assignment (v1) or open_revision (vN+1); edited only while DRAFT by update_draft_version, set_rubric_criteria, attach_file and remove_draft_attachment; frozen as PUBLISHED by publish_version; a published version becomes SUPERSEDED when a later version publishes, or WITHDRAWN via withdraw_version; a draft is retired by discard_draft_version, which deletes the record and releases its number. Read by get_assignment_version, list_assignment_versions, get_marking_basis and verify_version_standing.",
+      "fields": [
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Owning assignment identity."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic per assignment, starting at 1, no gaps; a discarded draft's number is reused by the next draft."
+        },
+        {
+          "name": "version_label",
+          "type": "string",
+          "description": "\"<assignment_ref>-v<version_number>\", e.g. \"A3-v1\"; the string peers cite."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "DRAFT, PUBLISHED, SUPERSEDED or WITHDRAWN; a discarded draft is deleted so it never appears with a status."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Version title; mirrored into the assignment header when the highest live version carries it."
+        },
+        {
+          "name": "instructions",
+          "type": "string",
+          "description": "Brief text typed by the tutor; frozen at publication, null when never set."
+        },
+        {
+          "name": "due_at",
+          "type": "string",
+          "description": "Assignment base deadline as an offset-bearing instant, e.g. \"2026-07-24T23:59:00-04:00\"; never an extension or per-learner date."
+        },
+        {
+          "name": "due_time_zone",
+          "type": "string",
+          "description": "Zone the deadline is expressed in, \"America/New_York\"."
+        },
+        {
+          "name": "submission_window_open_at",
+          "type": "string",
+          "description": "Optional offset-bearing instant the window opens; null when unbounded. Advisory input to HandInBox."
+        },
+        {
+          "name": "submission_window_close_at",
+          "type": "string",
+          "description": "Optional offset-bearing instant the window closes; null when unbounded. Never decides RECEIVED vs LATE itself."
+        },
+        {
+          "name": "max_points",
+          "type": "number",
+          "description": "Positive maximum score, 2 decimal places; the rubric total must equal it before publication."
+        },
+        {
+          "name": "grading_scheme",
+          "type": "string",
+          "description": "Closed code PASS_FAIL_INCOMPLETE (default) or POINTS; no conversion or assessment happens here."
+        },
+        {
+          "name": "change_note",
+          "type": "string",
+          "description": "Why this version exists, e.g. \"Corrected due date\"; retained and readable."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "Offset-bearing instant stamped from the system clock by publish_version; never caller-supplied."
+        },
+        {
+          "name": "published_by",
+          "type": "string",
+          "description": "Staff reference of the signed-in tutor who published, e.g. \"STF-DORTIZ\"."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "The previously current published version this one replaced, or null."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Set on a SUPERSEDED version to the replacing version number; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "Offset-bearing instant of withdrawal, or null."
+        },
+        {
+          "name": "withdrawal_reason_code",
+          "type": "string",
+          "description": "Closed code WRONG_ATTACHMENT, WRONG_RUBRIC, WRONG_DUE_DATE, WRONG_INSTRUCTIONS, DUPLICATE_VERSION or ASSIGNMENT_CANCELLED, or null."
+        },
+        {
+          "name": "withdrawal_note",
+          "type": "string",
+          "description": "Optional free text explaining the withdrawal."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Offset-bearing instant the draft version was opened."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Offset-bearing instant of the last draft edit or lifecycle stamp."
+        }
+      ]
+    },
+    {
+      "name": "RubricCriterion",
+      "role": "One weighted criterion of a version's rubric with its ordered performance levels, so GradingDesk can mark against the exact published maximum score.",
+      "visibility": "indirect",
+      "lifecycle": "Created and wholly replaced only while the owning version is DRAFT, by set_rubric_criteria; frozen with the version at publish_version; read inside get_assignment_version and get_marking_basis. Never edited on a published version and never created on its own.",
+      "fields": [
+        {
+          "name": "criterion_ref",
+          "type": "string",
+          "description": "Identifier within the version, caller-supplied or minted as \"<version_label>-c<position>\", e.g. \"A3-v1-c1\"."
+        },
+        {
+          "name": "position",
+          "type": "integer",
+          "description": "1-based order of the criterion as supplied; preserved through publication."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "What the criterion assesses, e.g. \"Data cleaning completeness\"."
+        },
+        {
+          "name": "points",
+          "type": "number",
+          "description": "Points available, 2 dp; the sum across criteria must equal the version's max_points before publication."
+        },
+        {
+          "name": "levels",
+          "type": "array",
+          "description": "Ordered performance levels, each {level_label: string, points: number, description: string|null}; a level's points may not exceed the criterion's points."
+        }
+      ]
+    },
+    {
+      "name": "AssignmentAttachment",
+      "role": "Independently inspectable evidence of exactly which brief, rubric sheet or dataset file belongs to a version, identified by SHA-256 so a reader can prove the file it holds is the published one.",
+      "visibility": "direct",
+      "lifecycle": "Registered on an open DRAFT version by attach_file; removable only while that version is DRAFT via remove_draft_attachment; frozen once the version publishes and retired with it on discard. Checksum re-proved by verify_attachment_checksum; listed in get_assignment_version and get_marking_basis. Bytes are never uploaded — the tutor declares the file facts.",
+      "fields": [
+        {
+          "name": "attachment_ref",
+          "type": "string",
+          "description": "Minted identifier, \"ATT-<assignment_ref>-<sequence>\", e.g. \"ATT-A3-01\"; unique school-wide."
+        },
+        {
+          "name": "assignment_ref",
+          "type": "string",
+          "description": "Owning assignment identity."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The version this file is bound to; a file never moves between versions."
+        },
+        {
+          "name": "role_code",
+          "type": "string",
+          "description": "BRIEF, RUBRIC_SHEET, DATASET, TEMPLATE or OTHER; at least one BRIEF attachment is required before publication."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Declared file name, e.g. \"a3_brief.pdf\"; unique within a version."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "Declared MIME type, e.g. \"application/pdf\"."
+        },
+        {
+          "name": "byte_size",
+          "type": "integer",
+          "description": "Declared size in bytes, non-negative."
+        },
+        {
+          "name": "sha256",
+          "type": "string",
+          "description": "Lowercase 64-hex declared digest, compared by verify_attachment_checksum."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "Offset-bearing instant the attachment record was created."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "attach_file",
+      "goal": "Register a brief, rubric sheet, dataset or template file against the open draft version so the published marking basis records exactly which artifacts belong to it, with a SHA-256 digest a reader can later re-prove.",
+      "behavior": "Preconditions: the assignment exists, is not CLOSED and the cited version is the open DRAFT. Validates role_code against BRIEF/RUBRIC_SHEET/DATASET/TEMPLATE/OTHER, that file_name is non-empty and not already used on this version, that content_type is non-empty, that byte_size is a non-negative integer and that sha256 is exactly 64 lowercase hex characters. Creates the AssignmentAttachment bound to that version with a minted attachment_ref \"ATT-<assignment_ref>-<nn>\", registered_at from the clock; the bytes themselves are never uploaded — the tutor declares the file facts. Returns the attachment record and the recalculated publish_blockers list (which clears the BRIEF requirement once a BRIEF attachment exists). Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The open draft version number.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "BRIEF, RUBRIC_SHEET, DATASET, TEMPLATE or OTHER.",
+          "name": "role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared file name, e.g. \"a3_brief.pdf\"; unique within the version.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared MIME type, e.g. \"application/pdf\".",
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Declared size in bytes; a non-negative integer.",
+          "name": "byte_size",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Declared SHA-256 digest, exactly 64 lowercase hexadecimal characters.",
+          "name": "sha256",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_ref": "ATT-A3-01",
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "role_code": "BRIEF",
+            "file_name": "a3_brief.pdf",
+            "content_type": "application/pdf",
+            "byte_size": 184320,
+            "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef",
+            "registered_at": "2026-07-20T18:08:00-04:00",
+            "publish_blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_SHA256",
+              "message": "sha256 must be exactly 64 lowercase hexadecimal characters.",
+              "field": "sha256"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_assignment",
+      "goal": "Open a new assignment identity in DRAFT with version 1 already editable, so the tutor can attach the brief, set the base due instant and rubric, then publish the citable marking basis that HandInBox and GradingDesk read.",
+      "behavior": "Validates that the course_code/section_code pair exists in the section catalogue, that assignment_ref is unused school-wide (a ref already used by any assignment, including one in another section, is refused), that title is non-empty and that work_type is in the closed set. Creates the Assignment with status DRAFT, current_published_version_number null, open_draft_version_number 1 and latest_version_number 1, publisher_staff_ref STF-DORTIZ, created_at/updated_at from the clock; creates AssignmentVersion 1 as DRAFT with version_label \"<assignment_ref>-v1\", change_note \"Initial draft\", grading_scheme PASS_FAIL_INCOMPLETE, due_at null, max_points null and no rubric or attachments. Nothing downstream can read the draft. Returns the assignment header plus the draft version summary; refusals change no state.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stable identity the ecosystem cites, e.g. \"A3\"; unique school-wide.",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Course code from the section catalogue, e.g. \"DATA-110-EN\".",
+          "name": "course_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Section code within that course, e.g. \"01\".",
+          "name": "section_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Assignment title, also copied onto version 1.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ASSIGNMENT (default), SHORT_ANSWER_QUESTION or MULTIPLE_CHOICE_QUESTION.",
+          "nullable": true,
+          "name": "work_type",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "section": {
+              "course_code": "DATA-110-EN",
+              "section_code": "01"
+            },
+            "title": "Cleaning a Public Dataset",
+            "work_type": "ASSIGNMENT",
+            "publisher_staff_ref": "STF-DORTIZ",
+            "status": "DRAFT",
+            "current_published_version_number": null,
+            "open_draft_version_number": 1,
+            "latest_version_number": 1,
+            "created_at": "2026-07-20T18:00:00-04:00",
+            "updated_at": "2026-07-20T18:00:00-04:00",
+            "draft_version": {
+              "version_number": 1,
+              "version_label": "A3-v1",
+              "status": "DRAFT",
+              "change_note": "Initial draft",
+              "due_at": null,
+              "max_points": null,
+              "grading_scheme": "PASS_FAIL_INCOMPLETE",
+              "attachment_count": 0,
+              "rubric_criterion_count": 0,
+              "publish_blockers": [
+                "due_at not set",
+                "max_points not set",
+                "no rubric criteria",
+                "no BRIEF attachment"
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_ASSIGNMENT_REF",
+              "message": "assignment_ref \"A3\" is already used by another assignment.",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft_version",
+      "goal": "Throw away a draft that will never be published and release its number so the version chain keeps no gaps and no abandoned draft lingers.",
+      "behavior": "Preconditions: the cited version is the open DRAFT. Deletes the draft version record with its rubric criteria and attachments, clears open_draft_version_number, and sets latest_version_number to the highest remaining version number (0 if none remain), so the next open_revision reuses the released number. If no published version exists the assignment stays DRAFT with no citable basis. Returns the released version number, the next version number that will be used, and the assignment header. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The open draft version number to discard.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "discarded_version_number": 2,
+            "released_version_label": "A3-v2",
+            "next_version_number": 2,
+            "assignment": {
+              "assignment_ref": "A3",
+              "status": "PUBLISHED",
+              "current_published_version_number": 1,
+              "open_draft_version_number": null,
+              "latest_version_number": 1,
+              "updated_at": "2026-07-20T18:22:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_DRAFT",
+              "message": "A3-v1 is PUBLISHED and cannot be discarded.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_assignment",
+      "goal": "Read one assignment header with a compact version-chain map so a reader can see the current marking basis, the open draft and every earlier number before choosing a version to open.",
+      "behavior": "Pure read. Returns the assignment header, the current published version label, and the ordered chain of every non-discarded version with its number, label, status, published_at, supersedes/superseded-by links, withdrawn reason and whether it is the current citable basis. An unknown assignment_ref is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "section": {
+              "course_code": "DATA-110-EN",
+              "section_code": "01"
+            },
+            "title": "Cleaning a Public Dataset",
+            "work_type": "ASSIGNMENT",
+            "publisher_staff_ref": "STF-DORTIZ",
+            "status": "PUBLISHED",
+            "current_published_version_number": 1,
+            "current_version_label": "A3-v1",
+            "open_draft_version_number": null,
+            "latest_version_number": 1,
+            "created_at": "2026-07-13T09:05:00-04:00",
+            "updated_at": "2026-07-13T09:05:00-04:00",
+            "versions": [
+              {
+                "version_number": 1,
+                "version_label": "A3-v1",
+                "status": "PUBLISHED",
+                "is_current_basis": true,
+                "published_at": "2026-07-13T09:05:00-04:00",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": null,
+                "withdrawal_reason_code": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ASSIGNMENT_NOT_FOUND",
+              "message": "No assignment with ref \"A9\".",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_assignment_version",
+      "goal": "Read one exact frozen snapshot — instructions, offset-bearing due instant, submission window, maximum points, grading scheme, full rubric with levels, and attachments with digests — so a peer can mark against or reproduce precisely that version.",
+      "behavior": "Pure read. Returns every content and lifecycle field of the version plus rubric_criteria and attachments, and states in basis_standing whether this version is the current citable marking basis or, if not, why not (DRAFT, SUPERSEDED with the replacing version label, WITHDRAWN with the reason code, or assignment CLOSED). due_at is returned with its stored offset and due_time_zone is America/New_York; the response states explicitly that the learner's effective due instant is ExtensionDesk's fact and is not part of this record. An unknown assignment_ref or version_number is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to read, e.g. 1 for A3-v1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "status": "PUBLISHED",
+            "title": "Cleaning a Public Dataset",
+            "instructions": "Clean the supplied extract and justify each transformation.",
+            "due_at": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+            "submission_window_close_at": null,
+            "max_points": 40,
+            "grading_scheme": "PASS_FAIL_INCOMPLETE",
+            "change_note": "Initial publication",
+            "published_at": "2026-07-13T09:05:00-04:00",
+            "published_by": "STF-DORTIZ",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "withdrawn_at": null,
+            "withdrawal_reason_code": null,
+            "withdrawal_note": null,
+            "rubric_criteria": [
+              {
+                "criterion_ref": "A3-v1-c1",
+                "position": 1,
+                "description": "Data cleaning completeness",
+                "points": 10,
+                "levels": [
+                  {
+                    "level_label": "Exemplary",
+                    "points": 10,
+                    "description": "Every documented defect handled"
+                  }
+                ]
+              }
+            ],
+            "attachments": [
+              {
+                "attachment_ref": "ATT-A3-01",
+                "role_code": "BRIEF",
+                "file_name": "a3_brief.pdf",
+                "content_type": "application/pdf",
+                "byte_size": 184320,
+                "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef",
+                "registered_at": "2026-07-13T09:04:00-04:00"
+              }
+            ],
+            "basis_standing": {
+              "is_citable_basis": true,
+              "reason": null,
+              "replaced_by_version_label": null,
+              "assignment_status": "PUBLISHED"
+            },
+            "effective_due_note": "due_at is the assignment's base deadline; the learner's effective due instant is ExtensionDesk's decision and is not returned here."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "A3 has no version 7.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_marking_basis",
+      "goal": "The single read HandInBox and GradingDesk use to obtain the current published version, its rubric, base due instant, submission window and assignment status, plus what replaced a version a submission was bound to.",
+      "behavior": "Pure read. With only assignment_ref it returns the current published version in full (instructions, due_at with offset, due_time_zone, window bounds, max_points, grading_scheme, rubric criteria with levels, attachments with digests) together with the assignment status and a basis_state of AVAILABLE or UNAVAILABLE with reason NO_PUBLISHED_VERSION, ASSIGNMENT_DRAFT, ASSIGNMENT_CLOSED (still citable for work already received) or CURRENT_VERSION_WITHDRAWN. When bound_version_number is supplied it also reports that version's standing: its status, whether it is still the citable basis, and replacement_version_label when it was superseded or withdrawn and a later version exists. A closed assignment still returns its current version as the marking basis but flags submission_open false. The response states explicitly that the learner's effective due instant belongs to ExtensionDesk and is never returned or inferred here. Unknown assignment_ref or bound_version_number is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Optional version a submission or assessment is pinned to.",
+          "nullable": true,
+          "name": "bound_version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "section": {
+              "course_code": "DATA-110-EN",
+              "section_code": "01"
+            },
+            "assignment_status": "PUBLISHED",
+            "basis_state": "AVAILABLE",
+            "basis_unavailable_reason": null,
+            "submission_open": true,
+            "marking_basis": {
+              "version_number": 1,
+              "version_label": "A3-v1",
+              "title": "Cleaning a Public Dataset",
+              "instructions": "Clean the supplied extract and justify each transformation.",
+              "due_at": "2026-07-24T23:59:00-04:00",
+              "due_time_zone": "America/New_York",
+              "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+              "submission_window_close_at": null,
+              "max_points": 40,
+              "grading_scheme": "PASS_FAIL_INCOMPLETE",
+              "published_at": "2026-07-13T09:05:00-04:00",
+              "rubric_criteria": [
+                {
+                  "criterion_ref": "A3-v1-c1",
+                  "position": 1,
+                  "description": "Data cleaning completeness",
+                  "points": 10,
+                  "levels": [
+                    {
+                      "level_label": "Exemplary",
+                      "points": 10,
+                      "description": "Every documented defect handled"
+                    }
+                  ]
+                }
+              ],
+              "attachments": [
+                {
+                  "attachment_ref": "ATT-A3-01",
+                  "role_code": "BRIEF",
+                  "file_name": "a3_brief.pdf",
+                  "content_type": "application/pdf",
+                  "byte_size": 184320,
+                  "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef"
+                }
+              ]
+            },
+            "bound_version": null,
+            "effective_due_note": "due_at is the assignment base deadline; the learner's effective due instant is ExtensionDesk's decision and is not returned here."
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ASSIGNMENT_NOT_FOUND",
+              "message": "No assignment with ref \"A9\".",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the tutor the closed code sets, the section catalogue and the time-zone convention so every later write can select a legal value before it is attempted; also names the default codes and shows the current local clock.",
+      "behavior": "Pure read of the seeded reference catalogue; no state changes. Returns the single section record, every closed code set used by the write tools, the defaults applied when a write omits work_type or grading_scheme, the school time zone and the current instant expressed in that zone (computed from the system clock, never stored).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/New_York",
+            "current_time_local": "2026-07-20T18:00:00-04:00",
+            "section_catalog": [
+              {
+                "course_code": "DATA-110-EN",
+                "section_code": "01",
+                "course_title": "Practical Data Analysis",
+                "term_code": "SUMMER-2026",
+                "term_start_date": "2026-07-06",
+                "term_end_date": "2026-08-28",
+                "time_zone": "America/New_York"
+              }
+            ],
+            "codes": {
+              "assignment_status": [
+                "DRAFT",
+                "PUBLISHED",
+                "CLOSED"
+              ],
+              "version_status": [
+                "DRAFT",
+                "PUBLISHED",
+                "SUPERSEDED",
+                "WITHDRAWN"
+              ],
+              "work_type": [
+                "ASSIGNMENT",
+                "SHORT_ANSWER_QUESTION",
+                "MULTIPLE_CHOICE_QUESTION"
+              ],
+              "grading_scheme": [
+                "PASS_FAIL_INCOMPLETE",
+                "POINTS"
+              ],
+              "attachment_role": [
+                "BRIEF",
+                "RUBRIC_SHEET",
+                "DATASET",
+                "TEMPLATE",
+                "OTHER"
+              ],
+              "withdrawal_reason": [
+                "WRONG_ATTACHMENT",
+                "WRONG_RUBRIC",
+                "WRONG_DUE_DATE",
+                "WRONG_INSTRUCTIONS",
+                "DUPLICATE_VERSION",
+                "ASSIGNMENT_CANCELLED"
+              ]
+            },
+            "defaults": {
+              "work_type": "ASSIGNMENT",
+              "grading_scheme": "PASS_FAIL_INCOMPLETE",
+              "due_time_zone": "America/New_York"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assignment_versions",
+      "goal": "List the version chain of one assignment, optionally filtered by version status, so a reader can pick the exact frozen snapshot or see what a correction replaced.",
+      "behavior": "Pure read over the assignment's non-discarded versions, newest first. Optional status filter accepts DRAFT, PUBLISHED, SUPERSEDED or WITHDRAWN. Each row carries number, label, status, is_current_basis, due_at with its offset, published_at, supersedes/superseded-by numbers, withdrawn reason code and attachment count. Paginated with page (default 1) and page_size (default 20, maximum 100), echoing total and has_more. Unknown assignment_ref or an invalid status filter is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, PUBLISHED, SUPERSEDED or WITHDRAWN.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 100; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "page": 1,
+            "page_size": 20,
+            "total": 2,
+            "has_more": false,
+            "versions": [
+              {
+                "version_number": 2,
+                "version_label": "A3-v2",
+                "status": "PUBLISHED",
+                "is_current_basis": true,
+                "due_at": "2026-07-24T23:59:00-04:00",
+                "published_at": "2026-07-20T18:30:00-04:00",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "withdrawal_reason_code": null,
+                "attachment_count": 1
+              },
+              {
+                "version_number": 1,
+                "version_label": "A3-v1",
+                "status": "SUPERSEDED",
+                "is_current_basis": false,
+                "due_at": "2026-07-24T23:59:00-04:00",
+                "published_at": "2026-07-13T09:05:00-04:00",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2,
+                "withdrawal_reason_code": null,
+                "attachment_count": 1
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be one of DRAFT, PUBLISHED, SUPERSEDED, WITHDRAWN.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_assignments",
+      "goal": "Discover the assignments in a section, filtered by status or title fragment, so the tutor can find the one to revise, close or re-read.",
+      "behavior": "Pure read over assignment headers. Optional filters: course_code and section_code (both required together to filter by section), status (DRAFT, PUBLISHED or CLOSED), title_contains (case-insensitive substring). Results are ordered by assignment_ref ascending and paginated with page (1-based, default 1) and page_size (default 20, maximum 100); the response echoes page, page_size, total and has_more. An invalid status value is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Course code filter, e.g. \"DATA-110-EN\"; requires section_code.",
+          "nullable": true,
+          "name": "course_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Section code filter, e.g. \"01\"; requires course_code.",
+          "nullable": true,
+          "name": "section_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DRAFT, PUBLISHED or CLOSED.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the assignment title.",
+          "nullable": true,
+          "name": "title_contains",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; defaults to 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, 1 to 100; defaults to 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "page": 1,
+            "page_size": 20,
+            "total": 1,
+            "has_more": false,
+            "assignments": [
+              {
+                "assignment_ref": "A3",
+                "section": {
+                  "course_code": "DATA-110-EN",
+                  "section_code": "01"
+                },
+                "title": "Cleaning a Public Dataset",
+                "status": "PUBLISHED",
+                "current_published_version_number": 1,
+                "current_version_label": "A3-v1",
+                "open_draft_version_number": null,
+                "latest_version_number": 1,
+                "updated_at": "2026-07-13T09:05:00-04:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATUS_FILTER",
+              "message": "status must be one of DRAFT, PUBLISHED, CLOSED.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_revision",
+      "goal": "Open the next numbered draft as a copy of an earlier version, so a wrong file, rubric, due instant or instruction is corrected through a new version instead of editing a frozen marking basis — including after the only published version was withdrawn.",
+      "behavior": "Preconditions: the assignment exists and is not CLOSED, no draft is currently open, and copy_from_version_number is a version of this assignment in status PUBLISHED, SUPERSEDED or WITHDRAWN; when omitted it defaults to the current published version, or, if none is current, to the highest-numbered published, superseded or withdrawn version, so a withdrawal can always be repaired. Creates version latest_version_number + 1 as DRAFT with version_label \"<assignment_ref>-v<n>\" and supersedes_version_number set to copy_from_version_number, copying title, instructions, due_at, due_time_zone, submission window, max_points, grading_scheme and the full rubric and attachment set as fresh records bound to the new version (new attachment_refs and criterion_refs, same declared file facts and digests). The live marking basis is untouched and stays citable until the new draft publishes. Sets open_draft_version_number to the new number and returns the draft with its publish_blockers. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Published, superseded or withdrawn version to copy; defaults to the current published version, else the highest such version.",
+          "nullable": true,
+          "name": "copy_from_version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the revision exists; retained on the published version.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 2,
+            "version_label": "A3-v2",
+            "status": "DRAFT",
+            "title": "Cleaning a Public Dataset",
+            "instructions": "Clean the supplied extract and justify each transformation.",
+            "due_at": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+            "submission_window_close_at": null,
+            "max_points": 40,
+            "grading_scheme": "PASS_FAIL_INCOMPLETE",
+            "change_note": "Corrected brief attachment",
+            "supersedes_version_number": 1,
+            "copied_from_version_label": "A3-v1",
+            "created_at": "2026-07-20T18:15:00-04:00",
+            "rubric_criteria": [
+              {
+                "criterion_ref": "A3-v2-c1",
+                "position": 1,
+                "description": "Data cleaning completeness",
+                "points": 10,
+                "levels": [
+                  {
+                    "level_label": "Exemplary",
+                    "points": 10,
+                    "description": "Every documented defect handled"
+                  }
+                ]
+              }
+            ],
+            "attachments": [
+              {
+                "attachment_ref": "ATT-A3-03",
+                "role_code": "BRIEF",
+                "file_name": "a3_brief.pdf",
+                "content_type": "application/pdf",
+                "byte_size": 184320,
+                "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "publish_blockers": [],
+            "assignment": {
+              "assignment_ref": "A3",
+              "status": "PUBLISHED",
+              "current_published_version_number": 1,
+              "open_draft_version_number": 2,
+              "latest_version_number": 2
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_ALREADY_OPEN",
+              "message": "A3-v2 is already an open draft; edit, discard or publish it first.",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_version",
+      "goal": "Freeze the open draft as the citable marking basis that HandInBox binds submissions to and GradingDesk must cite, superseding the previously published version in one step.",
+      "behavior": "Preconditions: the assignment exists and is not CLOSED; the cited version is the open DRAFT. Readiness is checked against the complete draft: due_at must be set, at least one attachment in role BRIEF must exist, at least one rubric criterion must exist and the unrounded rubric total must equal max_points, and max_points must be positive. On success the version becomes PUBLISHED with published_at stamped from the system clock (never caller-supplied, never in the future) and published_by STF-DORTIZ; a previously current published version becomes SUPERSEDED with superseded_by_version_number set to this version, and this version records that number in supersedes_version_number; the assignment's current_published_version_number becomes this number, open_draft_version_number becomes null and status becomes PUBLISHED. All content fields are then immutable. Returns the published version in full plus the assignment header and the superseded version number (null on a first publish). Refusals change nothing and list every remaining blocker.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The open draft version number to freeze.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "status": "PUBLISHED",
+            "title": "Cleaning a Public Dataset",
+            "instructions": "Clean the supplied extract and justify each transformation.",
+            "due_at": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+            "submission_window_close_at": null,
+            "max_points": 40,
+            "grading_scheme": "PASS_FAIL_INCOMPLETE",
+            "published_at": "2026-07-20T18:10:00-04:00",
+            "published_by": "STF-DORTIZ",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "rubric_criteria": [
+              {
+                "criterion_ref": "A3-v1-c1",
+                "position": 1,
+                "description": "Data cleaning completeness",
+                "points": 10,
+                "levels": [
+                  {
+                    "level_label": "Exemplary",
+                    "points": 10,
+                    "description": "Every documented defect handled"
+                  }
+                ]
+              }
+            ],
+            "attachments": [
+              {
+                "attachment_ref": "ATT-A3-01",
+                "role_code": "BRIEF",
+                "file_name": "a3_brief.pdf",
+                "content_type": "application/pdf",
+                "byte_size": 184320,
+                "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "superseded_version_number": null,
+            "assignment": {
+              "assignment_ref": "A3",
+              "status": "PUBLISHED",
+              "current_published_version_number": 1,
+              "open_draft_version_number": null,
+              "latest_version_number": 1,
+              "updated_at": "2026-07-20T18:10:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_READY",
+              "message": "A3-v2 cannot be published: no BRIEF attachment.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_draft_attachment",
+      "goal": "Delete a wrongly attached file from an open draft version so the mistake is fixed before publication rather than frozen into the marking basis.",
+      "behavior": "Preconditions: the attachment_ref exists and its version is still DRAFT. Deletes the attachment record, stamps the version's updated_at from the clock and returns the remaining attachments plus the recalculated publish_blockers list. An attachment on a PUBLISHED, SUPERSEDED or WITHDRAWN version is refused because published attachments are frozen — that file is corrected by open_revision, attaching the right file on the new draft and publishing it. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attachment identifier from attach_file or get_assignment_version, e.g. \"ATT-A3-03\".",
+          "name": "attachment_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "removed_attachment_ref": "ATT-A3-02",
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "attachments": [
+              {
+                "attachment_ref": "ATT-A3-01",
+                "role_code": "BRIEF",
+                "file_name": "a3_brief.pdf",
+                "content_type": "application/pdf",
+                "byte_size": 184320,
+                "sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef"
+              }
+            ],
+            "publish_blockers": []
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTACHMENT_FROZEN",
+              "message": "ATT-A3-01 belongs to published version A3-v1 and cannot be removed; publish a new version instead.",
+              "field": "attachment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_assignment_status",
+      "goal": "Close an assignment to stop any further drafting, publishing and new submissions while keeping the current published version as the marking basis for work already received, or reopen it afterwards.",
+      "behavior": "Accepts status CLOSED or PUBLISHED only; DRAFT is refused because it is not operator-selectable. CLOSED requires the assignment to be PUBLISHED with a current published version — closing a DRAFT assignment or one with no citable basis is refused. PUBLISHED (reopen) requires a current published version to exist and moves a CLOSED assignment back to PUBLISHED. While CLOSED, create_assignment's sibling writes on this assignment (update_draft_version, set_rubric_criteria, attach_file, open_revision, publish_version) are refused but reads and set_assignment_status PUBLISHED still work, and the current published version stays citable so GradingDesk can still assess received work. Stamps updated_at and returns the assignment header with the current version standing. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLOSED or PUBLISHED (reopen); DRAFT is refused.",
+          "name": "status",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "status": "CLOSED",
+            "current_published_version_number": 1,
+            "current_version_label": "A3-v1",
+            "open_draft_version_number": null,
+            "latest_version_number": 1,
+            "updated_at": "2026-07-28T09:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NO_CITABLE_VERSION",
+              "message": "A3 has no current published version, so there is nothing to close.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_rubric_criteria",
+      "goal": "Replace the whole rubric of the open draft version with an ordered criteria list whose total equals the version's max_points, so the published marking basis carries the exact weighted rubric GradingDesk marks against.",
+      "behavior": "Preconditions: the assignment exists, is not CLOSED, the cited version is the open DRAFT, and max_points is already set (set it with update_draft_version first; otherwise refused with MAX_POINTS_NOT_SET). Validates that at least one criterion is supplied, that each criterion description is non-empty and its points are ≥ 0 with at most 2 decimal places, that the unrounded sum of criterion points equals max_points exactly, that each level's points are ≥ 0 and do not exceed that criterion's points, and that criterion_ref values are unique (minted as \"<version_label>-c<position>\" when omitted). Replaces any existing criteria on this draft only, renumbers position 1..n in the supplied order, stamps updated_at and returns the resulting rubric with the rubric_total and a recalculated publish_blockers list. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The open draft version number.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Full ordered criteria list replacing any existing criteria on this draft.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": [
+                        "integer",
+                        "number",
+                        "string",
+                        "null"
+                      ],
+                      "nullable": true
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          "name": "criteria",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "max_points": 40,
+            "rubric_total": 40,
+            "rubric_criteria": [
+              {
+                "criterion_ref": "A3-v1-c1",
+                "position": 1,
+                "description": "Data cleaning completeness",
+                "points": 10,
+                "levels": [
+                  {
+                    "level_label": "Exemplary",
+                    "points": 10,
+                    "description": "Every documented defect handled"
+                  },
+                  {
+                    "level_label": "Developing",
+                    "points": 6,
+                    "description": "Most defects handled"
+                  }
+                ]
+              },
+              {
+                "criterion_ref": "A3-v1-c2",
+                "position": 2,
+                "description": "Reproducibility of the steps",
+                "points": 10,
+                "levels": []
+              },
+              {
+                "criterion_ref": "A3-v1-c3",
+                "position": 3,
+                "description": "Interpretation of results",
+                "points": 10,
+                "levels": []
+              },
+              {
+                "criterion_ref": "A3-v1-c4",
+                "position": 4,
+                "description": "Presentation of the cleaned extract",
+                "points": 10,
+                "levels": []
+              }
+            ],
+            "updated_at": "2026-07-20T18:07:00-04:00",
+            "publish_blockers": [
+              "no BRIEF attachment"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RUBRIC_TOTAL_MISMATCH",
+              "message": "Rubric criteria total 35.00 does not equal max_points 40.00.",
+              "field": "criteria"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_draft_version",
+      "goal": "Let the tutor type or correct the editable content of the one open draft version — title, instructions, base due instant, submission window, maximum points, grading scheme and change note — before anything is frozen as a marking basis.",
+      "behavior": "Preconditions: the assignment exists, is not CLOSED (reopen with set_assignment_status first) and the cited version is the open DRAFT version. Applies only the supplied fields and validates against the complete resulting record: due_at, submission_window_open_at and submission_window_close_at must each be ISO-8601 instants carrying an explicit UTC offset (the stored value keeps that offset); when present, open ≤ due_at ≤ close; max_points must be positive with at most 2 decimal places; grading_scheme must be PASS_FAIL_INCOMPLETE or POINTS; title must be non-empty. Window bounds may be cleared by passing an explicit null; due_at may not be cleared. No per-learner or extension deadline can be supplied here — due_at is the assignment's own base deadline. Stamps updated_at from the clock, mirrors a changed title onto the assignment header, and returns the draft version with its current publish_blockers list so readiness is answerable before publish_version. A call supplying no editable field is refused and changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The open draft version number, as returned by get_assignment.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New version title; must be non-empty.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Brief text for learners; null clears it.",
+          "nullable": true,
+          "name": "instructions",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Base deadline as an offset-bearing instant, e.g. \"2026-07-24T23:59:00-04:00\".",
+          "nullable": true,
+          "name": "due_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Offset-bearing window open instant; null clears it.",
+          "nullable": true,
+          "name": "submission_window_open_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Offset-bearing window close instant; null clears it.",
+          "nullable": true,
+          "name": "submission_window_close_at",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Positive maximum score with at most 2 decimal places.",
+          "nullable": true,
+          "name": "max_points",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "PASS_FAIL_INCOMPLETE or POINTS.",
+          "nullable": true,
+          "name": "grading_scheme",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this version exists; retained and readable once published.",
+          "nullable": true,
+          "name": "change_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 2,
+            "version_label": "A3-v2",
+            "status": "DRAFT",
+            "title": "Cleaning a Public Dataset",
+            "instructions": "Clean the supplied extract and justify each transformation.",
+            "due_at": "2026-07-24T23:59:00-04:00",
+            "due_time_zone": "America/New_York",
+            "submission_window_open_at": "2026-07-13T00:00:00-04:00",
+            "submission_window_close_at": null,
+            "max_points": 40,
+            "grading_scheme": "PASS_FAIL_INCOMPLETE",
+            "change_note": "Corrected due date",
+            "supersedes_version_number": 1,
+            "created_at": "2026-07-20T18:00:00-04:00",
+            "updated_at": "2026-07-20T18:05:00-04:00",
+            "rubric_criteria": [],
+            "attachments": [],
+            "publish_blockers": [
+              "no rubric criteria",
+              "no BRIEF attachment"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_DRAFT",
+              "message": "A3-v1 is PUBLISHED; published versions are frozen — open a revision instead.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_attachment_checksum",
+      "goal": "Let the tutor or a peer prove that the file it holds is byte-identical to the one registered for a version, by comparing a recomputed digest against the stored sha256.",
+      "behavior": "Pure read. Looks up the attachment_ref; validates that the supplied sha256 is 64 lowercase hex characters; compares it case-insensitively after lowercasing against the stored digest and returns matched true or false together with the stored digest, the attachment identity and the version it is bound to. A mismatch is a successful call reporting matched false — it records nothing and changes no state. An unknown attachment_ref or malformed digest is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Attachment identifier, e.g. \"ATT-A3-01\".",
+          "name": "attachment_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Digest the caller recomputed over the file it holds, 64 hex characters.",
+          "name": "sha256",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "attachment_ref": "ATT-A3-01",
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "file_name": "a3_brief.pdf",
+            "stored_sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef",
+            "provided_sha256": "9f2c1d7b0a4e5c6d8f9012345678abcd0123456789abcdef0123456789abcdef",
+            "matched": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ATTACHMENT_NOT_FOUND",
+              "message": "No attachment with ref \"ATT-A3-99\".",
+              "field": "attachment_ref"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_version_standing",
+      "goal": "Tell a peer holding a version label such as A3-v1 whether it is still citable as a marking basis and, if not, why and which version replaced it, so HandInBox and GradingDesk know when to re-pin.",
+      "behavior": "Pure read. Returns citable true only when the version is the current published version and the assignment is PUBLISHED or CLOSED; otherwise citable false with reason DRAFT, SUPERSEDED, WITHDRAWN, ASSIGNMENT_DRAFT, ASSIGNMENT_CLOSED_NO_BASIS or VERSION_WITHDRAWN_NO_REPLACEMENT. Also returns the version status, the assignment status, the current basis version label, the replacement version label when one exists, and the withdrawal reason code when the version was withdrawn. An unknown assignment_ref or version_number is refused.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number to check, e.g. 1 for A3-v1.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "version_status": "SUPERSEDED",
+            "assignment_status": "PUBLISHED",
+            "citable": false,
+            "reason": "SUPERSEDED",
+            "current_basis_version_label": "A3-v2",
+            "replacement_version_label": "A3-v2",
+            "withdrawal_reason_code": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VERSION_NOT_FOUND",
+              "message": "A3 has no version 7.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_version",
+      "goal": "Retire a published version with a coded reason so it stops being citable as a marking basis while staying fully readable, and without silently restoring an earlier version.",
+      "behavior": "Preconditions: the assignment is not CLOSED (reopen it with set_assignment_status first, so an assignment is never left closed with nothing citable) and the cited version is PUBLISHED. Sets status WITHDRAWN, withdrawn_at from the clock, the supplied withdrawal_reason_code (WRONG_ATTACHMENT, WRONG_RUBRIC, WRONG_DUE_DATE, WRONG_INSTRUCTIONS, DUPLICATE_VERSION or ASSIGNMENT_CANCELLED) and the optional withdrawal_note. If it was the current published version, the assignment's current_published_version_number becomes null and the assignment status becomes DRAFT when no published version remains; no earlier version is reinstated and superseded versions keep their SUPERSEDED status. The withdrawn version, its rubric and its attachments stay readable through get_assignment_version, and verify_version_standing reports it as not citable with reason WITHDRAWN so HandInBox and GradingDesk know to re-pin a replacement. Returns the withdrawn version record and the assignment header. Refusals change nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Assignment identity, e.g. \"A3\".",
+          "name": "assignment_ref",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The PUBLISHED version number to withdraw.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_ATTACHMENT, WRONG_RUBRIC, WRONG_DUE_DATE, WRONG_INSTRUCTIONS, DUPLICATE_VERSION or ASSIGNMENT_CANCELLED.",
+          "name": "withdrawal_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text explaining the withdrawal.",
+          "nullable": true,
+          "name": "withdrawal_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "assignment_ref": "A3",
+            "version_number": 1,
+            "version_label": "A3-v1",
+            "status": "WITHDRAWN",
+            "withdrawn_at": "2026-07-20T18:20:00-04:00",
+            "withdrawal_reason_code": "WRONG_DUE_DATE",
+            "withdrawal_note": "Due instant was typed as 24 June.",
+            "superseded_by_version_number": null,
+            "assignment": {
+              "assignment_ref": "A3",
+              "status": "DRAFT",
+              "current_published_version_number": null,
+              "open_draft_version_number": null,
+              "latest_version_number": 1,
+              "updated_at": "2026-07-20T18:20:00-04:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "ASSIGNMENT_CLOSED",
+              "message": "A3 is CLOSED; reopen it with status PUBLISHED before withdrawing a version.",
+              "field": "assignment_ref"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

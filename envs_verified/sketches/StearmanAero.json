@@ -1,0 +1,1844 @@
+{
+  "name": "StearmanAero",
+  "description": "Stearman Aero's Part 145 project-manager console for the September 2026 C-check of tail N742PC. The operator opens the work package from the airline work order WO-2026-0142, issues component, NDT and parts orders, imports peer releases and reports, records installation, and exports or voids the aircraft maintenance release only against current evidence.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "SharedReference",
+      "role": "Stable shared reference rows used to validate operator, aircraft, repair-station, gear-shop, NDT-lab and supplier codes appearing on wires or release records.",
+      "visibility": "direct",
+      "lifecycle": "Ships at opening and is immutable. Read via list_shared_references. The six rows are PCA-01 Prairie Cargo Air, N742PC, CRS-145-2214 Stearman Aero, CRS-145-0773 Mid-Continent Gear, NDT-118 Air Capital NDT and SUP-0412 Wichita Spares.",
+      "fields": [
+        {
+          "name": "reference_code",
+          "type": "string",
+          "description": "Exact shared code, such as PCA-01, N742PC, CRS-145-2214, CRS-145-0773, NDT-118 or SUP-0412."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Exact display name paired with the code; the shared rows carry only code plus display name."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedPeerRecord",
+      "role": "Immutable local copy of every imported peer wire version; supplies the work-order basis and the component, NDT and shipment evidence evaluated by the release gate.",
+      "visibility": "direct",
+      "lifecycle": "Created by the four import tools. At opening, WO-2026-0142 v1 is present with the exact opening wire values and no work package exists. Each legal later version of the same business ID is a new row; the highest version held is current. Exact duplicate imports are refused without a write. A VOID or CANCELLED wire version retires that business ID. All versions remain readable through list_received_records.",
+      "fields": [
+        {
+          "name": "record_type",
+          "type": "string",
+          "description": "MAINTENANCE_WORK_ORDER, COMPONENT_RELEASE, NDT_REPORT or SHIPMENT_CONFIRMATION."
+        },
+        {
+          "name": "business_id",
+          "type": "string",
+          "description": "The wire business ID: work_order_id, component_release_id, inspection_report_id or shipment_confirmation_id."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Integer version of at least 1; highest held version for this business_id is current."
+        },
+        {
+          "name": "record",
+          "type": "object",
+          "description": "Exact immutable wire body for the record_type, with all wire keys, units, nullability and enum values preserved."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "ACCEPTED when the import validation passed; DISCREPANCY when the wire is stored but does not satisfy any gate."
+        },
+        {
+          "name": "discrepancy_reason",
+          "type": "string",
+          "description": "Null when acceptance_status is ACCEPTED; otherwise the failed upstream-currentness or subject-match reason."
+        },
+        {
+          "name": "warning",
+          "type": "string",
+          "description": "Nullable local warning, such as EQUIPMENT_CALIBRATION_EXPIRED for an NDT report; a warning does not rewrite the peer result."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Timezone-aware instant when this version entered Stearman Aero's store."
+        }
+      ]
+    },
+    {
+      "name": "WorkPackage",
+      "role": "Local work package opened from one pinned received work-order version; anchors task cards, outbound orders, installation records and maintenance releases.",
+      "visibility": "direct",
+      "lifecycle": "Created by open_work_package from the current ISSUED received work order. Status is OPEN until a RELEASED maintenance release is exported, then CLOSED. A VOID maintenance release sets it back to OPEN. New orders and installation records require OPEN; task-card updates remain allowed to correct labor for a release correction.",
+      "fields": [
+        {
+          "name": "work_package_id",
+          "type": "string",
+          "description": "Local package identifier, derived deterministically as WP-<work_order_id>-v<work_order_version>."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Pinned airline work-order business ID."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Pinned work-order version; the package authorizes work and release only for this version."
+        },
+        {
+          "name": "check_type",
+          "type": "string",
+          "description": "C_CHECK, A_CHECK or LINE, copied from the received work order."
+        },
+        {
+          "name": "scope_codes",
+          "type": "array",
+          "description": "Copied scope_codes: LANDING_GEAR_OVERHAUL, NDT, AIRFRAME_STRUCTURE or COMPONENT_REPLACEMENT."
+        },
+        {
+          "name": "induction_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago, copied from the work order."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago, copied from the work order; recorded and read, not a hard release cutoff."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or CLOSED; CLOSED means a current RELEASED maintenance release exists for the package."
+        },
+        {
+          "name": "opened_at",
+          "type": "string",
+          "description": "Timezone-aware instant when the package was opened."
+        }
+      ]
+    },
+    {
+      "name": "TaskCard",
+      "role": "Local per-scope work item whose actual hours sum into the maintenance release total_labor_hours.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_task_card while the work package is OPEN. Corrected by update_task_card, which remains allowed after the package closes so a release labor value can be corrected. Setting actual_labor_hours to 0 retires that card's contribution without deleting its history.",
+      "fields": [
+        {
+          "name": "task_card_id",
+          "type": "string",
+          "description": "Local task-card identifier generated on creation."
+        },
+        {
+          "name": "work_package_id",
+          "type": "string",
+          "description": "Owning local work package."
+        },
+        {
+          "name": "scope_code",
+          "type": "string",
+          "description": "One of the work package scope_codes: LANDING_GEAR_OVERHAUL, NDT, AIRFRAME_STRUCTURE or COMPONENT_REPLACEMENT."
+        },
+        {
+          "name": "task_description",
+          "type": "string",
+          "description": "Exact local description of the task card."
+        },
+        {
+          "name": "planned_labor_hours",
+          "type": "number",
+          "description": "Planned decimal hours; read for planning comparison."
+        },
+        {
+          "name": "actual_labor_hours",
+          "type": "number",
+          "description": "Actual decimal hours; these values sum into total_labor_hours."
+        }
+      ]
+    },
+    {
+      "name": "InstallationRecord",
+      "role": "Local installation certification for the serialized landing gear, distinct from the gear shop's 8130-3 release and from the aircraft maintenance release.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_installation when a current RELEASED component release for LG-4471 exists and the work package is OPEN. Status ACTIVE until void_installation_record retires a wrong or stale certification. Only an ACTIVE record citing the same current RELEASED component release satisfies the release gate.",
+      "fields": [
+        {
+          "name": "installation_record_id",
+          "type": "string",
+          "description": "Local installation-record identifier generated on creation."
+        },
+        {
+          "name": "work_package_id",
+          "type": "string",
+          "description": "Owning local work package."
+        },
+        {
+          "name": "component_order_id",
+          "type": "string",
+          "description": "Component-order business ID copied from the cited received component release."
+        },
+        {
+          "name": "component_release_id",
+          "type": "string",
+          "description": "Received component-release business ID used as installation authority."
+        },
+        {
+          "name": "component_release_version",
+          "type": "integer",
+          "description": "Version of the received component release used as installation authority."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number copied from the cited component release."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Exact serial number copied from the cited component release; LG-4471 in this C-check."
+        },
+        {
+          "name": "installed_at",
+          "type": "string",
+          "description": "Timezone-aware instant of installation; must be at or after the cited component release time and not after current_time."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ACTIVE or VOID."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Nullable timezone-aware instant when a VOID record was retired."
+        }
+      ]
+    },
+    {
+      "name": "ComponentOrder",
+      "role": "Local record of the component overhaul order issued to Mid-Continent Gear for serial LG-4471; basis for the received component release.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_component_order as version 1 OPEN. A later version of the same ID may correct due_date or overhaul_reason while OPEN; CANCELLED is terminal. Subject fields and issued_at are immutable for the same ID. The release gate expects component_order_id CWO-2026-0117 and its current version.",
+      "fields": [
+        {
+          "name": "component_order_id",
+          "type": "string",
+          "description": "Producer-assigned wire business ID; the release gate expects CWO-2026-0117."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of at least 1; highest held version is current."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Pinned airline work-order business ID, derived from the work package."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Pinned airline work-order version, derived from the work package."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number, e.g. 65-46102-12; immutable for the same ID."
+        },
+        {
+          "name": "serial_number",
+          "type": "string",
+          "description": "Exact serial number, e.g. LG-4471; immutable for the same ID."
+        },
+        {
+          "name": "component_name",
+          "type": "string",
+          "description": "Exact component name, e.g. MAIN_LANDING_GEAR_LEFT; immutable for the same ID."
+        },
+        {
+          "name": "overhaul_reason",
+          "type": "string",
+          "description": "SCHEDULED or UNSCHEDULED_DAMAGE; correctable while OPEN."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; recorded and read, not enforced as a hard cutoff."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the original issuance; immutable for the same ID."
+        }
+      ]
+    },
+    {
+      "name": "NDTRequest",
+      "role": "Local record of the NDT inspection request issued to Air Capital NDT; defines the subject, location and methods required for reports.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_ndt_request as version 1 OPEN. A later version of the same ID may correct requested_by_date while OPEN; CANCELLED is terminal. Subject, location, methods and requested_at are immutable for the same ID; changes require CANCELLED old ID plus a new ID. The release gate expects inspection_request_id NDT-2026-0088 and its current version.",
+      "fields": [
+        {
+          "name": "inspection_request_id",
+          "type": "string",
+          "description": "Producer-assigned wire business ID; the release gate expects NDT-2026-0088."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of at least 1; highest held version is current."
+        },
+        {
+          "name": "request_status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; CANCELLED is terminal."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Pinned airline work-order business ID, derived from the work package."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Pinned airline work-order version, derived from the work package."
+        },
+        {
+          "name": "tail_number",
+          "type": "string",
+          "description": "Exact aircraft tail; must match the received work order, N742PC in this C-check."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "AIRCRAFT_STRUCTURE or SERIALIZED_COMPONENT."
+        },
+        {
+          "name": "subject_serial_number",
+          "type": "string",
+          "description": "Nullable; null for AIRCRAFT_STRUCTURE and non-null only for SERIALIZED_COMPONENT."
+        },
+        {
+          "name": "zone",
+          "type": "string",
+          "description": "Exact zone string, e.g. LEFT_WING_TO_BODY_FAIRING."
+        },
+        {
+          "name": "inspection_area",
+          "type": "string",
+          "description": "Exact inspection-area string, e.g. MLG_TRUNNION_BORE."
+        },
+        {
+          "name": "methods",
+          "type": "array",
+          "description": "Non-empty unique array of FLUORESCENT_PENETRANT, EDDY_CURRENT or MAGNETIC_PARTICLE."
+        },
+        {
+          "name": "requested_by_date",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; recorded and read, not enforced as a hard cutoff."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the original request; immutable for the same ID."
+        }
+      ]
+    },
+    {
+      "name": "PartOrder",
+      "role": "Local record of the part order issued to Wichita Spares; defines open demand and certification requirement for shipment confirmations.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_part_order as version 1 OPEN. A later version of the same ID may correct quantity or required_by while OPEN; CANCELLED is terminal. part_number, description, certification_required and issued_at are immutable for the same ID; changes require CANCELLED old ID plus a new ID. Every current OPEN part order must have shipment evidence for the release gate.",
+      "fields": [
+        {
+          "name": "part_order_id",
+          "type": "string",
+          "description": "Producer-assigned wire business ID; the handoff example uses PO-2026-0311."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of at least 1; highest held version is current."
+        },
+        {
+          "name": "order_status",
+          "type": "string",
+          "description": "OPEN or CANCELLED; CANCELLED is terminal and removes the order from the open-order gate."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Pinned airline work-order business ID, derived from the work package."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Pinned airline work-order version, derived from the work package."
+        },
+        {
+          "name": "part_number",
+          "type": "string",
+          "description": "Exact part number, e.g. 161A1130-14; immutable for the same ID."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Exact part description, e.g. MLG DOOR ACTUATOR SEAL KIT; immutable for the same ID."
+        },
+        {
+          "name": "quantity",
+          "type": "integer",
+          "description": "Ordered quantity of at least 1; correctable while OPEN."
+        },
+        {
+          "name": "unit",
+          "type": "string",
+          "description": "Unit-of-measure code; EA in this setting."
+        },
+        {
+          "name": "certification_required",
+          "type": "string",
+          "description": "8130_3 or NONE; immutable for the same ID."
+        },
+        {
+          "name": "required_by",
+          "type": "string",
+          "description": "YYYY-MM-DD in America/Chicago; recorded and read, not enforced as a hard cutoff."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the original issuance; immutable for the same ID."
+        }
+      ]
+    },
+    {
+      "name": "MaintenanceRelease",
+      "role": "Local record of the aircraft maintenance release issued to Prairie Cargo Air; authorizes return to service of N742PC only for the cited work-order version.",
+      "visibility": "direct",
+      "lifecycle": "Created by export_maintenance_release as version 1 RELEASED only when the release gate passes. A later version of the same ID may correct labor, discrepancies or text while preserving released_at and re-passing the gate; VOID is a terminal withdrawal. Changing released_at, tail_number or the cited work-order version requires VOID old ID plus a new ID. All versions are retained for at least two years from the original release date.",
+      "fields": [
+        {
+          "name": "maintenance_release_id",
+          "type": "string",
+          "description": "Producer-assigned wire business ID; the handoff example uses MR-2026-0142."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Version of at least 1; highest held version is current."
+        },
+        {
+          "name": "work_order_id",
+          "type": "string",
+          "description": "Pinned airline work-order business ID, derived from the work package."
+        },
+        {
+          "name": "work_order_version",
+          "type": "integer",
+          "description": "Pinned airline work-order version; the release authorizes only this version."
+        },
+        {
+          "name": "tail_number",
+          "type": "string",
+          "description": "Exact aircraft tail, derived from the received work order; N742PC."
+        },
+        {
+          "name": "release_status",
+          "type": "string",
+          "description": "RELEASED or VOID; VOID is terminal for the maintenance_release_id."
+        },
+        {
+          "name": "logbook_entry_number",
+          "type": "string",
+          "description": "Exact operator-supplied logbook entry number."
+        },
+        {
+          "name": "approved_data_reference",
+          "type": "string",
+          "description": "Exact approved-data reference text."
+        },
+        {
+          "name": "total_labor_hours",
+          "type": "number",
+          "description": "Decimal hours derived from the sum of task-card actual_labor_hours, rounded half-up to 0.1 hour."
+        },
+        {
+          "name": "open_discrepancies",
+          "type": "integer",
+          "description": "Operator-supplied integer of at least 0; a nonzero value is a disclosure and does not block the release."
+        },
+        {
+          "name": "certificate_number",
+          "type": "string",
+          "description": "Stearman Aero's own certificate number; derived as CRS-145-2214."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the original work completion; immutable for the same ID and preserved on correction and VOID versions."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "create_task_card",
+      "goal": "Adds a local per-scope task card to an OPEN work package so actual labor hours can be recorded and later summed into the maintenance release.",
+      "behavior": "Preconditions: work_package_id exists and its status is OPEN; scope_code is one of that package's scope_codes; planned_labor_hours and actual_labor_hours are nonnegative decimal hours stored to one decimal place. Generates a local task_card_id and sets actual_labor_hours to 0.0 when omitted. Returns the task-card object. Refuses when the package is missing or CLOSED or the scope is not in the package.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local package ID, e.g. \"WP-WO-2026-0142-v1\"; it must exist and be OPEN.",
+          "name": "work_package_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be one of that package's scope_codes.",
+          "enum": [
+            "LANDING_GEAR_OVERHAUL",
+            "NDT",
+            "AIRFRAME_STRUCTURE",
+            "COMPONENT_REPLACEMENT"
+          ],
+          "name": "scope_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact local task-card description.",
+          "name": "task_description",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planned decimal hours, at least 0; stored to one decimal place.",
+          "name": "planned_labor_hours",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Actual decimal hours, at least 0, default 0.0; stored to one decimal place.",
+          "name": "actual_labor_hours",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_card_id": "string",
+            "work_package_id": "string",
+            "scope_code": "LANDING_GEAR_OVERHAUL | NDT | AIRFRAME_STRUCTURE | COMPONENT_REPLACEMENT",
+            "task_description": "string",
+            "planned_labor_hours": 0.0,
+            "actual_labor_hours": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_component_order",
+      "goal": "Issues or withdraws Stearman Aero's component overhaul order to Mid-Continent Gear using the exact component-order handoff wire.",
+      "behavior": "Producer for the Mid-Continent Gear edge. For a new component_order_id: requires an OPEN work package, a current ISSUED received work order, and LANDING_GEAR_OVERHAUL in the package scope; order_status must be OPEN; issued_at must be at or after opening and not after current_time; creates version 1. For an existing current OPEN ID: order_status OPEN creates a correction version with version+1, allowing only due_date and overhaul_reason to change while work_order_id, work_order_version, part_number, serial_number, component_name and issued_at must equal the original; order_status CANCELLED creates the terminal CANCELLED version with all subject fields and issued_at unchanged. A current CANCELLED ID is terminal and refuses further versions. The release gate expects component_order_id CWO-2026-0117 and its current version. Returns the exact wire object and writes the version locally.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned business ID, e.g. \"CWO-2026-0117\"; a new ID for a new order, an existing current OPEN ID for a correction or cancellation.",
+          "name": "component_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"OPEN\" or \"CANCELLED\"; a new ID must be OPEN.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part number, e.g. \"65-46102-12\"; must match the existing order on later versions.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact serial number, e.g. \"LG-4471\"; must match the existing order on later versions.",
+          "name": "serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact component name, e.g. \"MAIN_LANDING_GEAR_LEFT\"; immutable per ID.",
+          "name": "component_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"SCHEDULED\" or \"UNSCHEDULED_DAMAGE\"; correctable while OPEN.",
+          "enum": [
+            "SCHEDULED",
+            "UNSCHEDULED_DAMAGE"
+          ],
+          "name": "overhaul_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; recorded and read, not a hard cutoff.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware original issuance instant; at or after the opening instant and never after current_time for a new ID, and repeated unchanged on every later version.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "component_order_id": "CWO-2026-0117",
+            "version": 1,
+            "order_status": "OPEN",
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "part_number": "65-46102-12",
+            "serial_number": "LG-4471",
+            "component_name": "MAIN_LANDING_GEAR_LEFT",
+            "overhaul_reason": "SCHEDULED",
+            "due_date": "2026-09-22",
+            "issued_at": "2026-09-15T15:10:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_maintenance_release",
+      "goal": "Exports, corrects or voids Stearman Aero's aircraft maintenance release to Prairie Cargo Air using the exact maintenance-release handoff wire, after evaluating all current received evidence.",
+      "behavior": "Producer for the Prairie Cargo Air edge. For a new maintenance_release_id: the work package must be OPEN and release_status must be RELEASED; released_at must be at or after opening, not after current_time, and at or after every cited evidence event time; total_labor_hours is derived as the sum of task-card actual_labor_hours rounded half-up to 0.1 hour; certificate_number is derived as CRS-145-2214 and tail_number from the received work order. A RELEASED version requires all gate conditions: the package's cited work order is current and ISSUED; the current CWO-2026-0117 version is OPEN and exactly one current non-VOID component release for serial LG-4471 is RELEASED, ACCEPTED and cites that current CWO version; the current NDT-2026-0088 version is OPEN and for each requested method exactly one current non-VOID report is ACCEPTED and accepted; every current OPEN part order has at least one current SHIPPED shipment and no current CANCELLED shipment; an ACTIVE installation record cites the same current RELEASED component release. open_discrepancies is a required disclosure and any integer of at least 0 is accepted without blocking. For an existing current RELEASED ID: release_status RELEASED creates a correction version with version+1, preserves the original released_at, and re-passes the gate; release_status VOID creates the terminal VOID version, preserves released_at, does not require the gate, and sets the work package OPEN. A current VOID ID is terminal. A new ID may be exported after a VOID once the gate passes. Returns the exact wire object and writes the version locally. Refusals leave the store unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned business ID, e.g. \"MR-2026-0142\".",
+          "name": "maintenance_release_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local package ID whose pinned work-order version is released.",
+          "name": "work_package_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"RELEASED\" or \"VOID\"; a new ID must be RELEASED and VOID is terminal per ID.",
+          "enum": [
+            "RELEASED",
+            "VOID"
+          ],
+          "name": "release_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact operator-supplied logbook entry number.",
+          "name": "logbook_entry_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact approved-data reference text.",
+          "name": "approved_data_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer of at least 0; a nonzero value is disclosed and never blocks the release.",
+          "name": "open_discrepancies",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware original work-completion instant; for a new ID at or after the opening instant, at or after every cited evidence instant and never after current_time, and repeated unchanged on every later version.",
+          "format": "date-time",
+          "name": "released_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "maintenance_release_id": "MR-2026-0142",
+            "version": 1,
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "tail_number": "N742PC",
+            "release_status": "RELEASED",
+            "logbook_entry_number": "LE-2026-0925",
+            "approved_data_reference": "Boeing 737-800 AMM Rev 61; CMM 32-21-11 Rev 42",
+            "total_labor_hours": 6486.5,
+            "open_discrepancies": 0,
+            "certificate_number": "CRS-145-2214",
+            "released_at": "2026-09-25T21:30:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_ndt_request",
+      "goal": "Issues or withdraws Stearman Aero's NDT inspection request to Air Capital NDT using the exact NDT-request handoff wire.",
+      "behavior": "Producer for the Air Capital NDT edge. For a new inspection_request_id: requires an OPEN work package, a current ISSUED received work order, and NDT in the package scope; an AIRCRAFT_STRUCTURE subject also requires AIRFRAME_STRUCTURE, and a SERIALIZED_COMPONENT subject requires LANDING_GEAR_OVERHAUL or COMPONENT_REPLACEMENT; tail_number must equal the received work order tail; subject_serial_number is null exactly for AIRCRAFT_STRUCTURE; methods must be non-empty and unique; request_status must be OPEN; requested_at must be at or after opening and not after current_time; creates version 1. For an existing current OPEN ID: request_status OPEN creates a correction version with version+1, allowing only requested_by_date to change while work_order_id, work_order_version, tail_number, subject_type, subject_serial_number, zone, inspection_area, methods and requested_at must equal the original; request_status CANCELLED creates the terminal CANCELLED version with those fields unchanged. A current CANCELLED ID is terminal. The release gate expects inspection_request_id NDT-2026-0088 and its current version. Returns the exact wire object and writes the version locally.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned business ID, e.g. \"NDT-2026-0088\".",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"OPEN\" or \"CANCELLED\"; a new ID must be OPEN.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "request_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tail; must equal the received work order tail N742PC.",
+          "name": "tail_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"AIRCRAFT_STRUCTURE\" or \"SERIALIZED_COMPONENT\".",
+          "enum": [
+            "AIRCRAFT_STRUCTURE",
+            "SERIALIZED_COMPONENT"
+          ],
+          "name": "subject_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for AIRCRAFT_STRUCTURE; a non-empty exact serial for SERIALIZED_COMPONENT.",
+          "nullable": true,
+          "name": "subject_serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact zone string, e.g. \"LEFT_WING_TO_BODY_FAIRING\"; immutable per ID.",
+          "name": "zone",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact inspection-area string, e.g. \"MLG_TRUNNION_BORE\"; immutable per ID.",
+          "name": "inspection_area",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique array of FLUORESCENT_PENETRANT, EDDY_CURRENT, MAGNETIC_PARTICLE; immutable per ID.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "FLUORESCENT_PENETRANT",
+              "EDDY_CURRENT",
+              "MAGNETIC_PARTICLE"
+            ]
+          },
+          "name": "methods",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; correctable while OPEN, not a cutoff.",
+          "name": "requested_by_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware original request instant; at or after the opening instant and never after current_time for a new ID, and repeated unchanged on every later version.",
+          "format": "date-time",
+          "name": "requested_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "inspection_request_id": "NDT-2026-0088",
+            "version": 1,
+            "request_status": "OPEN",
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "tail_number": "N742PC",
+            "subject_type": "AIRCRAFT_STRUCTURE",
+            "subject_serial_number": null,
+            "zone": "LEFT_WING_TO_BODY_FAIRING",
+            "inspection_area": "MLG_TRUNNION_BORE",
+            "methods": [
+              "FLUORESCENT_PENETRANT",
+              "EDDY_CURRENT"
+            ],
+            "requested_by_date": "2026-09-18",
+            "requested_at": "2026-09-16T14:20:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_part_order",
+      "goal": "Issues or withdraws Stearman Aero's part order to Wichita Spares using the exact part-order handoff wire.",
+      "behavior": "Producer for the Wichita Spares edge. For a new part_order_id: requires an OPEN work package and a current ISSUED received work order; order_status must be OPEN; quantity must be an integer of at least 1; unit must be EA; issued_at must be at or after opening and not after current_time; creates version 1. For an existing current OPEN ID: order_status OPEN creates a correction version with version+1, allowing only quantity and required_by to change while part_number, description, certification_required, unit and issued_at must equal the original; order_status CANCELLED creates the terminal CANCELLED version with those fields unchanged. A current CANCELLED ID is terminal and removes the order from the open-order release gate. Returns the exact wire object and writes the version locally.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Producer-assigned business ID, e.g. \"PO-2026-0311\".",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"OPEN\" or \"CANCELLED\"; a new ID must be OPEN.",
+          "enum": [
+            "OPEN",
+            "CANCELLED"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part number, e.g. \"161A1130-14\"; immutable per ID.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part description, e.g. \"MLG DOOR ACTUATOR SEAL KIT\"; immutable per ID.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Ordered quantity, an integer of at least 1; correctable while OPEN.",
+          "name": "quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit-of-measure code; only \"EA\".",
+          "enum": [
+            "EA"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"8130_3\" or \"NONE\"; immutable per ID and it decides the required tag number.",
+          "enum": [
+            "8130_3",
+            "NONE"
+          ],
+          "name": "certification_required",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; correctable while OPEN, not a hard cutoff.",
+          "name": "required_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware original issuance instant; at or after the opening instant and never after current_time for a new ID, and repeated unchanged on every later version.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "part_order_id": "PO-2026-0311",
+            "version": 1,
+            "order_status": "OPEN",
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "part_number": "161A1130-14",
+            "description": "MLG DOOR ACTUATOR SEAL KIT",
+            "quantity": 2,
+            "unit": "EA",
+            "certification_required": "8130_3",
+            "required_by": "2026-09-19",
+            "issued_at": "2026-09-16T16:05:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_work_package",
+      "goal": "Reads the local work package together with all task cards, outbound order versions, installation records and maintenance-release versions, providing the IDs needed for later mutations.",
+      "behavior": "Pure read. Finds the WorkPackage pinned to work_order_id and work_order_version and returns it with every local child record. component_orders, ndt_requests and maintenance_releases are returned as exact wire objects for every version; task_cards and installation_records use their local fields. No state changes. Refuses when no package exists for the pair.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received work order, e.g. \"WO-2026-0142\".",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version pinned by the work package.",
+          "name": "work_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_package": {
+              "work_package_id": "WP-WO-2026-0142-v1",
+              "work_order_id": "WO-2026-0142",
+              "work_order_version": 1,
+              "check_type": "C_CHECK",
+              "scope_codes": [
+                "LANDING_GEAR_OVERHAUL",
+                "NDT",
+                "AIRFRAME_STRUCTURE"
+              ],
+              "induction_date": "2026-09-14",
+              "due_date": "2026-09-25",
+              "status": "OPEN",
+              "opened_at": "2026-09-14T14:00:00Z"
+            },
+            "task_cards": [],
+            "component_orders": [],
+            "ndt_requests": [],
+            "part_orders": [],
+            "installation_records": [],
+            "maintenance_releases": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_component_release",
+      "goal": "Receives Mid-Continent Gear's component-release wire for serial LG-4471 and stores it immutably; the current non-VOID RELEASED version is release-gate evidence.",
+      "behavior": "Parameters are the exact flat component-release wire keys. An exact duplicate of component_release_id and version is refused without a write. A later version of the same ID is stored; highest held version is current. If the cited component_order_id and component_order_version are not the current local ComponentOrder version, or that version is CANCELLED, or part_number/serial_number do not match, or certificate_number is not CRS-145-0773, the wire is stored with acceptance_status DISCREPANCY and a reason and does not satisfy the gate. released_at must be at or after the cited order's issued_at, at or after opening, and not after current_time; same-ID correction versions must preserve the original released_at. release_status VOID is a terminal withdrawal for that component_release_id. Returns the stored wrapper. Refusals leave the store unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID, e.g. \"CR-2026-0117\".",
+          "name": "component_release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version of at least 1; must exceed every version held for this ID.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited component-order business ID, e.g. \"CWO-2026-0117\".",
+          "name": "component_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited component-order version; must be the current local version.",
+          "name": "component_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact 8130-3 form tracking number.",
+          "name": "form_tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part number; must equal the cited order's part number.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact serial number; must equal the cited order's serial number.",
+          "name": "serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"OVERHAULED\", \"REPAIRED\", \"INSPECTED_TESTED\" or \"MODIFIED\".",
+          "enum": [
+            "OVERHAULED",
+            "REPAIRED",
+            "INSPECTED_TESTED",
+            "MODIFIED"
+          ],
+          "name": "work_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact approved-data reference text.",
+          "name": "approved_data_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issuing certificate; only \"CRS-145-0773\" (Mid-Continent Gear) is accepted.",
+          "name": "certificate_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"RELEASED\" or \"VOID\"; VOID is terminal for this component_release_id.",
+          "enum": [
+            "RELEASED",
+            "VOID"
+          ],
+          "name": "release_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant, not before the cited order's issued_at or the opening instant and never after current_time; a later version must repeat the original instant.",
+          "format": "date-time",
+          "name": "released_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "COMPONENT_RELEASE",
+            "acceptance_status": "ACCEPTED | DISCREPANCY",
+            "discrepancy_reason": "string | null",
+            "warning": "string | null",
+            "received_at": "date-time",
+            "record": {
+              "component_release_id": "string",
+              "version": "integer",
+              "component_order_id": "string",
+              "component_order_version": "integer",
+              "form_tracking_number": "string",
+              "part_number": "string",
+              "serial_number": "string",
+              "work_status": "OVERHAULED | REPAIRED | INSPECTED_TESTED | MODIFIED",
+              "approved_data_reference": "string",
+              "certificate_number": "string",
+              "release_status": "RELEASED | VOID",
+              "released_at": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_maintenance_work_order",
+      "goal": "Receives Prairie Cargo Air's maintenance work-order wire and stores it as an immutable received version; the stored current ISSUED version is the basis for open_work_package.",
+      "behavior": "Parameters are the exact flat work-order wire keys, with no extra fields. Validates enums and exact strings; operator_code must be the shared row PCA-01 and tail_number must be N742PC. Dates are YYYY-MM-DD in America/Chicago and issued_at is a timezone-aware instant. For a new record not already held, issued_at must be at or after 2026-09-14T14:00:00Z and not after current_time; the preloaded WO-2026-0142 v1 is the sole exception and an exact re-import is a duplicate. An exact duplicate of the same work_order_id and version is refused without a write. A new version of the same ID is stored; the highest version held is current. A current WITHDRAWN version is kept but blocks opening a package and blocks a RELEASED release. Returns the stored wrapper described in outputs. Refusals use the shared error envelope and leave the store unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID, e.g. \"WO-2026-0142\".",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version of at least 1; must exceed every version already held for this ID.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"ISSUED\" or \"WITHDRAWN\"; a WITHDRAWN current version blocks packaging and release.",
+          "enum": [
+            "ISSUED",
+            "WITHDRAWN"
+          ],
+          "name": "work_order_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Shared operator code; this C-check accepts only \"PCA-01\".",
+          "name": "operator_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact tail; this C-check accepts only \"N742PC\".",
+          "name": "tail_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact aircraft-type string, e.g. \"B737-800BCF\".",
+          "name": "aircraft_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"C_CHECK\", \"A_CHECK\" or \"LINE\".",
+          "enum": [
+            "C_CHECK",
+            "A_CHECK",
+            "LINE"
+          ],
+          "name": "check_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago.",
+          "name": "induction_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago; recorded and read, not a hard cutoff.",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Non-empty unique array of LANDING_GEAR_OVERHAUL, NDT, AIRFRAME_STRUCTURE, COMPONENT_REPLACEMENT.",
+          "items": {
+            "type": "string",
+            "enum": [
+              "LANDING_GEAR_OVERHAUL",
+              "NDT",
+              "AIRFRAME_STRUCTURE",
+              "COMPONENT_REPLACEMENT"
+            ]
+          },
+          "name": "scope_codes",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Planned decimal hours, at least 0.",
+          "name": "planned_labor_hours",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 4217 code; only \"USD\".",
+          "enum": [
+            "USD"
+          ],
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware ISO 8601 instant; for a newly held version at or after the opening instant 2026-09-14T14:00:00Z and never after current_time.",
+          "format": "date-time",
+          "name": "issued_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "MAINTENANCE_WORK_ORDER",
+            "acceptance_status": "ACCEPTED",
+            "discrepancy_reason": null,
+            "warning": null,
+            "received_at": "2026-09-14T14:00:00Z",
+            "record": {
+              "work_order_id": "WO-2026-0142",
+              "version": 1,
+              "work_order_status": "ISSUED",
+              "operator_code": "PCA-01",
+              "tail_number": "N742PC",
+              "aircraft_type": "B737-800BCF",
+              "check_type": "C_CHECK",
+              "induction_date": "2026-09-14",
+              "due_date": "2026-09-25",
+              "scope_codes": [
+                "LANDING_GEAR_OVERHAUL",
+                "NDT",
+                "AIRFRAME_STRUCTURE"
+              ],
+              "planned_labor_hours": 6400.0,
+              "currency": "USD",
+              "issued_at": "2026-09-14T13:30:00Z"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "DUPLICATE_IMPORT",
+              "message": "A record with this business ID and version already exists",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_ndt_report",
+      "goal": "Receives Air Capital NDT's versioned report for one method and stores it immutably; the current non-VOID ACCEPTED report for each requested method is release-gate evidence.",
+      "behavior": "Parameters are the exact flat NDT-report wire keys. An exact duplicate of inspection_report_id and version is refused without a write. A later version of the same ID is stored; highest held version is current. finding_note is null exactly when indication_count is 0; subject_serial_number is null exactly for AIRCRAFT_STRUCTURE and non-null only for SERIALIZED_COMPONENT. The cited inspection_request_id/version must be the current local NDTRequest and OPEN, the method must appear in that request's methods, and subject values must match; otherwise acceptance_status is DISCREPANCY. result REJECTED, INCONCLUSIVE or VOID is stored as a successful import but does not satisfy the gate; VOID is terminal for that report ID. For each inspection_request_id and method, exactly one current non-VOID report ID may exist, or the gate records a discrepancy. completed_at must be at or after the request's requested_at, at or after opening, and not after current_time; same-ID correction versions must preserve completed_at. equipment_calibration_due before completed_at sets warning EQUIPMENT_CALIBRATION_EXPIRED without rewriting the peer result. Returns the stored wrapper.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID, e.g. \"NDTR-2026-0088\".",
+          "name": "inspection_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version of at least 1; must exceed every version held for this ID.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited NDT-request business ID, e.g. \"NDT-2026-0088\".",
+          "name": "inspection_request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited request version; must be the current local version and OPEN.",
+          "name": "inspection_request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"AIRCRAFT_STRUCTURE\" or \"SERIALIZED_COMPONENT\"; must match the cited request.",
+          "enum": [
+            "AIRCRAFT_STRUCTURE",
+            "SERIALIZED_COMPONENT"
+          ],
+          "name": "subject_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null for AIRCRAFT_STRUCTURE, a non-empty exact serial for SERIALIZED_COMPONENT.",
+          "nullable": true,
+          "name": "subject_serial_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"FLUORESCENT_PENETRANT\", \"EDDY_CURRENT\" or \"MAGNETIC_PARTICLE\"; must be in the request methods.",
+          "enum": [
+            "FLUORESCENT_PENETRANT",
+            "EDDY_CURRENT",
+            "MAGNETIC_PARTICLE"
+          ],
+          "name": "method",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"ACCEPTED\", \"REJECTED\", \"INCONCLUSIVE\" or \"VOID\".",
+          "enum": [
+            "ACCEPTED",
+            "REJECTED",
+            "INCONCLUSIVE",
+            "VOID"
+          ],
+          "name": "result",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer of at least 0.",
+          "name": "indication_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null exactly when indication_count is 0; otherwise the indication and acceptance limit.",
+          "nullable": true,
+          "name": "finding_note",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact Level III certification string, stored verbatim.",
+          "name": "level_iii_certification",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar date YYYY-MM-DD in America/Chicago.",
+          "name": "equipment_calibration_due",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant, not before the cited request and never after current_time; a later version must repeat the original instant.",
+          "format": "date-time",
+          "name": "completed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "NDT_REPORT",
+            "acceptance_status": "ACCEPTED | DISCREPANCY",
+            "discrepancy_reason": "string | null",
+            "warning": "string | null",
+            "received_at": "date-time",
+            "record": {
+              "inspection_report_id": "string",
+              "version": "integer",
+              "inspection_request_id": "string",
+              "inspection_request_version": "integer",
+              "subject_type": "AIRCRAFT_STRUCTURE | SERIALIZED_COMPONENT",
+              "subject_serial_number": "string | null",
+              "method": "FLUORESCENT_PENETRANT | EDDY_CURRENT | MAGNETIC_PARTICLE",
+              "result": "ACCEPTED | REJECTED | INCONCLUSIVE | VOID",
+              "indication_count": "integer",
+              "finding_note": "string | null",
+              "level_iii_certification": "string",
+              "equipment_calibration_due": "date",
+              "completed_at": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_shipment_confirmation",
+      "goal": "Receives Wichita Spares' versioned shipment confirmation and stores it immutably; current SHIPPED confirmations satisfy the open-part-order release condition.",
+      "behavior": "Parameters are the exact flat shipment-confirmation wire keys. An exact duplicate of shipment_confirmation_id and version is refused without a write. A later version of the same ID is stored; highest held version is current. The cited part_order_id/version must be the current local PartOrder and OPEN and part_number must match; otherwise acceptance_status is DISCREPANCY. If the part order's certification_required is 8130_3, airworthiness_tag_number must be non-null; if NONE it must be null. unit must be EA. shipped_at must be at or after the part order's issued_at, at or after opening, and not after current_time; same-ID correction versions must preserve shipped_at. shipment_status CANCELLED is terminal for that shipment ID and blocks the open part order from the gate; to recover, cancel the part order and issue a new one. A short quantity_shipped against quantity is a warning, not a gate condition. Returns the stored wrapper.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact business ID, e.g. \"SHP-2026-0455\".",
+          "name": "shipment_confirmation_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer version of at least 1; must exceed every version held for this ID.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Cited part-order business ID, e.g. \"PO-2026-0311\".",
+          "name": "part_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Cited part-order version; must be the current local version and OPEN.",
+          "name": "part_order_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "\"SHIPPED\" or \"CANCELLED\"; CANCELLED is terminal.",
+          "enum": [
+            "SHIPPED",
+            "CANCELLED"
+          ],
+          "name": "shipment_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact part number; must equal the cited order's part number.",
+          "name": "part_number",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Integer quantity of at least 0; a short quantity against the order is a warning.",
+          "name": "quantity_shipped",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Unit-of-measure code; only \"EA\".",
+          "enum": [
+            "EA"
+          ],
+          "name": "unit",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact stock lot number.",
+          "name": "lot_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null only when the cited order's certification_required is NONE; otherwise the exact 8130-3 tag number.",
+          "nullable": true,
+          "name": "airworthiness_tag_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact carrier string.",
+          "name": "carrier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Null when the supplier delivers with its own driver, otherwise the carrier tracking number.",
+          "nullable": true,
+          "name": "tracking_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant, not before the cited order's issued_at or the opening instant and never after current_time; a later version must repeat the original instant.",
+          "format": "date-time",
+          "name": "shipped_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "record_type": "SHIPMENT_CONFIRMATION",
+            "acceptance_status": "ACCEPTED | DISCREPANCY",
+            "discrepancy_reason": "string | null",
+            "warning": "string | null",
+            "received_at": "date-time",
+            "record": {
+              "shipment_confirmation_id": "string",
+              "version": "integer",
+              "part_order_id": "string",
+              "part_order_version": "integer",
+              "shipment_status": "SHIPPED | CANCELLED",
+              "part_number": "string",
+              "quantity_shipped": "integer",
+              "unit": "EA",
+              "lot_number": "string",
+              "airworthiness_tag_number": "string | null",
+              "carrier": "string",
+              "tracking_number": "string | null",
+              "shipped_at": "date-time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_records",
+      "goal": "Publicly lists or searches imported peer wire versions by record type and optional business ID, retaining every wire field for audit and gate review.",
+      "behavior": "Pure read. Filters ReceivedPeerRecord by record_type and optional business_id and version. Returns a paginated records array; each item carries local acceptance_status, discrepancy_reason, warning and received_at, and a record object that is the exact stored wire body with every wire key. All versions are included, including VOID, CANCELLED, REJECTED and DISCREPANCY records. limit is 1-200 and offset is at least 0. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "\"MAINTENANCE_WORK_ORDER\", \"COMPONENT_RELEASE\", \"NDT_REPORT\" or \"SHIPMENT_CONFIRMATION\".",
+          "enum": [
+            "MAINTENANCE_WORK_ORDER",
+            "COMPONENT_RELEASE",
+            "NDT_REPORT",
+            "SHIPMENT_CONFIRMATION"
+          ],
+          "name": "record_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Optional exact wire business ID filter, e.g. \"CR-2026-0117\".",
+          "nullable": true,
+          "name": "business_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Optional exact version filter.",
+          "nullable": true,
+          "name": "version",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1-200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows to skip, at least 0; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "records": [
+              {
+                "record_type": "MAINTENANCE_WORK_ORDER",
+                "acceptance_status": "ACCEPTED",
+                "discrepancy_reason": null,
+                "warning": null,
+                "received_at": "2026-09-14T14:00:00Z",
+                "record": {
+                  "work_order_id": "WO-2026-0142",
+                  "version": 1,
+                  "work_order_status": "ISSUED",
+                  "operator_code": "PCA-01",
+                  "tail_number": "N742PC",
+                  "aircraft_type": "B737-800BCF",
+                  "check_type": "C_CHECK",
+                  "induction_date": "2026-09-14",
+                  "due_date": "2026-09-25",
+                  "scope_codes": [
+                    "LANDING_GEAR_OVERHAUL",
+                    "NDT",
+                    "AIRFRAME_STRUCTURE"
+                  ],
+                  "planned_labor_hours": 6400.0,
+                  "currency": "USD",
+                  "issued_at": "2026-09-14T13:30:00Z"
+                }
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_shared_references",
+      "goal": "Lists the stable shared reference rows so the operator can discover valid operator, aircraft, repair-station, gear-shop, NDT-lab and supplier codes.",
+      "behavior": "Pure read. Returns all SharedReference rows with reference_code and display_name. No state changes.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "references": [
+              {
+                "reference_code": "PCA-01",
+                "display_name": "Prairie Cargo Air"
+              },
+              {
+                "reference_code": "N742PC",
+                "display_name": "N742PC"
+              },
+              {
+                "reference_code": "CRS-145-2214",
+                "display_name": "Stearman Aero"
+              },
+              {
+                "reference_code": "CRS-145-0773",
+                "display_name": "Mid-Continent Gear"
+              },
+              {
+                "reference_code": "NDT-118",
+                "display_name": "Air Capital NDT"
+              },
+              {
+                "reference_code": "SUP-0412",
+                "display_name": "Wichita Spares"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_work_package",
+      "goal": "Converts the received-but-unprocessed current ISSUED work order into the local work package pinned to that exact work_order_id and work_order_version.",
+      "behavior": "Preconditions: the received MAINTENANCE_WORK_ORDER for work_order_id has current version equal to work_order_version and work_order_status ISSUED; no work package already exists for that same pair. Creates a WorkPackage with work_package_id WP-<work_order_id>-v<work_order_version>, copies check_type, scope_codes, induction_date and due_date, sets status OPEN and opened_at to current_time. Refuses when the work order is not current, is WITHDRAWN, or a package already exists. Returns the work-package object.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received work order, e.g. \"WO-2026-0142\".",
+          "name": "work_order_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version to pin; it must be the highest version held and its status must be ISSUED.",
+          "name": "work_order_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_package_id": "WP-WO-2026-0142-v1",
+            "work_order_id": "WO-2026-0142",
+            "work_order_version": 1,
+            "check_type": "C_CHECK",
+            "scope_codes": [
+              "LANDING_GEAR_OVERHAUL",
+              "NDT",
+              "AIRFRAME_STRUCTURE"
+            ],
+            "induction_date": "2026-09-14",
+            "due_date": "2026-09-25",
+            "status": "OPEN",
+            "opened_at": "2026-09-14T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_installation",
+      "goal": "Records the local installation certification for serial LG-4471 after a current RELEASED component release has been received; an ACTIVE installation record is required for the aircraft release.",
+      "behavior": "Preconditions: work_package_id exists and is OPEN; no ACTIVE installation record already exists for the package; the cited component_release_id and component_release_version are the current version of that received component release, its release_status is RELEASED, its acceptance_status is ACCEPTED, it cites the current CWO-2026-0117 version, and its serial_number is LG-4471. installed_at must be at or after the component release's released_at, at or after opening, and not after current_time. Copies component_order_id, part_number and serial_number from the received release. Creates an ACTIVE InstallationRecord and returns it. Refuses otherwise.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local package ID; it must exist and be OPEN.",
+          "name": "work_package_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Received component-release business ID, e.g. \"CR-2026-0117\".",
+          "name": "component_release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Received version; it must be the current version and RELEASED.",
+          "name": "component_release_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant, not before the release's released_at or the opening instant and never after current_time.",
+          "format": "date-time",
+          "name": "installed_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_record_id": "string",
+            "work_package_id": "string",
+            "component_order_id": "string",
+            "component_release_id": "string",
+            "component_release_version": "integer",
+            "part_number": "string",
+            "serial_number": "string",
+            "installed_at": "date-time",
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "review_release_gate",
+      "goal": "Read-only evaluation of the aircraft release gate for a work package, showing exactly which current received evidence is present, which condition blocks, and whether an existing RELEASED release now needs a VOID version.",
+      "behavior": "Pure read. Evaluates the same conditions as export_maintenance_release for a RELEASED version: current ISSUED work order; current CWO-2026-0117 version OPEN with exactly one current non-VOID RELEASED component release for serial LG-4471 citing that version; current NDT-2026-0088 version OPEN with exactly one current non-VOID ACCEPTED report for every requested method; every current OPEN part order has at least one current SHIPPED shipment and no current CANCELLED shipment; and an ACTIVE installation record citing the same current RELEASED component release. Returns can_release, blocking_reasons, warnings, per-condition details and void_required. Short shipment quantities and an NDT equipment-calibration warning are reported as warnings and do not by themselves block. No state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local work package ID, e.g. \"WP-WO-2026-0142-v1\".",
+          "name": "work_package_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "work_package_id": "WP-WO-2026-0142-v1",
+            "can_release": false,
+            "void_required": false,
+            "blocking_reasons": [
+              "NO_CURRENT_COMPONENT_RELEASE",
+              "NO_ACCEPTED_NDT_REPORT_FOR_METHOD:EDDY_CURRENT",
+              "NO_SHIPMENT_FOR_OPEN_PART_ORDER",
+              "NO_ACTIVE_INSTALLATION_RECORD"
+            ],
+            "warnings": [],
+            "work_order": {
+              "work_order_id": "WO-2026-0142",
+              "version": 1,
+              "current": true,
+              "work_order_status": "ISSUED",
+              "blocking": false
+            },
+            "component_release": {
+              "component_order_id": "CWO-2026-0117",
+              "component_order_version": 1,
+              "component_release_id": null,
+              "release_version": null,
+              "release_status": null,
+              "accepted": false,
+              "blocking": true
+            },
+            "ndt_reports": [
+              {
+                "method": "FLUORESCENT_PENETRANT",
+                "inspection_report_id": null,
+                "report_version": null,
+                "result": null,
+                "accepted": false,
+                "blocking": true
+              },
+              {
+                "method": "EDDY_CURRENT",
+                "inspection_report_id": null,
+                "report_version": null,
+                "result": null,
+                "accepted": false,
+                "blocking": true
+              }
+            ],
+            "shipments": [],
+            "installation": {
+              "installation_record_id": null,
+              "status": null,
+              "blocking": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_task_card",
+      "goal": "Corrects a task card's description, planned hours or actual hours; actual hours feed every later maintenance-release total.",
+      "behavior": "Preconditions: task_card_id exists and at least one of task_description, planned_labor_hours or actual_labor_hours is provided. Allowed while the work package is OPEN or CLOSED so a release labor value can be corrected. Validates nonnegative labor hours and stores decimal hours to one decimal place. Omitted fields stay unchanged. Setting actual_labor_hours to 0 retires that card's labor contribution without deleting the card. The update does not itself change an exported release; a new RELEASED maintenance-release version is required. Returns the updated task-card object. Refuses when no update field is supplied.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local card ID, e.g. \"TC-0001\".",
+          "name": "task_card_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement exact description; omit to keep the current one.",
+          "nullable": true,
+          "name": "task_description",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Replacement planned decimal hours, at least 0; omit to keep the current value.",
+          "nullable": true,
+          "name": "planned_labor_hours",
+          "required": false
+        },
+        {
+          "type": "number",
+          "description": "Replacement actual decimal hours, at least 0; omit to keep the current value.",
+          "nullable": true,
+          "name": "actual_labor_hours",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "task_card_id": "string",
+            "work_package_id": "string",
+            "scope_code": "LANDING_GEAR_OVERHAUL | NDT | AIRFRAME_STRUCTURE | COMPONENT_REPLACEMENT",
+            "task_description": "string",
+            "planned_labor_hours": 0.0,
+            "actual_labor_hours": 0.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_installation_record",
+      "goal": "Retires an ACTIVE installation record that is wrong or cites a superseded or void component release, so it no longer satisfies the aircraft release gate.",
+      "behavior": "Preconditions: installation_record_id exists, status is ACTIVE, and its work package is OPEN. If a RELEASED maintenance release exists, the operator must first export a VOID maintenance-release version to reopen the package. Sets status VOID and voided_at to current_time. Returns the updated installation record. Refuses when the record is missing, already VOID, or the work package is CLOSED.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local record ID, e.g. \"IR-0001\".",
+          "name": "installation_record_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "installation_record_id": "string",
+            "work_package_id": "string",
+            "component_order_id": "string",
+            "component_release_id": "string",
+            "component_release_version": "integer",
+            "part_number": "string",
+            "serial_number": "string",
+            "installed_at": "date-time",
+            "status": "VOID",
+            "voided_at": "date-time"
+          }
+        }
+      ]
+    }
+  ]
+}

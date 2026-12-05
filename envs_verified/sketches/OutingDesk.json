@@ -1,0 +1,1870 @@
+{
+  "name": "OutingDesk",
+  "description": "The Blue Ridge Walking Club organizer's outing case desk for one dated Saturday outing: it pins candidate route versions, travel-time reads, hourly forecast versions, observed-history reads and ranger alert standings, records the written comparison and go/no-go decision, approves one route, and publishes numbered, superseded and cancelled outing versions with a public read.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "OutingCase",
+      "role": "The single dated outing case every candidate, citation, comparison, approval and published version belongs to; it holds the club's fixed planning constraints for the Saturday 25 July 2026 outing.",
+      "visibility": "direct",
+      "lifecycle": "Seeded OPEN at the shared opening instant for service date 2026-07-25 with no published version; case_status becomes PUBLISHED when an OPEN version publishes and CANCELLED when a CANCELLED version publishes; current_version_number advances with every publication and is read by get_outing_case and by every tool that validates against the case's service date and 14:00 back-by limit.",
+      "fields": [
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Stable identifier OC-2026-07-25, carried as case_id on every child record."
+        },
+        {
+          "name": "club_name",
+          "type": "string",
+          "description": "Blue Ridge Walking Club."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "The outing date 2026-07-25 (a date); every citation, standing and publication is validated against it."
+        },
+        {
+          "name": "planned_start_local",
+          "type": "string",
+          "description": "07:00, the planned local window start on the service date; a forecast citation must cover it."
+        },
+        {
+          "name": "planned_end_local",
+          "type": "string",
+          "description": "14:00, the planned local window end."
+        },
+        {
+          "name": "on_trail_by_local",
+          "type": "string",
+          "description": "08:00 local, the latest acceptable trailhead start; publication refuses a computed latest arrival after it."
+        },
+        {
+          "name": "return_by_local",
+          "type": "string",
+          "description": "14:00 local, the latest acceptable expected return."
+        },
+        {
+          "name": "origin_name",
+          "type": "string",
+          "description": "West Asheville Park-and-Ride, the meeting point the club departs from; the TrailAccess origin code is supplied with each travel read and publication and stored on those records."
+        },
+        {
+          "name": "case_status",
+          "type": "string",
+          "description": "OPEN before any publication, PUBLISHED while the current version is OPEN, CANCELLED while the current version is CANCELLED."
+        },
+        {
+          "name": "current_version_number",
+          "type": "integer",
+          "description": "Highest published version number, 0 before the first publication; compared with expected_version_number at each publication."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant 2026-07-20T13:00:00+00:00, the shared opening instant."
+        }
+      ]
+    },
+    {
+      "name": "CandidateRoute",
+      "role": "A pinned candidate route version with the TrailGuide facts copied at pin time, so the comparison, approval and published version rest on a fixed citation instead of a live upstream value.",
+      "visibility": "direct",
+      "lifecycle": "Created by add_candidate_route from a TrailGuide read; re-pinning the same route_reference at the same or a higher route_version_number supersedes the older pin (status SUPERSEDED), which serves both a TrailGuide revision and the repair of mis-copied facts; withdraw_candidate_route retires a pin (status WITHDRAWN) while no published version cites it; PINNED candidates are consumed by write_route_comparison, approve_route and publish_outing_version and read back through get_outing_case and read_public_outing.",
+      "fields": [
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Desk-assigned candidate key CAND-1, CAND-2, ... referenced by comparisons, approvals and versions."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code, SLATE_ROCK or TURKEY_CREEK."
+        },
+        {
+          "name": "route_reference",
+          "type": "string",
+          "description": "TrailGuide route identifier as read from that registry."
+        },
+        {
+          "name": "route_name",
+          "type": "string",
+          "description": "Route name as published by TrailGuide, for example Slate Rock Trail; shown in the public read."
+        },
+        {
+          "name": "route_version_number",
+          "type": "integer",
+          "description": "TrailGuide version number pinned; a higher number for the same route supersedes this pin."
+        },
+        {
+          "name": "distance_miles",
+          "type": "number",
+          "description": "Copied distance in miles."
+        },
+        {
+          "name": "elevation_gain_feet",
+          "type": "integer",
+          "description": "Copied elevation gain in feet."
+        },
+        {
+          "name": "difficulty_code",
+          "type": "string",
+          "description": "Copied difficulty, one of EASY, MODERATE, STRENUOUS; never re-graded here."
+        },
+        {
+          "name": "typical_walking_minutes",
+          "type": "integer",
+          "description": "Copied typical walking time in minutes, used for the expected-return floor at publication."
+        },
+        {
+          "name": "route_kind",
+          "type": "string",
+          "description": "LOOP, OUT_AND_BACK or POINT_TO_POINT."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "PINNED, WITHDRAWN or SUPERSEDED; only PINNED candidates can be compared, approved or published."
+        },
+        {
+          "name": "pinned_at",
+          "type": "string",
+          "description": "UTC instant the pin was recorded."
+        }
+      ]
+    },
+    {
+      "name": "TravelTimeRead",
+      "role": "A frozen TrailAccess drive-time and access read for one site, origin and the service date, cited by the comparison, the approval and the published version.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_travel_read; a newer CURRENT read for the same site_code and origin_code supersedes it (SUPERSEDED) and retract_travel_read marks a read RETRACTED; only a CURRENT read may be cited by a comparison, approval or publication, and publish_outing_version uses its drive band and gate hours for the arrival arithmetic.",
+      "fields": [
+        {
+          "name": "read_reference",
+          "type": "string",
+          "description": "TrailAccess read number as read from that desk, unique per case."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code the read covers."
+        },
+        {
+          "name": "origin_code",
+          "type": "string",
+          "description": "TrailAccess origin key for the West Asheville Park-and-Ride; a publication must name the same origin code."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "2026-07-25, the date the read was issued for; must equal the case service date."
+        },
+        {
+          "name": "departure_window_start_local",
+          "type": "string",
+          "description": "HH:MM America/New_York local start of the Saturday departure window the band covers."
+        },
+        {
+          "name": "departure_window_end_local",
+          "type": "string",
+          "description": "HH:MM local end of that departure window."
+        },
+        {
+          "name": "drive_minutes_low",
+          "type": "integer",
+          "description": "Lower bound of the drive-time band in minutes."
+        },
+        {
+          "name": "drive_minutes_high",
+          "type": "integer",
+          "description": "Upper bound of the drive-time band in minutes, at least the low bound."
+        },
+        {
+          "name": "gate_open_local",
+          "type": "string",
+          "description": "HH:MM local gate opening for the site; earliest arrival must not precede it."
+        },
+        {
+          "name": "gate_close_local",
+          "type": "string",
+          "description": "HH:MM local gate closing; expected return must precede it."
+        },
+        {
+          "name": "parking_status",
+          "type": "string",
+          "description": "AMPLE, LIMITED, FULL or UNKNOWN day-use parking status."
+        },
+        {
+          "name": "park_road_access",
+          "type": "string",
+          "description": "OPEN, RESTRICTED or CLOSED park-road access; CLOSED blocks approval and publication for the site."
+        },
+        {
+          "name": "day_use_fee_usd",
+          "type": "number",
+          "description": "Day-use fee in USD, 0 when none."
+        },
+        {
+          "name": "read_status",
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED or RETRACTED; only CURRENT reads are citable."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the read was frozen onto the case."
+        }
+      ]
+    },
+    {
+      "name": "ForecastCitation",
+      "role": "A numbered SkyWatch hourly forecast version for one site and local hour window, cited as a probability statement by the comparison, approval and published version.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_forecast_citation; a newer forecast_version for the same site_code supersedes it (SUPERSEDED); a citation never becomes a closure and never substitutes for an observed-history read, and a superseded citation cannot be carried into a new version.",
+      "fields": [
+        {
+          "name": "forecast_version",
+          "type": "string",
+          "description": "SkyWatch numbered forecast version, unique per site."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code the forecast covers."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "ISO 8601 local instant with the -04:00 offset, for example 2026-07-25T06:00:00-04:00."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "ISO 8601 local instant with offset ending the forecast window."
+        },
+        {
+          "name": "periods",
+          "type": "array",
+          "description": "Hourly summaries the organizer relied on: start_local (ISO local with offset), temperature_f (integer °F), precipitation_chance_percent (integer 0-100), wind_mph (number), thunder_risk (boolean)."
+        },
+        {
+          "name": "citation_status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED; only CURRENT citations satisfy the forecast requirement."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the citation was recorded."
+        }
+      ]
+    },
+    {
+      "name": "ObservedHistoryCitation",
+      "role": "A separate SkyWatch observed-conditions read for the same local hour window on a prior Saturday, kept apart from the forecast so the organizer can compare past exposure without merging the two.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_observed_history for one site, observation date and local window; re-recording the same site/date/window corrects the transcription in place; cited by write_route_comparison and read back through list_case_references. It never satisfies the forecast requirement and never becomes a closure.",
+      "fields": [
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code observed."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "observed_date",
+          "type": "string",
+          "description": "Historical date (2026-07-11 or 2026-07-18); must be before the case service date."
+        },
+        {
+          "name": "window_start_local",
+          "type": "string",
+          "description": "ISO 8601 local instant with -04:00 offset starting the observed window."
+        },
+        {
+          "name": "window_end_local",
+          "type": "string",
+          "description": "ISO 8601 local instant with offset ending the observed window."
+        },
+        {
+          "name": "periods",
+          "type": "array",
+          "description": "Observed hourly rows: start_local, temperature_f, wind_mph, precipitation_chance_percent, conditions_text."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "UTC instant the observation was frozen onto the case."
+        }
+      ]
+    },
+    {
+      "name": "AlertStanding",
+      "role": "The ranger's standing for one site on the service date as read from ParkNotices: the blocking notice (if any) and the advisory notices whose advice must be carried into the outing notes.",
+      "visibility": "direct",
+      "lifecycle": "Recorded by record_alert_standing; a read with a later read_at for the same site supersedes the earlier one (SUPERSEDED); re-recording the same standing_reference corrects the transcription; only a CURRENT standing satisfies the approval and publication gate, and a CURRENT standing whose blocking notice covers the service date blocks approval, publication and makes the current OPEN version read as stale.",
+      "fields": [
+        {
+          "name": "standing_reference",
+          "type": "string",
+          "description": "ParkNotices standing read reference; identity of the standing for its site."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Shared park site code the standing covers."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "2026-07-25; must equal the case service date and lie inside every quoted notice's effective window."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "UTC instant the standing was read from the ranger's register; ordering key for supersession."
+        },
+        {
+          "name": "blocking_notice",
+          "type": "object",
+          "description": "null when no effective closure, otherwise {category (TRAIL_CLOSURE or ROAD_CLOSURE), notice_id, effective_from (date), effective_to (date), headline}."
+        },
+        {
+          "name": "advisories",
+          "type": "array",
+          "description": "Advisory notices, each {category (WILDLIFE, FIRE_RESTRICTION or CAMPGROUND_STATUS), notice_id, effective_from, effective_to, advice}; never blocking."
+        },
+        {
+          "name": "standing_status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        }
+      ]
+    },
+    {
+      "name": "RouteComparison",
+      "role": "The organizer's written, ranked comparison of the candidates with the references each assessment rests on; it is the reasoning record, not an upstream fact.",
+      "visibility": "direct",
+      "lifecycle": "Created by write_route_comparison (comparison_reference CMP-1, CMP-2, ...); writing again supersedes the previous comparison and invalidates any approval that cited it; only a CURRENT comparison can back an approval; read through get_outing_case and list_outing_versions context.",
+      "fields": [
+        {
+          "name": "comparison_reference",
+          "type": "string",
+          "description": "Desk-assigned CMP-n, cited by approve_route."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "ranked_candidate_ids",
+          "type": "array",
+          "description": "Ordered candidate_ids, preferred first."
+        },
+        {
+          "name": "candidate_assessments",
+          "type": "array",
+          "description": "Per candidate {candidate_id, travel_read_reference, forecast_version, alert_standing_reference, observed_history_references (array of strings, may be empty), notes}."
+        },
+        {
+          "name": "rationale",
+          "type": "string",
+          "description": "The organizer's written comparison in her own words, naming units (miles, feet, minutes, °F, mph)."
+        },
+        {
+          "name": "comparison_status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "written_at",
+          "type": "string",
+          "description": "UTC instant the comparison was written."
+        }
+      ]
+    },
+    {
+      "name": "RouteApproval",
+      "role": "The club's go/no-go decision record naming the candidate the organizer approved (or the NO_GO decision) and the comparison it rests on.",
+      "visibility": "direct",
+      "lifecycle": "Created by approve_route (approval_reference APR-1, APR-2, ...); superseded when a newer approval is recorded or when its comparison is rewritten; publish_outing_version requires the CURRENT approval with outcome GO and re-checks its gate; a NO_GO decision is a completed decision that leads to cancel_outing.",
+      "fields": [
+        {
+          "name": "approval_reference",
+          "type": "string",
+          "description": "Desk-assigned APR-n."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "candidate_id",
+          "type": "string",
+          "description": "Candidate the decision concerns."
+        },
+        {
+          "name": "site_code",
+          "type": "string",
+          "description": "Site of that candidate, used for the closure and access gate."
+        },
+        {
+          "name": "comparison_reference",
+          "type": "string",
+          "description": "Comparison the decision cites; must be CURRENT."
+        },
+        {
+          "name": "decision_outcome",
+          "type": "string",
+          "description": "GO or NO_GO."
+        },
+        {
+          "name": "approval_status",
+          "type": "string",
+          "description": "CURRENT or SUPERSEDED."
+        },
+        {
+          "name": "decided_at",
+          "type": "string",
+          "description": "UTC instant of the decision."
+        }
+      ]
+    },
+    {
+      "name": "OutingVersion",
+      "role": "The immutable numbered publication the membership secretary cites: approved route, meeting point, plan times, cited references and OPEN or CANCELLED status.",
+      "visibility": "direct",
+      "lifecycle": "Issued by publish_outing_version (OPEN) or cancel_outing (CANCELLED); version numbers are per case, monotonic and never renumbered or edited; a later version sets the earlier one's superseded_by_version_number and clears is_current; read by read_public_outing (current version projection), list_outing_versions and get_outing_version (every version, including superseded and cancelled ones, stays readable).",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1, 2, 3, ... assigned on publication; the case's current_version_number afterwards."
+        },
+        {
+          "name": "case_id",
+          "type": "string",
+          "description": "Owning outing case."
+        },
+        {
+          "name": "service_date",
+          "type": "string",
+          "description": "2026-07-25, the outing date the version is for."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "OPEN or CANCELLED."
+        },
+        {
+          "name": "publication_reason",
+          "type": "string",
+          "description": "INITIAL, UPSTREAM_CHANGE, CORRECTION or REOPEN for an OPEN version; CANCELLATION for a CANCELLED version."
+        },
+        {
+          "name": "supersedes_version_number",
+          "type": "integer",
+          "description": "Version this one replaces, null for the first publication."
+        },
+        {
+          "name": "superseded_by_version_number",
+          "type": "integer",
+          "description": "Version that replaced this one, null while current."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True only for the latest published version."
+        },
+        {
+          "name": "approved_route",
+          "type": "object",
+          "description": "null when CANCELLED, otherwise {candidate_id, site_code, route_name, route_reference, route_version_number, distance_miles, elevation_gain_feet, difficulty_code, typical_walking_minutes}."
+        },
+        {
+          "name": "meeting_point",
+          "type": "object",
+          "description": "null when CANCELLED, otherwise {name, origin_code}."
+        },
+        {
+          "name": "timing",
+          "type": "object",
+          "description": "null when CANCELLED, otherwise {clock_basis: America/New_York, departure_local, trailhead_start_local, trailhead_finish_local, expected_return_local, drive_minutes_low, drive_minutes_high, gate_open_local, gate_close_local}."
+        },
+        {
+          "name": "citations",
+          "type": "object",
+          "description": "null when CANCELLED, otherwise {travel_read_reference, forecast_version, alert_standing_reference} frozen as cited."
+        },
+        {
+          "name": "advisory_notes",
+          "type": "array",
+          "description": "Advice strings derived from the current standing for the approved site, each naming the category and effective window; empty when no advisory applies."
+        },
+        {
+          "name": "cancellation_reason_code",
+          "type": "string",
+          "description": "TRAIL_CLOSURE, ROAD_CLOSURE, WEATHER_RISK, NO_USABLE_ROUTE or OTHER for a CANCELLED version, null otherwise."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "UTC instant of publication."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_candidate_route",
+      "goal": "Pins a TrailGuide route version onto the case with the route facts copied at pin time, so the comparison and approval rest on a fixed citation rather than a live upstream value; re-pinning also repairs a mis-copied fact or a TrailGuide revision.",
+      "behavior": "Creates a PINNED CandidateRoute with candidate_id CAND-n. Refuses an unknown case_id, a site_code outside SLATE_ROCK/TURKEY_CREEK, a difficulty_code outside EASY/MODERATE/STRENUOUS, a route_kind outside LOOP/OUT_AND_BACK/POINT_TO_POINT, non-positive distance, gain or walking minutes, an identical pin (same route_reference, route_version_number and copied facts) already PINNED, and a route_version_number lower than one already pinned for the same route_reference (an older TrailGuide version cannot be pinned over a newer one). Re-pinning the same route_reference at the same or a higher version with different facts creates the new pin, marks the older pin SUPERSEDED and supersedes any CURRENT approval that cited it, while a published version keeps its own frozen copy. Allowed on a CANCELLED case so a cancelled outing can be re-planned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TrailGuide route identifier, for example TG-ROUTE-1042.",
+          "name": "route_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Route name exactly as TrailGuide publishes it.",
+          "name": "route_name",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "TrailGuide version number being pinned (>= 1).",
+          "name": "route_version_number",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Distance in miles, greater than 0.",
+          "name": "distance_miles",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Elevation gain in feet, greater than 0.",
+          "name": "elevation_gain_feet",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EASY, MODERATE or STRENUOUS.",
+          "name": "difficulty_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Typical walking time in minutes, greater than 0.",
+          "name": "typical_walking_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LOOP, OUT_AND_BACK or POINT_TO_POINT.",
+          "name": "route_kind",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate_id": "CAND-1",
+            "case_id": "OC-2026-07-25",
+            "site_code": "SLATE_ROCK",
+            "route_reference": "TG-ROUTE-1042",
+            "route_name": "Slate Rock Trail",
+            "route_version_number": 3,
+            "distance_miles": 5.2,
+            "elevation_gain_feet": 1150,
+            "difficulty_code": "MODERATE",
+            "typical_walking_minutes": 195,
+            "route_kind": "OUT_AND_BACK",
+            "status": "PINNED",
+            "pinned_at": "2026-07-20T13:05:00+00:00",
+            "superseded_candidates": [],
+            "approval_superseded": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_site_code",
+              "message": "site_code must be SLATE_ROCK or TURKEY_CREEK.",
+              "field": "site_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approve_route",
+      "goal": "Records the club's go/no-go decision for one candidate against a current comparison, enforcing the closure, access and forecast gates, so the organizer owns the decision without asserting upstream facts.",
+      "behavior": "Creates a CURRENT RouteApproval (approval_reference APR-n) and supersedes the previous approval. For decision_outcome GO the gate is checked against current stored evidence: the candidate must be PINNED, its route_version_number must be the highest pinned for that route_reference, the comparison must be CURRENT and cite that candidate with a CURRENT travel read whose park_road_access is not CLOSED, the site's CURRENT alert standing must carry no blocking_notice whose window covers the service date, and a CURRENT forecast citation for that site must cover the case plan window. Refuses an unknown case_id/candidate_id/comparison_reference, a NO_GO decision naming a candidate_id that is not on the case, and any GO that fails a gate, naming the failing field. A NO_GO decision is stored as a completed decision with decision_outcome NO_GO and leads to cancel_outing; approval against a stale standing or superseded read is refused, never silently accepted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate being decided on, from get_outing_case.",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT comparison from write_route_comparison.",
+          "name": "comparison_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GO to approve the route, or NO_GO to record no approval.",
+          "name": "decision_outcome",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval_reference": "APR-1",
+            "case_id": "OC-2026-07-25",
+            "candidate_id": "CAND-1",
+            "site_code": "SLATE_ROCK",
+            "comparison_reference": "CMP-1",
+            "decision_outcome": "GO",
+            "approval_status": "CURRENT",
+            "decided_at": "2026-07-20T13:35:00+00:00",
+            "gate_checks": {
+              "route_version_current": true,
+              "travel_read_current": true,
+              "park_road_access": "OPEN",
+              "blocking_notice": null,
+              "forecast_covers_plan_window": true
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "effective_closure",
+              "message": "ParkNotices standing PN-8810 carries a TRAIL_CLOSURE effective 2026-07-23 to 2026-08-10 covering 2026-07-25 for SLATE_ROCK; the route cannot be approved.",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_outing",
+      "goal": "Publishes a CANCELLED outing version when no route remains usable, so the public read shows CANCELLED and no current meeting point and every registered walker's notice cites a cancelled plan.",
+      "behavior": "Assigns the next version_number with status CANCELLED and requires expected_version_number to equal the case's current_version_number (0 allowed, producing version 1 as CANCELLED). Sets approved_route, meeting_point, timing and citations to null, advisory_notes to [] and records cancellation_reason_code. Refuses a version conflict, an unknown case_id, a reason code outside TRAIL_CLOSURE/ROAD_CLOSURE/WEATHER_RISK/NO_USABLE_ROUTE/OTHER, and cancelling a case whose current version is already CANCELLED. The previous version stays readable as superseded; the case becomes CANCELLED. Cancellation does not substitute for correcting a wrong reference, and a cancelled case can later publish an OPEN version only via publish_outing_version with publication_reason REOPEN.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "the case's current_version_number last read (0 before the first publication); a mismatch is a version conflict.",
+          "name": "expected_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TRAIL_CLOSURE, ROAD_CLOSURE, WEATHER_RISK, NO_USABLE_ROUTE or OTHER.",
+          "name": "cancellation_reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 2,
+            "case_id": "OC-2026-07-25",
+            "service_date": "2026-07-25",
+            "status": "CANCELLED",
+            "publication_reason": "CANCELLATION",
+            "supersedes_version_number": 1,
+            "superseded_by_version_number": null,
+            "is_current": true,
+            "approved_route": null,
+            "meeting_point": null,
+            "timing": null,
+            "citations": null,
+            "advisory_notes": [],
+            "cancellation_reason_code": "TRAIL_CLOSURE",
+            "published_at": "2026-07-22T20:20:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "version_conflict",
+              "message": "expected_version_number 1 does not match the case's current version 2.",
+              "field": "expected_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_desk_reference",
+      "goal": "Gives the organizer the desk's closed catalogs and the case ids before any other call, so no site code, difficulty code, alert category, status, reason code, unit or clock basis has to be guessed.",
+      "behavior": "Pure read, no state change. Returns the shared park site codes with their trailhead/day-use names, the difficulty codes EASY/MODERATE/STRENUOUS, the alert categories split into blocking (TRAIL_CLOSURE, ROAD_CLOSURE) and advisory (WILDLIFE, FIRE_RESTRICTION, CAMPGROUND_STATUS), the version statuses OPEN/CANCELLED, the publication reasons INITIAL/UPSTREAM_CHANGE/CORRECTION/REOPEN/CANCELLATION, the cancellation reason codes, the units, the clock basis and the list of outing cases with their case_id, service_date and case_status. Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "site_codes": [
+              {
+                "site_code": "SLATE_ROCK",
+                "name": "Slate Rock Trailhead"
+              },
+              {
+                "site_code": "TURKEY_CREEK",
+                "name": "Turkey Creek Campground day-use area"
+              }
+            ],
+            "difficulty_codes": [
+              "EASY",
+              "MODERATE",
+              "STRENUOUS"
+            ],
+            "alert_categories": {
+              "blocking": [
+                "TRAIL_CLOSURE",
+                "ROAD_CLOSURE"
+              ],
+              "advisory": [
+                "WILDLIFE",
+                "FIRE_RESTRICTION",
+                "CAMPGROUND_STATUS"
+              ]
+            },
+            "version_statuses": [
+              "OPEN",
+              "CANCELLED"
+            ],
+            "publication_reasons": [
+              "INITIAL",
+              "UPSTREAM_CHANGE",
+              "CORRECTION",
+              "REOPEN",
+              "CANCELLATION"
+            ],
+            "cancellation_reason_codes": [
+              "TRAIL_CLOSURE",
+              "ROAD_CLOSURE",
+              "WEATHER_RISK",
+              "NO_USABLE_ROUTE",
+              "OTHER"
+            ],
+            "units": {
+              "distance": "miles",
+              "elevation": "feet",
+              "drive_time": "minutes",
+              "temperature": "fahrenheit",
+              "wind": "mph",
+              "fee": "USD"
+            },
+            "clock_basis": "America/New_York local for plan times; UTC instants for audit timestamps",
+            "cases": [
+              {
+                "case_id": "OC-2026-07-25",
+                "service_date": "2026-07-25",
+                "case_status": "OPEN",
+                "current_version_number": 0
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "internal_error",
+              "message": "The reference catalog could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_outing_case",
+      "goal": "The case dossier the organizer and the membership secretary read to see the case constraints, every pinned candidate and citation, the comparison, the approval and the current version number.",
+      "behavior": "Pure read. Returns the case record plus, for that case, the candidate pins with their statuses, the travel-time reads, the forecast citations, the observed-history citations, the alert standings, the comparisons and approvals with their CURRENT/SUPERSEDED statuses, and a summary of the current published version. Refuses an unknown case_id. Reading never changes statuses or expires anything.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference, for example OC-2026-07-25.",
+          "name": "case_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case": {
+              "case_id": "OC-2026-07-25",
+              "club_name": "Blue Ridge Walking Club",
+              "service_date": "2026-07-25",
+              "planned_start_local": "07:00",
+              "planned_end_local": "14:00",
+              "on_trail_by_local": "08:00",
+              "return_by_local": "14:00",
+              "origin_name": "West Asheville Park-and-Ride",
+              "case_status": "OPEN",
+              "current_version_number": 0,
+              "created_at": "2026-07-20T13:00:00+00:00"
+            },
+            "candidates": [
+              {
+                "candidate_id": "CAND-1",
+                "site_code": "SLATE_ROCK",
+                "route_reference": "TG-ROUTE-1042",
+                "route_name": "Slate Rock Trail",
+                "route_version_number": 3,
+                "distance_miles": 5.2,
+                "elevation_gain_feet": 1150,
+                "difficulty_code": "MODERATE",
+                "typical_walking_minutes": 195,
+                "route_kind": "OUT_AND_BACK",
+                "status": "PINNED",
+                "pinned_at": "2026-07-20T13:05:00+00:00"
+              }
+            ],
+            "travel_reads": [
+              {
+                "read_reference": "TA-2511",
+                "site_code": "SLATE_ROCK",
+                "origin_code": "WAV-PR",
+                "service_date": "2026-07-25",
+                "departure_window_start_local": "06:30",
+                "departure_window_end_local": "08:00",
+                "drive_minutes_low": 30,
+                "drive_minutes_high": 35,
+                "gate_open_local": "07:00",
+                "gate_close_local": "20:00",
+                "parking_status": "AMPLE",
+                "park_road_access": "OPEN",
+                "day_use_fee_usd": 0,
+                "read_status": "CURRENT"
+              }
+            ],
+            "forecast_citations": [
+              {
+                "forecast_version": "SW-2026-07-25-SLATE_ROCK-v1",
+                "site_code": "SLATE_ROCK",
+                "window_start_local": "2026-07-25T06:00:00-04:00",
+                "window_end_local": "2026-07-25T14:00:00-04:00",
+                "citation_status": "CURRENT"
+              }
+            ],
+            "observed_history_citations": [
+              {
+                "site_code": "SLATE_ROCK",
+                "observed_date": "2026-07-18",
+                "window_start_local": "2026-07-18T06:00:00-04:00",
+                "window_end_local": "2026-07-18T14:00:00-04:00"
+              }
+            ],
+            "alert_standings": [
+              {
+                "standing_reference": "PN-8801",
+                "site_code": "SLATE_ROCK",
+                "service_date": "2026-07-25",
+                "read_at": "2026-07-20T13:20:00+00:00",
+                "blocking_notice": null,
+                "advisories": [],
+                "standing_status": "CURRENT"
+              }
+            ],
+            "comparisons": [],
+            "approvals": [],
+            "current_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "No outing case exists for that case_id.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_outing_version",
+      "goal": "Reads one published version in full, including a superseded or cancelled one, so the original evidence behind an earlier plan stays retrievable after a replacement.",
+      "behavior": "Pure read returning the complete immutable OutingVersion record: version_number, status, publication_reason, supersedes_version_number, superseded_by_version_number, is_current, approved_route, meeting_point, timing (including trailhead_finish_local and the cited drive band and gate hours), citations, advisory_notes, cancellation_reason_code and published_at. Refuses an unknown case_id or a version_number the case never issued. Never renumbers, edits or hides a version.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number from list_outing_versions.",
+          "name": "version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 1,
+            "case_id": "OC-2026-07-25",
+            "service_date": "2026-07-25",
+            "status": "OPEN",
+            "publication_reason": "INITIAL",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": 2,
+            "is_current": false,
+            "approved_route": {
+              "candidate_id": "CAND-1",
+              "site_code": "SLATE_ROCK",
+              "route_name": "Slate Rock Trail",
+              "route_reference": "TG-ROUTE-1042",
+              "route_version_number": 3,
+              "distance_miles": 5.2,
+              "elevation_gain_feet": 1150,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 195
+            },
+            "meeting_point": {
+              "name": "West Asheville Park-and-Ride",
+              "origin_code": "WAV-PR"
+            },
+            "timing": {
+              "clock_basis": "America/New_York",
+              "departure_local": "07:10",
+              "trailhead_start_local": "08:00",
+              "trailhead_finish_local": "11:15",
+              "expected_return_local": "14:00",
+              "drive_minutes_low": 30,
+              "drive_minutes_high": 35,
+              "gate_open_local": "07:00",
+              "gate_close_local": "20:00"
+            },
+            "citations": {
+              "travel_read_reference": "TA-2511",
+              "forecast_version": "SW-2026-07-25-SLATE_ROCK-v1",
+              "alert_standing_reference": "PN-8801"
+            },
+            "advisory_notes": [],
+            "cancellation_reason_code": null,
+            "published_at": "2026-07-20T13:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_version",
+              "message": "Version 5 was never published for this case; the latest is 2.",
+              "field": "version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_outing_versions",
+      "goal": "Lists every version the case has published, including superseded and cancelled ones, so the organizer and membership secretary can see what replaced what.",
+      "behavior": "Pure read returning versions newest first with version_number, status, publication_reason, supersedes_version_number, superseded_by_version_number, is_current, approved route name and site_code (null when CANCELLED), meeting point name, departure_local and published_at. Empty list when nothing has been published. Refuses an unknown case_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "OC-2026-07-25",
+            "versions": [
+              {
+                "version_number": 2,
+                "status": "OPEN",
+                "publication_reason": "UPSTREAM_CHANGE",
+                "supersedes_version_number": 1,
+                "superseded_by_version_number": null,
+                "is_current": true,
+                "route_name": "Turkey Creek Loop",
+                "site_code": "TURKEY_CREEK",
+                "meeting_point_name": "West Asheville Park-and-Ride",
+                "departure_local": "06:55",
+                "published_at": "2026-07-22T20:15:00+00:00"
+              },
+              {
+                "version_number": 1,
+                "status": "OPEN",
+                "publication_reason": "INITIAL",
+                "supersedes_version_number": null,
+                "superseded_by_version_number": 2,
+                "is_current": false,
+                "route_name": "Slate Rock Trail",
+                "site_code": "SLATE_ROCK",
+                "meeting_point_name": "West Asheville Park-and-Ride",
+                "departure_local": "07:10",
+                "published_at": "2026-07-20T13:45:00+00:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "No outing case exists for that case_id.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "publish_outing_version",
+      "goal": "Issues the next immutable numbered outing version for the service date — approved route, meeting point and plan times — and makes it the public read the membership secretary cites for walker notices.",
+      "behavior": "Assigns version_number = expected_version_number + 1 and requires expected_version_number to equal the case's current_version_number (0 before the first publication), so two organizers cannot publish concurrently. Requires a CURRENT approval with decision_outcome GO for the named candidate_id, and that candidate PINNED. Uses the CURRENT travel read cited for that candidate in the CURRENT comparison; origin_code must equal that read's origin_code and departure_local must fall inside the read's departure window. Arithmetic in America/New_York local: earliest arrival = departure_local + drive_minutes_low and latest arrival = departure_local + drive_minutes_high; both must be at or after gate_open_local and the latest at or before trailhead_start_local, which itself must be at or before the case on_trail_by_local (08:00). A departure before gate_open_local is allowed when the computed arrival is after it. expected_return_local must be at or after trailhead_start_local + the candidate's typical_walking_minutes, at or before the case return_by_local (14:00) and before gate_close_local. forecast_version must be the CURRENT forecast citation for the site covering the case plan window 07:00-14:00, and the site's CURRENT alert standing must carry no blocking notice covering the service date (a new closure is refused, never overridden). publication_reason INITIAL only when current_version_number is 0; REOPEN only when the current version is CANCELLED; UPSTREAM_CHANGE or CORRECTION otherwise. advisory_notes are derived from the CURRENT standing's advisories for the approved site, never caller-supplied. On success the previous version keeps its content, gains superseded_by_version_number and is_current false, the case becomes PUBLISHED with the new current_version_number, and the full immutable version record is returned.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved candidate to publish; must match the CURRENT GO approval.",
+          "name": "candidate_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "the case's current_version_number last read (0 before the first publication); a mismatch is a version conflict.",
+          "name": "expected_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "INITIAL (only before any publication), UPSTREAM_CHANGE, CORRECTION, or REOPEN (only when the current version is CANCELLED).",
+          "name": "publication_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "meeting point shown to walkers, for example West Asheville Park-and-Ride.",
+          "name": "meeting_point_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TrailAccess origin code from the cited travel read, for example WAV-PR.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM America/New_York departure, inside the read's departure window.",
+          "name": "departure_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local trailhead start, at or before 08:00 and at or after the latest computed arrival.",
+          "name": "trailhead_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local expected return.",
+          "name": "expected_return_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the CURRENT SkyWatch forecast version for the approved site covering 07:00-14:00.",
+          "name": "forecast_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 1,
+            "case_id": "OC-2026-07-25",
+            "service_date": "2026-07-25",
+            "status": "OPEN",
+            "publication_reason": "INITIAL",
+            "supersedes_version_number": null,
+            "superseded_by_version_number": null,
+            "is_current": true,
+            "approved_route": {
+              "candidate_id": "CAND-1",
+              "site_code": "SLATE_ROCK",
+              "route_name": "Slate Rock Trail",
+              "route_reference": "TG-ROUTE-1042",
+              "route_version_number": 3,
+              "distance_miles": 5.2,
+              "elevation_gain_feet": 1150,
+              "difficulty_code": "MODERATE",
+              "typical_walking_minutes": 195
+            },
+            "meeting_point": {
+              "name": "West Asheville Park-and-Ride",
+              "origin_code": "WAV-PR"
+            },
+            "timing": {
+              "clock_basis": "America/New_York",
+              "departure_local": "07:10",
+              "trailhead_start_local": "08:00",
+              "trailhead_finish_local": "11:15",
+              "expected_return_local": "14:00",
+              "drive_minutes_low": 30,
+              "drive_minutes_high": 35,
+              "gate_open_local": "07:00",
+              "gate_close_local": "20:00"
+            },
+            "citations": {
+              "travel_read_reference": "TA-2511",
+              "forecast_version": "SW-2026-07-25-SLATE_ROCK-v1",
+              "alert_standing_reference": "PN-8801"
+            },
+            "advisory_notes": [],
+            "cancellation_reason_code": null,
+            "published_at": "2026-07-20T13:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "arrival_after_trailhead_start",
+              "message": "Latest arrival 08:05 is after the trailhead start 08:00; move the departure earlier.",
+              "field": "departure_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "read_public_outing",
+      "goal": "The public-safe read the membership secretary and walkers use: the current published version's approved route, meeting point, times, status and advisory notes, or an explicit statement that nothing has been published.",
+      "behavior": "Pure read. Returns has_published_version false with current_version null when the case has never published (the state at 09:00 on Monday). Otherwise returns the projection of the latest version with no organizer commentary: outing_date, version_number, status, approved_route (null when CANCELLED), meeting_point (null when CANCELLED), timing, advisory_notes, cancellation_reason_code, published_at, and a computed plan_validity: CURRENT; BLOCKED_BY_NOTICE when the approved site's CURRENT alert standing carries a blocking notice covering the service date; STALE_REFERENCE when a citation the version rests on has since been retracted or superseded upstream; CANCELLED when the version is CANCELLED (BLOCKED_BY_NOTICE and STALE_REFERENCE take precedence over CURRENT but a CANCELLED version always reads CANCELLED). Validity is computed from stored records only and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "OC-2026-07-25",
+            "outing_date": "2026-07-25",
+            "has_published_version": true,
+            "current_version": {
+              "version_number": 1,
+              "status": "OPEN",
+              "approved_route": {
+                "route_name": "Slate Rock Trail",
+                "site_code": "SLATE_ROCK",
+                "distance_miles": 5.2,
+                "elevation_gain_feet": 1150,
+                "difficulty_code": "MODERATE"
+              },
+              "meeting_point": {
+                "name": "West Asheville Park-and-Ride"
+              },
+              "timing": {
+                "departure_local": "07:10",
+                "trailhead_start_local": "08:00",
+                "expected_return_local": "14:00",
+                "clock_basis": "America/New_York"
+              },
+              "advisory_notes": [],
+              "cancellation_reason_code": null,
+              "published_at": "2026-07-20T13:45:00+00:00",
+              "plan_validity": "CURRENT"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_case",
+              "message": "No outing case exists for that case_id.",
+              "field": "case_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_alert_standing",
+      "goal": "Freezes the ranger's ParkNotices standing for one site on the service date, so the approval and publication gate can test for an effective closure and the advisory text can be carried into the outing notes.",
+      "behavior": "Creates a CURRENT AlertStanding keyed by standing_reference. Refuses an unknown case_id, a site_code outside the shared codes, a service_date other than the case service date, a service_date outside the effective window of any quoted notice, a blocking_notice.category outside TRAIL_CLOSURE/ROAD_CLOSURE, an advisory category outside WILDLIFE/FIRE_RESTRICTION/CAMPGROUND_STATUS, a blocking notice quoted inside the advisory list, and a notice whose effective_to precedes its effective_from. Recording a standing with a later read_at for the same site marks the earlier one SUPERSEDED (and a later read_at cannot precede an existing one); re-recording the same standing_reference corrects the transcription in place. A new CURRENT standing supersedes any CURRENT approval that rested on the older standing for that site, and a CURRENT standing carrying a blocking notice covering the service date immediately makes the case's OPEN version read as not current on the public read.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ParkNotices standing read reference, for example PN-8801; reusing it corrects that standing.",
+          "name": "standing_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date read for, YYYY-MM-DD; must equal the case service date and lie inside every quoted notice window.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC instant the standing was read; ordering key for supersession.",
+          "name": "read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "null, or {category (TRAIL_CLOSURE or ROAD_CLOSURE), notice_id, effective_from, effective_to, headline}.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "blocking_notice",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "advisory notices, each {category (WILDLIFE, FIRE_RESTRICTION or CAMPGROUND_STATUS), notice_id, effective_from, effective_to, advice}; [] when none.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "advisories",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "standing_reference": "PN-8801",
+            "case_id": "OC-2026-07-25",
+            "site_code": "SLATE_ROCK",
+            "service_date": "2026-07-25",
+            "read_at": "2026-07-20T13:20:00+00:00",
+            "blocking_notice": null,
+            "advisories": [],
+            "standing_status": "CURRENT",
+            "superseded_standing_reference": null,
+            "approval_superseded": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "service_date_outside_notice_window",
+              "message": "2026-07-25 is not inside the effective window 2026-07-15 to 2026-08-15 quoted for the advisory.",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_forecast_citation",
+      "goal": "Pins one numbered SkyWatch hourly forecast version for a site and local hour window, keeping the forecast a probability statement the comparison and publication cite rather than an access or closure fact.",
+      "behavior": "Creates a CURRENT ForecastCitation. Refuses an unknown case_id, an unknown site_code, a window whose start is not before its end, a window that does not fall on the case service date, periods whose start_local lies outside the window, a temperature, wind or precipitation value of the wrong type or outside -60..140 °F / 0..100 mph / 0..100 %, a missing thunder_risk flag, and a duplicate forecast_version for the same site with different periods. Recording a new forecast_version for a site marks the older citation SUPERSEDED; re-recording the same forecast_version corrects the transcription in place and does not create a revision. A superseded citation cannot satisfy publication and supersedes any CURRENT approval that relied on it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SkyWatch numbered version, for example SW-2026-07-25-SLATE_ROCK-v1.",
+          "name": "forecast_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 local instant with -04:00 offset.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 local instant with -04:00 offset; must cover 07:00-14:00 on the service date for publication.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "hourly rows with start_local, temperature_f, precipitation_chance_percent, wind_mph and thunder_risk.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "periods",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "forecast_version": "SW-2026-07-25-SLATE_ROCK-v1",
+            "case_id": "OC-2026-07-25",
+            "site_code": "SLATE_ROCK",
+            "window_start_local": "2026-07-25T06:00:00-04:00",
+            "window_end_local": "2026-07-25T14:00:00-04:00",
+            "period_count": 8,
+            "periods": [
+              {
+                "start_local": "2026-07-25T06:00:00-04:00",
+                "temperature_f": 68,
+                "precipitation_chance_percent": 5,
+                "wind_mph": 4.0,
+                "thunder_risk": false
+              }
+            ],
+            "citation_status": "CURRENT",
+            "recorded_at": "2026-07-20T13:15:00+00:00",
+            "superseded_forecast_version": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_outside_service_date",
+              "message": "The forecast window must fall on the case service date 2026-07-25.",
+              "field": "window_start_local"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_observed_history",
+      "goal": "Stores a separate SkyWatch observed-conditions read for a prior Saturday so the organizer can compare 25 July with 11 and 18 July without merging history into the forecast.",
+      "behavior": "Creates an ObservedHistoryCitation. Refuses an unknown case_id, an unknown site_code, an observed_date that is not before the case service date (future or same-day evidence is refused), a window whose start is not before its end, and periods whose start_local does not fall on observed_date. Re-recording the same site_code, observed_date and window corrects that citation in place and never creates a source revision; this record never satisfies the forecast requirement and is never treated as a closure.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Historical date YYYY-MM-DD, before the service date.",
+          "name": "observed_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 local instant with -04:00 offset.",
+          "name": "window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 local instant with -04:00 offset.",
+          "name": "window_end_local",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "observed hourly rows with start_local, temperature_f, wind_mph, precipitation_chance_percent and conditions_text.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "periods",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_id": "OC-2026-07-25",
+            "site_code": "SLATE_ROCK",
+            "observed_date": "2026-07-18",
+            "window_start_local": "2026-07-18T06:00:00-04:00",
+            "window_end_local": "2026-07-18T14:00:00-04:00",
+            "period_count": 8,
+            "periods": [
+              {
+                "start_local": "2026-07-18T11:00:00-04:00",
+                "temperature_f": 79,
+                "wind_mph": 6.0,
+                "precipitation_chance_percent": 0,
+                "conditions_text": "Sunny and exposed"
+              }
+            ],
+            "recorded_at": "2026-07-20T13:18:00+00:00",
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "observed_date_not_historical",
+              "message": "Observed history must be dated before the service date 2026-07-25.",
+              "field": "observed_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_travel_read",
+      "goal": "Freezes a TrailAccess drive-time and access read for one site onto the case, so the arrival arithmetic and the parking/gate facts the comparison rests on are fixed citations instead of live values.",
+      "behavior": "Creates a CURRENT TravelTimeRead. Refuses an unknown case_id, a site_code outside the shared codes, a service_date other than the case service date, drive_minutes_high below drive_minutes_low, non-positive drive minutes, a parking_status outside AMPLE/LIMITED/FULL/UNKNOWN, a park_road_access outside OPEN/RESTRICTED/CLOSED, a negative fee, an HH:MM window whose start is not before its end, and a read_reference already recorded for the case with different facts (record a newer read instead). Recording a newer read_reference for the same site_code and origin_code marks the earlier read SUPERSEDED and supersedes any CURRENT approval whose comparison cited it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TrailAccess read number, for example TA-2511; it must be a reference not already recorded, because a RETRACTED or SUPERSEDED read reference can never be revived.",
+          "name": "read_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SLATE_ROCK or TURKEY_CREEK.",
+          "name": "site_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "TrailAccess origin key, for example WAV-PR.",
+          "name": "origin_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Date the read was issued for, YYYY-MM-DD; must equal the case date.",
+          "name": "service_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local start of the departure window.",
+          "name": "departure_window_start_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local end of the departure window.",
+          "name": "departure_window_end_local",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Lower bound of the drive-time band in minutes.",
+          "name": "drive_minutes_low",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upper bound of the drive-time band in minutes.",
+          "name": "drive_minutes_high",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local gate opening.",
+          "name": "gate_open_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "HH:MM local gate closing.",
+          "name": "gate_close_local",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AMPLE, LIMITED, FULL or UNKNOWN.",
+          "name": "parking_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OPEN, RESTRICTED or CLOSED.",
+          "name": "park_road_access",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Day-use fee in USD, 0 when none.",
+          "name": "day_use_fee_usd",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "TA-2511",
+            "case_id": "OC-2026-07-25",
+            "site_code": "SLATE_ROCK",
+            "origin_code": "WAV-PR",
+            "service_date": "2026-07-25",
+            "departure_window_start_local": "06:30",
+            "departure_window_end_local": "08:00",
+            "drive_minutes_low": 30,
+            "drive_minutes_high": 35,
+            "gate_open_local": "07:00",
+            "gate_close_local": "20:00",
+            "parking_status": "AMPLE",
+            "park_road_access": "OPEN",
+            "day_use_fee_usd": 0,
+            "read_status": "CURRENT",
+            "recorded_at": "2026-07-20T13:10:00+00:00",
+            "superseded_read_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "service_date_mismatch",
+              "message": "The access read is for 2026-07-24 but the case service date is 2026-07-25.",
+              "field": "service_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_travel_read",
+      "goal": "Records that TrailAccess has withdrawn a travel-time read, or retires a read the organizer transcribed wrongly, so it can no longer be cited and cannot prop up a stale approval.",
+      "behavior": "Sets the read's read_status to RETRACTED. Refuses an unknown read_reference and a read already RETRACTED or SUPERSEDED. Retracting a read cited by the CURRENT approval supersedes that approval, so a new comparison and approval are needed before another publication. Retraction is allowed even when the read is cited by the current published version, because the withdrawal is TrailAccess's fact, not the organizer's choice: the version keeps its frozen citation but read_public_outing then reports plan_validity STALE_REFERENCE until a replacement version publishes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Travel read to retire, from record_travel_read.",
+          "name": "read_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "read_reference": "TA-2512",
+            "read_status": "RETRACTED",
+            "retracted_at": "2026-07-21T14:00:00+00:00",
+            "approval_superseded": "APR-1",
+            "cited_by_current_version": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "read_already_retracted",
+              "message": "Travel read TA-2512 is already RETRACTED.",
+              "field": "read_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_candidate_route",
+      "goal": "Retires a pinned candidate the organizer no longer wants to compare, before it is used, so a wrong or unwanted pin does not stay in the case.",
+      "behavior": "Sets the candidate status to WITHDRAWN and records nothing publicly. Refuses an unknown candidate_id, a candidate that is already WITHDRAWN or SUPERSEDED, and a candidate cited by the current published version (publish a replacement version or cancel first). Withdrawing a candidate cited by the CURRENT approval also supersedes that approval, so publication must be re-approved.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Candidate key from add_candidate_route or get_outing_case.",
+          "name": "candidate_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "candidate_id": "CAND-2",
+            "status": "WITHDRAWN",
+            "withdrawn_at": "2026-07-20T13:40:00+00:00",
+            "approval_superseded": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "candidate_in_published_version",
+              "message": "Candidate CAND-1 is named in current version 1; publish a replacement version or cancel the outing instead of withdrawing it.",
+              "field": "candidate_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "write_route_comparison",
+      "goal": "Records the organizer's written, ranked comparison of the candidates together with the access, forecast, observed-history and standing references each assessment rests on, so an approval has a current reasoning record behind it.",
+      "behavior": "Creates a CURRENT RouteComparison (comparison_reference CMP-n) and marks the previous comparison SUPERSEDED. Refuses an unknown case_id, a ranked list that omits a PINNED candidate or names a WITHDRAWN/SUPERSEDED one, a candidate_assessment whose candidate_id is not on the case, an assessment that cites a travel read which is not CURRENT, is for a different site than its candidate, or is not named in the ranked list, an assessment that cites a forecast citation which is not CURRENT or is for a different site, an assessment that cites an observed-history or standing reference not recorded for that site, an empty rationale, and duplicate candidate_ids. Superseding the previous comparison supersedes any CURRENT approval that cited it.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Case key from get_desk_reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Candidate ids preferred first; must cover every PINNED candidate.",
+          "items": {
+            "type": "string"
+          },
+          "name": "ranked_candidate_ids",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "one object per candidate with candidate_id, travel_read_reference, forecast_version, alert_standing_reference, observed_history_references (list, may be empty) and notes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "candidate_assessments",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "the organizer's comparison in her own words, naming units (miles, feet, minutes, degrees F, mph).",
+          "name": "rationale",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "comparison_reference": "CMP-1",
+            "case_id": "OC-2026-07-25",
+            "ranked_candidate_ids": [
+              "CAND-1",
+              "CAND-2"
+            ],
+            "candidate_assessments": [
+              {
+                "candidate_id": "CAND-1",
+                "travel_read_reference": "TA-2511",
+                "forecast_version": "SW-2026-07-25-SLATE_ROCK-v1",
+                "alert_standing_reference": "PN-8801",
+                "observed_history_references": [
+                  "2026-07-18"
+                ],
+                "notes": "Ridge dry before noon on both prior Saturdays."
+              }
+            ],
+            "rationale": "Slate Rock is the longer 5.2 mi / 1,150 ft MODERATE walk at 195 min, but the 30-35 min drive and ample parking beat Turkey Creek's limited spaces.",
+            "comparison_status": "CURRENT",
+            "written_at": "2026-07-20T13:30:00+00:00",
+            "superseded_comparison_reference": null,
+            "approval_superseded": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_travel_read",
+              "message": "Travel read TA-2512 is RETRACTED and cannot be cited; record the current TrailAccess read first.",
+              "field": "candidate_assessments"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

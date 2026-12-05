@@ -1,0 +1,1808 @@
+{
+  "name": "LeadInbox",
+  "description": "The intake coordinator's inbox of record for Marlow Equipment's inside-sales office in Spokane. It receives website-form and Inland Hospitality Expo badge-scan inquiries, normalizes their matching keys, finds and merges duplicates into one surviving lead, records source campaign attribution and per-channel stated consent, and keeps merges, splits, corrections and voids inspectable.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Lead",
+      "role": "The intake record of record: one inbound website-form or expo badge-scan submission with its own stable reference, as-submitted values, normalized match keys, attribution and intake state. It is what the intake coordinator deduplicates, corrects, attributes and confirms, and what LeadDesk, AccountBook and CampaignRoster read by reference.",
+      "visibility": "direct",
+      "lifecycle": "Created UNPROCESSED by record_inquiry with keys computed on write; as-submitted values, received_at and submitted_at corrected by correct_inquiry; attribution set or superseded by record_source_campaign; promoted to ACTIVE only by confirm_intake once it carries a source campaign code and a current statement for each supplied channel. merge_leads keeps the survivor's reference and its own intake_state (filling only blank fields) and turns each duplicate into MERGED with merged_into_lead_reference set; split_merged_lead returns a MERGED record to state_before_merge. void_inquiry sets VOID and is refused while MERGED children point at the record; restore_inquiry returns it to state_before_merge with the void entry retained. lineage_version increments on every one of those changes so a downstream member holding a stored reference and version can detect that it has gone stale. Read by get_lead, list_leads and find_duplicate_candidates; MERGED and VOID records stay readable permanently.",
+      "fields": [
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "Stable immutable identifier issued at creation, format LI-<year>-<4-digit sequence> (e.g. LI-2026-0004); a merge survivor keeps its own reference and a consumed duplicate keeps its reference in MERGED state, so references are never reused."
+        },
+        {
+          "name": "intake_channel",
+          "type": "string",
+          "description": "Closed: WEBSITE_FORM or EXPO_BADGE_SCAN; fixed at creation and never changed."
+        },
+        {
+          "name": "source_campaign_code",
+          "type": "string",
+          "description": "Current attribution code from the reference catalog (EXPO-IHE-2026, WEB-2026Q3-GENERAL, WEB-2026Q3-DEMO); null until recorded, replaced by record_source_campaign and re-derived by merge_leads and split_merged_lead."
+        },
+        {
+          "name": "original_source_campaign_code",
+          "type": "string",
+          "description": "First-acquisition attribution, frozen once set and only re-derived when the record that supplied it is split away."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset when the office ingested the submission; authoritative for ordering and for the unprocessed view, correctable only through correct_inquiry and never in the future."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset claimed by the source (form timestamp or badge-scan time), nullable; evidence only, never later than received_at and never overriding it."
+        },
+        {
+          "name": "external_reference",
+          "type": "string",
+          "description": "Form submission id or badge/scan id from the source system, nullable; unique across leads so the same source submission cannot be imported twice."
+        },
+        {
+          "name": "company_name",
+          "type": "string",
+          "description": "Company name exactly as submitted; never overwritten by its normalized key."
+        },
+        {
+          "name": "company_name_key",
+          "type": "string",
+          "description": "Normalized company key: trimmed, internal whitespace collapsed, case-folded, trailing legal suffix (Inc, LLC, Co) dropped; recomputed on every correction and used only for matching."
+        },
+        {
+          "name": "contact_first_name",
+          "type": "string",
+          "description": "Contact given name as submitted, nullable."
+        },
+        {
+          "name": "contact_last_name",
+          "type": "string",
+          "description": "Contact family name as submitted; required at creation together with company_name."
+        },
+        {
+          "name": "contact_title",
+          "type": "string",
+          "description": "Contact job title as submitted, nullable; a blank value may be filled from a merged duplicate."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Email as submitted, nullable only when a phone is supplied."
+        },
+        {
+          "name": "email_key",
+          "type": "string",
+          "description": "Trimmed, lower-cased email used for exact matching; null when no email was supplied."
+        },
+        {
+          "name": "phone",
+          "type": "string",
+          "description": "Phone as submitted, nullable only when an email is supplied."
+        },
+        {
+          "name": "phone_key",
+          "type": "string",
+          "description": "Digits normalized to NANP +1XXXXXXXXXX (a bare 10-digit number is accepted as +1); used for exact matching."
+        },
+        {
+          "name": "website",
+          "type": "string",
+          "description": "Website as submitted, nullable."
+        },
+        {
+          "name": "domain_key",
+          "type": "string",
+          "description": "Host-only website key with scheme, www. and path stripped; used for exact matching."
+        },
+        {
+          "name": "city",
+          "type": "string",
+          "description": "Submitted city, nullable."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "Submitted state or province code, nullable."
+        },
+        {
+          "name": "postal_code",
+          "type": "string",
+          "description": "Submitted postal code, nullable."
+        },
+        {
+          "name": "interest_note",
+          "type": "string",
+          "description": "Free-text what-are-you-interested-in from the form or booth note, nullable."
+        },
+        {
+          "name": "intake_state",
+          "type": "string",
+          "description": "Closed: UNPROCESSED, ACTIVE, MERGED, VOID. Only ACTIVE is eligible for downstream qualification; MERGED is the inspectable duplicate case, not a separate case."
+        },
+        {
+          "name": "merged_into_lead_reference",
+          "type": "string",
+          "description": "Set only when intake_state is MERGED and naming the surviving lead; cleared when split_merged_lead restores the record."
+        },
+        {
+          "name": "state_before_merge",
+          "type": "string",
+          "description": "The intake_state the record held immediately before it was merged or voided, so split_merged_lead and restore_inquiry return it to that exact state without re-confirming it."
+        },
+        {
+          "name": "void",
+          "type": "object",
+          "description": "Null unless the record has been voided; holds void_reason_code, note, voided_at and restored_at (set by restore_inquiry while the void entry stays readable)."
+        },
+        {
+          "name": "lineage_version",
+          "type": "integer",
+          "description": "Per-lead monotonic counter starting at 1, incremented on every merge, split, correction, void, restore, source-code, consent and confirmation change; downstream members compare it with their stored version."
+        }
+      ]
+    },
+    {
+      "name": "ConsentStatement",
+      "role": "Per-channel evidence of what the contact stated at intake (email and phone), recorded on one lead, superseded rather than edited, and carried onto a merge survivor when the survivor has nothing current for that channel. It is intake evidence for CampaignRoster and the sales rep, never campaign consent authority.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_inquiry (optional consent_statements on the inbound payload) or record_stated_consent; each new statement for a channel supersedes the prior current statement, which stays readable with is_current false. merge_leads copies the governing statement for a channel onto the survivor as a new statement with carried_from_lead_reference set only when the survivor has no current statement for that channel, and split_merged_lead withdraws exactly the statements it carried. Read through get_lead current_consent (one entry per supplied channel, NOT_STATED when nothing was recorded) and consent_history.",
+      "fields": [
+        {
+          "name": "statement_id",
+          "type": "string",
+          "description": "Stable identifier, format CS-<year>-<4-digit sequence>."
+        },
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "The lead the statement is recorded on; a carried statement sits on the survivor and names its source in carried_from_lead_reference."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "Closed: EMAIL or PHONE; only a channel for which the lead supplied a contact value can carry a statement."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed: GRANTED, DECLINED or NOT_STATED; absence of a statement reads as NOT_STATED, never as DECLINED."
+        },
+        {
+          "name": "basis",
+          "type": "string",
+          "description": "Closed: WEB_FORM_CHECKBOX, EXPO_BADGE_CONSENT_NOTICE, VERBAL_AT_BOOTH, CONTACT_WITHDRAWAL."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "description": "Closed: EVENT_FOLLOW_UP or GENERAL."
+        },
+        {
+          "name": "stated_at",
+          "type": "string",
+          "description": "ISO-8601 instant when the contact made the statement; cannot be later than the recording instant."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 instant when LeadInbox recorded the statement."
+        },
+        {
+          "name": "supersedes_statement_id",
+          "type": "string",
+          "description": "The previous current statement for the same channel on the same lead, nullable."
+        },
+        {
+          "name": "carried_from_lead_reference",
+          "type": "string",
+          "description": "Set when the statement was carried onto this lead by merge_leads, naming the duplicate it came from; null for directly recorded statements."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "True for the one current statement per channel per lead; a superseded or split-withdrawn statement keeps is_current false and stays readable in consent_history."
+        }
+      ]
+    },
+    {
+      "name": "IntakeEvent",
+      "role": "Append-only audit trail that makes every intake action inspectable: receipt, correction, merge, split, void, restore, attribution change, consent statement and confirmation, each with the lead, the resulting lineage version and the details of what changed.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool in LeadInbox and never edited or deleted; read through list_intake_events (filterable by lead_reference, event_type and time window) and through get_lead merge_lineage and consent_history. A merge appends one event to the survivor and one to each consumed record; a split appends one to each of the two records it changes, so a restored void still shows both its INQUIRY_VOIDED and INQUIRY_RESTORED entries.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Stable identifier, format EV-<year>-<5-digit sequence>; assigned in append order."
+        },
+        {
+          "name": "lead_reference",
+          "type": "string",
+          "description": "The lead the event belongs to; on a merge each consumed duplicate also gets an event naming the survivor."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "Closed: INQUIRY_RECEIVED, INQUIRY_CORRECTED, LEADS_MERGED, LEAD_SPLIT, INQUIRY_VOIDED, INQUIRY_RESTORED, SOURCE_CAMPAIGN_RECORDED, CONSENT_RECORDED, INTAKE_CONFIRMED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset when the event was recorded; never earlier than the lead's received_at."
+        },
+        {
+          "name": "lineage_version_after",
+          "type": "integer",
+          "description": "The affected lead's lineage_version immediately after the event, so a downstream stored version can be located in the trail."
+        },
+        {
+          "name": "details",
+          "type": "object",
+          "description": "Event-specific payload: reason_code and note, changed field names with prior values, merged_into_lead_reference, merged_lead_references, carried and withdrawn statement ids, conflicts."
+        }
+      ]
+    },
+    {
+      "name": "DuplicateCandidate",
+      "role": "Computed duplicate read returned by find_duplicate_candidates: another live intake record plus the normalized keys it shares with the subject and a confidence score, so the coordinator can decide what to merge before calling merge_leads.",
+      "visibility": "indirect",
+      "lifecycle": "Never stored; recomputed on each call from current lead fields and current intake states, so a correction or a merge changes the next result. Candidates are drawn from UNPROCESSED and ACTIVE leads only, because MERGED and VOID records are already consumed or retired.",
+      "fields": [
+        {
+          "name": "candidate_lead_reference",
+          "type": "string",
+          "description": "The other lead's reference; usable directly as a duplicate_lead_references entry on merge_leads."
+        },
+        {
+          "name": "intake_state",
+          "type": "string",
+          "description": "The candidate's current state, UNPROCESSED or ACTIVE."
+        },
+        {
+          "name": "matched_keys",
+          "type": "array",
+          "description": "List of {key_type (EMAIL|PHONE|DOMAIN|COMPANY_NAME), submitted_value, existing_value, match_type (EXACT|NORMALIZED)}."
+        },
+        {
+          "name": "match_confidence",
+          "type": "integer",
+          "description": "0–100: EMAIL exact 100, PHONE exact 95, DOMAIN exact 90, COMPANY_NAME normalized 70; the highest single matched key sets the score."
+        },
+        {
+          "name": "merge_eligible",
+          "type": "boolean",
+          "description": "True when an email, phone or domain key matched exactly; false when only the company name matched, in which case merge_leads needs MANUAL_OVERRIDE_WITH_NOTE and a note."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "confirm_intake",
+      "goal": "Completes intake on a deduplicated lead: promotes it from UNPROCESSED to ACTIVE once it carries a source campaign code and a recorded consent outcome for each channel the contact supplied, producing the ACTIVE lead reference that LeadDesk qualifies against.",
+      "behavior": "The lead must be UNPROCESSED. It must have a non-null source_campaign_code and, for every channel it supplied (EMAIL when an email exists, PHONE when a phone exists), a current consent statement recorded — a NOT_STATED statement satisfies this, and a missing statement does not, so absence is never treated as DECLINED. It must not be VOID or MERGED. On success intake_state becomes ACTIVE, lineage_version increments and an INTAKE_CONFIRMED event records the code and the per-channel statuses that were on file. Calling it on an already-ACTIVE lead is refused rather than repeated. Returns the confirmed record in the same shape as get_lead, which is the reference and lineage_version the rep stores for downstream qualification. Refuses an unprocessed lead that is missing attribution or a channel's consent statement, naming every missing prerequisite.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the UNPROCESSED lead to confirm, normally the merge survivor.",
+          "name": "lead_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0004",
+            "intake_state": "ACTIVE",
+            "source_campaign_code": "WEB-2026Q3-GENERAL",
+            "original_source_campaign_code": "EXPO-IHE-2026",
+            "current_consent": [
+              {
+                "channel": "EMAIL",
+                "status": "GRANTED",
+                "statement_id": "CS-2026-0031",
+                "basis": "EXPO_BADGE_CONSENT_NOTICE",
+                "scope": "EVENT_FOLLOW_UP",
+                "stated_at": "2026-07-15T11:42:00-07:00"
+              },
+              {
+                "channel": "PHONE",
+                "status": "NOT_STATED",
+                "statement_id": "CS-2026-0033",
+                "basis": "EXPO_BADGE_CONSENT_NOTICE",
+                "scope": "EVENT_FOLLOW_UP",
+                "stated_at": "2026-07-15T11:42:00-07:00"
+              }
+            ],
+            "lineage_version": 4,
+            "last_event": {
+              "event_type": "INTAKE_CONFIRMED",
+              "occurred_at": "2026-07-20T16:45:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INTAKE_INCOMPLETE",
+              "message": "Lead LI-2026-0011 has no source_campaign_code and no PHONE consent statement.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_inquiry",
+      "goal": "Fixes mistaken as-submitted data on a live intake record — mis-keyed name, company, email, phone, website, location, interest note, or a wrong receipt or claimed submission instant — recomputes the normalized keys so duplicate detection reflects the fix, and appends a correction event. Used when a typo'd email or phone hid a duplicate that must then be found and merged.",
+      "behavior": "Allowed only on UNPROCESSED and ACTIVE leads; a MERGED record must be split first and a VOID record restored first, so a subordinate record cannot silently diverge from its survivor. Every supplied field replaces the stored as-submitted value and all normalized keys are recomputed from the resulting record; email and phone may not both be left empty. received_at may be corrected to any instant not later than the current instant, and submitted_at may be corrected to any instant not later than the resulting received_at. A mandatory correction_reason_code from get_reference_data is required, with a note required for OTHER_WITH_NOTE. intake_state is unchanged, lineage_version increments, and an INQUIRY_CORRECTED event records the changed field names with their prior values. Returns the corrected record in the same shape as get_lead. Refuses on MERGED or VOID records, on an empty field set, on an unknown reason code, and on a resulting record with no contact channel.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the UNPROCESSED or ACTIVE lead to correct.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISKEYED_CONTACT_DATA, MISKEYED_COMPANY_NAME, WRONG_RECEIVED_AT, WRONG_SUBMITTED_AT, WRONG_LOCATION, WRONG_INTEREST_NOTE or OTHER_WITH_NOTE.",
+          "name": "correction_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What was wrong and what it was corrected to; required when the reason code requires a note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected company name as submitted.",
+          "nullable": true,
+          "name": "company_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact given name.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact family name.",
+          "nullable": true,
+          "name": "contact_last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected contact title.",
+          "nullable": true,
+          "name": "contact_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email; the email key is recomputed from it.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected phone in any common US format; the phone key is recomputed.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected website; the domain key is recomputed from its host.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected city.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected state or province code.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected postal code.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected interest note.",
+          "nullable": true,
+          "name": "interest_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected office receipt instant, ISO-8601 with offset, not later than the current instant.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected claimed submission instant, ISO-8601 with offset, not later than the resulting received_at.",
+          "nullable": true,
+          "name": "submitted_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0007",
+            "intake_state": "UNPROCESSED",
+            "email": "dana.whitfield@riverbendhospitality.com",
+            "email_key": "dana.whitfield@riverbendhospitality.com",
+            "phone_key": "+15095550142",
+            "company_name_key": "riverbend hospitality group",
+            "received_at": "2026-07-19T14:12:00+00:00",
+            "lineage_version": 2,
+            "last_event": {
+              "event_type": "INQUIRY_CORRECTED",
+              "reason_code": "MISKEYED_CONTACT_DATA",
+              "changed_fields": [
+                "email"
+              ],
+              "occurred_at": "2026-07-20T16:05:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_NOT_CORRECTABLE",
+              "message": "Lead LI-2026-0007 is MERGED into LI-2026-0004; split it before correcting.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "find_duplicate_candidates",
+      "goal": "Surfaces the other live intake records that share a normalized key with a lead, with the matched keys and a confidence score, so the coordinator can confirm that a badge scan and a web form are the same restaurant group before merging — and can re-check after a contact-data correction.",
+      "behavior": "Read-only and non-persistent. The subject is given either as a lead_reference or as explicit match values (email, phone, website, company_name); supplying a reference reads that lead's current stored keys, so a prior correct_inquiry changes the result. Candidates are UNPROCESSED and ACTIVE leads only, excluding the subject itself, ranked by match_confidence descending then received_at ascending. Each candidate reports every matched key with its key_type, the submitted and existing values and match_type EXACT or NORMALIZED, the highest-confidence score for the candidate (EMAIL 100, PHONE 95, DOMAIN 90, COMPANY_NAME 70), and merge_eligible true only when an email, phone or domain key matched exactly. When no explicit value and no reference is supplied, or the reference is unknown, the call is refused. A lead in MERGED or VOID state can still be used as the subject so a wrongly consumed record can be checked, but it never appears as a candidate.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Subject lead whose stored normalized keys are matched; alternative to supplying explicit values. MERGED and VOID subjects are allowed.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit email to match, normalized before comparison.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit phone to match, normalized to +1 NANP before comparison.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit website to match by host only.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit company name to match on its normalized key.",
+          "nullable": true,
+          "name": "company_name",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subject": {
+              "lead_reference": "LI-2026-0007",
+              "company_name_key": "riverbend hospitality group",
+              "email_key": "dana.whitfield@riverbendhospitality.com",
+              "phone_key": "+15095550142",
+              "domain_key": "riverbendhospitality.com"
+            },
+            "candidates": [
+              {
+                "candidate_lead_reference": "LI-2026-0004",
+                "intake_channel": "EXPO_BADGE_SCAN",
+                "intake_state": "UNPROCESSED",
+                "matched_keys": [
+                  {
+                    "key_type": "PHONE",
+                    "submitted_value": "(509) 555-0142",
+                    "existing_value": "(509) 555-0142",
+                    "match_type": "EXACT"
+                  },
+                  {
+                    "key_type": "DOMAIN",
+                    "submitted_value": "https://riverbendhospitality.com/quote",
+                    "existing_value": "riverbendhospitality.com",
+                    "match_type": "EXACT"
+                  },
+                  {
+                    "key_type": "COMPANY_NAME",
+                    "submitted_value": "Riverbend Hospitality Group LLC",
+                    "existing_value": "Riverbend Hospitality Group",
+                    "match_type": "NORMALIZED"
+                  }
+                ],
+                "match_confidence": 95,
+                "merge_eligible": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_SUBJECT",
+              "message": "Supply lead_reference or at least one of email, phone, website or company_name.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_lead",
+      "goal": "Full readback of one intake record by reference: as-submitted values with their normalized keys, both timestamps, intake state and merge target, attribution, current and superseded consent statements, merge lineage and void details. This is how the coordinator proves a merge left one surviving lead and how LeadDesk sees that a stored reference has become MERGED.",
+      "behavior": "Read-only. Accepts any lead reference in any state, including MERGED and VOID, so retired records stay inspectable. current_consent always carries one entry per contact channel the lead supplied (EMAIL when an email exists, PHONE when a phone exists) with status NOT_STATED when nothing was ever recorded. consent_history lists every statement ever recorded on this lead, current and superseded, ordered by recorded_at. merge_lineage lists the merge and split events involving this record as survivor or subordinate; merged_children lists the references whose merged_into_lead_reference points here. lineage_version is the current version a downstream member should store and re-check. Refuses an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Lead reference such as LI-2026-0007, from list_leads, find_duplicate_candidates, merge_leads or a downstream handoff.",
+          "name": "lead_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0007",
+            "intake_channel": "WEBSITE_FORM",
+            "intake_state": "UNPROCESSED",
+            "state_before_merge": null,
+            "merged_into_lead_reference": null,
+            "source_campaign_code": null,
+            "original_source_campaign_code": null,
+            "received_at": "2026-07-19T14:12:00+00:00",
+            "submitted_at": "2026-07-19T07:05:00-07:00",
+            "external_reference": "WF-2026-0719-3391",
+            "company_name": "Riverbend Hospitality Group",
+            "company_name_key": "riverbend hospitality group",
+            "contact_first_name": "Dana",
+            "contact_last_name": "Whitfield",
+            "contact_title": "Director of Operations",
+            "email": "Dana@RiverbendHospitality.com",
+            "email_key": "dana@riverbendhospitality.com",
+            "phone": "(509) 555-0142",
+            "phone_key": "+15095550142",
+            "website": "https://www.riverbendhospitality.com/contact",
+            "domain_key": "riverbendhospitality.com",
+            "city": "Spokane",
+            "state": "WA",
+            "postal_code": "99201",
+            "interest_note": "Replacing two ranges and a rack conveyor line",
+            "current_consent": [
+              {
+                "channel": "EMAIL",
+                "status": "NOT_STATED",
+                "statement_id": null,
+                "basis": null,
+                "scope": null,
+                "stated_at": null
+              },
+              {
+                "channel": "PHONE",
+                "status": "NOT_STATED",
+                "statement_id": null,
+                "basis": null,
+                "scope": null,
+                "stated_at": null
+              }
+            ],
+            "consent_history": [],
+            "merge_lineage": [],
+            "merged_children": [],
+            "void": null,
+            "lineage_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_REFERENCE",
+              "message": "No lead with reference LI-2026-0999.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies every closed catalog the coordinator must cite before writing: intake channels, source campaign codes, merge, split, void, restore, correction and attribution codes, consent channels/statuses/bases/scopes and the match-key confidence bands. Every code-taking tool validates against these values.",
+      "behavior": "Pure read with no parameters. Returns the full catalog in one object. Source campaign code validity windows are informational only and never block attribution, so an expo inquiry may legitimately be attributed to EXPO-IHE-2026 on 2026-07-20 after the 14–15 July event, and website codes stay usable through the Q3 2026 selling period ending 2026-09-30. Reason codes whose requires_note is true must be accompanied by a note on the citing write. merge_batch_limit is the total number of records one merge_leads call may combine.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_channels": [
+              "WEBSITE_FORM",
+              "EXPO_BADGE_SCAN"
+            ],
+            "source_campaign_codes": [
+              {
+                "code": "EXPO-IHE-2026",
+                "label": "Inland Hospitality Expo, Spokane Convention Center",
+                "valid_from": "2026-07-14",
+                "valid_to": "2026-07-15"
+              },
+              {
+                "code": "WEB-2026Q3-GENERAL",
+                "label": "Website general contact/quote form, Q3 2026",
+                "valid_from": "2026-07-01",
+                "valid_to": "2026-09-30"
+              },
+              {
+                "code": "WEB-2026Q3-DEMO",
+                "label": "Website request-a-demo form, Q3 2026",
+                "valid_from": "2026-07-01",
+                "valid_to": "2026-09-30"
+              }
+            ],
+            "merge_reason_codes": [
+              {
+                "code": "EVENT_AND_WEB_DUPLICATE",
+                "requires_note": false
+              },
+              {
+                "code": "SAME_CONTACT_REPEAT_SUBMISSION",
+                "requires_note": false
+              },
+              {
+                "code": "BADGE_AND_FORM_SAME_PERSON",
+                "requires_note": false
+              },
+              {
+                "code": "MANUAL_OVERRIDE_WITH_NOTE",
+                "requires_note": true
+              }
+            ],
+            "split_reason_codes": [
+              {
+                "code": "WRONG_DUPLICATE_MERGED",
+                "requires_note": false
+              },
+              {
+                "code": "WRONG_SURVIVOR_CHOSEN",
+                "requires_note": false
+              },
+              {
+                "code": "MERGED_IN_ERROR",
+                "requires_note": false
+              },
+              {
+                "code": "OTHER_WITH_NOTE",
+                "requires_note": true
+              }
+            ],
+            "void_reason_codes": [
+              {
+                "code": "SPAM_OR_BOT",
+                "requires_note": false
+              },
+              {
+                "code": "TEST_SUBMISSION",
+                "requires_note": false
+              },
+              {
+                "code": "VENDOR_SOLICITATION",
+                "requires_note": false
+              },
+              {
+                "code": "INCOMPLETE_CONTACT_DETAILS",
+                "requires_note": false
+              },
+              {
+                "code": "CONTACT_REQUESTED_REMOVAL",
+                "requires_note": false
+              },
+              {
+                "code": "OTHER_WITH_NOTE",
+                "requires_note": true
+              }
+            ],
+            "restore_reason_codes": [
+              {
+                "code": "WRONG_VOID",
+                "requires_note": false
+              },
+              {
+                "code": "SPAM_MISJUDGED",
+                "requires_note": false
+              },
+              {
+                "code": "RESTORED_BY_REQUEST",
+                "requires_note": false
+              },
+              {
+                "code": "OTHER_WITH_NOTE",
+                "requires_note": true
+              }
+            ],
+            "correction_reason_codes": [
+              {
+                "code": "MISKEYED_CONTACT_DATA",
+                "requires_note": false
+              },
+              {
+                "code": "MISKEYED_COMPANY_NAME",
+                "requires_note": false
+              },
+              {
+                "code": "WRONG_RECEIVED_AT",
+                "requires_note": false
+              },
+              {
+                "code": "WRONG_SUBMITTED_AT",
+                "requires_note": false
+              },
+              {
+                "code": "WRONG_LOCATION",
+                "requires_note": false
+              },
+              {
+                "code": "WRONG_INTEREST_NOTE",
+                "requires_note": false
+              },
+              {
+                "code": "OTHER_WITH_NOTE",
+                "requires_note": true
+              }
+            ],
+            "attribution_basis_codes": [
+              "FORM_SOURCE_FIELD",
+              "BADGE_SCAN_EVIDENCE",
+              "COORDINATOR_REVIEW",
+              "CORRECTION"
+            ],
+            "consent": {
+              "channels": [
+                "EMAIL",
+                "PHONE"
+              ],
+              "statuses": [
+                "GRANTED",
+                "DECLINED",
+                "NOT_STATED"
+              ],
+              "bases": [
+                "WEB_FORM_CHECKBOX",
+                "EXPO_BADGE_CONSENT_NOTICE",
+                "VERBAL_AT_BOOTH",
+                "CONTACT_WITHDRAWAL"
+              ],
+              "scopes": [
+                "EVENT_FOLLOW_UP",
+                "GENERAL"
+              ]
+            },
+            "match_keys": [
+              {
+                "key_type": "EMAIL",
+                "confidence": 100
+              },
+              {
+                "key_type": "PHONE",
+                "confidence": 95
+              },
+              {
+                "key_type": "DOMAIN",
+                "confidence": 90
+              },
+              {
+                "key_type": "COMPANY_NAME",
+                "confidence": 70
+              }
+            ],
+            "merge_batch_limit": 3
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_intake_events",
+      "goal": "The inspectability surface for merges, splits, corrections and voids: an append-only trail of everything that happened to intake records, filterable by lead reference, event type and time window, so the coordinator can prove which reference survived, which became a merged duplicate and why a record was retired or restored.",
+      "behavior": "Read-only. All filters are optional and combine with AND; omitting lead_reference returns events across the whole inbox, ordered by occurred_at ascending then event_id. event_type accepts one or more of INQUIRY_RECEIVED, INQUIRY_CORRECTED, LEADS_MERGED, LEAD_SPLIT, INQUIRY_VOIDED, INQUIRY_RESTORED, SOURCE_CAMPAIGN_RECORDED, CONSENT_RECORDED, INTAKE_CONFIRMED. occurred_from and occurred_to are inclusive ISO-8601 instants compared against occurred_at. A merge appears as one LEADS_MERGED event on the survivor and one on each consumed record, each naming the counterpart reference and the reason code. Events are never edited or deleted, so a restored void still shows both its INQUIRY_VOIDED and INQUIRY_RESTORED entries. Paginated with page starting at 1 and page_size defaulting to 50 and capped at 200.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to events on this lead; omit for the whole inbox.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "One or more of INQUIRY_RECEIVED, INQUIRY_CORRECTED, LEADS_MERGED, LEAD_SPLIT, INQUIRY_VOIDED, INQUIRY_RESTORED, SOURCE_CAMPAIGN_RECORDED, CONSENT_RECORDED, INTAKE_CONFIRMED.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on occurred_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on occurred_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, default 50, maximum 200.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "events": [
+              {
+                "event_id": "EV-2026-00041",
+                "lead_reference": "LI-2026-0004",
+                "event_type": "LEADS_MERGED",
+                "occurred_at": "2026-07-20T16:10:00+00:00",
+                "lineage_version_after": 2,
+                "details": {
+                  "merged_into_lead_reference": "LI-2026-0004",
+                  "merged_lead_references": [
+                    "LI-2026-0007"
+                  ],
+                  "reason_code": "BADGE_AND_FORM_SAME_PERSON",
+                  "filled_fields": [
+                    "email",
+                    "interest_note"
+                  ],
+                  "carried_statement_ids": [
+                    "CS-2026-0031"
+                  ],
+                  "conflicts": []
+                }
+              },
+              {
+                "event_id": "EV-2026-00042",
+                "lead_reference": "LI-2026-0007",
+                "event_type": "LEADS_MERGED",
+                "occurred_at": "2026-07-20T16:10:00+00:00",
+                "lineage_version_after": 2,
+                "details": {
+                  "merged_into_lead_reference": "LI-2026-0004",
+                  "reason_code": "BADGE_AND_FORM_SAME_PERSON"
+                }
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "event_type UNKNOWN_EVENT is not a recognised intake event type.",
+              "field": "event_type"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_leads",
+      "goal": "Discovery and the coordinator's inbox view: filter the intake records by state, channel, source campaign code, office receipt window or a normalized key value, so the unprocessed expo scans and unprocessed web forms can be worked separately and a known email, phone, domain or company key can be found.",
+      "behavior": "Read-only. All filters are optional and combine with AND. intake_state accepts one or more of UNPROCESSED, ACTIVE, MERGED, VOID; omitting it returns every state, including MERGED and VOID records. received_from and received_to are inclusive ISO-8601 instants compared against received_at (the office receipt instant, never submitted_at). key_value is matched against the normalized email_key, phone_key, domain_key and company_name_key of each lead; a phone value is normalized to +1 NANP before matching, an email is trimmed and lower-cased, and a website value is reduced to its host. Results are ordered by received_at ascending then lead_reference and are paginated; page starts at 1, page_size defaults to 50 and is capped at 200. Returns a summary row per lead; use get_lead for keys, consent, lineage and void details.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "One or more of UNPROCESSED, ACTIVE, MERGED, VOID; omit for all states.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "intake_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "WEBSITE_FORM or EXPO_BADGE_SCAN; omit for both.",
+          "nullable": true,
+          "name": "intake_channel",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Current attribution code; leads with no code are excluded.",
+          "nullable": true,
+          "name": "source_campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on received_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on received_at, ISO-8601 with offset.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email, phone, website host or company name matched against normalized keys.",
+          "nullable": true,
+          "name": "key_value",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Rows per page, default 50, maximum 200.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "leads": [
+              {
+                "lead_reference": "LI-2026-0007",
+                "intake_channel": "WEBSITE_FORM",
+                "intake_state": "UNPROCESSED",
+                "source_campaign_code": null,
+                "company_name": "Riverbend Hospitality Group",
+                "contact_name": "Dana Whitfield",
+                "email": "dana@riverbendhospitality.com",
+                "phone": "+15095550142",
+                "received_at": "2026-07-19T14:12:00+00:00",
+                "lineage_version": 1
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 9
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "page_size must be between 1 and 200.",
+              "field": "page_size"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "merge_leads",
+      "goal": "Collapses duplicate intake records into one surviving lead so a restaurant group that submitted both a badge scan and a web form becomes a single case: the survivor keeps its own stable reference, each duplicate becomes MERGED and points at the survivor, blank fields are filled from the duplicates, attribution and per-channel consent are reconciled, and one lineage event records the whole merge.",
+      "behavior": "Preconditions: survivor_lead_reference and every entry of duplicate_lead_references must be existing, distinct references in UNPROCESSED or ACTIVE state; a VOID or already-MERGED reference is refused. At most 3 references in total (survivor plus two duplicates) per call. At least one EMAIL, PHONE or DOMAIN key must match exactly between the survivor and each duplicate unless merge_reason_code is MANUAL_OVERRIDE_WITH_NOTE with a note; a company-name-only match is refused otherwise because two different people at one restaurant group are two leads. Effects: the survivor keeps its reference and its own values where set, filling only blank fields from the duplicates in the order supplied, and keeps its own intake_state — promotion to ACTIVE remains confirm_intake's job, so a merged UNPROCESSED survivor still has to pass the intake-completeness check; state_before_merge records the prior state for the split path. Each duplicate becomes MERGED with merged_into_lead_reference set to the survivor and keeps all of its own values readable. original_source_campaign_code is frozen from the earliest received_at in the merged set and source_campaign_code follows the latest touch among them. For each channel the survivor has no current statement for, the most recent stated statement among the duplicates is carried onto the survivor as a new statement with carried_from_lead_reference set; a channel where the survivor already has a current statement is left untouched. lineage_version increments on the survivor and on every duplicate, and a LEADS_MERGED event naming the survivor, reason code, filled fields, conflicts on already-set survivor fields and carried statement ids is appended to each affected record. Returns the survivor record in the same shape as get_lead plus the merged references. Refuses a self-merge, a repeated duplicate reference, more than 3 references, an unknown reason code, a missing required note, and a company-name-only key match.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The lead whose reference survives; must be UNPROCESSED or ACTIVE.",
+          "name": "survivor_lead_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One or two distinct references to consume into the survivor, from find_duplicate_candidates or list_leads.",
+          "items": {
+            "type": "string"
+          },
+          "name": "duplicate_lead_references",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EVENT_AND_WEB_DUPLICATE, SAME_CONTACT_REPEAT_SUBMISSION, BADGE_AND_FORM_SAME_PERSON or MANUAL_OVERRIDE_WITH_NOTE.",
+          "name": "merge_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why these records are one case; required for MANUAL_OVERRIDE_WITH_NOTE and for any company-name-only match.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0004",
+            "intake_state": "UNPROCESSED",
+            "state_before_merge": "UNPROCESSED",
+            "merged_into_lead_reference": null,
+            "source_campaign_code": "WEB-2026Q3-GENERAL",
+            "original_source_campaign_code": "EXPO-IHE-2026",
+            "merged_lead_references": [
+              "LI-2026-0007"
+            ],
+            "filled_fields": [
+              "contact_title",
+              "interest_note"
+            ],
+            "conflicts": [],
+            "carried_statements": [
+              {
+                "statement_id": "CS-2026-0035",
+                "channel": "PHONE",
+                "status": "GRANTED",
+                "carried_from_lead_reference": "LI-2026-0007"
+              }
+            ],
+            "current_consent": [
+              {
+                "channel": "EMAIL",
+                "status": "GRANTED",
+                "statement_id": "CS-2026-0031",
+                "basis": "EXPO_BADGE_CONSENT_NOTICE",
+                "scope": "EVENT_FOLLOW_UP",
+                "stated_at": "2026-07-15T11:42:00-07:00"
+              },
+              {
+                "channel": "PHONE",
+                "status": "GRANTED",
+                "statement_id": "CS-2026-0035",
+                "basis": "WEB_FORM_CHECKBOX",
+                "scope": "EVENT_FOLLOW_UP",
+                "stated_at": "2026-07-19T07:05:00-07:00"
+              }
+            ],
+            "lineage_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MERGE_KEY_INSUFFICIENT",
+              "message": "Only the company name matches LI-2026-0008; use MANUAL_OVERRIDE_WITH_NOTE with a note to merge on a company-name-only match.",
+              "field": "duplicate_lead_references"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_inquiry",
+      "goal": "Receives one inbound website-form or expo badge-scan submission as a new UNPROCESSED intake record with its own lead reference, normalizes its matching keys, and optionally records the consent outcome the contact stated. Used for the expo scans and weekend web forms that sit unprocessed at the opening instant and for any later arrival.",
+      "behavior": "Creates one lead in state UNPROCESSED with lineage_version 1 and appends an INQUIRY_RECEIVED event. Requires company_name, contact_last_name, an intake_channel, and at least one of email or phone. external_reference is optional for WEBSITE_FORM and required for EXPO_BADGE_SCAN, and is refused when that value is already stored on another lead so the same source submission cannot be imported twice. An EXPO_BADGE_SCAN submitted_at must fall on 2026-07-14 or 2026-07-15 local. received_at defaults to the current instant; a caller-supplied received_at may be backdated for imported expo or weekend submissions but never later than the current instant. submitted_at, when supplied, must not be later than received_at — no tolerance or clock-skew allowance is applied — and is stored as claimed evidence that never overrides received_at. Normalized keys are computed deterministically on write: email_key trimmed and lower-cased, phone_key reduced to digits in +1XXXXXXXXXX (a bare 10-digit NANP number is accepted as +1), domain_key reduced to host only, company_name_key trimmed, whitespace-collapsed, case-folded with a trailing Inc, LLC or Co dropped. The as-submitted values are always retained alongside the keys. source_campaign_code is optional here and must come from get_reference_data; it also sets original_source_campaign_code as the record's first acquisition attribution. Each entry of consent_statements creates the current statement for its channel and may only name a channel the lead actually supplied (EMAIL requires an email, PHONE a phone); stated_at defaults to received_at and cannot be later than the current instant. Returns the created record in the same shape as get_lead. Refuses an unknown campaign code or consent code, a missing company, last name or both contact channels, and a future received_at.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "WEBSITE_FORM or EXPO_BADGE_SCAN.",
+          "name": "intake_channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Company name exactly as submitted.",
+          "name": "company_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Contact family name as submitted.",
+          "name": "contact_last_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact given name as submitted.",
+          "nullable": true,
+          "name": "contact_first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Contact job title as submitted.",
+          "nullable": true,
+          "name": "contact_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Email as submitted; required unless a phone is supplied.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Phone in any common US format; required unless an email is supplied.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Website as submitted; scheme and path are allowed and stripped from the key.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Submitted city.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Submitted state or province code, e.g. WA.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Submitted postal code.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the contact is interested in.",
+          "nullable": true,
+          "name": "interest_note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Source form submission id or badge/scan id; required for EXPO_BADGE_SCAN and refused when already stored on another lead.",
+          "nullable": true,
+          "name": "external_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Office ingestion instant, ISO-8601 with offset; defaults to the current instant, may be backdated, never in the future.",
+          "nullable": true,
+          "name": "received_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the source claims the contact submitted, ISO-8601 with offset; must not be later than received_at, and for a badge scan must fall on 14 or 15 July 2026 local.",
+          "nullable": true,
+          "name": "submitted_at",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EXPO-IHE-2026, WEB-2026Q3-GENERAL or WEB-2026Q3-DEMO; also sets original_source_campaign_code.",
+          "nullable": true,
+          "name": "source_campaign_code",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional list of objects with channel (EMAIL or PHONE), status (GRANTED, DECLINED or NOT_STATED), basis (WEB_FORM_CHECKBOX, EXPO_BADGE_CONSENT_NOTICE, VERBAL_AT_BOOTH or CONTACT_WITHDRAWAL), scope (EVENT_FOLLOW_UP or GENERAL) and optional stated_at (ISO-8601 with offset, defaulting to received_at).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "nullable": true,
+          "name": "consent_statements",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0011",
+            "intake_channel": "EXPO_BADGE_SCAN",
+            "intake_state": "UNPROCESSED",
+            "merged_into_lead_reference": null,
+            "source_campaign_code": "EXPO-IHE-2026",
+            "original_source_campaign_code": "EXPO-IHE-2026",
+            "received_at": "2026-07-20T16:00:00+00:00",
+            "submitted_at": "2026-07-15T11:42:00-07:00",
+            "external_reference": "BADGE-2026-4417",
+            "company_name": "Riverbend Hospitality Group",
+            "company_name_key": "riverbend hospitality group",
+            "email_key": "dana@riverbendhospitality.com",
+            "phone_key": "+15095550142",
+            "domain_key": "riverbendhospitality.com",
+            "current_consent": [
+              {
+                "channel": "EMAIL",
+                "status": "GRANTED",
+                "statement_id": "CS-2026-0031",
+                "basis": "EXPO_BADGE_CONSENT_NOTICE",
+                "scope": "EVENT_FOLLOW_UP",
+                "stated_at": "2026-07-15T11:42:00-07:00"
+              }
+            ],
+            "lineage_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUBMITTED_AFTER_RECEIVED",
+              "message": "submitted_at 2026-07-20T18:00:00+00:00 is later than received_at 2026-07-20T16:00:00+00:00.",
+              "field": "submitted_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_source_campaign",
+      "goal": "Sets or supersedes the source campaign code on a live lead — the attribution the coordinator captured at intake and the code the rep later passes to CampaignRoster — with a basis and an appended event, correcting a wrongly captured code without rewriting history.",
+      "behavior": "Allowed only on UNPROCESSED and ACTIVE leads; a MERGED record must be split first and a VOID record restored first. The code must exist in get_reference_data; code validity windows are informational and never block attribution. Setting a code on a lead that has none also sets original_source_campaign_code; when the lead already has an original code, the supersede leaves original_source_campaign_code unchanged and only replaces source_campaign_code. Repeating the currently stored code is refused as no change. A basis from get_reference_data is required (FORM_SOURCE_FIELD, BADGE_SCAN_EVIDENCE, COORDINATOR_REVIEW, CORRECTION) and an optional note is stored. lineage_version increments and a SOURCE_CAMPAIGN_RECORDED event records the prior and new code. Returns the record's attribution fields in the same shape as get_lead. Refuses an unknown code, an unknown basis, a MERGED or VOID record and an unchanged code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the UNPROCESSED or ACTIVE lead to attribute.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EXPO-IHE-2026, WEB-2026Q3-GENERAL or WEB-2026Q3-DEMO; validity windows are informational and never block attribution.",
+          "name": "source_campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "FORM_SOURCE_FIELD, BADGE_SCAN_EVIDENCE, COORDINATOR_REVIEW or CORRECTION.",
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why this code, especially when superseding a previously recorded one.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0007",
+            "intake_state": "UNPROCESSED",
+            "source_campaign_code": "WEB-2026Q3-DEMO",
+            "original_source_campaign_code": "WEB-2026Q3-GENERAL",
+            "lineage_version": 2,
+            "last_event": {
+              "event_type": "SOURCE_CAMPAIGN_RECORDED",
+              "previous_code": "WEB-2026Q3-GENERAL",
+              "new_code": "WEB-2026Q3-DEMO",
+              "basis": "CORRECTION",
+              "occurred_at": "2026-07-20T16:30:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "UNKNOWN_CODE",
+              "message": "source_campaign_code WEB-2026Q2-GENERAL is not in the reference catalog.",
+              "field": "source_campaign_code"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_stated_consent",
+      "goal": "Records what the contact stated at intake for one channel, superseding any earlier statement for that channel while keeping the superseded statement readable, so the rep can read contactability and CampaignRoster can enroll the contact under the intake evidence. It records evidence only and never changes campaign consent.",
+      "behavior": "Allowed only on UNPROCESSED and ACTIVE leads; a MERGED record must be split first and a VOID record restored first. The channel must be one the lead actually supplied: EMAIL requires an email on the record and PHONE a phone. The new statement becomes current for that channel with status GRANTED, DECLINED or NOT_STATED, basis WEB_FORM_CHECKBOX, EXPO_BADGE_CONSENT_NOTICE, VERBAL_AT_BOOTH or CONTACT_WITHDRAWAL, and scope EVENT_FOLLOW_UP or GENERAL; any prior current statement for that channel keeps is_current false, gains the new statement id as its superseding reference and stays in consent_history. CONTACT_WITHDRAWAL may set DECLINED over a prior GRANTED. stated_at defaults to the current instant and may be backdated to the instant the contact spoke but never later than the current instant; recorded_at is always the current clock. lineage_version increments and a CONSENT_RECORDED event records the channel, status, prior statement id and the reason. This call does not cancel any appointment and does not alter CampaignRoster consent; a booking already made stands, and the rep must read the current statement to see a withdrawal. Returns the channel's current statement and the superseded statement id in the same shape as get_lead. Refuses an unknown status, basis or scope, a channel the lead did not supply, and a MERGED or VOID record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the UNPROCESSED or ACTIVE lead whose consent is recorded.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EMAIL or PHONE; the lead must have supplied that contact value.",
+          "name": "channel",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GRANTED, DECLINED or NOT_STATED.",
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WEB_FORM_CHECKBOX, EXPO_BADGE_CONSENT_NOTICE, VERBAL_AT_BOOTH or CONTACT_WITHDRAWAL.",
+          "name": "basis",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EVENT_FOLLOW_UP or GENERAL.",
+          "name": "scope",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instant the contact made the statement, ISO-8601 with offset; defaults to the current instant and is never in the future.",
+          "nullable": true,
+          "name": "stated_at",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0007",
+            "current_statement": {
+              "statement_id": "CS-2026-0034",
+              "channel": "EMAIL",
+              "status": "GRANTED",
+              "basis": "WEB_FORM_CHECKBOX",
+              "scope": "EVENT_FOLLOW_UP",
+              "stated_at": "2026-07-19T07:05:00-07:00",
+              "recorded_at": "2026-07-20T16:32:00+00:00",
+              "supersedes_statement_id": "CS-2026-0031",
+              "carried_from_lead_reference": null,
+              "is_current": true
+            },
+            "superseded_statement_id": "CS-2026-0031",
+            "lineage_version": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CHANNEL_NOT_SUPPLIED",
+              "message": "Lead LI-2026-0009 has no phone number, so PHONE consent cannot be recorded.",
+              "field": "channel"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "restore_inquiry",
+      "goal": "Reverses a wrong void — an inquiry dismissed as spam that turned out to be a real restaurant — by returning it to the state it held before voiding while keeping the void entry and its evidence readable.",
+      "behavior": "The lead must be in VOID state; any other state is refused. On success intake_state returns to state_before_merge (UNPROCESSED or ACTIVE as it was when voided), void.restored_at is set to the current clock while void_reason_code, note and voided_at remain readable, lineage_version increments, and an INQUIRY_RESTORED event is appended with the reason code and note. Consent statements and all submitted values are untouched. A restore_reason_code from get_reference_data is required (WRONG_VOID, SPAM_MISJUDGED, RESTORED_BY_REQUEST or OTHER_WITH_NOTE) with a note required for OTHER_WITH_NOTE. Returns the restored record in the same shape as get_lead. Refuses a record that is not void and an unknown reason code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the VOID record to restore.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_VOID, SPAM_MISJUDGED, RESTORED_BY_REQUEST or OTHER_WITH_NOTE.",
+          "name": "restore_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the void was wrong; required when the reason code requires a note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0013",
+            "intake_state": "UNPROCESSED",
+            "void": {
+              "void_reason_code": "SPAM_OR_BOT",
+              "note": "Automated form submission, no matching company record.",
+              "voided_at": "2026-07-20T16:24:00+00:00",
+              "restored_at": "2026-07-20T16:40:00+00:00"
+            },
+            "lineage_version": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_NOT_VOID",
+              "message": "Lead LI-2026-0004 is UNPROCESSED, not VOID; nothing to restore.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "split_merged_lead",
+      "goal": "Correction path for a wrong merge: restores one MERGED record to the state it held before the merge with its own reference, unwinds the values and consent statements carried from it onto the survivor, re-derives the survivor's attribution, and appends a split event so both records stay inspectable.",
+      "behavior": "lead_reference must be in MERGED state; an UNPROCESSED, ACTIVE or VOID record is refused. On success the restored record returns to its state_before_merge with merged_into_lead_reference cleared and keeps all of its own values; the survivor loses exactly the blank fields that were filled from this record and the statements carried from it, those carried statements are withdrawn and stop being current, and the survivor's source_campaign_code and original_source_campaign_code are re-derived from the records that remain in the merged set. Both records increment lineage_version and a LEAD_SPLIT event naming the survivor, reason code, unwound fields and withdrawn statement ids is appended to each. A split_reason_code from get_reference_data is required, with a note required for OTHER_WITH_NOTE. A survivor left ACTIVE by an earlier confirm_intake stays ACTIVE; splitting does not deactivate it, and a downstream member holding the survivor's stored lineage_version detects the change. Changing which reference survives is done by splitting and then calling merge_leads with a different survivor, which leaves the previously surviving reference MERGED and therefore no longer a current case. Returns the restored record and the survivor record in the same shape as get_lead. Refuses a record that was never merged and an unknown reason code.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the MERGED record to restore, from get_lead merged_children or list_leads filtered to intake_state MERGED.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "WRONG_DUPLICATE_MERGED, WRONG_SURVIVOR_CHOSEN, MERGED_IN_ERROR or OTHER_WITH_NOTE.",
+          "name": "split_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the merge was wrong; required when the reason code requires a note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "restored_lead": {
+              "lead_reference": "LI-2026-0007",
+              "intake_state": "UNPROCESSED",
+              "merged_into_lead_reference": null,
+              "source_campaign_code": "WEB-2026Q3-GENERAL",
+              "original_source_campaign_code": "WEB-2026Q3-GENERAL",
+              "lineage_version": 3
+            },
+            "survivor_lead": {
+              "lead_reference": "LI-2026-0004",
+              "intake_state": "UNPROCESSED",
+              "source_campaign_code": "EXPO-IHE-2026",
+              "original_source_campaign_code": "EXPO-IHE-2026",
+              "unwound_fields": [
+                "contact_title",
+                "interest_note"
+              ],
+              "withdrawn_statement_ids": [
+                "CS-2026-0035"
+              ],
+              "current_consent": [
+                {
+                  "channel": "PHONE",
+                  "status": "NOT_STATED",
+                  "statement_id": null,
+                  "basis": null,
+                  "scope": null,
+                  "stated_at": null
+                }
+              ],
+              "lineage_version": 3
+            },
+            "split_event": {
+              "event_type": "LEAD_SPLIT",
+              "reason_code": "WRONG_SURVIVOR_CHOSEN",
+              "occurred_at": "2026-07-20T16:20:00+00:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_NOT_MERGED",
+              "message": "Lead LI-2026-0011 is UNPROCESSED, not MERGED; nothing to split.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_inquiry",
+      "goal": "Retires an inquiry that should never become a case — spam, a test submission, a vendor solicitation or a contact who asked to be removed — while keeping the record and its evidence readable and reversible, so LeadDesk never sees it as a live case.",
+      "behavior": "The lead must be UNPROCESSED or ACTIVE and not already VOID. A record that still has MERGED children pointing at it is refused because voiding would orphan them; the children must be split first. On success intake_state becomes VOID, state_before_merge records the prior state for restore_inquiry, the void object records void_reason_code, note and voided_at from the current clock, lineage_version increments, and an INQUIRY_VOIDED event is appended. All as-submitted values, consent statements and prior lineage stay readable through get_lead, and the reference is never reused. A void_reason_code from get_reference_data is required, with a note required for OTHER_WITH_NOTE. Voiding does not by itself retract a consent statement already recorded; it only makes the record ineligible downstream. Returns the voided record in the same shape as get_lead. Refuses an already-void record and a record with merged children.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Reference of the UNPROCESSED or ACTIVE lead to void.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SPAM_OR_BOT, TEST_SUBMISSION, VENDOR_SOLICITATION, INCOMPLETE_CONTACT_DETAILS, CONTACT_REQUESTED_REMOVAL or OTHER_WITH_NOTE.",
+          "name": "void_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supporting detail; required when the reason code requires a note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LI-2026-0013",
+            "intake_state": "VOID",
+            "void": {
+              "void_reason_code": "SPAM_OR_BOT",
+              "note": "Automated form submission, no matching company record.",
+              "voided_at": "2026-07-20T16:24:00+00:00",
+              "restored_at": null
+            },
+            "lineage_version": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RECORD_HAS_MERGED_CHILDREN",
+              "message": "Lead LI-2026-0004 still has merged records LI-2026-0007; split them before voiding.",
+              "field": "lead_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

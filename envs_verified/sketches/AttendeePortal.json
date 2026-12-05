@@ -1,0 +1,1133 @@
+{
+  "name": "AttendeePortal",
+  "description": "Self-service portal for one invitee to the 2026 Watershed Practice Forum at Kettler Hall, Bloomington: she reads the current published schedule version, registers for a meeting or joins its waitlist, withdraws, corrects her dietary and accessibility declaration, and reads her own registration status.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "InviteeProfile",
+      "role": "The signed-in invitee's own portal account; identity precedes registration, so every registration, statement and status read is filed under this one record and no tool accepts another invitee's reference.",
+      "visibility": "direct",
+      "lifecycle": "Seeded at the opening instant (Maya Ellison, INV-2026-0001, Hoosier Rivers Coalition); read by get_profile, changed by update_profile; never created, closed or deleted by any tool.",
+      "fields": [
+        {
+          "name": "invitee_reference",
+          "type": "string",
+          "description": "Portal-local reference for the signed-in invitee, e.g. INV-2026-0001; fixed at seed and never a parameter of any tool."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Her name as shown in her own portal; replaced by update_profile."
+        },
+        {
+          "name": "email",
+          "type": "string",
+          "description": "Her contact email; replaced by update_profile."
+        },
+        {
+          "name": "affiliation",
+          "type": "string",
+          "description": "Her organization or agency; replaced by update_profile."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset of the last profile change; seeded with the opening instant."
+        }
+      ]
+    },
+    {
+      "name": "ScheduleMirror",
+      "role": "Immutable, numbered copy of exactly one SessionBoard published schedule version; it is the portal's only source of meeting kind, local times, room and confirmed places, and the version number a registration must cite.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_schedule_version; read by list_schedule_versions, get_schedule, list_meetings, get_meeting and get_my_registration; the highest version number held is current while earlier versions stay readable as superseded; never edited or deleted. Version 1 (keynote 09:00-10:00 and roundtable 12:30-13:30 on 7 August, no room pinned) is seeded.",
+      "fields": [
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "The shared schedule version number; unique, strictly increasing, never reused."
+        },
+        {
+          "name": "published_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset at which the program manager published this version; never later than current_time when imported."
+        },
+        {
+          "name": "is_current",
+          "type": "boolean",
+          "description": "Derived: true only for the highest version_number held by the portal."
+        },
+        {
+          "name": "meetings",
+          "type": "array",
+          "description": "Meeting objects carried by the version: session_reference (string), kind (KEYNOTE|ROUNDTABLE|BRIEFING), local_start and local_end (ISO-8601 with the America/Indiana/Indianapolis offset, e.g. 2026-08-07T09:00:00-04:00), room_name (string or null while no room booking is pinned), room_booking_reference (string or null), confirmed_places (integer or null), status (SCHEDULED|CANCELLED)."
+        }
+      ]
+    },
+    {
+      "name": "AvailabilityRead",
+      "role": "Mirror of the registration coordinator's roster fact for one session reference; the governing read (latest as_of for that session) is the only thing a registration decision may use, and no place or position is ever estimated beyond it.",
+      "visibility": "indirect",
+      "lifecycle": "Created by import_availability_read; observed through get_meeting, list_meetings and the outcome of register_for_meeting; a newer read governs later decisions while older reads are retained for audit only. Opening reads: keynote places 40, confirmed 0, held 0, waitlist open false; roundtable places 20, confirmed 18, held 2, waitlist open true, both as of 2026-07-20T10:00:00-04:00.",
+      "fields": [
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The session this roster fact covers; must appear in the current published schedule version."
+        },
+        {
+          "name": "places",
+          "type": "integer",
+          "description": "Total places the coordinator states for the session, e.g. 40 for the auditorium keynote block and 20 for Room 214."
+        },
+        {
+          "name": "confirmed_count",
+          "type": "integer",
+          "description": "Participants the coordinator states as already confirmed, e.g. 18 for the roundtable."
+        },
+        {
+          "name": "held_count",
+          "type": "integer",
+          "description": "Places withheld from invitee registration (speaker and panelist places), e.g. 2 for the roundtable."
+        },
+        {
+          "name": "waitlist_count",
+          "type": "integer",
+          "description": "Number of invitees the coordinator states are waitlisted at the as_of instant."
+        },
+        {
+          "name": "registration_open",
+          "type": "boolean",
+          "description": "Whether the coordinator currently accepts registrations for the session."
+        },
+        {
+          "name": "waitlist_open",
+          "type": "boolean",
+          "description": "Whether the coordinator currently accepts waitlist joins for the session."
+        },
+        {
+          "name": "as_of",
+          "type": "string",
+          "description": "ISO-8601 instant with offset at which the coordinator stated the fact; strictly later than the previous read for the same session and never later than current_time."
+        },
+        {
+          "name": "source_roster_reference",
+          "type": "string",
+          "description": "Opaque reference to the coordinator's roster or headcount confirmation this read mirrors, e.g. GL-ROSTER-2026-0720-02."
+        },
+        {
+          "name": "waitlist_position",
+          "type": "integer",
+          "description": "The signed-in invitee's 1-based waitlist position for this session when the coordinator's read states it, otherwise null; copied onto her active WAITLISTED registration."
+        }
+      ]
+    },
+    {
+      "name": "Registration",
+      "role": "The invitee's own registration for one session — the record her status read, her withdrawal and her statement corrections act on, and the only place her CONFIRMED/WAITLISTED/WITHDRAWN standing exists.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_for_meeting as CONFIRMED or WAITLISTED together with statement version 1; its waitlist_position may later be filled by import_availability_read; ended terminally by withdraw_registration; read by list_my_registrations and get_my_registration. At most one active registration per session; a registration after withdrawal is a new record with a new reference.",
+      "fields": [
+        {
+          "name": "registration_reference",
+          "type": "string",
+          "description": "Portal-local reference, e.g. REG-2026-0001; minted per record, never reused or reopened."
+        },
+        {
+          "name": "invitee_reference",
+          "type": "string",
+          "description": "The signed-in invitee the registration belongs to; always INV-2026-0001 in this portal."
+        },
+        {
+          "name": "session_reference",
+          "type": "string",
+          "description": "The session registered for, as published in the schedule mirror."
+        },
+        {
+          "name": "schedule_version_number",
+          "type": "integer",
+          "description": "The schedule version that was current when she registered; frozen at creation and never rewritten by later versions."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local closed set: CONFIRMED, WAITLISTED, WITHDRAWN."
+        },
+        {
+          "name": "waitlist_position",
+          "type": "integer",
+          "description": "1-based position while WAITLISTED, present only when a governing availability read states it; otherwise null. Always null when CONFIRMED or WITHDRAWN."
+        },
+        {
+          "name": "registered_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset of the registration, taken from current_time."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO-8601 instant of the withdrawal, taken from current_time; null unless WITHDRAWN."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "SCHEDULE_CONFLICT, MEETING_CANCELLED or NO_LONGER_ATTENDING when supplied on withdrawal; null otherwise."
+        },
+        {
+          "name": "current_statement_version",
+          "type": "integer",
+          "description": "Version number of the live dietary/accessibility declaration; bumped by record_statement, frozen once the registration is withdrawn."
+        }
+      ]
+    },
+    {
+      "name": "StatementVersion",
+      "role": "Numbered dietary and accessibility declaration bound to one registration; the current version is what the invitee sees and what the registration coordinator's participant list carries, and earlier versions stay readable after a correction.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created with the registration by register_for_meeting; each record_statement call appends the next version and marks the previous one superseded; never deleted, and never written for a withdrawn registration.",
+      "fields": [
+        {
+          "name": "registration_reference",
+          "type": "string",
+          "description": "The registration this declaration belongs to."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "1 for the declaration captured at registration, incremented by each correction."
+        },
+        {
+          "name": "dietary_code",
+          "type": "string",
+          "description": "Exactly one of NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE; matched case-sensitively with no normalization."
+        },
+        {
+          "name": "accessibility_code",
+          "type": "string",
+          "description": "Exactly one of NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER; matched case-sensitively with no normalization."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO-8601 instant with offset at which this version was recorded, taken from current_time."
+        },
+        {
+          "name": "superseded_by_version",
+          "type": "integer",
+          "description": "Version number that replaced this one; null while this version is current."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "get_meeting",
+      "goal": "Returns one meeting by session reference with its current published time, room, confirmed places, governing availability arithmetic and her own standing, so she can re-read the facts before registering, withdrawing or correcting her declaration.",
+      "behavior": "Resolves the session_reference in the current published version; a reference not in the current version is refused with UNKNOWN_SESSION. Returns the meeting fields from the current version, availability from the latest AvailabilityRead for that session (null when none exists; open_places computed, never stored), my_registration as the active CONFIRMED or WAITLISTED registration or null, and versions_where_meeting_appears listing every mirrored version number that carries the session. A CANCELLED meeting is returned with status CANCELLED. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session reference as listed by list_meetings, e.g. WPF-RT-01.",
+          "name": "session_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "WPF-KEY-01",
+            "schedule_version_number": 1,
+            "kind": "KEYNOTE",
+            "local_start": "2026-08-07T09:00:00-04:00",
+            "local_end": "2026-08-07T10:00:00-04:00",
+            "room_name": null,
+            "room_booking_reference": null,
+            "confirmed_places": 40,
+            "status": "SCHEDULED",
+            "availability": {
+              "as_of": "2026-07-20T10:00:00-04:00",
+              "places": 40,
+              "confirmed_count": 0,
+              "held_count": 0,
+              "open_places": 40,
+              "waitlist_count": 0,
+              "waitlist_position": null,
+              "registration_open": true,
+              "waitlist_open": false,
+              "source_roster_reference": "GL-ROSTER-2026-0720-01"
+            },
+            "my_registration": null,
+            "versions_where_meeting_appears": [
+              1
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "UNKNOWN_SESSION",
+            "error_description": "Session reference WPF-XX-99 is not in the current published schedule version.",
+            "field": "session_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_registration",
+      "goal": "Returns one of her own registrations in full - status, waitlist position, the meeting she registered under, the meeting as now published, and her current declaration - so she can verify her standing after registering, withdrawing or correcting a code.",
+      "behavior": "Requires a registration of the signed-in invitee (UNKNOWN_REGISTRATION). Returns the registration fields, the meeting snapshot as published in her cited schedule_version_number, the meeting as published in the current version (null when the current version no longer lists the session), a meeting_changed flag as in list_my_registrations, the governing availability read for the session summarised (as_of, places, confirmed_count, held_count, open_places, waitlist_count, waitlist_position, registration_open, waitlist_open) or null when none exists, and her current statement plus statement_version_count. A WITHDRAWN registration stays readable with its terminal status. Never changes state, so reading never advances or persists a waitlist position.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Her registration, from register_for_meeting or list_my_registrations, e.g. REG-2026-0001.",
+          "name": "registration_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-0001",
+            "invitee_reference": "INV-2026-0001",
+            "session_reference": "WPF-RT-01",
+            "status": "WAITLISTED",
+            "waitlist_position": null,
+            "registered_at": "2026-07-20T10:14:00-04:00",
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "registered_under": {
+              "version_number": 1,
+              "published_at": "2026-07-18T16:00:00-04:00",
+              "kind": "ROUNDTABLE",
+              "local_start": "2026-08-07T12:30:00-04:00",
+              "local_end": "2026-08-07T13:30:00-04:00",
+              "room_name": null
+            },
+            "current_meeting": {
+              "version_number": 1,
+              "kind": "ROUNDTABLE",
+              "local_start": "2026-08-07T12:30:00-04:00",
+              "local_end": "2026-08-07T13:30:00-04:00",
+              "room_name": null,
+              "room_booking_reference": null,
+              "meeting_status": "SCHEDULED"
+            },
+            "meeting_changed": false,
+            "availability": {
+              "as_of": "2026-07-20T10:00:00-04:00",
+              "places": 20,
+              "confirmed_count": 18,
+              "held_count": 2,
+              "open_places": 0,
+              "waitlist_count": 3,
+              "waitlist_position": null,
+              "registration_open": true,
+              "waitlist_open": true
+            },
+            "statement": {
+              "version_number": 1,
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "NONE",
+              "recorded_at": "2026-07-20T10:14:00-04:00",
+              "superseded_by_version": null
+            },
+            "statement_version_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "UNKNOWN_REGISTRATION",
+            "error_description": "Registration REG-2026-9999 does not exist for this invitee.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_profile",
+      "goal": "Shows the signed-in invitee her own account details (reference, name, email, affiliation) so she can confirm the identity every registration is filed under before acting.",
+      "behavior": "Returns the single InviteeProfile of the signed-in invitee. Takes no identifier: the invitee is fixed by the session and no other invitee's profile is reachable. Never changes state.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitee_reference": "INV-2026-0001",
+            "display_name": "Maya Ellison",
+            "email": "m.ellison@hoosierrivers.org",
+            "affiliation": "Hoosier Rivers Coalition",
+            "updated_at": "2026-07-20T10:00:00-04:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Serves the closed catalogues the portal enforces (meeting kinds, dietary and accessibility codes, registration statuses, withdrawal reasons, refusal reasons) plus the forum dates and time zone, so the invitee can see the exact accepted spellings before registering or correcting a declaration.",
+      "behavior": "Pure read of fixed catalogues; no state change and no parameters. Codes are returned exactly as matched: case-sensitive, with no aliases or normalization.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "time_zone": "America/Indiana/Indianapolis",
+            "utc_offset": "-04:00",
+            "forum_dates": [
+              "2026-08-06",
+              "2026-08-07"
+            ],
+            "meeting_kinds": [
+              "KEYNOTE",
+              "ROUNDTABLE",
+              "BRIEFING"
+            ],
+            "dietary_codes": [
+              "NONE",
+              "VEGETARIAN",
+              "VEGAN",
+              "GLUTEN_FREE",
+              "NUT_FREE"
+            ],
+            "accessibility_codes": [
+              "NONE",
+              "STEP_FREE",
+              "WHEELCHAIR_SPACE",
+              "SIGN_INTERPRETER"
+            ],
+            "registration_statuses": [
+              "CONFIRMED",
+              "WAITLISTED",
+              "WITHDRAWN"
+            ],
+            "withdrawal_reasons": [
+              "SCHEDULE_CONFLICT",
+              "MEETING_CANCELLED",
+              "NO_LONGER_ATTENDING"
+            ],
+            "registration_refusal_reasons": [
+              "NO_PLACES_NO_WAITLIST",
+              "REGISTRATION_CLOSED",
+              "NO_AVAILABILITY_READ",
+              "UNKNOWN_SESSION",
+              "SUPERSEDED_SCHEDULE_VERSION",
+              "INVALID_CODE",
+              "DUPLICATE_REGISTRATION",
+              "MEETING_CANCELLED"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_schedule",
+      "goal": "Returns one mirrored published schedule version in full - the meetings with their session reference, kind, local times, room and confirmed places - and is the read the invitee uses to obtain the version number and session reference she must cite when registering.",
+      "behavior": "With no version_number, returns the current version. With a version_number, returns that version and flags is_current false when a later version is held. An unknown version number is refused with UNKNOWN_SCHEDULE_VERSION. Rooms and room_booking_reference are null for meetings the program manager published with nothing pinned. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Schedule version to read; omit for the current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 1,
+            "published_at": "2026-07-18T16:00:00-04:00",
+            "is_current": true,
+            "meetings": [
+              {
+                "session_reference": "WPF-KEY-01",
+                "kind": "KEYNOTE",
+                "local_start": "2026-08-07T09:00:00-04:00",
+                "local_end": "2026-08-07T10:00:00-04:00",
+                "room_name": null,
+                "room_booking_reference": null,
+                "confirmed_places": 40,
+                "status": "SCHEDULED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "UNKNOWN_SCHEDULE_VERSION",
+            "error_description": "No mirrored schedule version 9 exists.",
+            "field": "version_number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_statement_history",
+      "goal": "Lists every dietary and accessibility declaration recorded on one of her registrations in version order, so she can confirm that a correction replaced the earlier codes without erasing them.",
+      "behavior": "Requires a registration of the signed-in invitee (UNKNOWN_REGISTRATION). Returns all StatementVersions for that registration oldest first, each with its recorded instant and superseded_by_version, plus current_version_number. Works for withdrawn registrations too, since their statements remain readable. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Her registration whose declarations to list, e.g. REG-2026-0001.",
+          "name": "registration_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-0001",
+            "current_version_number": 2,
+            "statements": [
+              {
+                "version_number": 1,
+                "dietary_code": "VEGETARIAN",
+                "accessibility_code": "NONE",
+                "recorded_at": "2026-07-20T10:14:00-04:00",
+                "superseded_by_version": 2
+              },
+              {
+                "version_number": 2,
+                "dietary_code": "VEGAN",
+                "accessibility_code": "STEP_FREE",
+                "recorded_at": "2026-07-22T11:40:00-04:00",
+                "superseded_by_version": null
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 404,
+            "error": "UNKNOWN_REGISTRATION",
+            "error_description": "Registration REG-2026-9999 does not exist for this invitee.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_availability_read",
+      "goal": "Records the registration coordinator's current roster fact for one session so the invitee's registration decisions use the coordinator's places, confirmed and held counts and waitlist state rather than any portal estimate.",
+      "behavior": "Stores a new AvailabilityRead that becomes the governing read for that session_reference. Refused without storing anything when: the session_reference is not in the current published version (UNKNOWN_SESSION); as_of is not later than the latest read for that session (STALE_AVAILABILITY_READ); as_of is later than current_time (AS_OF_IN_FUTURE); confirmed_count + held_count exceeds places, or any count is negative (INCONSISTENT_COUNTS); or places exceeds the confirmed_places the current version publishes for that session (PLACES_EXCEED_SCHEDULE_CAPACITY). waitlist_position, when supplied, must be at least 1 (INVALID_CODE). A later read never rewrites an existing registration status; if it states a waitlist_position for a session where the invitee has an active WAITLISTED registration, that position is copied onto her registration. Returns the stored read plus the derived open_places.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session the fact covers, as published in the current version.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Total places stated; not more than the current version's confirmed_places.",
+          "name": "places",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Participants stated as already confirmed.",
+          "name": "confirmed_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Places withheld from invitee registration (speaker, panelists).",
+          "name": "held_count",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Invitees stated as waitlisted.",
+          "name": "waitlist_count",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether registrations are currently accepted.",
+          "name": "registration_open",
+          "required": true
+        },
+        {
+          "type": "boolean",
+          "description": "Whether waitlist joins are currently accepted.",
+          "name": "waitlist_open",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with offset of the coordinator's statement; later than the previous read for this session and not later than the current instant.",
+          "format": "date-time",
+          "name": "as_of",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The coordinator's roster or headcount reference, e.g. GL-ROSTER-2026-0720-02.",
+          "name": "source_roster_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Her 1-based waitlist position when the coordinator states it.",
+          "nullable": true,
+          "name": "waitlist_position",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "session_reference": "WPF-RT-01",
+            "as_of": "2026-07-24T09:00:00-04:00",
+            "places": 20,
+            "confirmed_count": 18,
+            "held_count": 2,
+            "open_places": 0,
+            "waitlist_count": 4,
+            "waitlist_position": 5,
+            "registration_open": true,
+            "waitlist_open": true,
+            "source_roster_reference": "GL-ROSTER-2026-0724-01",
+            "superseded_as_of": "2026-07-20T10:00:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "STALE_AVAILABILITY_READ",
+            "error_description": "as_of must be later than the latest read for this session (2026-07-20T10:00:00-04:00).",
+            "field": "as_of"
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_schedule_version",
+      "goal": "Records a program manager's published SessionBoard schedule version as an immutable mirror so the invitee can read that exact version and cite its number when registering.",
+      "behavior": "Accepts the version number, its published instant and every meeting the version carries, and stores a new immutable ScheduleMirror that becomes current. Refused without storing anything when: the version_number is already mirrored (DUPLICATE_SCHEDULE_VERSION); published_at is later than current_time (PUBLISHED_AT_IN_FUTURE); a kind is outside KEYNOTE/ROUNDTABLE/BRIEFING or a meeting status outside SCHEDULED/CANCELLED (INVALID_CODE); local_end is not after local_start (INVALID_MEETING_WINDOW); or the same session_reference appears twice in the payload with a conflicting kind, time or room (CONFLICTING_SESSION_ENTRY). confirmed_places may be null when the version states none. The mirrored meetings are never edited afterwards; a change arrives as a new version number. Returns the stored version in the same shape as get_schedule.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Published version number; must not already be mirrored.",
+          "name": "version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with offset when it was published; not later than the current instant.",
+          "format": "date-time",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Objects with session_reference, kind (KEYNOTE|ROUNDTABLE|BRIEFING), local_start and local_end (ISO-8601 with offset, end after start), optional room_name, room_booking_reference, confirmed_places and status (SCHEDULED|CANCELLED, default SCHEDULED).",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "meetings",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "version_number": 2,
+            "published_at": "2026-07-28T14:30:00-04:00",
+            "is_current": true,
+            "meetings": [
+              {
+                "session_reference": "WPF-KEY-01",
+                "kind": "KEYNOTE",
+                "local_start": "2026-08-07T09:00:00-04:00",
+                "local_end": "2026-08-07T10:00:00-04:00",
+                "room_name": "Kettler Auditorium",
+                "room_booking_reference": "VB-2026-0007",
+                "confirmed_places": 40,
+                "status": "SCHEDULED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "DUPLICATE_SCHEDULE_VERSION",
+            "error_description": "Schedule version 1 is already mirrored.",
+            "field": "version_number"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_meetings",
+      "goal": "Lists the meetings of a published schedule version together with the governing availability read for each, so the invitee can see where a place is open, where only the waitlist is open, and what she already holds.",
+      "behavior": "Defaults to the current version. Each row carries the meeting fields plus an availability object built from the latest AvailabilityRead for that session_reference (open_places = places - confirmed_count - held_count, computed and never stored) and my_registration summarising her active registration for that session, or null. availability is null when no read exists for the session. Paginated with page defaults to 1 and page_size defaults to 50. An unknown version_number is refused with UNKNOWN_SCHEDULE_VERSION. Never changes state.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version whose meetings to list; omit for the current version.",
+          "nullable": true,
+          "name": "version_number",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page from 1 to 100; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 2,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "has_more_items": false
+            },
+            "meetings": [
+              {
+                "session_reference": "WPF-RT-01",
+                "kind": "ROUNDTABLE",
+                "local_start": "2026-08-07T12:30:00-04:00",
+                "local_end": "2026-08-07T13:30:00-04:00",
+                "room_name": null,
+                "room_booking_reference": null,
+                "confirmed_places": 20,
+                "status": "SCHEDULED",
+                "availability": {
+                  "as_of": "2026-07-20T10:00:00-04:00",
+                  "places": 20,
+                  "confirmed_count": 18,
+                  "held_count": 2,
+                  "open_places": 0,
+                  "waitlist_count": 3,
+                  "waitlist_position": null,
+                  "registration_open": true,
+                  "waitlist_open": true,
+                  "source_roster_reference": "GL-ROSTER-2026-0720-02"
+                },
+                "my_registration": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_registrations",
+      "goal": "Lists the invitee's own registrations with her standing and the meeting's currently published time, room and status beside the schedule version she registered under, so she can see all her commitments in one place.",
+      "behavior": "Returns only the signed-in invitee's registrations; there is no parameter selecting another invitee. Each row carries the registration identity and status, the cited schedule version, the meeting as currently published (kind, local_start, local_end, room_name, meeting_status, current_version_number) resolved from the session_reference in the current version or null when the current version no longer lists it, a meeting_changed flag that is true when the kind, local_start, local_end or room_name differs from what her cited version published or the meeting is CANCELLED, and her current statement codes. By default only CONFIRMED and WAITLISTED rows are returned; include_withdrawn adds the terminal rows. Paginated with page defaults to 1 and page_size defaults to 50.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true, also returns WITHDRAWN registrations; defaults to false.",
+          "name": "include_withdrawn",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page from 1 to 100; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 1,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "has_more_items": false
+            },
+            "registrations": [
+              {
+                "registration_reference": "REG-2026-0001",
+                "session_reference": "WPF-RT-01",
+                "status": "WAITLISTED",
+                "waitlist_position": null,
+                "registered_at": "2026-07-20T10:14:00-04:00",
+                "schedule_version_number": 1,
+                "current_version_number": 1,
+                "current_meeting": {
+                  "kind": "ROUNDTABLE",
+                  "local_start": "2026-08-07T12:30:00-04:00",
+                  "local_end": "2026-08-07T13:30:00-04:00",
+                  "room_name": null,
+                  "meeting_status": "SCHEDULED"
+                },
+                "meeting_changed": false,
+                "statement": {
+                  "version_number": 1,
+                  "dietary_code": "VEGETARIAN",
+                  "accessibility_code": "NONE"
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_schedule_versions",
+      "goal": "Lists every mirrored published schedule version, newest first, so the invitee can see which version is current and which earlier version she registered under.",
+      "behavior": "Reads the ScheduleMirror set; returns rows with the meeting count only (use get_schedule for full meetings). is_current is derived as the highest version_number held. Paginated with page defaults to 1 and page_size defaults to 50; a page beyond the last returns an empty rows array with object_count unchanged.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page from 1 to 100; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "pagination": {
+              "object_count": 2,
+              "page_number": 1,
+              "page_size": 50,
+              "page_count": 1,
+              "has_more_items": false
+            },
+            "schedule_versions": [
+              {
+                "version_number": 2,
+                "published_at": "2026-07-28T14:30:00-04:00",
+                "is_current": true,
+                "meeting_count": 2
+              },
+              {
+                "version_number": 1,
+                "published_at": "2026-07-18T16:00:00-04:00",
+                "is_current": false,
+                "meeting_count": 2
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_statement",
+      "goal": "Records a corrected dietary or accessibility declaration on her active registration as a new numbered statement version, so the coordinator's participant list carries the current codes while the earlier declaration stays readable.",
+      "behavior": "Requires an existing registration of the signed-in invitee (UNKNOWN_REGISTRATION) that is not WITHDRAWN (REGISTRATION_WITHDRAWN - she must register again instead). Both codes must be exact members of their closed sets, matched case-sensitively (INVALID_CODE). Appends StatementVersion n+1 with recorded_at = current_time, marks the previous version superseded_by_version = n+1, points the registration's current_statement_version at the new version and returns it. The dietary and accessibility codes are always written together, so an unchanged code must be restated; the earlier versions are never edited or deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Her active registration, e.g. REG-2026-0001.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE; case-sensitive.",
+          "name": "dietary_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER; case-sensitive.",
+          "name": "accessibility_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-0001",
+            "session_reference": "WPF-RT-01",
+            "status": "WAITLISTED",
+            "statement": {
+              "version_number": 2,
+              "dietary_code": "VEGAN",
+              "accessibility_code": "STEP_FREE",
+              "recorded_at": "2026-07-22T11:40:00-04:00",
+              "superseded_by_version": null
+            },
+            "superseded_statement_version": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "INVALID_CODE",
+            "error_description": "dietary_code must be one of NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE; codes are case-sensitive.",
+            "field": "dietary_code"
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_for_meeting",
+      "goal": "Registers the signed-in invitee for a meeting she found through the published schedule, confirming her when the coordinator's latest roster read shows a free place and waitlisting her when it shows none but the waitlist is open, and captures her dietary and accessibility declaration as statement version 1.",
+      "behavior": "Checks, in order, and refuses without storing anything: session_reference absent from the current published version (UNKNOWN_SESSION); schedule_version_number not the current version (SUPERSEDED_SCHEDULE_VERSION); meeting status CANCELLED in the current version (MEETING_CANCELLED); an existing CONFIRMED or WAITLISTED registration for that session (DUPLICATE_REGISTRATION); no AvailabilityRead for the session (NO_AVAILABILITY_READ); dietary_code or accessibility_code outside its closed set, matched case-sensitively (INVALID_CODE). It then decides from the latest read only: open_places = places - confirmed_count - held_count; open_places > 0 and registration_open -> CONFIRMED; open_places <= 0 and waitlist_open -> WAITLISTED with waitlist_position copied from that read (null when the read states none); open_places > 0 and registration_open false -> REGISTRATION_CLOSED; open_places <= 0 and waitlist_open false -> NO_PLACES_NO_WAITLIST. A registration never changes any count in an AvailabilityRead. On success it mints a new registration_reference, freezes schedule_version_number and registered_at = current_time, and writes StatementVersion 1. A withdrawn registration for the same session does not block a new one.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Session to register for, from list_meetings or get_schedule.",
+          "name": "session_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version she is reading; must be the current one or the request is refused so she re-reads.",
+          "name": "schedule_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of NONE, VEGETARIAN, VEGAN, GLUTEN_FREE, NUT_FREE; case-sensitive.",
+          "name": "dietary_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of NONE, STEP_FREE, WHEELCHAIR_SPACE, SIGN_INTERPRETER; case-sensitive.",
+          "name": "accessibility_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-0001",
+            "session_reference": "WPF-RT-01",
+            "schedule_version_number": 1,
+            "status": "WAITLISTED",
+            "waitlist_position": null,
+            "registered_at": "2026-07-20T10:14:00-04:00",
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "statement": {
+              "version_number": 1,
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "NONE",
+              "recorded_at": "2026-07-20T10:14:00-04:00",
+              "superseded_by_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "NO_PLACES_NO_WAITLIST",
+            "error_description": "No place and no waitlist are open for WPF-RT-01.",
+            "field": "session_reference"
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_profile",
+      "goal": "Lets the invitee correct her own display name, email or affiliation so her registration record and the coordinator's participant list carry accurate contact details.",
+      "behavior": "Replaces only the fields supplied on the signed-in invitee's own profile, stamps updated_at with current_time, and returns the complete profile. Omitting all three fields is refused with NO_FIELDS_TO_UPDATE and changes nothing. An empty display_name or an email without an @ is refused with INVALID_PROFILE_FIELD naming the offending field. Never touches registrations, statements or schedule data.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New full name; must not be blank. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "display_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New contact email; must contain \"@\". Omit to leave unchanged.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New organization or agency; must not be blank. Omit to leave unchanged.",
+          "nullable": true,
+          "name": "affiliation",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "invitee_reference": "INV-2026-0001",
+            "display_name": "Maya Ellison",
+            "email": "m.ellison@hoosierrivers.org",
+            "affiliation": "Hoosier Rivers Coalition",
+            "updated_at": "2026-07-21T09:12:00-04:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 400,
+            "error": "NO_FIELDS_TO_UPDATE",
+            "error_description": "Supply at least one of display_name, email or affiliation."
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_registration",
+      "goal": "Lets the invitee cancel her own active registration, ending that record as WITHDRAWN so her status read reflects she will not attend and a fresh registration is the only way back in.",
+      "behavior": "Requires an existing registration of the signed-in invitee; an unknown reference is refused with UNKNOWN_REGISTRATION and one already WITHDRAWN with ALREADY_WITHDRAWN, neither changing state. Sets status WITHDRAWN, withdrawn_at = current_time and withdrawal_reason to the supplied code or null, leaving the frozen schedule_version_number, registered_at and all StatementVersions readable. It changes no AvailabilityRead, so the coordinator's counts are only refreshed by a new import_availability_read. Returns the complete registration record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Her registration, from register_for_meeting or list_my_registrations.",
+          "name": "registration_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional code, one of SCHEDULE_CONFLICT, MEETING_CANCELLED or NO_LONGER_ATTENDING; omit to record no reason.",
+          "nullable": true,
+          "name": "reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "registration_reference": "REG-2026-0001",
+            "session_reference": "WPF-RT-01",
+            "schedule_version_number": 1,
+            "status": "WITHDRAWN",
+            "waitlist_position": null,
+            "registered_at": "2026-07-20T10:14:00-04:00",
+            "withdrawn_at": "2026-07-30T08:02:00-04:00",
+            "withdrawal_reason": "SCHEDULE_CONFLICT",
+            "statement": {
+              "version_number": 1,
+              "dietary_code": "VEGETARIAN",
+              "accessibility_code": "NONE",
+              "recorded_at": "2026-07-20T10:14:00-04:00",
+              "superseded_by_version": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "status_code": 409,
+            "error": "ALREADY_WITHDRAWN",
+            "error_description": "Registration REG-2026-0001 is already withdrawn.",
+            "field": "registration_reference"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+1. **Direction**
+Build **PayQueue**, the household treasurer's scheduled-payment queue for the Maplewood, Minnesota household: the member that turns a PayeeBook payee reference plus a BillDesk bill reference into a dated one-time or monthly instruction, holds the not-yet-released pending payment, releases it to issue a payment reference and settlement date for AccountLedger to reconcile, and carries the next scheduled amount through reschedule, correction, cancellation and void paths. No gap analysis was performed: the ecosystem member and its responsibility were supplied.
+
+2. **Overview**
+One signed-in operator — the household treasurer — works one queue: (a) record the payee reference and the July Northline Electric bill reference carried from PayeeBook and BillDesk, create a monthly instruction for USD 142.80 on 2026-07-26 from checking ending 2210 citing that bill, and read back the pending payment; (b) release that pending payment so PayQueue returns a payment reference and a settlement date AccountLedger reconciles the cleared debit against; (c) after a revised bill, correct the *next* scheduled amount to USD 151.20 without touching the already-released payment; (d) cancel or void a payment that will not be made. Scope is the instruction, the pending (unreleased) payment, and the released payment record with its settlement expectation; it does **not** own payee identity or funding-account catalogues (PayeeBook), bill amounts and due dates (BillDesk), cleared bank transactions and reconciliation results (AccountLedger), or card statements and disputes (CardBook/CardGuard).
+
+Source grounding: no public API for a household recurring bill-pay scheduler was verifiable from available references, so the recurring-instruction layer is a **simulation adaptation**. The payment-order lifecycle vocabulary, field semantics, effective-date handling, cancellation window and idempotency used here are grounded in the **Modern Treasury API v1 Payment Orders reference** (docs.moderntreasury.com), with settlement timing grounded in **Nacha ACH processing conventions**. Those are reference semantics for this desk, not a claim that a household uses that vendor; the mapping is labelled throughout.
+
+3. **Entities**
+- **PayeeReferenceRecord** (local mirror, not a second payee master): `payee_reference`, `biller_display_name`, `biller_account_number`, `default_funding_account_reference`, `recorded_at`, `source_status` (ACTIVE/ARCHIVED as last read from PayeeBook). Purpose: let an instruction cite a resolvable payee; PayeeBook stays authoritative for identity and archive state.
+- **BillReferenceRecord** (local mirror, not a second bill master): `bill_reference`, `payee_reference`, `amount_due` (USD, two decimals), `due_date` (date), `bill_date`, `is_current_version` (boolean), `source_status` (CURRENT/SUPERSEDED/VOIDED as last read from BillDesk), `recorded_at`. Purpose: the cited bill that sets a first scheduled amount, and the revised bill reference that drives a correction.
+- **FundingAccount** (mirror of PayeeBook's seeded read-only catalog): `funding_account_reference`, `label`, `last4`, `account_type`, `currency` (`USD`), `status` (`ACTIVE`/`INACTIVE`). Only `ACTIVE` entries may fund an instruction or a release.
+- **PaymentInstruction**: `instruction_reference`, `payee_reference`, `funding_account_reference`, `cadence` (`MONTHLY` | `ONE_TIME`), `first_scheduled_date`, `next_scheduled_date`, `next_amount` (USD, two decimals), `currency` (`USD`), `cited_bill_reference` (nullable; the bill used for the amount currently scheduled), `status` (`ACTIVE` | `CANCELLED` | `COMPLETED`), `revision` (integer, starts at 1), `pending_payment_reference` (nullable), `released_payment_count`, `created_at`, `updated_at`, `cancelled_at`, `cancel_reason_code`, `cancel_note`. Owns the schedule and the next scheduled amount; identity of payee and account is cited, never redefined.
+- **PendingPayment**: `pending_payment_reference`, `instruction_reference`, `sequence_number` (1 for the first), `amount`, `currency`, `scheduled_date` (America/Chicago local calendar date = the payment's effective date), `status` (`SCHEDULED` | `RELEASED` | `VOIDED`), `cited_bill_reference` (nullable), `created_at`, `updated_at`, `released_at`, `payment_reference` (nullable), `voided_at`, `void_reason_code`, `void_note`. At most **one** `SCHEDULED` pending payment exists per instruction at a time.
+- **Payment**: `payment_reference`, `pending_payment_reference`, `instruction_reference`, `payee_reference`, `funding_account_reference`, `amount`, `currency`, `effective_date` (the scheduled date the payment was submitted for), `released_at` (UTC instant) and `released_local_at`, `settlement_date` (date; the expectation AccountLedger reconciles against), `status` (`RELEASED`). PayQueue never marks a payment cleared or settled — AccountLedger owns that.
+- **InstructionEvent** (append-only): `event_reference`, `instruction_reference`, `pending_payment_reference` (nullable), `payment_reference` (nullable), `event_type` (`INSTRUCTION_CREATED`, `PENDING_PAYMENT_SCHEDULED`, `PENDING_PAYMENT_RESCHEDULED`, `NEXT_AMOUNT_CORRECTED`, `PENDING_PAYMENT_VOIDED`, `PENDING_PAYMENT_RELEASED`, `PAYMENT_RECORDED`, `NEXT_CYCLE_SCHEDULED`, `INSTRUCTION_CANCELLED`), `changed_fields`, `prior_values`, `new_values`, `reason_code`, `note`, `occurred_at`.
+
+Amounts are USD with exactly two fractional digits as decimal strings (`"142.80"`, `"151.20"`), matching the BillDesk `amount_due` they copy; no float arithmetic. (Modern Treasury represents `amount` as an integer in minor units — 14280 for USD 142.80 — so any conversion must be exact; the source convention is recorded here only as contrast.) Dates are `YYYY-MM-DD` in America/Chicago; instants are ISO 8601 UTC.
+
+4. **Tools** (18; local names and signatures are Draft's to settle)
+Mirror and discovery
+- **get_reference_data** — returns cadences, instruction/pending statuses, reason-code catalogs, currency, the mirrored ACTIVE funding-account catalog, and the release/settlement convention. No parameters.
+- **record_payee_reference** — mirror the PayeeBook facts an instruction needs (`payee_reference`, `biller_display_name`, `biller_account_number`, `default_funding_account_reference`, `source_status`). Refuses an unknown/blank reference; re-recording the same reference updates the mirror only.
+- **record_bill_reference** — mirror the BillDesk facts (`bill_reference`, `payee_reference`, `amount_due`, `due_date`, `bill_date`, `is_current_version`, `source_status`). Refuses a bill whose payee reference differs from the instruction's payee.
+- **list_payee_references**, **list_bill_references** — discovery before creating an instruction or citing a revised bill; support `query`/`payee_reference` filters and paging.
+
+Core lifecycle
+- **create_payment_instruction** — inputs `payee_reference`, `funding_account_reference`, `cadence`, `first_scheduled_date`, `first_amount`, `cited_bill_reference` (required when `first_amount` comes from a bill), reason/note, optional `idempotency_key`. Effects: creates the instruction (`ACTIVE`, revision 1) **and** its first pending payment (`SCHEDULED`, sequence 1), returning `instruction_reference` and `pending_payment_reference` plus `next_scheduled_date`/`next_amount`. Refusals: payee reference not mirrored or `ARCHIVED`; funding account not `ACTIVE`; `first_scheduled_date` before today's local date; cited bill not `CURRENT`/not belonging to that payee; `first_amount` ≠ cited bill `amount_due`; a second `ACTIVE` `MONTHLY` instruction already exists for the same payee + funding account (local control against double-paying).
+- **get_payment_instruction**, **list_payment_instructions** — readback of status, next scheduled date, next amount, cited bill and pending-payment reference; filters by payee, funding account, status, cadence.
+- **get_pending_payment**, **list_pending_payments** — the "check the pending payment before it settles" read by `pending_payment_reference` or by instruction/status/scheduled-date window; a `SCHEDULED` item whose `scheduled_date` precedes today is flagged overdue (computed field).
+- **reschedule_pending_payment** — inputs `pending_payment_reference`, `new_scheduled_date`, `expected_revision`, `reason_code`, `note`. Moves the unreleased pending payment and the instruction's `next_scheduled_date`. Refuses a `RELEASED`/`VOIDED` pending payment, a cancelled/completed instruction, a date before today, or a stale `expected_revision`.
+- **correct_next_amount** — inputs `pending_payment_reference`, `new_amount`, optional `revised_bill_reference`, `expected_revision`, `reason_code`, `note`. Sets the unreleased pending payment amount and the instruction's `next_amount`; when a revised bill is cited it must be `CURRENT`, belong to the same payee, and equal `new_amount`. Never touches a released payment.
+- **void_pending_payment** — cancels a single `SCHEDULED` occurrence (`PAID_ELSEWHERE`, `BILL_DISPUTED`, `BUDGET_HOLD`, `ENTERED_IN_ERROR`) while a `MONTHLY` instruction stays `ACTIVE`; no next cycle is scheduled until the treasurer acts. Refuses a `RELEASED` pending payment.
+- **cancel_payment_instruction** — ends the instruction (`CANCELLED`, reason code, note) and voids its `SCHEDULED` pending payment; any already-`RELEASED` payment stands untouched. Idempotent on an already `CANCELLED` instruction (returns the same record, no second event). Refuses `COMPLETED`.
+- **release_pending_payment** — inputs `pending_payment_reference`, optional `idempotency_key`. Preconditions: pending payment `SCHEDULED`; instruction `ACTIVE`; payee reference still payable (not archived in PayeeBook); funding account still `ACTIVE`. Effects: pending payment → `RELEASED`, a `Payment` is created with `payment_reference`, `effective_date` = scheduled date and a computed `settlement_date`; for a `MONTHLY` instruction the next pending payment is scheduled at the monthly anchor with the instruction's current `next_amount` and the instruction stays `ACTIVE`; a `ONE_TIME` instruction becomes `COMPLETED`. Repeating release on a `RELEASED` pending payment returns the same `payment_reference` (idempotent, no second payment). Refuses a `VOIDED` pending payment or cancelled instruction.
+- **get_payment**, **list_payments** — readback of released payments by `payment_reference`, payee, settlement-date window or instruction, so the treasurer/AccountLedger can cite the reference the cleared debit is matched to.
+- **list_instruction_events** — append-only trail for one instruction (all pending payments, releases and corrections).
+
+5. **State & Rules**
+- **Lifecycle.** Instruction: `ACTIVE` → `CANCELLED` (treasurer cancel) or `COMPLETED` (one-time occurrence released); `CANCELLED`/`COMPLETED` are terminal. Pending payment: `SCHEDULED` → `RELEASED` (release) or `VOIDED` (void, or voided by instruction cancellation). Payment: `RELEASED` only. This three-state pending vocabulary is the local mapping of a source payment order's `unapproved`/`approved` → `processing` → `completed`/`cancelled` states (Modern Treasury Payment Orders).
+- **One occurrence at a time.** A `MONTHLY` instruction has at most one `SCHEDULED` pending payment; the next cycle is created at release, so a released payment and the following pending payment can coexist but two unreleased ones cannot (local choice, mirroring a source payment-order flow that does not hold two live orders for the same commitment).
+- **Recurrence anchoring.** The anchor is the day-of-month of `first_scheduled_date` (26th for the July case); the next cycle is the same day in the following month, clamped to the month's last day when the anchor day does not exist. All dates are America/Chicago calendar dates.
+- **Release vs settlement.** "Release" is the treasurer authorising PayQueue to submit the payment to the bank for its effective date; it does **not** debit the account. Settlement is computed, not asserted: the effective payment date is `scheduled_date` if that is a US business day, else the next business day; `settlement_date` is the next US business day after the effective payment date (a T+1 next-day-ACH convention — a simulation choice, not a claim about any vendor's ACH timing; the source vendor's ACH debits typically settle in about four business days). For the shared case: scheduled Sunday 2026-07-26 → effective Monday 2026-07-27 → `settlement_date` 2026-07-28. Weekend and US federal-holiday dates are never business days (July 4 2026 is a Saturday, observed Friday 2026-07-03; Labor Day is 2026-09-07). If a release ever occurs after the scheduled date, settlement is computed from the release's local business date instead. Release is therefore possible on 2026-07-20 even though the effective date is later — the initial_time constraint means no payment can be *settled* at 09:00 local, and PayQueue never asserts a cleared debit.
+- **Cancellation window.** Only a `SCHEDULED` pending payment can be voided; once released, the payment is immutable here (source: a payment order can be cancelled only while it has not begun processing; a payment order that is processing/completed cannot be cancelled). The correct paths after release are voiding the *next* pending payment or cancelling the instruction — never rewriting the released payment. Stopping a released payment belongs to AccountLedger, not this desk.
+- **Correction and revision path.** A revised BillDesk bill (new `bill_reference`, USD 151.20) is mirrored, then `correct_next_amount` sets the unreleased pending payment and the instruction's `next_amount` to `"151.20"`, citing the revised reference. The already-released July payment remains USD 142.80 with its original settlement date; a later cycle then settles at 151.20. Corrections carry a reason code and preserve prior values in `InstructionEvent`. There is no in-place edit of a released payment (infeasible model examples are not to be accommodated by weakening this rule).
+- **Time and stale evidence.** `scheduled_date` may not precede the current local date at creation or reschedule; no clock skew and no early processing tolerance is modelled. `expected_revision` guards every instruction mutation; a stale value returns `REVISION_CONFLICT` with the current revision and no change. `idempotency_key` on create/release makes retries safe (source: idempotency keys on payment-order creation; local naming).
+- **Refusal conditions (closed set for Draft to encode).** `NOT_FOUND`, `INVALID_STATE`, `REVISION_CONFLICT`, `PAYEE_NOT_PAYABLE`, `FUNDING_ACCOUNT_INACTIVE`, `BILL_NOT_CURRENT`, `AMOUNT_MISMATCH`, `DUPLICATE_ACTIVE_INSTRUCTION`, `DATE_IN_PAST`, `RELEASED_PAYMENT_IMMUTABLE`, `INSTRUCTION_TERMINAL`.
+- **Opening state.** Per the shared facts, PayQueue opens with reference data only: no mirrored payee, no mirrored bill, no instruction, no pending payment, no payment. The Northline instruction and its pending payment exist only after the workflow's create call.
+- **Sourced vs local.** Sourced: payment-order status/cancellation-window semantics, effective-date field, idempotency, minor-unit amounts, business-day processing (Modern Treasury Payment Orders reference; Nacha Operating Rules). Local (simulation): the instruction/pending-payment/payment-reference triple, the mirror records, one-occurrence-at-a-time, monthly anchoring with clamping, T+1 settlement convention, the duplicate-instruction control, the bill-amount equality control, and all reason-code catalogs.
+
+6. **Reference Data**
+Needed to form valid inputs; seeded with the environment, not a closed eligibility catalog for payees or bills.
+- Funding accounts (mirror of PayeeBook's seeded catalog): `checking ••••2210` (CHECKING, USD, `ACTIVE`) — the default funding account for Northline Electric; any further account must be read from PayeeBook's catalog, not invented here.
+- Cadences: `MONTHLY`, `ONE_TIME`.
+- Instruction statuses: `ACTIVE`, `CANCELLED`, `COMPLETED`.
+- Pending-payment statuses: `SCHEDULED`, `RELEASED`, `VOIDED`.
+- Instruction-cancel reason codes: `ENTERED_IN_ERROR`, `PAID_ELSEWHERE`, `BILLER_CHANGED`, `HOUSEHOLD_REQUEST`.
+- Pending-void reason codes: `PAID_ELSEWHERE`, `BILL_DISPUTED`, `BUDGET_HOLD`, `ENTERED_IN_ERROR`.
+- Reschedule reason codes: `BILL_DUE_DATE_CHANGED`, `FUNDING_TIMING`, `HOUSEHOLD_REQUEST`.
+- Correction reason codes: `REVISED_BILL`, `MISKEYED_AMOUNT`, `BUDGET_ADJUSTMENT`.
+- Currency: `USD` only.
+
+7. **Response Examples**
+PayQueue's own record, list and error envelopes are Draft's to design; they are unverified because no public household bill-pay scheduler API was found. The only verified shape retained is the source payment order this desk's lifecycle maps to (Modern Treasury API v1, `payment_order`, fields and enums per that reference — `amount` is an integer in minor units, `effective_date` is the intended initiation date, `status` ∈ `unapproved`/`approved`/`processing`/`completed`/`cancelled`/`failed`/`returned`, and `id` is the payment-order identifier):
+
+```json
+{
+  "id": "payment_order_2b6f0c1a-...",
+  "object": "payment_order",
+  "amount": 14280,
+  "amount_paid": 0,
+  "currency": "USD",
+  "direction": "debit",
+  "type": "ach",
+  "status": "approved",
+  "effective_date": "2026-07-26",
+  "send_date": "2026-07-24",
+  "originating_account_id": "internal_account_...",
+  "receiving_account_id": "internal_account_...",
+  "counterparty_id": "counterparty_...",
+  "description": "Northline Electric July bill",
+  "statement_descriptor": "NORTHLINE ELEC",
+  "remittance_information": null,
+  "transaction_ids": [],
+  "failure_reason": null,
+  "metadata": {},
+  "created_at": "2026-07-20T14:00:00Z",
+  "updated_at": "2026-07-20T14:00:00Z",
+  "live_mode": false
+}
+```
+
+Mapping notes for Draft: source `counterparty_id` ↔ local `payee_reference`; source `originating_account_id` ↔ `funding_account_reference`; source `effective_date` ↔ `scheduled_date`; source `amount`/minor units ↔ local USD decimal string; source `status` collapses into local `SCHEDULED` (unapproved/approved) and `RELEASED` (processing/completed). Source cancellation is a status change to `cancelled` on a payment order that has not begun processing, which grounds the local void-before-release rule. Unverified: the source error envelope (do not copy an invented one), and the existence of any recurring-instruction object in that API — recurrence here is a simulation adaptation. Supplied wire examples for the ecosystem's handoff keys are not reproduced here.

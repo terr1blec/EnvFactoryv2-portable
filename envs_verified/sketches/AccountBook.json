@@ -1,0 +1,1736 @@
+{
+  "name": "AccountBook",
+  "description": "Marlow Equipment's sales operations account-and-opportunity master for its Spokane inside-sales office: mirrors the qualification LeadDesk reports, converts a surviving qualified lead into an organization, contact and opportunity idempotently, keeps a numbered stage/estimate/owner version chain, and records or withdraws closes.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "MirroredQualificationStanding"
+    },
+    {
+      "name": "Organization"
+    },
+    {
+      "name": "Contact"
+    },
+    {
+      "name": "Opportunity"
+    },
+    {
+      "name": "OpportunityVersion"
+    },
+    {
+      "name": "LeadConversion"
+    },
+    {
+      "name": "CloseStanding"
+    },
+    {
+      "name": "ConversionEvent"
+    }
+  ],
+  "tools": [
+    {
+      "name": "convert_lead",
+      "goal": "Turns a standing qualified lead into a durable organization, contact and opportunity at version 1, reusing an existing account matched on domain and an existing contact matched on email; the operator runs it once per surviving lead and gets back the three references downstream desks cite.",
+      "behavior": "Preconditions: the lead's newest mirrored standing must be eligible (decision QUALIFIED, case_state CURRENT, lead_state ACTIVE, no merged_into_lead_reference) and qualification_reference plus qualification_version_number must equal the standing's case and version, otherwise refuses QUALIFICATION_NOT_CURRENT, NOT_QUALIFIED, LEAD_MERGED, LEAD_NOT_ACTIVE, NO_STANDING or QUALIFICATION_VERSION_MISMATCH. An existing LeadConversion bound to this lead replays: identical organization, contact and opportunity references plus the opportunity's current_version_number and replayed=true, no new version written; if any supplied opportunity value (opportunity_name, owner_user_reference, estimated_value_usd, expected_close_date, stage_code) or organization_reference differs from the opportunity's current values it refuses CONVERSION_ALREADY_EXISTS directing the caller to revise_opportunity. Otherwise: organization is reused when exactly one organization has the standing website's domain_key or when organization_reference is supplied (it must exist, and its domain must match when the standing has one), created when none matches, and refused AMBIGUOUS_ORGANIZATION_MATCH when several domain matches exist and no organization_reference is named; contact is reused when email_key already exists in that organization, otherwise created from the mirrored contact fields with the supplied contact_role_code. A new opportunity is opened with stage_code (default QUALIFIED), the supplied USD estimate, owner and expected close date, writing opportunity version 1 with reason NEW_CONVERSION. Re-bind: when no conversion exists for this lead but a STALE_QUALIFICATION conversion exists whose organization domain_key and contact email_key match, that conversion and its opportunity are reused — its lead_reference becomes this lead, rebound_from_lead_reference keeps the earlier lead, the qualification basis is refreshed, conversion_status returns to CURRENT, and the opportunity gets the next version with reason QUALIFICATION_REBOUND instead of a second account, contact or opportunity. Refuses INVALID_ESTIMATE unless estimated_value_usd is positive with at most two decimals, INVALID_EXPECTED_CLOSE_DATE unless it is on or after the conversion date, INVALID_OWNER for an unknown or inactive owner, INVALID_STAGE for a closed or unknown stage, INVALID_INDUSTRY and INVALID_CONTACT_ROLE for unknown catalog codes. Appends CONVERTED, REPLAY_RETURNED or CONVERSION_REBOUND events and returns the conversion, the three references and whether the call created, replayed or re-bound.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Surviving lead reference from LeadInbox; the conversion is unique on it.",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Qualification case reference from get_qualification_standing.",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Qualification version from get_qualification_standing; must equal the standing's current version.",
+          "name": "qualification_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "OWNER, GENERAL_MANAGER, OPERATIONS_MANAGER, PURCHASING_MANAGER, FACILITIES_MANAGER, EXECUTIVE_CHEF or OTHER.",
+          "name": "contact_role_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Deal name, e.g. \"Harbor & Vine - kitchen replacement\".",
+          "name": "opportunity_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Active sales rep or sales manager from get_reference_data.",
+          "name": "owner_user_reference",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Rep's USD estimate, positive with at most two decimals.",
+          "name": "estimated_value_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Expected close date YYYY-MM-DD in America/Los_Angeles, not before the conversion date.",
+          "name": "expected_close_date",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit organization to reuse when the domain match is ambiguous or deliberately chosen.",
+          "nullable": true,
+          "name": "organization_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Legal name for a newly created organization; defaults to the standing's company name.",
+          "nullable": true,
+          "name": "legal_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Industry code for a newly created organization; defaults to OTHER.",
+          "nullable": true,
+          "name": "industry_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Main phone for a newly created organization; defaults to the standing's phone.",
+          "nullable": true,
+          "name": "organization_phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Open starting stage; defaults to QUALIFIED.",
+          "nullable": true,
+          "name": "stage_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "conversion_reference": "CNV-3001",
+            "result": "CREATED",
+            "replayed": false,
+            "rebound": false,
+            "lead_reference": "LEAD-4471",
+            "organization_reference": "ORG-1001",
+            "organization_created": true,
+            "contact_reference": "CON-2001",
+            "contact_created": true,
+            "opportunity_reference": "OPP-4001",
+            "opportunity_version_number": 1,
+            "opportunity": {
+              "stage_code": "QUALIFIED",
+              "estimated_value_usd": 148000.0,
+              "currency_code": "USD",
+              "owner_user_reference": "USR-SR-01",
+              "expected_close_date": "2026-09-30",
+              "state": "OPEN"
+            },
+            "converted_at": "2026-07-20T16:12:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "AMBIGUOUS_ORGANIZATION_MATCH",
+              "message": "3 organizations match domain_key harborandvine.com; name organization_reference to convert.",
+              "field": "organization_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_contact",
+      "goal": "Repairs a mis-keyed contact name, title, email, phone or role after conversion so demo confirmations and downstream references point at the right person, without rewriting any opportunity version.",
+      "behavior": "Requires contact_reference to exist and at least one correctable field to be supplied, otherwise NO_CHANGE. A supplied email recomputes email_key (trimmed, lower-cased) and refuses EMAIL_IN_USE when another contact in the same organization already holds that key; a blank first_name or last_name is refused INVALID_CONTACT_NAME; an unknown role is refused INVALID_CONTACT_ROLE; and reason_code must be DATA_ENTRY_ERROR, DUPLICATE_MERGE, CUSTOMER_REQUEST or SOURCE_CORRECTION, otherwise INVALID_CORRECTION_REASON. Effect: the supplied fields are overwritten in place, updated_at is set, a CONTACT_CORRECTED event is appended with reason_code and note, and the full contact record is returned. The contact's organization_reference never changes, and no opportunity version is written or superseded.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contact to correct, from convert_lead or get_organization.",
+          "name": "contact_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DATA_ENTRY_ERROR, DUPLICATE_MERGE, CUSTOMER_REQUEST or SOURCE_CORRECTION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected first name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "first_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected last name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "last_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected job title; omit to leave unchanged.",
+          "nullable": true,
+          "name": "title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected email; email_key is recomputed and must be unique within the organization.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected direct phone; omit to leave unchanged.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected role code from the catalog; omit to leave unchanged.",
+          "nullable": true,
+          "name": "role_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation stored on the correction event and readable in list_conversion_events.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact_reference": "CON-2001",
+            "organization_reference": "ORG-1001",
+            "first_name": "Nora",
+            "last_name": "Bell",
+            "title": "Owner",
+            "email": "nora.bell@harborandvine.com",
+            "email_key": "nora.bell@harborandvine.com",
+            "phone": "+1-509-555-0142",
+            "role_code": "OWNER",
+            "source_lead_reference": "LEAD-4471",
+            "created_at": "2026-07-20T16:12:00Z",
+            "updated_at": "2026-07-22T15:20:00Z",
+            "correction": {
+              "reason_code": "CUSTOMER_REQUEST",
+              "note": "Customer asked to use her direct line."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "EMAIL_IN_USE",
+              "message": "email nora.bell@harborandvine.com is already used by contact CON-2004 in organization ORG-1001.",
+              "field": "email"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_organization",
+      "goal": "Repairs a mis-keyed organization name, website/domain, industry, phone or billing location after conversion without touching any opportunity version, so downstream references stay stable while the account master is fixed.",
+      "behavior": "Requires organization_reference to exist and at least one correctable field to be supplied, otherwise NO_CHANGE. Recomputes domain_key from a supplied website and refuses DOMAIN_IN_USE when that key already belongs to a different organization; refuses INVALID_WEBSITE for a value with no usable host, INVALID_INDUSTRY for an unknown catalog code, and INVALID_CORRECTION_REASON unless reason_code is DATA_ENTRY_ERROR, DUPLICATE_MERGE, CUSTOMER_REQUEST or SOURCE_CORRECTION. Effect: the supplied fields are overwritten in place, updated_at is set, an ORGANIZATION_CORRECTED event is appended with the reason code and note, and the full organization record is returned. No opportunity version is written or superseded by this tool, and the organization's contacts and opportunities keep their references.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Organization to correct, from convert_lead, match_organization or get_organization.",
+          "name": "organization_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DATA_ENTRY_ERROR, DUPLICATE_MERGE, CUSTOMER_REQUEST or SOURCE_CORRECTION.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected legal name; omit to leave unchanged.",
+          "nullable": true,
+          "name": "legal_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected website, e.g. \"https://harborandvine.com\"; domain_key is recomputed from it.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected industry code from the catalog; omit to leave unchanged.",
+          "nullable": true,
+          "name": "industry_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected main phone; omit to leave unchanged.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected billing city; omit to leave unchanged.",
+          "nullable": true,
+          "name": "billing_city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected billing state code; omit to leave unchanged.",
+          "nullable": true,
+          "name": "billing_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected billing postal code; omit to leave unchanged.",
+          "nullable": true,
+          "name": "billing_postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation stored on the correction event and readable in list_conversion_events.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "organization_reference": "ORG-1001",
+            "legal_name": "Harbor & Vine Restaurant Group LLC",
+            "domain_key": "harborandvine.com",
+            "website": "https://harborandvine.com",
+            "industry_code": "RESTAURANT",
+            "phone": "+1-509-555-0100",
+            "billing_city": "Spokane",
+            "billing_state": "WA",
+            "billing_postal_code": "99201",
+            "source_lead_reference": "LEAD-4471",
+            "source_conversion_reference": "CNV-3001",
+            "created_at": "2026-07-20T16:12:00Z",
+            "updated_at": "2026-07-22T15:05:00Z",
+            "correction": {
+              "reason_code": "DATA_ENTRY_ERROR",
+              "note": "Legal suffix missing from website form."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DOMAIN_IN_USE",
+              "message": "domain_key harborandvine.com already belongs to organization ORG-1002.",
+              "field": "website"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_contact",
+      "goal": "Reads one contact with the organization it belongs to, so downstream desks can confirm the contact reference a demo or terms submission should cite.",
+      "behavior": "Read-only. Returns the contact record and a compact organization summary. Refuses CONTACT_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Contact reference, e.g. \"CON-2001\".",
+          "name": "contact_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "contact": {
+              "contact_reference": "CON-2001",
+              "organization_reference": "ORG-1001",
+              "first_name": "Nora",
+              "last_name": "Bell",
+              "title": "Owner",
+              "email": "nora.bell@harborandvine.com",
+              "email_key": "nora.bell@harborandvine.com",
+              "phone": "+1-509-555-0142",
+              "role_code": "OWNER",
+              "source_lead_reference": "LEAD-4471",
+              "created_at": "2026-07-20T16:12:00Z",
+              "updated_at": "2026-07-20T16:12:00Z"
+            },
+            "organization": {
+              "organization_reference": "ORG-1001",
+              "legal_name": "Harbor & Vine Restaurant Group",
+              "domain_key": "harborandvine.com"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_conversion",
+      "goal": "Reads the idempotency record for one conversion or lead reference, showing the organization, contact and opportunity it produced, the qualification it rested on and whether it has gone stale.",
+      "behavior": "Read-only. Accepts either conversion_reference or lead_reference; refuses INVALID_LOOKUP when neither is supplied and CONVERSION_NOT_FOUND when no record matches. Returns the conversion with its stale flag, the organization, contact and opportunity summaries and the opportunity's current version number.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Conversion reference, e.g. \"CNV-3001\".",
+          "nullable": true,
+          "name": "conversion_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Lead reference the conversion is bound to, e.g. \"LEAD-4471\".",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "conversion": {
+              "conversion_reference": "CNV-3001",
+              "lead_reference": "LEAD-4471",
+              "rebound_from_lead_reference": null,
+              "qualification_reference": "QUAL-8821",
+              "qualification_version_number": 2,
+              "lead_lineage_version": 3,
+              "organization_reference": "ORG-1001",
+              "contact_reference": "CON-2001",
+              "opportunity_reference": "OPP-4001",
+              "conversion_status": "CURRENT",
+              "stale_reason_code": null,
+              "converted_at": "2026-07-20T16:12:00Z",
+              "last_standing_check_at": "2026-07-20T16:12:00Z"
+            },
+            "opportunity": {
+              "opportunity_reference": "OPP-4001",
+              "state": "OPEN",
+              "stage_code": "DEMO_SCHEDULED",
+              "current_version_number": 2,
+              "estimated_value_usd": 148000.0,
+              "currency_code": "USD"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity",
+      "goal": "Reads one opportunity with its full immutable version chain and close standings, so the operator can see which version is current and whether any close was withdrawn.",
+      "behavior": "Read-only. Returns the opportunity header, its versions newest first with version_status, and all close standings for the opportunity including WITHDRAWN ones. Refuses OPPORTUNITY_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity reference, e.g. \"OPP-4001\".",
+          "name": "opportunity_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity": {
+              "opportunity_reference": "OPP-4001",
+              "organization_reference": "ORG-1001",
+              "primary_contact_reference": "CON-2001",
+              "owner_user_reference": "USR-SR-01",
+              "name": "Harbor & Vine — kitchen replacement",
+              "stage_code": "DEMO_SCHEDULED",
+              "estimated_value_usd": 148000.0,
+              "currency_code": "USD",
+              "expected_close_date": "2026-09-30",
+              "state": "OPEN",
+              "current_version_number": 2,
+              "lead_reference": "LEAD-4471",
+              "qualification_reference": "QUAL-8821",
+              "qualification_version_number": 2,
+              "opened_at": "2026-07-20T16:12:00Z",
+              "stage_entered_at": "2026-07-21T18:20:00Z",
+              "close_reference": null,
+              "closed_at": null
+            },
+            "versions": [
+              {
+                "version_number": 2,
+                "stage_code": "DEMO_SCHEDULED",
+                "estimated_value_usd": 148000.0,
+                "owner_user_reference": "USR-SR-01",
+                "expected_close_date": "2026-09-30",
+                "version_status": "CURRENT",
+                "change_reason_code": "STAGE_ADVANCED",
+                "evidence_reference": "APT-7001",
+                "supersedes_version_number": 1,
+                "recorded_at": "2026-07-21T18:20:00Z"
+              },
+              {
+                "version_number": 1,
+                "stage_code": "QUALIFIED",
+                "estimated_value_usd": 148000.0,
+                "owner_user_reference": "USR-SR-01",
+                "expected_close_date": "2026-09-30",
+                "version_status": "SUPERSEDED",
+                "change_reason_code": "NEW_CONVERSION",
+                "evidence_reference": null,
+                "supersedes_version_number": null,
+                "recorded_at": "2026-07-20T16:12:00Z"
+              }
+            ],
+            "close_standings": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_opportunity_standing",
+      "goal": "Answers the one question DealDesk and FulfillmentDesk both need — is the opportunity version I am citing still current — plus whether the deal is open, closed or stale, so a superseded or stale citation can be caught before submission.",
+      "behavior": "Read-only. Given cited_version_number it answers version_standing CURRENT, SUPERSEDED or UNKNOWN, naming current_version_number and the version that superseded it. Also returns the opportunity's state, stage_code, estimated_value_usd, currency_code and the conversion_status of the bound conversion with stale_reason_code, so a caller can tell an open, closed, or stale-qualification deal apart. Refuses OPPORTUNITY_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity reference, e.g. \"OPP-4001\".",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The version being checked, e.g. the one a terms submission or handoff package names.",
+          "name": "cited_version_number",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-4001",
+            "cited_version_number": 1,
+            "version_standing": "SUPERSEDED",
+            "superseded_by_version_number": 2,
+            "current_version_number": 2,
+            "state": "OPEN",
+            "stage_code": "DEMO_SCHEDULED",
+            "estimated_value_usd": 148000.0,
+            "currency_code": "USD",
+            "conversion": {
+              "conversion_reference": "CNV-3001",
+              "conversion_status": "CURRENT",
+              "stale_reason_code": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_organization",
+      "goal": "Reads one organization master record with its contacts and open-opportunity summary, so the operator can verify the account a conversion produced or a correction repaired.",
+      "behavior": "Read-only. Returns the organization, its contacts ordered primary-role first then by last name, and counts of open and closed opportunities. Refuses ORGANIZATION_NOT_FOUND for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Organization reference, e.g. \"ORG-1001\".",
+          "name": "organization_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "organization": {
+              "organization_reference": "ORG-1001",
+              "legal_name": "Harbor & Vine Restaurant Group",
+              "domain_key": "harborandvine.com",
+              "website": "https://www.harborandvine.com",
+              "industry_code": "RESTAURANT",
+              "phone": "+1-509-555-0142",
+              "billing_city": "Spokane",
+              "billing_state": "WA",
+              "billing_postal_code": "99201",
+              "source_lead_reference": "LEAD-4471",
+              "source_conversion_reference": "CNV-3001",
+              "created_at": "2026-07-20T16:12:00Z",
+              "updated_at": "2026-07-20T16:12:00Z"
+            },
+            "contacts": [
+              {
+                "contact_reference": "CON-2001",
+                "first_name": "Nora",
+                "last_name": "Bell",
+                "email": "nora.bell@harborandvine.com",
+                "role_code": "OWNER",
+                "title": "Owner"
+              }
+            ],
+            "opportunity_counts": {
+              "open": 1,
+              "closed": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_qualification_standing",
+      "goal": "Shows the mirrored LeadDesk standing for a lead reference together with AccountBook's own eligibility verdict, so the operator knows whether conversion is allowed and which qualification version to cite.",
+      "behavior": "Read-only. Returns the CURRENT MirroredQualificationStanding row for the lead (standing is null with reason NO_STANDING when none was ever mirrored), the eligibility verdict, and any conversion already bound to that lead. Eligibility is true only when decision is QUALIFIED, case_state is CURRENT, lead_state is ACTIVE, merged_into_lead_reference is empty and the standing is the lead's newest mirror; otherwise reason_code is QUALIFICATION_NOT_CURRENT, NOT_QUALIFIED, LEAD_MERGED, LEAD_NOT_ACTIVE or NO_STANDING. Also echoes the peer codes carried verbatim (source_campaign_code, budget_band_code, replacement_timeframe_code, site_count) and never turns them into an amount.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Surviving LeadInbox lead reference, e.g. \"LEAD-4471\", as reported by LeadDesk's standing read.",
+          "name": "lead_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "lead_reference": "LEAD-4471",
+            "standing": {
+              "mirror_status": "CURRENT",
+              "qualification_reference": "QUAL-8821",
+              "qualification_version_number": 2,
+              "decision": "QUALIFIED",
+              "case_state": "CURRENT",
+              "lead_state": "ACTIVE",
+              "merged_into_lead_reference": null,
+              "lead_lineage_version": 3,
+              "source_campaign_code": "EXPO-2026",
+              "company_name": "Harbor & Vine Restaurant Group",
+              "contact_first_name": "Nora",
+              "contact_last_name": "Bell",
+              "contact_title": "Owner",
+              "email": "nora.bell@harborandvine.com",
+              "phone": "+1-509-555-0142",
+              "website": "https://www.harborandvine.com",
+              "city": "Spokane",
+              "state": "WA",
+              "postal_code": "99201",
+              "site_count": 2,
+              "replacement_timeframe_code": "Q4_2026",
+              "budget_band_code": "BAND_100K_250K",
+              "decided_at": "2026-07-17T22:40:00Z",
+              "mirrored_at": "2026-07-20T16:05:00Z"
+            },
+            "eligibility": {
+              "eligible": true,
+              "reason_code": "ELIGIBLE"
+            },
+            "conversion": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed catalogs every AccountBook write must cite — stage codes with open/closed flags and permitted next stages, change reason codes, industry codes, contact role codes and the active owner list — so an operator can build a valid conversion, revision or close.",
+      "behavior": "Pure read of static catalogs plus the four seeded owner users; takes no input and changes nothing. Returns stage_codes with is_closed, is_won and permitted_next_stages (open stages QUALIFIED, DEMO_SCHEDULED, DEMO_COMPLETED, TERMS_SUBMITTED may move to any open stage; CLOSED_WON and CLOSED_LOST are terminal and reachable only through record_close_standing), the ten change_reason_codes, the nine industry_codes, the seven contact_role_codes, the active owners, and the Q3_2026 selling period 2026-07-01 to 2026-09-30 in America/Los_Angeles.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "stage_codes": [
+              {
+                "stage_code": "QUALIFIED",
+                "is_closed": false,
+                "is_won": false,
+                "permitted_next_stages": [
+                  "QUALIFIED",
+                  "DEMO_SCHEDULED",
+                  "DEMO_COMPLETED",
+                  "TERMS_SUBMITTED"
+                ]
+              }
+            ],
+            "change_reason_codes": [
+              "NEW_CONVERSION",
+              "ESTIMATE_UPDATED",
+              "OWNER_CHANGED",
+              "EXPECTED_CLOSE_UPDATED",
+              "STAGE_ADVANCED",
+              "STAGE_REGRESSED",
+              "CORRECTION",
+              "QUALIFICATION_REBOUND",
+              "CLOSE_RECORDED",
+              "CLOSE_WITHDRAWN"
+            ],
+            "industry_codes": [
+              "RESTAURANT",
+              "HOTEL",
+              "CATERING",
+              "BAKERY",
+              "GROCERY",
+              "SENIOR_LIVING",
+              "HEALTHCARE",
+              "EDUCATION",
+              "OTHER"
+            ],
+            "contact_role_codes": [
+              "OWNER",
+              "GENERAL_MANAGER",
+              "OPERATIONS_MANAGER",
+              "PURCHASING_MANAGER",
+              "FACILITIES_MANAGER",
+              "EXECUTIVE_CHEF",
+              "OTHER"
+            ],
+            "owners": [
+              {
+                "owner_user_reference": "USR-SR-01",
+                "full_name": "Dana Whitfield",
+                "role": "SALES_REP",
+                "active": true
+              }
+            ],
+            "selling_period": {
+              "code": "Q3_2026",
+              "starts_on": "2026-07-01",
+              "ends_on": "2026-09-30",
+              "time_zone": "America/Los_Angeles"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_conversion_events",
+      "goal": "Audits what AccountBook did — standings mirrored, conversions replayed or re-bound, opportunities versioned, closes recorded or withdrawn, details corrected — so merges and corrections stay inspectable.",
+      "behavior": "Read-only, paginated, newest first. All filters are optional and combine with AND; event_type accepts STANDING_MIRRORED, CONVERTED, REPLAY_RETURNED, CONVERSION_MARKED_STALE, CONVERSION_REBOUND, OPPORTUNITY_VERSIONED, CLOSE_RECORDED, CLOSE_WITHDRAWN, ORGANIZATION_CORRECTED or CONTACT_CORRECTED. occurred_from and occurred_to are inclusive ISO-8601 bounds. page_size is 1-200 (default 50), page starts at 1. Refuses INVALID_DATE_RANGE when occurred_from is later than occurred_to.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one conversion.",
+          "nullable": true,
+          "name": "conversion_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one opportunity.",
+          "nullable": true,
+          "name": "opportunity_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one lead reference.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One event type from the catalog, e.g. CONVERTED or CLOSE_RECORDED.",
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound, ISO-8601 UTC.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound, ISO-8601 UTC.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-200; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "page": 1,
+            "page_size": 50,
+            "events": [
+              {
+                "event_id": "EVT-00007",
+                "event_type": "CLOSE_RECORDED",
+                "occurred_at": "2026-07-24T22:05:00Z",
+                "lead_reference": "LEAD-4471",
+                "conversion_reference": "CNV-3001",
+                "opportunity_reference": "OPP-4001",
+                "version_number_after": 4,
+                "details": "CLOSED_WON via CLS-9001 citing terms TRM-5501 and attended appointment APT-7001."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_opportunities",
+      "goal": "Finds the opportunities an operator or downstream desk needs to work, filtered by organization, owner, stage, state, expected-close window or lead reference, so references can be discovered without knowing them in advance.",
+      "behavior": "Read-only paginated list, newest opened first. All filters are optional and combine with AND; state accepts OPEN or CLOSED, stage_code accepts any catalog stage, expected_close_from and expected_close_to are inclusive YYYY-MM-DD bounds in America/Los_Angeles. page_size is 1-100 (default 20) and page starts at 1. Each row carries the header fields a downstream desk cites, including current_version_number and conversion_status. Refuses INVALID_DATE_RANGE when expected_close_from is later than expected_close_to.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one organization.",
+          "nullable": true,
+          "name": "organization_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one owner from the catalog.",
+          "nullable": true,
+          "name": "owner_user_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one catalog stage code.",
+          "nullable": true,
+          "name": "stage_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "OPEN or CLOSED.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to opportunities currently bound to this lead.",
+          "nullable": true,
+          "name": "lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound for expected_close_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "expected_close_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound for expected_close_date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "expected_close_to",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 20.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "page": 1,
+            "page_size": 20,
+            "opportunities": [
+              {
+                "opportunity_reference": "OPP-4001",
+                "organization_reference": "ORG-1001",
+                "primary_contact_reference": "CON-2001",
+                "owner_user_reference": "USR-SR-01",
+                "name": "Harbor & Vine — kitchen replacement",
+                "stage_code": "DEMO_SCHEDULED",
+                "estimated_value_usd": 148000.0,
+                "currency_code": "USD",
+                "expected_close_date": "2026-09-30",
+                "state": "OPEN",
+                "current_version_number": 2,
+                "lead_reference": "LEAD-4471",
+                "conversion_status": "CURRENT",
+                "close_reference": null,
+                "opened_at": "2026-07-20T16:12:00Z"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_opportunity_versions",
+      "goal": "Lists the version chain of one opportunity, newest first, so an operator can audit who changed a stage, estimate, owner or expected close date, when, and on what evidence.",
+      "behavior": "Read-only, paginated. Requires opportunity_reference and refuses OPPORTUNITY_NOT_FOUND for an unknown one. version_status_filter optionally restricts to CURRENT or SUPERSEDED. page_size is 1-100 (default 50), page starts at 1. Returns each version's stage, USD estimate, owner, expected close date, status, reason code, evidence reference, the version it superseded and its recorded timestamp.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity whose versions to list, e.g. \"OPP-4001\".",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CURRENT or SUPERSEDED; omit for all versions.",
+          "nullable": true,
+          "name": "version_status_filter",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "1-based page number; defaults to 1.",
+          "nullable": true,
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Rows per page, 1-100; defaults to 50.",
+          "nullable": true,
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-4001",
+            "total": 2,
+            "page": 1,
+            "page_size": 50,
+            "versions": [
+              {
+                "version_number": 2,
+                "stage_code": "DEMO_SCHEDULED",
+                "estimated_value_usd": 148000.0,
+                "owner_user_reference": "USR-SR-01",
+                "expected_close_date": "2026-09-30",
+                "version_status": "CURRENT",
+                "change_reason_code": "STAGE_ADVANCED",
+                "evidence_reference": "APT-7001",
+                "supersedes_version_number": 1,
+                "recorded_at": "2026-07-21T18:20:00Z"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "OPPORTUNITY_NOT_FOUND",
+              "message": "No opportunity matches OPP-9999.",
+              "field": "opportunity_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "match_organization",
+      "goal": "Read-only duplicate check the operator runs before converting, so a lead's company domain is matched against organizations already on file instead of creating a second account for the same restaurant or hotel.",
+      "behavior": "Requires at least one of website, domain_key or company_name; otherwise refuses INVALID_SEARCH. website is normalized to a domain_key (lower-cased host, scheme/www./port/path stripped) and matched exactly, producing matched_on DOMAIN_EXACT. company_name is compared case- and punctuation-insensitively against legal_name and yields advisory matched_on NAME_NORMALIZED candidates that never auto-link. Each match lists the organization, its open_opportunity_count and its contacts on file. Results are ordered DOMAIN_EXACT first, then by legal_name, capped by limit. Never writes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Website to normalize into a domain_key, e.g. \"https://www.harborandvine.com/locations\".",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Already-normalized match key, e.g. \"harborandvine.com\".",
+          "nullable": true,
+          "name": "domain_key",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company name for advisory normalized-name candidates only.",
+          "nullable": true,
+          "name": "company_name",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Maximum matches to return, 1-50; defaults to 10.",
+          "nullable": true,
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "matches": [
+              {
+                "organization_reference": "ORG-1001",
+                "legal_name": "Harbor & Vine Restaurant Group",
+                "domain_key": "harborandvine.com",
+                "matched_on": "DOMAIN_EXACT",
+                "open_opportunity_count": 0,
+                "contacts": [
+                  {
+                    "contact_reference": "CON-2001",
+                    "first_name": "Nora",
+                    "last_name": "Bell",
+                    "email": "nora.bell@harborandvine.com",
+                    "role_code": "OWNER"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_close_standing",
+      "goal": "Records the close outcome DealDesk reported as the opportunity's terminal version, binding it to the cited opportunity version, the approved terms version and the attended demo so a close cannot cite a superseded version or an unattended demo.",
+      "behavior": "Requires the opportunity to be OPEN, its bound conversion to be CURRENT, and opportunity_version_cited to equal current_version_number, otherwise refuses OPPORTUNITY_CLOSED, STALE_QUALIFICATION or SUPERSEDED_OPPORTUNITY_VERSION. outcome CLOSED_WON requires both terms_version_reference and attended_appointment_reference (refuses MISSING_TERMS_VERSION or MISSING_ATTENDED_APPOINTMENT), and CLOSED_LOST must carry neither (refuses UNEXPECTED_CLOSE_EVIDENCE). close_reference is required and refused CLOSE_REFERENCE_IN_USE when a STANDING close with that reference already exists on this opportunity (a withdrawn one may be reused). closed_at is required, refused CLOSE_DATE_BEFORE_OPEN when it precedes opened_at and CLOSE_DATE_IN_FUTURE when it is later than current_time. Effect: writes version current + 1 with stage CLOSED_WON or CLOSED_LOST, reason CLOSE_RECORDED and the close reference as evidence, marks the prior version SUPERSEDED, sets state CLOSED with close_reference and closed_at on the opportunity, stores the CloseStanding as STANDING, appends a CLOSE_RECORDED event, and returns the close standing and the new version.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open opportunity being closed.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Opportunity version the close cites; must be the current version.",
+          "name": "opportunity_version_cited",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CLOSED_WON or CLOSED_LOST.",
+          "name": "outcome",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DealDesk close reference, e.g. \"CLS-9001\"; reusable on this opportunity only after that close was withdrawn.",
+          "name": "close_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Close timestamp ISO-8601 UTC; not before the opportunity's opened_at and not after current_time.",
+          "name": "closed_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Approved DealDesk terms version; required for CLOSED_WON.",
+          "nullable": true,
+          "name": "terms_version_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "DemoCalendar appointment recorded as attended; required for CLOSED_WON.",
+          "nullable": true,
+          "name": "attended_appointment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note stored on the close standing and readable in get_opportunity.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-4001",
+            "close": {
+              "close_reference": "CLS-9001",
+              "outcome": "CLOSED_WON",
+              "opportunity_version_cited": 3,
+              "terms_version_reference": "TRM-5501",
+              "attended_appointment_reference": "APT-7001",
+              "status": "STANDING",
+              "closed_at": "2026-07-24T22:05:00Z",
+              "note": "Approved at 12% multi-unit discount, Net 30."
+            },
+            "version": {
+              "version_number": 4,
+              "supersedes_version_number": 3,
+              "stage_code": "CLOSED_WON",
+              "estimated_value_usd": 148000.0,
+              "owner_user_reference": "USR-SR-01",
+              "expected_close_date": "2026-09-30",
+              "version_status": "CURRENT",
+              "change_reason_code": "CLOSE_RECORDED",
+              "evidence_reference": "CLS-9001"
+            },
+            "state": "CLOSED",
+            "current_version_number": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "MISSING_ATTENDED_APPOINTMENT",
+              "message": "A CLOSED_WON close must cite the attended appointment reference.",
+              "field": "attended_appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_qualification_standing",
+      "goal": "Mirrors the standing LeadDesk reports for a lead reference so AccountBook has an auditable basis for conversion, and re-evaluates every conversion resting on that lead — marking one stale when the case stops standing and restoring it when a newer current qualification is reported.",
+      "behavior": "Appends a new MirroredQualificationStanding row for lead_reference, flips that lead's earlier rows to SUPERSEDED, and appends a STANDING_MIRRORED event. Refuses STALE_SOURCE_READ when the supplied lead_lineage_version is lower than the one already mirrored for the lead, when qualification_version_number is lower than the version already mirrored for the same qualification_reference, or when decided_at precedes the last mirrored decided_at for that case; refuses INVALID_DECISION, INVALID_CASE_STATE, INVALID_LEAD_STATE and INVALID_DECIDED_AT when decided_at is later than current_time. After storing, any LeadConversion bound to this lead, or bound to a lead that this read reports as merged into another reference, becomes STALE_QUALIFICATION with stale_reason_code QUALIFICATION_NOT_CURRENT, NOT_QUALIFIED, LEAD_MERGED or LEAD_NOT_ACTIVE and a CONVERSION_MARKED_STALE event. An existing stale conversion bound to this lead whose new read is eligible again returns to CURRENT with stale_reason_code null, and its qualification_reference, qualification_version_number and lead_lineage_version are refreshed to the new standing. Mutable peer values (source_campaign_code, budget_band_code, replacement_timeframe_code, site_count, contact destinations) are stored exactly as supplied and are never edited here. Returns the stored standing, the eligibility verdict and the conversion references whose status or qualification basis changed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Surviving LeadInbox lead reference, e.g. \"LEAD-4471\".",
+          "name": "lead_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LeadDesk qualification case reference, e.g. \"QUAL-8821\".",
+          "name": "qualification_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "LeadDesk version number for that case; convert_lead must cite this exact number.",
+          "name": "qualification_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "QUALIFIED or DISQUALIFIED.",
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CURRENT, SUPERSEDED, REOPENED or VOIDED as reported by LeadDesk.",
+          "name": "case_state",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ACTIVE or INACTIVE as reported by LeadDesk.",
+          "name": "lead_state",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Monotonic lineage counter from LeadInbox; must not be lower than the value already mirrored for this lead.",
+          "name": "lead_lineage_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Campaign code captured at intake, stored verbatim.",
+          "name": "source_campaign_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Company name as stated on the inquiry.",
+          "name": "company_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated contact first name.",
+          "name": "contact_first_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stated contact last name.",
+          "name": "contact_last_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "LeadDesk decision timestamp, ISO-8601 UTC, not later than current_time.",
+          "name": "decided_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Surviving lead reference when LeadDesk reports this lead merged away; omit or null otherwise.",
+          "nullable": true,
+          "name": "merged_into_lead_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated contact title, or null.",
+          "nullable": true,
+          "name": "contact_title",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated contact email, or null.",
+          "nullable": true,
+          "name": "email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated contact phone, or null.",
+          "nullable": true,
+          "name": "phone",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Stated company website, or null.",
+          "nullable": true,
+          "name": "website",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company city, or null.",
+          "nullable": true,
+          "name": "city",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company state code, or null.",
+          "nullable": true,
+          "name": "state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Company postal code, or null.",
+          "nullable": true,
+          "name": "postal_code",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Number of sites reported, stored verbatim, or null.",
+          "nullable": true,
+          "name": "site_count",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement timeline code carried verbatim, or null.",
+          "nullable": true,
+          "name": "replacement_timeframe_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Budget band code carried verbatim, or null; never an estimate.",
+          "nullable": true,
+          "name": "budget_band_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "standing": {
+              "lead_reference": "LEAD-4471",
+              "mirror_status": "CURRENT",
+              "qualification_reference": "QUAL-8821",
+              "qualification_version_number": 2,
+              "decision": "QUALIFIED",
+              "case_state": "CURRENT",
+              "lead_state": "ACTIVE",
+              "merged_into_lead_reference": null,
+              "lead_lineage_version": 3,
+              "mirrored_at": "2026-07-20T16:05:00Z"
+            },
+            "eligibility": {
+              "eligible": true,
+              "reason_code": "ELIGIBLE"
+            },
+            "conversions_reevaluated": [
+              {
+                "conversion_reference": "CNV-3001",
+                "conversion_status": "STALE_QUALIFICATION",
+                "stale_reason_code": "LEAD_MERGED"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_SOURCE_READ",
+              "message": "lead_lineage_version 2 is lower than the lineage version 3 already mirrored for this lead.",
+              "field": "lead_lineage_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_opportunity",
+      "goal": "Records a stage move, re-estimate, owner change or expected-close-date change as the opportunity's next numbered version so the previously cited version is visibly superseded and downstream desks can tell which version is current.",
+      "behavior": "Requires opportunity_reference and base_version_number to equal the opportunity's current_version_number, otherwise refuses SUPERSEDED_OPPORTUNITY_VERSION. Refuses OPPORTUNITY_CLOSED when state is CLOSED, STALE_QUALIFICATION when the conversion bound to the opportunity is stale, NO_CHANGE when no supplied field differs from the current version, INVALID_OWNER for an unknown or inactive owner, INVALID_ESTIMATE for a non-positive or over-precision amount, INVALID_EXPECTED_CLOSE_DATE for a malformed date, INVALID_STAGE for an unknown stage, STAGE_CLOSED for CLOSED_WON or CLOSED_LOST (closing happens only through record_close_standing), ILLEGAL_STAGE_MOVE for an open-to-open move not permitted by the stage graph, and INVALID_CHANGE_REASON when change_reason_code is not one of ESTIMATE_UPDATED, OWNER_CHANGED, EXPECTED_CLOSE_UPDATED, STAGE_ADVANCED, STAGE_REGRESSED or CORRECTION, or when STAGE_ADVANCED is given without a forward move or STAGE_REGRESSED without a backward move. Effect: writes version base_version_number + 1 with the complete resulting field set, marks the prior version SUPERSEDED, updates the opportunity header, sets stage_entered_at when the stage changed, appends an OPPORTUNITY_VERSIONED event, and returns the new version with supersedes_version_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opportunity to revise, from convert_lead or list_opportunities.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version the operator believes is current; must equal current_version_number or the call is refused.",
+          "name": "base_version_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ESTIMATE_UPDATED, OWNER_CHANGED, EXPECTED_CLOSE_UPDATED, STAGE_ADVANCED, STAGE_REGRESSED or CORRECTION.",
+          "name": "change_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New open stage: QUALIFIED, DEMO_SCHEDULED, DEMO_COMPLETED or TERMS_SUBMITTED; omit to leave unchanged.",
+          "nullable": true,
+          "name": "stage_code",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Replacement USD estimate, positive with at most two decimals; omit to leave unchanged.",
+          "nullable": true,
+          "name": "estimated_value_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement active sales rep or sales manager; omit to leave unchanged.",
+          "nullable": true,
+          "name": "owner_user_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement expected close date YYYY-MM-DD in America/Los_Angeles; omit to leave unchanged.",
+          "nullable": true,
+          "name": "expected_close_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reference justifying the change, e.g. an appointment or LeadDesk case reference; stored on the version.",
+          "nullable": true,
+          "name": "evidence_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-4001",
+            "version": {
+              "version_number": 2,
+              "supersedes_version_number": 1,
+              "stage_code": "DEMO_SCHEDULED",
+              "estimated_value_usd": 148000.0,
+              "owner_user_reference": "USR-SR-01",
+              "expected_close_date": "2026-09-30",
+              "version_status": "CURRENT",
+              "change_reason_code": "STAGE_ADVANCED",
+              "evidence_reference": "APT-7001",
+              "recorded_at": "2026-07-21T18:20:00Z"
+            },
+            "previous_version_status": "SUPERSEDED",
+            "current_version_number": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SUPERSEDED_OPPORTUNITY_VERSION",
+              "message": "base_version_number 1 is not current; the opportunity is at version 2.",
+              "field": "base_version_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_close_standing",
+      "goal": "Correction path when DealDesk's approval is withdrawn or the cited terms version is superseded: retires the close standing, reopens the opportunity at an open stage and issues a new version so the deal can be re-closed against a current terms version.",
+      "behavior": "Requires the opportunity to be CLOSED and close_reference to name its STANDING close, otherwise refuses NOT_CLOSED or CLOSE_NOT_STANDING (an already withdrawn close refuses CLOSE_ALREADY_WITHDRAWN). reopen_stage_code must be an open stage (QUALIFIED, DEMO_SCHEDULED, DEMO_COMPLETED, TERMS_SUBMITTED), otherwise INVALID_STAGE. reason_code must be APPROVAL_WITHDRAWN, TERMS_SUPERSEDED or CLOSE_CORRECTED. Effect: the CloseStanding is flagged WITHDRAWN with withdrawal_reason_code, withdrawn_at and reopened_stage_code and stays readable; the opportunity's state returns to OPEN with close_reference and closed_at cleared and stage_entered_at reset; version current + 1 is written with the reopen stage, reason CLOSE_WITHDRAWN, the withdrawn close reference as evidence, and the prior version is marked SUPERSEDED; a CLOSE_WITHDRAWN event is appended. The opportunity can then be revised and re-closed, including with the same close_reference.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Closed opportunity whose close standing is being withdrawn.",
+          "name": "opportunity_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The STANDING close reference to withdraw, as returned by record_close_standing.",
+          "name": "close_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open stage to return the deal to: QUALIFIED, DEMO_SCHEDULED, DEMO_COMPLETED or TERMS_SUBMITTED.",
+          "name": "reopen_stage_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "APPROVAL_WITHDRAWN, TERMS_SUPERSEDED or CLOSE_CORRECTED.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short note stored on the withdrawn close standing and readable in get_opportunity.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_reference": "OPP-4001",
+            "withdrawn_close": {
+              "close_reference": "CLS-9001",
+              "outcome": "CLOSED_WON",
+              "opportunity_version_cited": 3,
+              "terms_version_reference": "TRM-5501",
+              "status": "WITHDRAWN",
+              "withdrawal_reason_code": "TERMS_SUPERSEDED",
+              "reopened_stage_code": "TERMS_SUBMITTED",
+              "withdrawn_at": "2026-07-27T17:40:00Z"
+            },
+            "version": {
+              "version_number": 5,
+              "supersedes_version_number": 4,
+              "stage_code": "TERMS_SUBMITTED",
+              "estimated_value_usd": 148000.0,
+              "owner_user_reference": "USR-SR-01",
+              "expected_close_date": "2026-09-30",
+              "version_status": "CURRENT",
+              "change_reason_code": "CLOSE_WITHDRAWN",
+              "evidence_reference": "CLS-9001"
+            },
+            "state": "OPEN",
+            "current_version_number": 5
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLOSE_NOT_STANDING",
+              "message": "Close CLS-9001 is not the standing close on opportunity OPP-4001.",
+              "field": "close_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
