@@ -329,8 +329,11 @@ In claim, explain the concrete difference and invariants, quoting allowed_variat
 public correction tool. A recovery's documented correction tool must actually occur in the executed
 diff, not just the claim, tags or an unrelated extra read. Representation routes must change the
 actual public arguments while retaining mandatory meaning. Declared routes must leave a stable
-business-record difference from the reference (correction history or representation); extra reads,
-volatile bookkeeping, pure call reordering and reply-only changes do not establish coverage.
+business-record difference from BOTH the reference AND every other variation in your packet
+(correction history, discarded/superseded record, or a distinct qualifying option/ID); an in-place
+draft update before export whose final state equals reference, extra reads, volatile bookkeeping,
+pure call reordering and reply-only changes do not establish coverage (prefer discard+new draft
+or a distinct qualifying choice/superseding revision).
 The independent Judge remains the
 validity authority for whole-request and all-check completion; covers never proves a pass.
 Skip read-only reorderings, irrelevant wording and unreachable routes; write none if no supported

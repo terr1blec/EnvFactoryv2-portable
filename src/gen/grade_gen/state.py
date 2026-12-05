@@ -78,15 +78,16 @@ def uncovered_variations(context: "GradeGenContext") -> list[str]:
     return uncovered_variation_targets(context.spec, context.evidence, references, trials)
 
 
-def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
-    """Only distinct executed, independently accepted whole solutions cover declared routes."""
+def diagnose_uncovered_variation_targets(spec, evidence, references, cases) -> dict[str, list[str]]:
+    """Return concrete reasons why each uncovered declared supported_variation was not satisfied."""
     from collections import Counter
     from src.gen.grade_gen.helpers import _gg_touched, _gg_added
     requirements = supported_variations(evidence)
     if not requirements:
-        return []
+        return {}
     check_ids = {check.id for check in spec.checks}
     accepted, covered = [], set()
+    diagnostics: dict[str, list[str]] = {target: [] for target in requirements}
 
     def actions(trial):
         return Counter(json.dumps({"name": event.get("name"), "arguments": event.get("arguments")},
@@ -97,11 +98,25 @@ def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
         if (trial.get("provenance") != "alternative" or trial.get("error")
                 or trial.get("judge_decision") is not True or trial.get("request_satisfied") is not True):
             continue
+        cid = trial.get("id") or "variation"
+        claimed = [t for t in (trial.get("covers") or []) if isinstance(t, str) and t in requirements]
         try:
             validate_contrast_labels(trial, check_ids)
             _validate_covers(trial.get("covers", []), requirements)
+        except ValueError as exc:
+            for target in claimed:
+                diagnostics[target].append(f"{cid} failed label/covers validation: {exc}")
+            continue
+        try:
             validate_contrast_unique(trial, [*references, *accepted])
         except ValueError:
+            dup_of = next((other.get("id", "earlier_case") for other in [*references, *accepted]
+                           if _is_duplicate_case(trial, other)), "an earlier admitted case")
+            for target in claimed:
+                diagnostics[target].append(
+                    f"{cid} passed Judge but duplicated {dup_of}; produce a distinct route "
+                    "(e.g. a different qualifying entity/option, superseding version, or discarded draft)."
+                )
             continue
         executed = actions(trial)
         if not executed or not references:
@@ -109,17 +124,41 @@ def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
         final = trial.get("final_state", {})
         if any(not (_gg_touched(reference.get("final_state", {}), final)
                     or _gg_added(reference.get("final_state", {}), final)) for reference in references):
+            for target in claimed:
+                diagnostics[target].append(
+                    f"{cid} passed Judge but ended with the IDENTICAL stable business final_state as reference "
+                    "(an in-place draft update or extra read leaves no distinct final state); "
+                    "leave a distinct stable final business record/ID (e.g. discard+new draft, superseding revision, or another qualifying option)."
+                )
             continue
         deltas = [executed - actions(reference) for reference in references]
         if any(not delta for delta in deltas):
+            for target in claimed:
+                diagnostics[target].append(f"{cid} executed no actions beyond reference.")
             continue
         accepted.append(trial)
-        for target in trial.get("covers", []):
+        for target in claimed:
             tools = {source["tool"] for source in requirements[target]["sources"] if source["kind"] == "tool"}
             if tools and any(not any(json.loads(action)["name"] in tools for action in delta) for delta in deltas):
+                diagnostics[target].append(
+                    f"{cid} did not invoke any declared source tool ({sorted(tools)}) in its action diff from reference."
+                )
                 continue
             covered.add(target)
-    return [target for target in requirements if target not in covered]
+    return {target: diagnostics[target] for target in requirements if target not in covered}
+
+
+def _is_duplicate_case(case: dict, other: dict) -> bool:
+    try:
+        validate_contrast_unique(case, [other])
+        return False
+    except ValueError:
+        return True
+
+
+def uncovered_variation_targets(spec, evidence, references, cases) -> list[str]:
+    """Only distinct executed, independently accepted whole solutions cover declared routes."""
+    return list(diagnose_uncovered_variation_targets(spec, evidence, references, cases))
 
 
 def audited(context: "GradeGenContext") -> bool:

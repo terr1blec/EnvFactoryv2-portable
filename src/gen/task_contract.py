@@ -52,8 +52,11 @@ EVIDENCE_RULES = """# Evidence Selection and Meaning
   (executable difference and preserved invariants), and sources using the existing request quote,
   public tool, or initial env/path/tool schema. Use [] when no such route is feasible. At most three
   requirements across the whole task fit the existing Contrast allowance; do not declare infeasible
-  routes or silently omit a known supported one. Documentation must justify the difference, not a
-  solver's claim of equivalence. Contrast must execute distinct whole-request-correct alternatives.
+  routes or silently omit a known supported one. Every declared route must be actually executable
+  through public tools without refusal AND leave a distinct stable final business state from the
+  reference (never declare an in-place draft edit whose final state is identical to the reference,
+  or a same-version re-record that the tool rejects). Documentation must justify the difference,
+  not a solver's claim of equivalence. Contrast must execute distinct whole-request-correct alternatives.
 - Project required active business outcomes separately from correction history. Publicly documented
   voided/superseded drafts are not extra active obligations; keep their identities and relationships
   auditable. Compare authoritative current endpoints and their actual versions, not every historical

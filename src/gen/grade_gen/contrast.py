@@ -22,6 +22,7 @@ from src.gen.grade_gen.prompts import (
 from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
 from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
+    diagnose_uncovered_variation_targets,
     parse_edits, priority_hazards, uncovered_variation_targets, validate_contrast_labels, validate_contrast_unique,
 )
 from src.gen.query_gen import execute
@@ -280,8 +281,8 @@ async def execute_contrast_case(
             judge_gen = copy(gen)
             instructions = gen.backward_judge_agent.instructions
 
-            def receipt_instructions(run_context, agent):
-                base = instructions(run_context, agent) if callable(instructions) else instructions or ""
+            def receipt_instructions(context, agent):
+                base = instructions(context, agent) if callable(instructions) else instructions or ""
                 return base + "\n# Counterpart receipt policy\n" + RECEIPT_POLICY
 
             judge_gen.backward_judge_agent = gen.backward_judge_agent.clone(instructions=receipt_instructions)
@@ -521,12 +522,14 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task, *, ext
         declared = supported_variations(bindings)
         redo_variations = {}
         if declared:
-            for target in uncovered_variation_targets(task.spec, bindings, [reference_case], cases):
+            uncovered_diag = diagnose_uncovered_variation_targets(task.spec, bindings, [reference_case], cases)
+            for target, diag_reasons in uncovered_diag.items():
                 errors = [item["error"] for item in task.construction.get("variation_rejections", [])
                           if target in item.get("covers", [])]
+                all_reasons = [*errors, *diag_reasons]
                 redo_variations[target] = {
                     "claim": declared[target]["description"], "sources": declared[target]["sources"],
-                    "error": "; ".join(errors) or "No admitted alternative covered this declared supported variation.",
+                    "error": "; ".join(all_reasons) or "No admitted alternative covered this declared supported variation.",
                 }
         optional_repairs = {}
         if not declared:

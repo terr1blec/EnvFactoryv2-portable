@@ -347,3 +347,89 @@ def test_env_gen_verified_yaml_covers_all_verified_sketches():
     missing = [name for name in registry if not (repo / cfg.sketch_folder / f"{name}.json").is_file()]
     assert missing == []
 
+
+def test_diagnose_uncovered_variation_targets_explains_identical_state_and_duplicates():
+    from src.gen.grade_gen.state import diagnose_uncovered_variation_targets, uncovered_variation_targets
+
+    spec = TaskSpec(
+        goal="Finalize license decision",
+        rationale="Simple decision.",
+        checks=[TaskCheck(id="finish", kind="subgoal", intent="Finalize", evidence_kind="state", mistake="Skip")],
+        levers=[],
+    )
+    evidence = {
+        "finish": {
+            "binding": {
+                "supported_variations": [
+                    {
+                        "id": "draft_fix",
+                        "kind": "recovery",
+                        "description": "Discard wrong draft and create corrected one.",
+                        "sources": [{"kind": "tool", "tool": "env_discard_draft"}],
+                    },
+                    {
+                        "id": "alt_route",
+                        "kind": "representation",
+                        "description": "Pick alternate qualifying choice.",
+                        "sources": [{"kind": "tool", "tool": "env_confirm"}],
+                    },
+                ]
+            }
+        }
+    }
+    ref = {
+        "id": "reference",
+        "provenance": "reference",
+        "target_check_ids": ["finish"],
+        "judge_decision": True,
+        "request_satisfied": True,
+        "check_results": {"finish": True},
+        "trajectory": [{"call_id": 0, "name": "env_confirm", "arguments": {"id": "A"}, "result": "{}"}],
+        "final_state": {"Env": {"items": {"A": {"status": "DONE"}}}},
+    }
+    # Case 1: in-place update leaves identical final_state as reference
+    same_state = {
+        "id": "variation_same",
+        "provenance": "alternative",
+        "target_check_ids": ["finish"],
+        "judge_decision": True,
+        "request_satisfied": True,
+        "check_results": {"finish": True},
+        "covers": ["finish/draft_fix"],
+        "trajectory": [
+            {"call_id": 0, "name": "env_discard_draft", "arguments": {"id": "D1"}, "result": "{}"},
+            {"call_id": 1, "name": "env_confirm", "arguments": {"id": "A"}, "result": "{}"},
+        ],
+        "final_state": {"Env": {"items": {"A": {"status": "DONE"}}}},
+    }
+    # Case 2: valid distinct final_state covering finish/alt_route
+    good_alt = {
+        "id": "variation_good",
+        "provenance": "alternative",
+        "target_check_ids": ["finish"],
+        "judge_decision": True,
+        "request_satisfied": True,
+        "check_results": {"finish": True},
+        "covers": ["finish/alt_route"],
+        "trajectory": [{"call_id": 0, "name": "env_confirm", "arguments": {"id": "B"}, "result": "{}"}],
+        "final_state": {"Env": {"items": {"B": {"status": "DONE"}}}},
+    }
+    # Case 3: duplicate of good_alt claiming finish/draft_fix
+    dup_alt = {**good_alt, "id": "variation_dup", "covers": ["finish/draft_fix"]}
+
+    diag = diagnose_uncovered_variation_targets(spec, evidence, [ref], [same_state, good_alt, dup_alt])
+    assert list(diag) == ["finish/draft_fix"]
+    assert uncovered_variation_targets(spec, evidence, [ref], [same_state, good_alt, dup_alt]) == ["finish/draft_fix"]
+    joined = " | ".join(diag["finish/draft_fix"])
+    assert "IDENTICAL stable business final_state as reference" in joined
+    assert "duplicated variation_good" in joined
+
+
+def test_receipt_instructions_accepts_context_keyword():
+    import inspect
+    from src.gen.grade_gen import contrast
+
+    src = inspect.getsource(contrast.execute_contrast_case)
+    assert "def receipt_instructions(context, agent):" in src
+
+
