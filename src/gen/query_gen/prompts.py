@@ -227,6 +227,12 @@ host checks only binding.answer_facts in the final reply.
   NOT cover selected subjects' waived fields, bookkeeping, append-only logs, opening drift or
   intermediate actions restored later. Never discard a legitimate clause to fit the checks.
 
+# Concise Verification
+Evaluate each cell, check, lever and clause ONCE directly from decisive public facts: do NOT
+repeat verbatim opening records, re-verify already-settled fields, or draft the JSON inside
+reasoning. Once every item is decided, emit <review>...</review> immediately with short,
+concrete reasons.
+
 # Output
 Inside <review>...</review>, return this JSON object with actual values, not type placeholders:
 {"value_grounding": [{"check_id": str, "assertion_id": str, "rows": "all" | [int], "field": str,

@@ -183,6 +183,8 @@ def parser():
     result.add_argument("--p1-contrastive-family", action="store_true", default=False,
                         help="Run QueryGen.gen_contrastive_family() in fresh ScenGen and --resume runs.")
     result.add_argument("--p1-contrastive-family-variants", type=int, choices=range(2, 6), default=3)
+    result.add_argument("--p1-contrastive-family-concurrency", type=int, default=2,
+                        help="Max concurrent sibling variants inside gen_contrastive_family().")
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
                         help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
     result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default="always",
@@ -303,6 +305,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 enable_tiered_routing=bool(getattr(args, "p1_tiered_routing", False)),
                 blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                 contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
+                contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
             grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                 log_folder=folder / "logs" / "GradeGen",

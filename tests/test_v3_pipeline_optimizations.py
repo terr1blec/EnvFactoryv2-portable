@@ -433,3 +433,20 @@ def test_receipt_instructions_accepts_context_keyword():
     assert "def receipt_instructions(context, agent):" in src
 
 
+def test_contrastive_family_concurrency_cli_and_review_conciseness():
+    from scripts.gen import run_gen
+    from src.gen.query_gen.prompts import REVIEW_AGENT_PROMPT
+
+    args = run_gen.parser().parse_args([
+        "--p1-contrastive-family",
+        "--p1-contrastive-family-variants", "3",
+        "--p1-contrastive-family-concurrency", "3",
+    ])
+    assert args.p1_contrastive_family is True
+    assert args.p1_contrastive_family_variants == 3
+    assert args.p1_contrastive_family_concurrency == 3
+    assert "# Concise Verification" in REVIEW_AGENT_PROMPT
+    assert REVIEW_AGENT_PROMPT.index("# Concise Verification") < REVIEW_AGENT_PROMPT.index("# Output")
+
+
+
