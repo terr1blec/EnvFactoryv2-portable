@@ -124,7 +124,11 @@ async def propose(
         if dossier_block:
             prompt += dossier_block
     contract_repair = bool(task.construction.get("contract_repair")) and getattr(task, "reference", None) is not None
-    base_payload = None
+    base_cache = getattr(context, "_propose_base_payloads", None)
+    if base_cache is None:
+        base_cache = {}
+        context._propose_base_payloads = base_cache
+    base_payload = deepcopy(base_cache.get(sub_id))
     if contract_repair:
         prompt += (
             "\n# Binding-Only Contract Repair (Tools Disabled)\n"
@@ -132,8 +136,9 @@ async def propose(
             "from the verified parent proposal. Reply directly with <proposal>, preserving those "
             "fields byte-for-byte and repairing only evidence bindings."
         )
-        base_payload = _contract_base(task, context, parent_evidence, preserved_evidence)
+        base_payload = base_payload or _contract_base(task, context, parent_evidence, preserved_evidence)
         if base_payload is not None:
+            base_cache[sub_id] = deepcopy(base_payload)
             prompt += PROPOSE_PATCH_HINT.format(digest=sha256_json(base_payload))
         if getattr(task, "spec", None) is not None and getattr(context, "current_turn", None) is not None:
             from .binding_draft import render_binding_draft_for_prompt
@@ -188,6 +193,7 @@ async def propose(
             payload = _proposal_payload(final_text, base_payload, freeze_plan=contract_repair)
             if "rejection" not in payload:
                 base_payload = deepcopy(payload)  # Validation may normalize evidence in place.
+                base_cache[sub_id] = deepcopy(base_payload)
             if preserved_evidence:
                 _preserve_evidence(payload, preserved_evidence)
             proposal = parse_proposal(
@@ -236,6 +242,7 @@ async def propose(
         if reference is not None:
             task.reference = reference
             task.construction["execution"] = {"termination_reason": reference.termination_reason, "error": ""}
+        base_cache.pop(sub_id, None)
         return proposal
     raise ModelOutputValidationError("Propose failed binding validation.")
 
