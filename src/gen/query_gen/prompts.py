@@ -1076,10 +1076,10 @@ The user task defines the required outcome; Design goals organize independent ch
 - Verification tools must be read-only. A verification run that changed state is discarded.
 
 # Output
-Return each required tag once. Put concise reasons and decisive evidence in evidence:
+Return each required tag once, in this exact order (analyze in evidence FIRST, commit to decision AFTER):
+<evidence>What passed, failed, or could not be verified for each check and the whole request, and why.</evidence>
+Include <check_results> right after <evidence> when requested below.
 <decision>true or false</decision>
-<evidence>What passed, failed, or could not be verified, and why.</evidence>
-Include check_results when requested below.
 """ + OUTCOME_CONTRACT
 
 
@@ -1119,8 +1119,14 @@ Future entry events (out of scope): {future_events}
 """
 
 CHECK_RESULTS_PROMPT = """
-Also return <check_results>JSON object mapping EVERY TaskSpec check id to true/false</check_results>.
-The decision must equal the conjunction of these results. Label each check strictly independently
+Output tags in this exact order:
+1. <evidence>...</evidence> — verify each check independently, then the whole request.
+2. <check_results>JSON object mapping EVERY TaskSpec check id to true/false</check_results>.
+3. <decision>true or false</decision> — MUST equal the logical AND of <check_results> (true iff EVERY value in <check_results> is true). Set <decision> ONLY from <check_results>, EVEN WHEN <request_satisfied> is false or unknown; never set <decision>false</decision> solely because <request_satisfied> is false.
+4. <request_satisfied>true, false, or unknown</request_satisfied>.
+5. <request_gap>...</request_gap> (only when every check in <check_results> is true AND <request_satisfied> is false).
+
+Label each check strictly independently
 against its own frozen scope and bound records: on a partial or near-miss attempt where one check
 fails (for example, a downstream transport or secondary record is wrong), NEVER mark an unrelated
 upstream check false if its own bound records and fields satisfy its assertions.
@@ -1137,7 +1143,7 @@ scope ("only", "each", "leave ... as is", "do not ..."), leaves a superseded or 
 beside the corrected one, or makes an irreversible business change nobody asked for (an extra
 payment, filing, approval, termination, cancellation, or a status change on another record).
 Reads, ordinary bookkeeping, recovered errors and supported alternative routes do not make it false.
-When it is false while every check is true, also return
+When it is false while every check is true, keep <decision>true</decision> (matching the checks) and also return
 <request_gap>{"quote": "the exact request words left unmet", "problem": "what the attempt did or left undone"}</request_gap>.
 Expected negative incompletion when some checks fail is not itself a contract gap; do not invent
 request_gap from it. A check-passing false verdict needs a concrete unmet request condition,

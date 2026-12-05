@@ -520,6 +520,13 @@ def validate_check_results(value, spec: TaskSpec, decision: bool) -> dict:
         )
     if any(type(result) is not bool for result in results.values()):
         raise ModelOutputValidationError("Every check_results value must be boolean.")
-    if all(results.values()) != decision:
-        raise ModelOutputValidationError("decision must equal the conjunction of check_results.")
+    expected_decision = all(results.values())
+    if expected_decision != decision:
+        raise ModelOutputValidationError(
+            "decision must equal the conjunction of check_results "
+            f"(all(check_results.values()) is {str(expected_decision).lower()}, "
+            f"got <decision>{str(decision).lower()}</decision>; output <evidence> and <check_results> first, "
+            f"then set <decision>{str(expected_decision).lower()}</decision> based ONLY on <check_results>, "
+            "even when <request_satisfied> is false)."
+        )
     return results

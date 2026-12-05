@@ -307,3 +307,43 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     assert out_code == precompiled
     assert ctx.trustworthy is True
     assert ctx.audit_skipped_reason == "low_risk_full_contrast_coverage"
+
+
+def test_backward_judge_prompt_order_and_conjunction_error():
+    from src.gen.query_gen.prompts import CHECK_RESULTS_PROMPT, JUDGE_AGENT_PROMPT
+    from src.gen.task_contract import ModelOutputValidationError, validate_check_results
+
+    assert JUDGE_AGENT_PROMPT.index("<evidence>") < JUDGE_AGENT_PROMPT.index("<decision>")
+    assert CHECK_RESULTS_PROMPT.index("<evidence>") < CHECK_RESULTS_PROMPT.index("<check_results>")
+    assert CHECK_RESULTS_PROMPT.index("<check_results>") < CHECK_RESULTS_PROMPT.index("<decision>")
+    assert "EVEN WHEN <request_satisfied> is false" in CHECK_RESULTS_PROMPT
+
+    spec = TaskSpec(
+        goal="Mark A as DONE",
+        rationale="Simple status update.",
+        checks=[TaskCheck(id="c1", kind="subgoal", intent="ok", evidence_kind="state", mistake="fail")],
+        levers=[],
+    )
+    with pytest.raises(ModelOutputValidationError) as exc_info:
+        validate_check_results({"c1": True}, spec, False)
+    msg = str(exc_info.value)
+    assert "decision must equal the conjunction of check_results" in msg
+    assert "<decision>true</decision>" in msg
+    assert "<request_satisfied> is false" in msg
+
+
+def test_env_gen_verified_yaml_covers_all_verified_sketches():
+    import json
+    from pathlib import Path
+    from src.gen.env_gen import EnvGenConfig
+
+    repo = Path(__file__).resolve().parents[1]
+    cfg = Gen.load_config(EnvGenConfig, repo / "configs/gen/env_gen_verified.yaml")
+    assert Path(cfg.sketch_folder) == Path("envs_verified/sketches")
+    assert Path(cfg.environment_config_path) == Path("configs/environment_config_verified.json")
+    assert Path(cfg.ecosystem_config_path) == Path("configs/ecosystem_config_verified.json")
+
+    registry = json.loads((repo / cfg.environment_config_path).read_text(encoding="utf-8"))
+    missing = [name for name in registry if not (repo / cfg.sketch_folder / f"{name}.json").is_file()]
+    assert missing == []
+
