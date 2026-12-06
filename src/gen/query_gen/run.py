@@ -110,6 +110,7 @@ class QueryGenConfig(GenConfig):
     # Construction budget
     max_designs: int = 3 # Design drafts per phase; each gets one Propose plus max_repairs repairs
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
+    max_contract_repairs: Optional[int] = None # Post-valid Grade contract binding repairs; None falls back to max_repairs
 
     # Task evolution before GradeGen: each round evolves the last accepted child
     max_task_evolve: Optional[int] = None # Resolved by difficulty tier; 0 disables evolution
@@ -143,6 +144,8 @@ class QueryGenConfig(GenConfig):
                 raise ValueError(f"{name} must be positive.")
         if min(self.max_repairs, self.max_evidence_item_chars, self.max_tool_result_chars, self.max_history_chars) < 0:
             raise ValueError("max_repairs and character limits must be non-negative.")
+        if self.max_contract_repairs is not None and (type(self.max_contract_repairs) is not int or self.max_contract_repairs < 0):
+            raise ValueError("max_contract_repairs must be a non-negative integer when set.")
         if self.max_repeated_results < 1:
             raise ValueError("max_repeated_results must be positive.")
         if not 1 <= self.max_plan_calls <= self.max_interaction_steps:
@@ -1201,7 +1204,10 @@ class QueryGen(Gen):
             if attempt.construction.get("contract_repair", {}).get("parent") == task.candidate_index
             and attempt.construction.get("rejection", {}).get("reason") == "defect"
         ), None)
-        for repair in range(start_round, self.config.max_repairs):
+        contract_repair_limit = getattr(self.config, "max_contract_repairs", None)
+        if contract_repair_limit is None:
+            contract_repair_limit = self.config.max_repairs
+        for repair in range(start_round, contract_repair_limit):
             feedback = task.construction.get("grade_feedback") or {}
             findings = [
                 item for item in feedback.get("feedback", [])
@@ -1246,6 +1252,8 @@ class QueryGen(Gen):
                         + json.dumps(findings, ensure_ascii=False)
                         + ("\nThe previous binding repair was rejected by the candidate judges:\n"
                            + json.dumps(previous_rejection, ensure_ascii=False)
+                           + "\nAddress every finding in both the Grade audit defect and the previous "
+                             "candidate-judge rejection while keeping all other valid bindings intact."
                            if previous_rejection else "")
                         + "\nRepair only evidence bindings. Keep task.request, reference_reply and tool_calls "
                           "exactly unchanged. Cover the quoted obligation and its entire relationship scope; "

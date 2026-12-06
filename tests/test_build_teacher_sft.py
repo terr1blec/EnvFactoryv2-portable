@@ -1,0 +1,319 @@
+"""Unit tests for scripts/sft/build_teacher_sft.py and scripts/sft/run_swift.sh."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.sft import build_teacher_sft as sft  # noqa: E402
+
+
+SAMPLE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "LedgerBooks__get_bill",
+            "parameters": {
+                "type": "object",
+                "properties": {"bill_id": {"type": "string"}},
+                "required": ["bill_id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "LedgerBooks__post_credit",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "bill_id": {"type": "string"},
+                    "amount": {"type": "number"},
+                },
+                "required": ["bill_id", "amount"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+
+def _make_messages(
+    *,
+    think: bool = True,
+    err_count: int = 0,
+    include_write: bool = True,
+    final_reply: str = "Done. Credit applied cleanly.",
+    leak_text: str = "",
+) -> list[dict]:
+    msgs: list[dict] = [
+        {"role": "system", "content": "You are a helpful tool-using assistant."},
+        {"role": "user", "content": "Apply the unapplied credit to bill NW-4471."},
+    ]
+    # Read step
+    read_asst: dict = {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "call_read_1",
+                "type": "function",
+                "function": {"name": "LedgerBooks__get_bill", "arguments": '{"bill_id": "NW-4471"}'},
+            }
+        ],
+    }
+    if think:
+        read_asst["reasoning_content"] = "First inspect bill NW-4471."
+    msgs.append(read_asst)
+    msgs.append({"role": "tool", "tool_call_id": "call_read_1", "content": '{"bill_id": "NW-4471", "balance": 855.0}'})
+
+    # Optional errored tool calls
+    for idx in range(err_count):
+        msgs.append({
+            "role": "assistant",
+            "content": "",
+            **({"reasoning_content": f"Attempt {idx}."} if think else {}),
+            "tool_calls": [
+                {
+                    "id": f"call_err_{idx}",
+                    "type": "function",
+                    "function": {"name": "LedgerBooks__post_credit", "arguments": '{"bill_id": "NW-4471", "amount": -1}'},
+                }
+            ],
+        })
+        msgs.append({
+            "role": "tool",
+            "tool_call_id": f"call_err_{idx}",
+            "content": json.dumps({"status": "error", "error": "amount must be positive"}),
+        })
+
+    # Optional clean write call
+    if include_write:
+        msgs.append({
+            "role": "assistant",
+            "content": "",
+            **({"reasoning_content": "Now post the valid credit."} if think else {}),
+            "tool_calls": [
+                {
+                    "id": "call_write_1",
+                    "type": "function",
+                    "function": {"name": "LedgerBooks__post_credit", "arguments": '{"bill_id": "NW-4471", "amount": 855.0}'},
+                }
+            ],
+        })
+        msgs.append({"role": "tool", "tool_call_id": "call_write_1", "content": '{"ok": true, "balance": 0.0}'})
+
+    msgs.append({
+        "role": "assistant",
+        "content": final_reply + leak_text,
+        **({"reasoning_content": "Verified final balance is zero."} if think else {}),
+    })
+    return msgs
+
+
+def test_is_error_tool_response_and_counting():
+    assert sft.is_error_tool_response("Unknown function 'foo'") is True
+    assert sft.is_error_tool_response("Invalid JSON in arguments for 'foo': bad") is True
+    assert sft.is_error_tool_response('{"status": "error", "message": "nope"}') is True
+    assert sft.is_error_tool_response('{"ok": false, "detail": "denied"}') is True
+    assert sft.is_error_tool_response('{"error": "missing id"}') is True
+    assert sft.is_error_tool_response("Error: timeout") is True
+    assert sft.is_error_tool_response('{"ok": true, "error": null}') is False
+    assert sft.is_error_tool_response('{"status": "posted", "id": "JE-1"}') is False
+
+    msgs = _make_messages(err_count=2)
+    assert sft.count_tool_response_errors(msgs) == 2
+
+
+def test_openai_to_swift_masks_errored_tool_call_only():
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "do it"},
+        {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "Try two calls in parallel.",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "LedgerBooks__get_bill", "arguments": '{"bill_id":"B1"}'}},
+                {"id": "c2", "type": "function", "function": {"name": "LedgerBooks__post_credit", "arguments": '{"bill_id":"B1","amount":-5}'}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": '{"ok": true}'},
+        {"role": "tool", "tool_call_id": "c2", "content": '{"error": "negative amount"}'},
+        {"role": "assistant", "content": "Done.", "reasoning_content": "All set."},
+    ]
+    swift_msgs = sft.openai_to_swift_messages(msgs, think=True, mask_errored_tool_calls=True)
+    tc_msgs = [m for m in swift_msgs if m["role"] == "tool_call"]
+    assert len(tc_msgs) == 2
+    assert tc_msgs[0]["loss"] is True
+    assert tc_msgs[1]["loss"] is False
+    assert swift_msgs[2]["content"] == "<think>\nTry two calls in parallel.\n</think>\n"
+    assert swift_msgs[2]["loss"] is True
+
+    # Malformed call masks the whole turn batch
+    bad_msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "do it"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "BadTool", "arguments": "{}"}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "Unknown function 'BadTool'."},
+        {"role": "assistant", "content": "Oops."},
+    ]
+    bad_swift = sft.openai_to_swift_messages(bad_msgs, think=True, mask_errored_tool_calls=True)
+    bad_tcs = [m for m in bad_swift if m["role"] == "tool_call"]
+    assert bad_tcs[0]["loss"] is False
+
+
+def test_build_sft_dataset_cleanliness_dedup_length_and_taxonomy():
+    slime_rows = [
+        {
+            "id": "task_01",
+            "metadata": {"ecosystem": "AccountsOffice", "family_variant": "variant_readonly_synthesis_audit"},
+        },
+        {
+            "id": "task_02",
+            "metadata": {"ecosystem": "RequisitionDesk", "family_variant": "variant_baseline_execute"},
+        },
+    ]
+
+    # Task 1: rep0 clean (1 err), rep1 noisy (5 errs -> dropped), rep2 exact duplicate of rep0 -> dropped, rep3 clean (0 errs, ranked #1!)
+    m_clean0 = _make_messages(err_count=0, include_write=True)
+    m_clean1 = _make_messages(err_count=1, include_write=True)
+    m_noisy = _make_messages(err_count=5, include_write=True)
+    m_readonly = _make_messages(err_count=0, include_write=False)
+
+    attempts = [
+        {
+            "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
+            "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 3, "tool_calls": 3, "reasoning_chars": 500,
+            "messages": m_clean1,
+        },
+        {
+            "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
+            "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 8, "tool_calls": 7, "reasoning_chars": 900,
+            "messages": m_noisy,
+        },
+        {
+            "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
+            "replicate": 2, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 3, "tool_calls": 3, "reasoning_chars": 600,
+            "messages": m_clean1,  # duplicate tool-call sequence of rep 0
+        },
+        {
+            "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
+            "replicate": 3, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2, "reasoning_chars": 200,
+            "messages": m_clean0,
+        },
+        # Task 2: exceeds max_length=1000, fits in extended_max_length=2000
+        {
+            "row_idx": 2, "task_id": "task_02", "ecosystem": "RequisitionDesk", "difficulty": "hard",
+            "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 1, "reasoning_chars": 100,
+            "messages": m_readonly,
+        },
+    ]
+
+    # Deterministic mock token counter: task_02's readonly message gets 1500 tokens (>1000, <=2000)
+    def mock_counter(swift_msgs, tools, tools_str):
+        if any("post_credit" in m["content"] for m in swift_msgs):
+            return 400
+        return 1500
+
+    res = sft.build_sft_dataset(
+        slime_rows,
+        attempts,
+        lambda _row: SAMPLE_TOOLS,
+        max_per_task=2,
+        max_tool_errors=2,
+        max_length=1000,
+        extended_max_length=2000,
+        token_counter=mock_counter,
+        tokenizer_mode="mock_exact",
+    )
+    audit = res["audit"]
+    assert audit["passed_attempts"] == 5
+    assert audit["dropped_tool_errors"] == 1
+    assert audit["dropped_dedup"] == 1
+    assert audit["dropped_over_max_length"] == 1
+    assert audit["extended_bucket_rows"] == 1
+    assert audit["selected_sft_rows"] == 2
+    assert audit["format_errors"] == []
+    assert audit["schema_errors"] == []
+    assert audit["leak_hits"] == []
+    assert audit["masked_tool_calls"] == 1  # the single errored call in rep 0
+
+    # Cleanest trajectory (rep 3, 0 errors) is ranked before rep 0 (1 error)
+    assert [r["metadata"]["rep"] for r in res["swift_rows"]] == [3, 0]
+    # Real write-action taxonomy catches that variant_readonly_synthesis_audit actually executed writes!
+    assert res["swift_rows"][0]["metadata"]["behavior_bucket"] == "guarded_write_1_to_3"
+    assert res["swift_rows"][0]["metadata"]["actual_write_calls"] == 1
+    assert res["swift_extended_rows"][0]["metadata"]["behavior_bucket"] == "read_only"
+
+
+def test_leak_detection_and_missing_think_filter():
+    slime_rows = [{"id": "t1", "metadata": {"ecosystem": "Eco"}}]
+    attempts = [
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2,
+            "messages": _make_messages(think=False),
+        },
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2,
+            "messages": _make_messages(think=True, leak_text=" See reward.py grade_fcn."),
+        },
+    ]
+    res = sft.build_sft_dataset(slime_rows, attempts, lambda _row: SAMPLE_TOOLS, require_think=True)
+    assert res["audit"]["dropped_missing_think"] == 1
+    assert len(res["audit"]["leak_hits"]) == 1
+
+
+def test_load_completed_keys_checkpoint_resume(tmp_path: Path):
+    p = tmp_path / "attempts.jsonl"
+    rows = [
+        {"task_id": "t1", "replicate": 0, "success": True, "reward": 1.0, "collateral_passed": True, "error": "", "termination_reason": "completed"},
+        {"task_id": "t1", "replicate": 1, "success": False, "reward": 0.0, "collateral_passed": True, "error": "timeout", "termination_reason": "api_error"},
+    ]
+    p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    done, passes = sft.load_completed_keys(p, retry_api_errors=False)
+    assert done == {("t1", 0), ("t1", 1)}
+    assert passes["t1"] == 1
+
+    done_retry, passes_retry = sft.load_completed_keys(p, retry_api_errors=True)
+    assert done_retry == {("t1", 0)}
+    assert passes_retry["t1"] == 1
+
+
+def test_run_swift_sh_defaults_to_safe_delete_truncation():
+    script = (REPO_ROOT / "scripts/sft/run_swift.sh").read_text(encoding="utf-8")
+    assert "TRUNCATION_STRATEGY:-delete" in script
+    assert "truncation_strategy=right" not in script
+
+
+def test_maybe_configure_toolagent_root_autodiscovers_bundled_envs(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TOOLAGENT_ROOT", raising=False)
+    (tmp_path / "envs").mkdir()
+    slime = tmp_path / "train.jsonl"
+    slime.write_text("", encoding="utf-8")
+    sft._maybe_configure_toolagent_root(slime)
+    assert Path(sft.os.environ["TOOLAGENT_ROOT"]) == tmp_path.resolve()
+

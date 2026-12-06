@@ -26,9 +26,9 @@ experiment_name=${project_name}-SFT
 output_dir=/data/user/mxubh/ToolAgent/sft_checkpoints/${experiment_name}
 
 # dataset
-train_files=data/sft/toolagent.jsonl
-max_length=65536
-truncation_strategy=right # delete, right, left, split
+train_files=${TRAIN_FILES:-data/sft/toolagent.jsonl}
+max_length=${MAX_LENGTH:-65536}
+truncation_strategy=${TRUNCATION_STRATEGY:-delete} # delete (safe default; avoids chopping final writes/replies), right, left, split
 
 # training
 NGPUS_PER_NODE=8

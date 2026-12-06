@@ -167,3 +167,26 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
 - **HPC4 `LITELLM_LOCAL_MODEL_COST_MAP=True`**: Required on `hpc4` so `import litellm` doesn't hang trying to fetch model cost JSON from GitHub.
 - **HPC4 effort & max_tokens**: HPC4 rejects `reasoning_effort="medium"` with `HTTP 400`; keep `GEN_MODEL="deepseek-hpc4"` and `GEN_MAX_TOKENS_CAP="98304"` when `GEN_EFFORT_CAP="high"` (matching `review.max_tokens=98304` and `audit.max_tokens=98304`).
 - **Test layout & remote hygiene**: Keep all maintained test files directly under `tests/` (no nested subdirs). Always target `fork` (`terr1blec/EnvFactoryv2`), never upstream.
+
+---
+
+## Training Data & Reward Review (Pilot SFT — 2026-12-06)
+
+- **Data version / paths**:
+  - Source: stratified 20-task pilot sampled from `prod800_48eco_20261205_hardfam3{,b}` (`exports/hard_only_qualified_tasks_and_trajectories.jsonl`, 120 pure Hard tasks across 43 ecosystems at 2026-12-06 13:12 CST), exported via `src.data.process_data` (`20/20` rows, `0` excluded, `57` frozen env files bundled).
+  - Teacher rollouts: `DS-V4.1-Flash (thinking)` (`deepseek_v41_flash_1017_B200_32card`, `K=2`, `Slurm 206582` on `hpc4`) → `outputs/sft_pilot_20261206/sft_export/sft_pilot_swift.jsonl` (MS-Swift Agent SFT format matching `scripts/sft/run_swift.sh`).
+  - Local offline HTML viewers (`--sample 0`, full 26-rollout pilot snapshot, NOT yet reviewed by human user):
+    - `reports/sft_pilot_20261206/sft_pilot_viewer.html` (14/14 verified `reward=1.0` SFT rows across 8 ecosystems & 6 behavioral variants)
+    - `reports/sft_pilot_20261206/all_attempts_reward_viewer.html` (26/26 pass+fail rollouts across 14 tasks; Pass@1 = 53.85%, Pass@2 = 57.14%)
+- **Reviewer & Sampling**: Automated + agent semantic inspection of all 14 passing SFT trajectories (376 tool calls) and failed/partial attempts from all 26 completed pilot rollouts (`Slurm 206582`); **awaiting user review & sign-off before any SFT training launch**.
+- **Findings**:
+  1. **Format & Schema (`PASS`)**: `0` format errors, `0` schema errors across `376/376` tool calls, `0` unparseable JSON `tool_response`, `0` label/grader leakage (`grade_fcn`/`reward.py`/`TaskSpec`/`check_results`), `0` rows missing `<think>` blocks, `0` duplicate tool-call paths across `rep=0`/`rep=1`.
+  2. **Length Cap Catch (`ACTIONABLE`)**: `avg ~46.0k`, `max ~89.4k` est. tokens; **2 / 14 rows exceed `scripts/sft/run_swift.sh`'s `max_length=65536`**. Before real SFT training, switch `truncation_strategy` from `right` to `delete` (or filter `<= 65536` / raise `max_length` to `98304`) so right-truncation never chops off final writes/replies!
+  3. **Recommended SFT Cleanliness Filter (`ACTIONABLE`)**: `NewYorkSLA rep=1` passed `reward=1.0` but had `9` tool-error responses (`50` calls vs `32` calls / `1` error in `rep=0`). Before full-scale SFT export, add a cleanliness filter (e.g., cap `err_tool_resps <= 3` or prefer cleanest trajectory / mask errored `tool_call` turns with `loss=False`).
+  4. **Collateral Reward Verification (`SOUND`)**: Inspected `rew=0.0, col=0` cases (`task01 MemberRoster`: overwritten 4 unrequested `ReminderDesk.member_roster_facts`; `task06 MemberDesk`: added unrequested `RateBoard.quotes[QT-0005]`). Both were genuine unrequested writes caught by `reward.py`'s collateral guard (recommend user spot-checking `task06` in `all_attempts_reward_viewer.html` to confirm `QT-0005` wasn't a legitimate retry quote).
+- **Decision / Scope**: Pilot audit only — **no SFT training launched**. Full-scale SFT export will re-audit after adding the errored-tool-call cleanliness filter and collecting the full target Hard task pool.
+- **Productionization Update (2026-12-07)**:
+  - Implemented official MS-Swift Agent SFT builder [`scripts/sft/build_teacher_sft.py`](scripts/sft/build_teacher_sft.py) (`export-slime`, checkpoint-resumable `rollout`, `build-sft`) + safe `TRUNCATION_STRATEGY:-delete` default in [`scripts/sft/run_swift.sh`](scripts/sft/run_swift.sh) + unit tests [`tests/test_build_teacher_sft.py`](tests/test_build_teacher_sft.py).
+  - Re-verified on the 26-rollout pilot dataset on `hpc4` with the exact HuggingFace **Qwen3.5-4B** tokenizer (`/data/user/zyu346/model/Qwen3.5-4B`): `14` passing → dropped `1` noisy (`err_tool_resps=9`), routed `2` long rows (`max=79,412 > 65,536`) into `sft_swift_extended.jsonl` (`<=98,304`), masked `1/233` errored `tool_call` with `loss=False`, yielding **`11` clean `<=65536` SFT rows** (`min=17,974`, `p50=35,784`, `p90=44,898`, `max=46,284`, `avg=33,820` exact Qwen3.5 tokens; `0` format/schema/leak errors).
+  - **Track 1 Contract-Repair Fix**: Post-fix forensic audit of 60 non-outage `Valid -> Qualified` losses revealed `28/35` (`80%`) `contract_review` failures terminated after Round 1 because `configs/gen/query_gen.yaml` set `max_repairs: 1`, leaving `_repair_grade_contract()`'s `previous_rejection` feedback loop dead code. Added `max_contract_repairs: Optional[int] = None` in `src/gen/query_gen/run.py` and set `max_contract_repairs: 2` in `configs/gen/query_gen.yaml` (zero gate weakening; `257 passed`).
+

@@ -468,5 +468,84 @@ def test_parse_structured_output_recovers_judge_tags_nested_inside_evidence():
     assert "<decision>" not in parsed["evidence"]
 
 
+def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    import yaml
+    from pathlib import Path
+    from src.gen.query_gen.run import QueryGen, QueryGenConfig
+    from src.gen.query_gen.query import Task, Turn
+    from src.gen.query_gen import execute, propose
+
+    # 1. Config validation & YAML check
+    cfg_default = QueryGenConfig(max_repairs=1)
+    assert cfg_default.max_contract_repairs is None
+    cfg_two = QueryGenConfig(max_repairs=1, max_contract_repairs=2)
+    assert cfg_two.max_contract_repairs == 2
+    with pytest.raises(ValueError, match="max_contract_repairs"):
+        QueryGenConfig(max_repairs=1, max_contract_repairs=-1)
+
+    yaml_cfg = yaml.safe_load(Path("configs/gen/query_gen.yaml").read_text(encoding="utf-8"))
+    assert yaml_cfg["max_repairs"] == 1
+    assert yaml_cfg["max_contract_repairs"] == 2
+
+    # 2. _repair_grade_contract runs Round 2 with previous_rejection when max_repairs=1, max_contract_repairs=2
+    gen = object.__new__(QueryGen)
+    gen.config = SimpleNamespace(max_repairs=1, max_contract_repairs=2)
+    gen.propose_agent = SimpleNamespace(name="ProposeAgent")
+    gen.logger = SimpleNamespace(logger=SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None))
+
+    parent = Task(
+        query="Approve eligible order.",
+        candidate_index=0,
+        spec={"checks": [{"id": "c1"}]},
+        construction={
+            "tool_calls": [{"name": "approve", "arguments": {"id": 1}}],
+            "reference_reply": "Done.",
+            "evidence": {"c1": {"v": 1}},
+            "grade_feedback": {"feedback": [{"kind": "contract_defect", "owner": "query_gen", "problem": "missing field"}]},
+        },
+        validity_status="valid",
+        grade_trustworthy=False,
+    )
+    turn = Turn(tasks=[parent], best_task=parent)
+    ctx = SimpleNamespace(turns=[turn], current_turn=turn)
+
+    seen_feedbacks = []
+
+    async def fake_propose(self_gen, context, candidate, *, sub_id, preserved_evidence, feedback):
+        seen_feedbacks.append(feedback)
+        round_num = len(seen_feedbacks)
+        return {
+            "task": {"request": parent.query, "reference_reply": "Done."},
+            "tool_calls": [{"name": "approve", "arguments": {"id": 1}}],
+            "evidence": {"c1": {"v": 1 + round_num}},
+        }
+
+    judge_calls = {"n": 0}
+
+    async def fake_judge(self_gen, context, candidate):
+        judge_calls["n"] += 1
+        if judge_calls["n"] == 1:
+            return {"accepted": False, "reason": "defect", "route": "review", "feedback": [{"check_id": "c1", "evidence": "Round 1 missed scope"}]}
+        return {"accepted": True}
+
+    async def fake_qualify(context, candidate):
+        candidate.grade_trustworthy = True
+        candidate.grade_status = "qualified"
+
+    monkeypatch.setattr(propose, "propose", fake_propose)
+    monkeypatch.setattr(execute, "judge_candidate", fake_judge)
+    gen._qualify_grade = fake_qualify
+
+    result = asyncio.run(gen._repair_grade_contract(ctx, parent))
+    assert len(seen_feedbacks) == 2
+    assert "Round 1 missed scope" in seen_feedbacks[1]
+    assert "Address every finding in both the Grade audit defect and the previous candidate-judge rejection" in seen_feedbacks[1]
+    assert result.grade_trustworthy is True
+    assert result.construction["evidence"] == {"c1": {"v": 3}}
+
+
+
 
 
