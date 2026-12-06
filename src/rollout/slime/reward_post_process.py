@@ -75,6 +75,8 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
     if not samples:
         return False
     keys = ("score", "task_score", "success", "raw_score", "raw_partial", "raw_success",
+            "coarse_reward", "shaped_reward", "collateral_passed", "constraints_passed",
+            "subgoal_pass_rate", "delivery_passed",
             "penalty", "penalty_length", "penalty_format", "penalty_repetition", "penalty_truncation", "graded", "grader_error")
     valid_samples = [sample for sample in samples if not sample.remove_sample]
     metrics = {}
@@ -101,7 +103,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         if group is None:
             group = index // getattr(args, "n_samples_per_prompt", 8)
         groups.setdefault(group, []).append(sample)
-    active = uniform_zero = uniform_positive = mixed_success = format_only = repetition_only = 0
+    active = uniform_zero = uniform_positive = mixed_success = format_only = repetition_only = shaped_variance_gain = 0
     spreads = []
     for group in groups.values():
         values = [sample.get_reward_value(args) for sample in group]
@@ -114,6 +116,9 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         uniform_positive += not informative and high > 0
         format_only += not informative and _has_local_feedback(args, group, "format")
         repetition_only += not informative and _has_local_feedback(args, group, "repetition")
+        coarse_vals = [float((sample.reward or {}).get("coarse_reward", sample.get_reward_value(args))) for sample in group]
+        shaped_vals = [float((sample.reward or {}).get("shaped_reward", sample.get_reward_value(args))) for sample in group]
+        shaped_variance_gain += (not _has_reward_variance(coarse_vals)) and _has_reward_variance(shaped_vals)
         successes = [float((sample.reward or {}).get("success", 0)) for sample in group]
         mixed_success += min(successes) != max(successes)
     metrics.update({
@@ -125,6 +130,7 @@ def log_reward_components(rollout_id, args, samples, rollout_extra_metrics, roll
         "rollout/mixed_success_groups": mixed_success,
         "rollout/format_only_groups": format_only,
         "rollout/repetition_only_groups": repetition_only,
+        "rollout/shaped_variance_gain_groups": shaped_variance_gain,
         "rollout/reward_spread": statistics.fmean(spreads) if spreads else 0,
         "rollout/removed_fraction": statistics.fmean(float(getattr(s, "remove_sample", False)) for s in samples),
     })

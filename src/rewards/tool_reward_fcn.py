@@ -111,6 +111,7 @@ def compute_tool_reward_fcn(
     length_tolerance_ratio: float = 0.0,
     apply_penalty: bool = True,
     strict_evidence: bool = False,
+    use_shaped_reward: bool = False,
     **kwargs,
 ) -> dict:
     """Compute reward for tool agent loop using function-based method."""
@@ -162,6 +163,7 @@ def compute_tool_reward_fcn(
                 "length_tolerance_ratio": length_tolerance_ratio,
                 "apply_penalty": apply_penalty,
                 "strict_evidence": strict_evidence,
+                "use_shaped_reward": use_shaped_reward,
                 **kwargs,
             })
         grade_fcn = compile_grade_fcn_cache(code, _grade_timeout())
@@ -188,12 +190,27 @@ def compute_tool_reward_fcn(
                 len(sol_calls), len(gt_calls) if isinstance(gt_calls, list) else 0, n_fail, length_tolerance_ratio
             )
 
+        base_reward = float(report.shaped_reward if use_shaped_reward else report.reward)
+        collateral_passed = float(report.collateral.get("passed", True))
+        constraints_passed = float(all(c["passed"] for c in report.constraints)) if report.constraints else 1.0
+        subgoal_pass_rate = (
+            sum(1 for s in report.subgoals if s["passed"]) / len(report.subgoals)
+            if report.subgoals else 0.0
+        )
+        delivery_passed = float(report.delivery["passed"]) if report.delivery else 1.0
+
         return _reward(
-            score=report.reward - penalty,
+            score=base_reward - penalty,
             success=float(report.success),
             penalty=penalty,
             graded=1.0,
             success_bonus=success_bonus,
+            coarse_reward=float(report.reward),
+            shaped_reward=float(report.shaped_reward),
+            collateral_passed=collateral_passed,
+            constraints_passed=constraints_passed,
+            subgoal_pass_rate=subgoal_pass_rate,
+            delivery_passed=delivery_passed,
             **metadata,
         )
     except Exception as e:

@@ -317,3 +317,73 @@ def test_maybe_configure_toolagent_root_autodiscovers_bundled_envs(tmp_path: Pat
     sft._maybe_configure_toolagent_root(slime)
     assert Path(sft.os.environ["TOOLAGENT_ROOT"]) == tmp_path.resolve()
 
+
+def test_split_rows_by_group_prevents_family_and_ecosystem_leakage():
+    rows = []
+    for fam_idx in range(5):
+        eco = f"Eco{fam_idx // 2}"
+        for var in ("variant_baseline_execute", "variant_partial_write_scope", "variant_threshold_branch_flip"):
+            rows.append({
+                "id": f"fam{fam_idx}_{var}",
+                "metadata": {
+                    "ecosystem": eco,
+                    "source_folder": f"/tmp/prod/{eco}_s300{fam_idx}_hard_family3/run0/{var}",
+                },
+            })
+
+    tr_f, va_f, stats_f = sft.split_rows_by_group(rows, val_ratio=0.2, group_by="family", seed=42)
+    assert stats_f["overlap_groups"] == 0
+    assert len(tr_f) + len(va_f) == len(rows)
+    assert len(va_f) == 3  # exactly 1 complete 3-variant family
+
+    tr_e, va_e, stats_e = sft.split_rows_by_group(rows, val_ratio=0.3, group_by="ecosystem", seed=42)
+    assert stats_e["overlap_groups"] == 0
+    assert len(tr_e) + len(va_e) == len(rows)
+    train_ecos = {r["metadata"]["ecosystem"] for r in tr_e}
+    val_ecos = {r["metadata"]["ecosystem"] for r in va_e}
+    assert train_ecos.isdisjoint(val_ecos)
+
+
+def test_audit_hard_pool_and_reward_density():
+    from scripts.analysis import audit_hard_pool as ahp
+
+    pool_rows = [
+        {
+            "ecosystem": "EcoA", "kind": "hard_family3", "variant": "variant_baseline_execute",
+            "variant_dir": "/tmp/EcoA_s1/run/variant_baseline_execute",
+            "tool_calls": 20, "distinct_tools": 10, "subgoals": 4, "constraints": 2,
+            "query": "Please reconcile all July purchase orders for Northwind and post approved credit notes today.",
+        },
+        {
+            "ecosystem": "EcoA", "kind": "hard_family3", "variant": "variant_partial_write_scope",
+            "variant_dir": "/tmp/EcoA_s1/run/variant_partial_write_scope",
+            "tool_calls": 18, "distinct_tools": 9, "subgoals": 3, "constraints": 2,
+            "query": "Only settle the approved July purchase orders for Northwind while holding disputed drafts.",
+        },
+        {
+            "ecosystem": "EcoB", "kind": "hard", "task_dir": "/tmp/EcoB_s1/run",
+            "tool_calls": 24, "distinct_tools": 12, "subgoals": 5, "constraints": 1,
+            "query": "Review the August safety inspection batch and archive superseded records cleanly.",
+        },
+    ]
+    report = ahp.audit_pool_rows(pool_rows, verified_ecosystems={"EcoA", "EcoB", "EcoC"})
+    assert report["total_tasks"] == 3
+    assert report["missing_ecosystems"] == ["EcoC"]
+    assert report["single_task_ecosystems"] == ["EcoB"]
+    assert report["contrastive_family_completeness"] == {"2_of_3": 1}
+    assert report["cross_family_near_duplicates_count"] == 0
+
+    attempts = [
+        {"task_id": "t1", "reward": 0.0, "shaped_reward": 0.0, "success": False, "collateral_passed": True},
+        {"task_id": "t1", "reward": 0.0, "shaped_reward": 0.5, "success": False, "collateral_passed": True},
+        {"task_id": "t2", "reward": 0.0, "shaped_reward": 0.0, "success": False, "collateral_passed": False},
+        {"task_id": "t2", "reward": 1.0, "shaped_reward": 1.0, "success": True, "collateral_passed": True},
+    ]
+    dens = ahp.audit_attempts_reward_density(attempts)
+    assert dens["multi_rollout_groups"] == 2
+    assert dens["coarse_active_groups"] == 1
+    assert dens["shaped_active_groups"] == 2
+    assert dens["shaped_variance_gain_groups"] == 1
+    assert dens["collateral_failures"] == 1
+
+

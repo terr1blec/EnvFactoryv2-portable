@@ -29,7 +29,9 @@ DEFAULT_LENGTH_TOLERANCE_RATIO = 0.0
 
 _ZERO_REWARD = {"score": 0.0, "success": 0.0, "penalty": 0.0, "penalty_length": 0.0, "penalty_format": 0.0,
                 "penalty_repetition": 0.0,
-                "task_score": 0.0, "graded": 0.0, "grader_error": 0.0}
+                "task_score": 0.0, "graded": 0.0, "grader_error": 0.0,
+                "coarse_reward": 0.0, "shaped_reward": 0.0, "collateral_passed": 0.0,
+                "constraints_passed": 0.0, "subgoal_pass_rate": 0.0, "delivery_passed": 0.0}
 
 
 def _cfg(args, name: str, default: Any) -> Any:
@@ -93,6 +95,7 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
         "trace_weight": float(_cfg(args, "reward_trace_weight", DEFAULT_TRACE_WEIGHT)),
         "state_weight": float(_cfg(args, "reward_state_weight", DEFAULT_STATE_WEIGHT)),
         "success_bonus": float(_cfg(args, "reward_success_bonus", DEFAULT_SUCCESS_BONUS)),
+        "use_shaped_reward": bool(_cfg(args, "reward_use_shaped", False)),
         **kwargs,
         # Slime applies length shaping below; format feedback is local to bad-call tokens.
         "apply_penalty": False,
@@ -165,6 +168,8 @@ async def reward(args, sample: Sample, **kwargs) -> dict:
             result.update(score=0.0, task_score=0.0, success=0.0)
     result['score_breakdown'] = {
         'grade_reward': result['raw_partial'], 'strict_success': bool(result['raw_success']),
+        'shaped_reward': float(result.get('shaped_reward', result['raw_partial'])),
+        'collateral_passed': bool(result.get('collateral_passed', True)),
         'penalized_task_reward': result['score'], 'group_reward': None, 'advantage': None,
     }
     return result

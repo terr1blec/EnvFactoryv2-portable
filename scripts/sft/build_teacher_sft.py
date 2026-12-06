@@ -16,6 +16,7 @@ import copy
 import hashlib
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -633,13 +634,99 @@ def load_completed_keys(
     return completed, clean_passes
 
 
+def extract_split_group(row: dict, group_by: str = "family") -> str:
+    """Return a leakage-free grouping key for a Slime RL row (`family` or `ecosystem`)."""
+    md = row.get("metadata") or {}
+    if isinstance(md, str):
+        try:
+            md = json.loads(md)
+        except Exception:
+            md = {}
+    if group_by == "ecosystem":
+        eco = md.get("ecosystem")
+        if eco:
+            return str(eco)
+        envs = md.get("envs")
+        if isinstance(envs, dict) and envs:
+            return str(sorted(envs.keys())[0])
+        return str(row.get("id") or "unknown")
+    # Default: family-level grouping keeps all sibling contrastive variants in the same split
+    for key in ("family_id", "contrastive_family_id"):
+        if md.get(key):
+            return str(md[key])
+    fam = md.get("family")
+    if isinstance(fam, dict) and fam.get("family_id"):
+        return str(fam["family_id"])
+    src = str(md.get("source_folder") or "")
+    if src:
+        p = Path(src)
+        if p.name.startswith("variant_"):
+            return str(p.parent)
+        return str(p)
+    return str(row.get("id") or "unknown")
+
+
+def split_rows_by_group(
+    rows: list[dict],
+    *,
+    val_ratio: float,
+    group_by: str = "family",
+    seed: int = 42,
+) -> tuple[list[dict], list[dict], dict[str, Any]]:
+    """Deterministically split rows into (train_rows, val_rows, stats) with zero group overlap."""
+    if not 0.0 <= val_ratio < 1.0:
+        raise ValueError(f"val_ratio must be in [0.0, 1.0), got {val_ratio}")
+    if val_ratio == 0.0 or len(rows) <= 1:
+        groups = {extract_split_group(r, group_by) for r in rows}
+        return list(rows), [], {
+            "group_by": group_by,
+            "train_rows": len(rows),
+            "val_rows": 0,
+            "train_groups": len(groups),
+            "val_groups": 0,
+            "overlap_groups": 0,
+        }
+
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(extract_split_group(row, group_by), []).append(row)
+
+    group_keys = sorted(grouped.keys())
+    rng = random.Random(seed)
+    rng.shuffle(group_keys)
+
+    target_val_rows = max(1, int(round(len(rows) * val_ratio)))
+    val_groups: set[str] = set()
+    val_count = 0
+    for gk in group_keys:
+        if len(val_groups) >= len(group_keys) - 1:
+            break  # always keep at least one group in train
+        if val_count >= target_val_rows:
+            break
+        val_groups.add(gk)
+        val_count += len(grouped[gk])
+
+    train_rows = [r for gk in group_keys if gk not in val_groups for r in grouped[gk]]
+    val_rows = [r for gk in group_keys if gk in val_groups for r in grouped[gk]]
+    train_groups = {extract_split_group(r, group_by) for r in train_rows}
+    actual_val_groups = {extract_split_group(r, group_by) for r in val_rows}
+    stats = {
+        "group_by": group_by,
+        "train_rows": len(train_rows),
+        "val_rows": len(val_rows),
+        "train_groups": len(train_groups),
+        "val_groups": len(actual_val_groups),
+        "overlap_groups": len(train_groups & actual_val_groups),
+    }
+    return train_rows, val_rows, stats
+
+
 # ---------------------------------------------------------------------------
 # Subcommand 1: export-slime
 # ---------------------------------------------------------------------------
 
 def cmd_export_slime(args: argparse.Namespace) -> None:
     from src.data import process_data
-    from src.tools.tool_manager import ToolManager
 
     task_dirs: list[Path] = []
     if args.hard_index:
@@ -647,13 +734,17 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
             if not line.strip():
                 continue
             row = json.loads(line)
-            if args.difficulty and str(row.get("difficulty") or "").lower() != args.difficulty.lower():
+            row_diff = str(row.get("difficulty") or row.get("difficulty_tier") or "")
+            if args.difficulty and row_diff.lower() != args.difficulty.lower():
                 continue
             if args.ecosystems:
                 eco = str(row.get("ecosystem") or "")
                 if eco not in args.ecosystems:
                     continue
             src_dir = row.get("variant_dir") or row.get("task_dir") or row.get("source_dir")
+            if not src_dir and row.get("task_json"):
+                tp = Path(str(row["task_json"]))
+                src_dir = str(tp.parents[1] if tp.parent.name.startswith("phase_") else tp.parent)
             if src_dir and Path(src_dir).is_dir():
                 task_dirs.append(Path(src_dir))
     for root in args.roots or []:
@@ -673,28 +764,45 @@ def cmd_export_slime(args: argparse.Namespace) -> None:
     if not unique_dirs:
         raise SystemExit("No task directories discovered for export-slime.")
 
-    mgr = ToolManager(environment_config_path=str(args.env_config))
     log = process_data.ExportLog()
-    samples = process_data.load_samples(
-        [str(d) for d in unique_dirs],
-        tool_manager=mgr,
-        bundle_envs=True,
-        log=log,
-    )
+    samples = process_data.load_raw_data([str(d) for d in unique_dirs])
     args.out.parent.mkdir(parents=True, exist_ok=True)
     rows = process_data.convert_to_slime_data(
         samples,
-        output_path=args.out,
-        shuffle=args.shuffle,
+        output_path=None,
+        shuffle=False,
         seed=args.seed,
         log=log,
     )
-    print(json.dumps({
+    bundle_root = args.out.resolve().parent
+    bundled_count = process_data.bundle_environments(rows, bundle_root)
+
+    summary: dict[str, Any] = {
         "discovered_dirs": len(unique_dirs),
+        "loaded_samples": len(samples),
         "exported_rows": len(rows),
+        "bundled_env_files": bundled_count,
         "output": str(args.out),
         "counts": dict(log.counts),
-    }, indent=2, ensure_ascii=False))
+    }
+    outputs: list[tuple[str, str, Path, list[dict]]] = []
+    if args.val_ratio > 0:
+        train_rows, val_rows, split_stats = split_rows_by_group(
+            rows, val_ratio=args.val_ratio, group_by=args.split_by, seed=args.seed
+        )
+        val_out = args.val_out or args.out.with_name(f"{args.out.stem}_val{args.out.suffix}")
+        process_data._write_jsonl(args.out, train_rows, args.shuffle, args.seed)
+        process_data._write_jsonl(val_out, val_rows, args.shuffle, args.seed)
+        outputs.append(("slime", "train", args.out, train_rows))
+        outputs.append(("slime", "val", val_out, val_rows))
+        summary["val_output"] = str(val_out)
+        summary["split"] = split_stats
+    else:
+        process_data._write_jsonl(args.out, rows, args.shuffle, args.seed)
+        outputs.append(("slime", "train", args.out, rows))
+
+    process_data.write_manifest(bundle_root / "manifest.json", samples, outputs, {"slime": log})
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
 
 
 # ---------------------------------------------------------------------------
@@ -1048,6 +1156,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--max-tasks", type=int, default=0)
     p_exp.add_argument("--shuffle", action="store_true")
     p_exp.add_argument("--seed", type=int, default=42)
+    p_exp.add_argument("--val-ratio", type=float, default=0.0, help="Optional leakage-free validation split ratio (0.0 disables)")
+    p_exp.add_argument("--split-by", choices=["family", "ecosystem"], default="family")
+    p_exp.add_argument("--val-out", type=Path, default=None)
     p_exp.add_argument("--out", type=Path, required=True)
     p_exp.set_defaults(func=cmd_export_slime)
 
