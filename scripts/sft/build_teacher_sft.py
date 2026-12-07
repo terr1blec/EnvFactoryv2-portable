@@ -256,20 +256,64 @@ def validate_tool_args_against_schema(
 
 def build_token_length_counter(
     tokenizer_path: str | Path | None = None,
+    *,
+    use_swift_template: bool = False,
+    agent_template: str = "qwen3_5",
 ) -> tuple[Callable[[list[dict], list[dict], str], int], str]:
-    """Return `(counter_fn, mode_label)` for measuring exact or estimated MS-Swift token length.
+    """Return `(counter_fn, mode_label)` for measuring MS-Swift token length.
 
     `counter_fn(swift_messages, tools_list, tools_str) -> int`
     """
+    if use_swift_template:
+        if not tokenizer_path:
+            raise ValueError("--use-swift-template requires --tokenizer-path")
+        try:
+            # MS-Swift >= 4.x API (installed by scripts/sft/setup_swift.sh)
+            from swift.model import get_model_processor  # type: ignore
+            from swift.template import get_template  # type: ignore
+
+            _, processor = get_model_processor(str(tokenizer_path), load_model=False)
+            template = get_template(
+                processor,
+                agent_template=agent_template,
+                max_length=None,
+            )
+        except ImportError:
+            # Legacy MS-Swift 3.x fallback
+            from swift.llm import get_model_tokenizer, get_template  # type: ignore
+
+            _, tok = get_model_tokenizer(str(tokenizer_path), load_model=False)
+            template = get_template(
+                tok.model_meta.template,
+                tok,
+                agent_template=agent_template,
+                max_length=None,
+            )
+
+        # Match `swift sft` training tokenization and prevent inherited context-limit raises.
+        if hasattr(template, "set_mode"):
+            template.set_mode("train")
+        template.max_length = None
+
+        def _swift_exact_count(swift_messages: list[dict], tools_list: list[dict], tools_str: str) -> int:
+            try:
+                encoded = template.encode({"messages": swift_messages, "tools": tools_str})
+                return len(encoded["input_ids"])
+            except Exception as exc:
+                if type(exc).__name__ == "MaxLengthError":
+                    return sys.maxsize
+                raise
+
+        return _swift_exact_count, f"swift_template_exact:{agent_template}:{Path(tokenizer_path).name}"
+
     if tokenizer_path:
         from transformers import AutoTokenizer
 
         tok = AutoTokenizer.from_pretrained(str(tokenizer_path), trust_remote_code=True)
 
-        def _exact_count(swift_messages: list[dict], tools_list: list[dict], tools_str: str) -> int:
-            # Measure exact tokens across tools schema + every role message + chat template overhead.
-            # Using direct tokenization over rendered Swift roles guarantees exactness even when
-            # MS-Swift's agent_template differs slightly from raw HF apply_chat_template.
+        def _piecewise_count(swift_messages: list[dict], tools_list: list[dict], tools_str: str) -> int:
+            # Piecewise HF tokenization over tools + role contents + template overhead estimate.
+            # Not identical to MS-Swift's agent_template.encode(); pair with length_margin for safety.
             parts = [tools_str]
             overhead = 32
             for m in swift_messages:
@@ -288,13 +332,77 @@ def build_token_length_counter(
                     total += len(tok.encode(p, add_special_tokens=False))
             return total
 
-        return _exact_count, f"hf_exact:{Path(tokenizer_path).name}"
+        return _piecewise_count, f"hf_piecewise_est:{Path(tokenizer_path).name}"
 
     def _char_estimate(swift_messages: list[dict], tools_list: list[dict], tools_str: str) -> int:
         raw_chars = len(tools_str) + sum(len(m.get("content", "")) + 16 for m in swift_messages)
         return max(1, int(raw_chars / 3.0))
 
     return _char_estimate, "char_estimate_div3"
+
+
+def audit_swift_row(
+    row_id: str,
+    swift_msgs: list[dict],
+    schema_by_name: dict[str, dict],
+) -> dict[str, Any]:
+    """Validate structure, tool_call JSON schemas, and leakage on a single MS-Swift row."""
+    fmt_errs: list[str] = []
+    sch_errs: list[str] = []
+    leak_hits: list[str] = []
+    total_tcs = 0
+    masked_tcs = 0
+
+    if not swift_msgs or swift_msgs[0].get("role") != "system":
+        fmt_errs.append(f"{row_id}: missing leading system message")
+    if not any(m.get("role") == "user" and str(m.get("content") or "").strip() for m in swift_msgs):
+        fmt_errs.append(f"{row_id}: missing non-empty user message")
+    if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
+        fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
+    has_think = any(
+        m.get("role") == "assistant" and str(m.get("content") or "").startswith("<think>\n")
+        for m in swift_msgs
+    )
+
+    tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
+    tr_count = sum(1 for m in swift_msgs if m.get("role") == "tool_response")
+    if tc_count != tr_count:
+        fmt_errs.append(f"{row_id}: tool_call({tc_count}) != tool_response({tr_count})")
+
+    for m in swift_msgs:
+        role = m.get("role")
+        if role == "tool_call":
+            total_tcs += 1
+            if m.get("loss") is False:
+                masked_tcs += 1
+            try:
+                parsed = json.loads(m["content"])
+                errs = validate_tool_args_against_schema(
+                    parsed.get("name", ""), parsed.get("arguments"), schema_by_name
+                )
+                if errs and m.get("loss") is True:
+                    sch_errs.append(f"{row_id}: {errs}")
+            except Exception as exc:
+                fmt_errs.append(f"{row_id}: unparseable tool_call json: {exc}")
+        elif role == "tool_response":
+            try:
+                json.loads(m["content"])
+            except Exception as exc:
+                fmt_errs.append(f"{row_id}: non-json tool_response: {exc}")
+        elif role == "assistant":
+            for pat in LEAK_PATTERNS:
+                if pat.search(str(m.get("content") or "")):
+                    leak_hits.append(f"{row_id}: matched {pat.pattern}")
+
+    return {
+        "passed": not (fmt_errs or sch_errs or leak_hits),
+        "format_errors": fmt_errs,
+        "schema_errors": sch_errs,
+        "leak_hits": leak_hits,
+        "total_tool_calls": total_tcs,
+        "masked_tool_calls": masked_tcs,
+        "has_think": has_think,
+    }
 
 
 def _percentile(values: list[int], pct: float) -> int:
@@ -314,14 +422,24 @@ def build_sft_dataset(
     max_tool_errors: int = 2,
     max_length: int = 65536,
     extended_max_length: int = 98304,
+    length_margin: int | None = None,
     mask_errored_tool_calls: bool = True,
     require_think: bool = True,
+    require_completed: bool = True,
     token_counter: Callable[[list[dict], list[dict], str], int] | None = None,
     tokenizer_mode: str = "char_estimate_div3",
 ) -> dict[str, Any]:
-    """Filter, deduplicate, rank, convert, and audit Teacher rollouts into MS-Swift SFT rows."""
+    """Filter, deduplicate, rank, convert, and strictly audit Teacher rollouts into MS-Swift SFT rows."""
     if token_counter is None:
         token_counter, tokenizer_mode = build_token_length_counter(None)
+
+    if length_margin is None:
+        is_exact = tokenizer_mode.startswith(("swift_template_exact", "mock_exact"))
+        effective_margin = 0 if is_exact else min(2048, max(0, max_length // 16))
+    else:
+        effective_margin = max(0, int(length_margin))
+    effective_max_length = max(1, max_length - effective_margin)
+    effective_ext_max_length = max(effective_max_length, extended_max_length - effective_margin)
 
     from src.utils.parser import to_JSON
 
@@ -346,17 +464,23 @@ def build_sft_dataset(
     audit: dict[str, Any] = {
         "tokenizer_mode": tokenizer_mode,
         "max_length": max_length,
+        "length_margin": effective_margin,
+        "effective_max_length": effective_max_length,
         "extended_max_length": extended_max_length,
+        "effective_extended_max_length": effective_ext_max_length,
         "max_tool_errors": max_tool_errors,
         "max_per_task": max_per_task,
         "mask_errored_tool_calls": mask_errored_tool_calls,
+        "require_completed": require_completed,
         "total_attempts": len(attempts),
         "unique_tasks_attempted": len(by_task_all),
         "passed_attempts": 0,
+        "dropped_non_completed": 0,
         "dropped_tool_errors": 0,
         "dropped_missing_think": 0,
         "dropped_empty_final_reply": 0,
         "dropped_dedup": 0,
+        "dropped_audit_failed": 0,
         "dropped_over_max_length": 0,
         "extended_bucket_rows": 0,
         "dropped_top_k": 0,
@@ -436,6 +560,10 @@ def build_sft_dataset(
         # 2. Cleanliness scoring & pre-filtering
         candidates: list[tuple[tuple[int, int, int, int], dict, int, int, list[dict], dict[str, Any]]] = []
         for a in passing:
+            term = str(a.get("termination_reason") or "").strip()
+            if require_completed and term != "completed":
+                audit["dropped_non_completed"] += 1
+                continue
             msgs = a.get("messages") or []
             if not msgs or msgs[-1].get("role") != "assistant" or not str(msgs[-1].get("content") or "").strip():
                 audit["dropped_empty_final_reply"] += 1
@@ -478,12 +606,22 @@ def build_sft_dataset(
             if sig in seen_sigs:
                 audit["dropped_dedup"] += 1
                 continue
-            seen_sigs.add(sig)
 
             rep_id = a.get("replicate", a.get("rep", 0))
             row_idx = int(a.get("row_idx", 0))
             eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
             row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
+
+            # 4. Strict blocking structural, schema & leakage audit BEFORE reserving dedup sig or emitting
+            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
+            if not row_audit["passed"]:
+                audit["format_errors"].extend(row_audit["format_errors"])
+                audit["schema_errors"].extend(row_audit["schema_errors"])
+                audit["leak_hits"].extend(row_audit["leak_hits"])
+                audit["dropped_audit_failed"] += 1
+                continue
+
+            seen_sigs.add(sig)
 
             # Build MS-Swift row
             swift_row = {
@@ -510,9 +648,9 @@ def build_sft_dataset(
                 },
             }
 
-            if tok_len > max_length:
+            if tok_len > effective_max_length:
                 audit["dropped_over_max_length"] += 1
-                if extended_max_length > max_length and tok_len <= extended_max_length:
+                if extended_max_length > max_length and tok_len <= effective_ext_max_length:
                     swift_extended_rows.append(swift_row)
                     audit["extended_bucket_rows"] += 1
                 continue
@@ -521,44 +659,10 @@ def build_sft_dataset(
                 audit["dropped_top_k"] += 1
                 continue
 
-            # 4. Strict structural, schema & leakage audit on every kept row
-            if not swift_msgs or swift_msgs[0]["role"] != "system":
-                audit["format_errors"].append(f"{row_id}: missing leading system message")
-            if not any(m["role"] == "user" and m["content"].strip() for m in swift_msgs):
-                audit["format_errors"].append(f"{row_id}: missing non-empty user message")
-            if swift_msgs[-1]["role"] != "assistant" or not swift_msgs[-1]["content"].strip():
-                audit["format_errors"].append(f"{row_id}: final message is not non-empty assistant reply")
-            if not any(m["role"] == "assistant" and m["content"].startswith("<think>\n") for m in swift_msgs):
+            if not row_audit["has_think"]:
                 audit["missing_think_rows"] += 1
-
-            tc_count = sum(1 for m in swift_msgs if m["role"] == "tool_call")
-            tr_count = sum(1 for m in swift_msgs if m["role"] == "tool_response")
-            if tc_count != tr_count:
-                audit["format_errors"].append(f"{row_id}: tool_call({tc_count}) != tool_response({tr_count})")
-
-            for m in swift_msgs:
-                if m["role"] == "tool_call":
-                    audit["total_tool_calls"] += 1
-                    if m.get("loss") is False:
-                        audit["masked_tool_calls"] += 1
-                    try:
-                        parsed = json.loads(m["content"])
-                        errs = validate_tool_args_against_schema(
-                            parsed.get("name", ""), parsed.get("arguments"), schema_by_name
-                        )
-                        if errs and m.get("loss") is True:
-                            audit["schema_errors"].append(f"{row_id}: {errs}")
-                    except Exception as exc:
-                        audit["format_errors"].append(f"{row_id}: unparseable tool_call json: {exc}")
-                elif m["role"] == "tool_response":
-                    try:
-                        json.loads(m["content"])
-                    except Exception as exc:
-                        audit["format_errors"].append(f"{row_id}: non-json tool_response: {exc}")
-                elif m["role"] == "assistant":
-                    for pat in LEAK_PATTERNS:
-                        if pat.search(m["content"]):
-                            audit["leak_hits"].append(f"{row_id}: matched {pat.pattern}")
+            audit["total_tool_calls"] += row_audit["total_tool_calls"]
+            audit["masked_tool_calls"] += row_audit["masked_tool_calls"]
 
             swift_rows.append(swift_row)
             openai_rows.append({
@@ -628,6 +732,7 @@ def load_completed_keys(
             rec.get("success") is True
             and float(rec.get("reward", 0.0)) >= 0.9999
             and rec.get("collateral_passed") is True
+            and rec.get("termination_reason") == "completed"
             and not rec.get("error")
         ):
             clean_passes[tid] += 1
@@ -990,8 +1095,14 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                         ]
                     messages.append(asst_msg)
 
+                    if choice.finish_reason == "length":
+                        term = "length"
+                        if not tcs and content.strip():
+                            executed_trajectory.append({"role": "assistant", "content": content})
+                        break
+
                     if not tcs:
-                        term = "completed" if choice.finish_reason != "length" else "length"
+                        term = "completed" if choice.finish_reason in (None, "stop") else str(choice.finish_reason)
                         if content.strip():
                             executed_trajectory.append({"role": "assistant", "content": content})
                         break
@@ -1062,6 +1173,7 @@ async def _run_rollout_async(args: argparse.Namespace) -> None:
                     record["success"]
                     and float(record["reward"]) >= 0.9999
                     and record["collateral_passed"]
+                    and record["termination_reason"] == "completed"
                     and not record["error"]
                 ):
                     clean_passes[tid] = clean_passes.get(tid, 0) + 1
@@ -1108,7 +1220,12 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
             tool_cache[key] = mgr.filter_tools(list(envs_map.keys()), exporter_version=ev)
         return tool_cache[key]
 
-    token_counter, tokenizer_mode = build_token_length_counter(args.tokenizer_path)
+    token_counter, tokenizer_mode = build_token_length_counter(
+        args.tokenizer_path,
+        use_swift_template=args.use_swift_template,
+        agent_template=args.agent_template,
+    )
+    margin_arg = None if args.length_margin < 0 else args.length_margin
     result = build_sft_dataset(
         slime_rows,
         attempts,
@@ -1117,8 +1234,10 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         max_tool_errors=args.max_tool_errors,
         max_length=args.max_length,
         extended_max_length=args.extended_max_length,
+        length_margin=margin_arg,
         mask_errored_tool_calls=not args.no_mask_errored_tool_calls,
         require_think=not args.allow_no_think,
+        require_completed=not args.allow_non_completed,
         token_counter=token_counter,
         tokenizer_mode=tokenizer_mode,
     )
@@ -1188,9 +1307,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--max-tool-errors", type=int, default=2)
     p_sft.add_argument("--max-length", type=int, default=65536)
     p_sft.add_argument("--extended-max-length", type=int, default=98304)
+    p_sft.add_argument("--length-margin", type=int, default=-1, help="Safety token margin below max-length (-1 = auto: 0 for swift_template_exact, else min(2048, max_length//16))")
     p_sft.add_argument("--tokenizer-path", type=Path, default=None)
+    p_sft.add_argument("--use-swift-template", action="store_true", help="Encode via MS-Swift get_template().encode() for exact training token count")
+    p_sft.add_argument("--agent-template", type=str, default="qwen3_5")
     p_sft.add_argument("--no-mask-errored-tool-calls", action="store_true")
     p_sft.add_argument("--allow-no-think", action="store_true")
+    p_sft.add_argument("--allow-non-completed", action="store_true")
     p_sft.set_defaults(func=cmd_build_sft)
 
     return ap

@@ -198,32 +198,37 @@ def test_build_sft_dataset_cleanliness_dedup_length_and_taxonomy():
         {
             "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
             "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 3, "tool_calls": 3, "reasoning_chars": 500,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 3, "tool_calls": 3, "reasoning_chars": 500,
             "messages": m_clean1,
         },
         {
             "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
             "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 8, "tool_calls": 7, "reasoning_chars": 900,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 8, "tool_calls": 7, "reasoning_chars": 900,
             "messages": m_noisy,
         },
         {
             "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
             "replicate": 2, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 3, "tool_calls": 3, "reasoning_chars": 600,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 3, "tool_calls": 3, "reasoning_chars": 600,
             "messages": m_clean1,  # duplicate tool-call sequence of rep 0
         },
         {
             "row_idx": 1, "task_id": "task_01", "ecosystem": "AccountsOffice", "difficulty": "hard",
             "replicate": 3, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2, "reasoning_chars": 200,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 2, "reasoning_chars": 200,
             "messages": m_clean0,
         },
         # Task 2: exceeds max_length=1000, fits in extended_max_length=2000
         {
             "row_idx": 2, "task_id": "task_02", "ecosystem": "RequisitionDesk", "difficulty": "hard",
             "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 1, "reasoning_chars": 100,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 1, "reasoning_chars": 100,
             "messages": m_readonly,
         },
     ]
@@ -271,19 +276,75 @@ def test_leak_detection_and_missing_think_filter():
         {
             "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
             "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2,
+            "collateral_passed": True, "error": "", "termination_reason": "completed", "turns": 2, "tool_calls": 2,
             "messages": _make_messages(think=False),
         },
         {
             "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
             "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
-            "collateral_passed": True, "error": "", "turns": 2, "tool_calls": 2,
+            "collateral_passed": True, "error": "", "termination_reason": "completed", "turns": 2, "tool_calls": 2,
             "messages": _make_messages(think=True, leak_text=" See reward.py grade_fcn."),
         },
     ]
     res = sft.build_sft_dataset(slime_rows, attempts, lambda _row: SAMPLE_TOOLS, require_think=True)
     assert res["audit"]["dropped_missing_think"] == 1
     assert len(res["audit"]["leak_hits"]) == 1
+    # Hard blocking gate: leaking row must NOT be emitted!
+    assert res["audit"]["dropped_audit_failed"] == 1
+    assert res["swift_rows"] == []
+    assert res["openai_rows"] == []
+
+
+def test_blocking_gates_for_non_completed_extended_audit_and_length_margin():
+    slime_rows = [{"id": "t1", "metadata": {"ecosystem": "Eco"}}]
+    # 1. Non-completed (length truncated) passing attempt is dropped
+    attempts = [
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "termination_reason": "length",
+            "turns": 2, "tool_calls": 2, "messages": _make_messages(think=True),
+        },
+        # 2. Extended-bucket row with a leak must ALSO be audited and blocked!
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 2, "messages": _make_messages(think=True, leak_text=" grade_fcn"),
+        },
+        # 3. Clean boundary row at 64,800 tokens under piecewise estimator (margin=2048 -> effective_max=63488)
+        #    must be routed out of primary 65536 bucket into extended bucket instead of risking truncation!
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 2, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 2, "messages": _make_messages(think=True, include_write=False),
+        },
+    ]
+
+    def mock_piecewise(swift_msgs, tools, tools_str):
+        if any("grade_fcn" in m["content"] for m in swift_msgs):
+            return 75000
+        return 64800
+
+    res = sft.build_sft_dataset(
+        slime_rows,
+        attempts,
+        lambda _row: SAMPLE_TOOLS,
+        max_length=65536,
+        extended_max_length=98304,
+        token_counter=mock_piecewise,
+        tokenizer_mode="hf_piecewise_est:Qwen3.5-4B",
+    )
+    audit = res["audit"]
+    assert audit["length_margin"] == 2048
+    assert audit["effective_max_length"] == 63488
+    assert audit["dropped_non_completed"] == 1
+    assert audit["dropped_audit_failed"] == 1
+    assert audit["selected_sft_rows"] == 0
+    assert audit["extended_bucket_rows"] == 1
+    assert len(res["swift_extended_rows"]) == 1
+    assert res["swift_extended_rows"][0]["metadata"]["rep"] == 2
 
 
 def test_load_completed_keys_checkpoint_resume(tmp_path: Path):
@@ -291,16 +352,84 @@ def test_load_completed_keys_checkpoint_resume(tmp_path: Path):
     rows = [
         {"task_id": "t1", "replicate": 0, "success": True, "reward": 1.0, "collateral_passed": True, "error": "", "termination_reason": "completed"},
         {"task_id": "t1", "replicate": 1, "success": False, "reward": 0.0, "collateral_passed": True, "error": "timeout", "termination_reason": "api_error"},
+        {"task_id": "t1", "replicate": 2, "success": True, "reward": 1.0, "collateral_passed": True, "error": "", "termination_reason": "length"},
     ]
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
 
     done, passes = sft.load_completed_keys(p, retry_api_errors=False)
-    assert done == {("t1", 0), ("t1", 1)}
+    assert done == {("t1", 0), ("t1", 1), ("t1", 2)}
+    # Only the completed success counts toward early-stop quota, never a length-truncated one
     assert passes["t1"] == 1
 
     done_retry, passes_retry = sft.load_completed_keys(p, retry_api_errors=True)
-    assert done_retry == {("t1", 0)}
+    assert done_retry == {("t1", 0), ("t1", 2)}
     assert passes_retry["t1"] == 1
+
+
+def test_clean_duplicate_survives_when_earlier_replicate_fails_audit():
+    slime_rows = [{"id": "t1", "metadata": {"ecosystem": "Eco"}}]
+    attempts = [
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 0, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 2, "reasoning_chars": 100,
+            "messages": _make_messages(think=True, leak_text=" reward.py"),
+        },
+        {
+            "row_idx": 1, "task_id": "t1", "ecosystem": "Eco", "difficulty": "hard",
+            "replicate": 1, "model": "ds", "reward": 1.0, "shaped_reward": 1.0, "success": True,
+            "collateral_passed": True, "error": "", "termination_reason": "completed",
+            "turns": 2, "tool_calls": 2, "reasoning_chars": 200,
+            "messages": _make_messages(think=True, leak_text=""),
+        },
+    ]
+    res = sft.build_sft_dataset(slime_rows, attempts, lambda _row: SAMPLE_TOOLS)
+    assert res["audit"]["dropped_audit_failed"] == 1
+    assert res["audit"]["dropped_dedup"] == 0
+    assert res["audit"]["selected_sft_rows"] == 1
+    assert res["swift_rows"][0]["metadata"]["rep"] == 1
+
+
+def test_swift_template_counter_v4_api_train_mode_and_errors(monkeypatch):
+    from types import ModuleType
+
+    with pytest.raises(ValueError, match="requires --tokenizer-path"):
+        sft.build_token_length_counter(None, use_swift_template=True)
+
+    class MaxLengthError(Exception):
+        pass
+
+    state = {"mode": "infer", "max_length": 32768}
+
+    class FakeTemplate:
+        def __init__(self):
+            self.max_length = 32768
+
+        def set_mode(self, mode):
+            state["mode"] = mode
+
+        def encode(self, row):
+            state["max_length"] = self.max_length
+            if any("OVERSIZE" in m.get("content", "") for m in row["messages"]):
+                raise MaxLengthError("too long")
+            return {"input_ids": [1, 2, 3, 4, 5]}
+
+    swift_pkg = ModuleType("swift")
+    swift_model = ModuleType("swift.model")
+    swift_template = ModuleType("swift.template")
+    swift_model.get_model_processor = lambda path, load_model=False: (None, "FAKE_PROC")
+    swift_template.get_template = lambda proc, agent_template="qwen3_5", max_length=None: FakeTemplate()
+    monkeypatch.setitem(sys.modules, "swift", swift_pkg)
+    monkeypatch.setitem(sys.modules, "swift.model", swift_model)
+    monkeypatch.setitem(sys.modules, "swift.template", swift_template)
+
+    counter, mode = sft.build_token_length_counter("/models/Qwen3.5-4B", use_swift_template=True, agent_template="qwen3_5")
+    assert mode == "swift_template_exact:qwen3_5:Qwen3.5-4B"
+    assert state["mode"] == "train"
+    assert counter([{"role": "user", "content": "hi"}], [], "[]") == 5
+    assert state["max_length"] is None
+    assert counter([{"role": "user", "content": "OVERSIZE"}], [], "[]") == sys.maxsize
 
 
 def test_run_swift_sh_defaults_to_safe_delete_truncation():
