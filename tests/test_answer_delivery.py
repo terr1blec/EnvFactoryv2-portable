@@ -742,3 +742,99 @@ def test_frozen_legacy_grader_scores_identically_with_or_without_a_reply():
                grader.evaluate(trajectory, initial, final, include_final_reply=True).to_dict()]
     assert reports[0] == reports[1] == reports[2]
     assert "delivery" not in reports[0] and reports[0]["success"] is True
+
+
+def test_keyless_scalar_amount_and_number_use_explicit_field_labels_without_false_positives():
+    reserve_contract = _rows({"reserve_usd": "amount:USD"}, [{"reserve_usd": 11300.0}], key=None)
+    assert evaluate_delivery(reserve_contract, "Fees: $200\nReserve: $11,300")["passed"] is True
+    assert evaluate_delivery(
+        reserve_contract,
+        "Operating balance: $479,352.00.\n- **Reserve = $11,300.00**, which exceeds your $10,000.00 per-entry limit by $1,300.00.",
+    )["passed"] is True
+    # Must-fail anti-gaming cases
+    assert evaluate_delivery(reserve_contract, "Fees: $11,300\nReserve: $200")["passed"] is False
+    assert evaluate_delivery(reserve_contract, "Reserve: $11,300\nReserve: $200")["passed"] is False
+    assert evaluate_delivery(reserve_contract, "Reserve: $11,300\nCorrection: $200")["passed"] is False
+    assert evaluate_delivery(reserve_contract, "Fees: $11,300")["passed"] is False
+
+    bytes_contract = _rows({"retained_bytes": "number:bytes"}, [{"retained_bytes": 55560000000}], key=None)
+    assert evaluate_delivery(bytes_contract, "Deleted bytes: 42 bytes\nRetained bytes: 55,560,000,000 bytes")["passed"] is True
+    assert evaluate_delivery(bytes_contract, "Deleted bytes: 55,560,000,000 bytes\nRetained bytes: 42 bytes")["passed"] is False
+    assert evaluate_delivery(bytes_contract, "Retained bytes: 55,560,000,000 records")["passed"] is False
+
+    reimb_contract = _rows({"reimbursement_total": "amount:USD"}, [{"reimbursement_total": 974.5}], key=None)
+    assert evaluate_delivery(reimb_contract, "Tax: $25\nReimbursement total: $974.50")["passed"] is True
+    assert evaluate_delivery(
+        reimb_contract,
+        "Removed receipt ($32.00).\n\n**Reimbursement going to Jordan**\n- Batch: RB-1\n- Amount: **$974.50**",
+    )["passed"] is True
+    assert evaluate_delivery(reimb_contract, "Reimbursement total: $974.50 (or $947.50)")["passed"] is False
+    assert evaluate_delivery(reimb_contract, "Reimbursement total: EUR 974.50")["passed"] is False
+
+
+def test_markdown_atx_heading_with_single_row_key_binds_its_list_body_safely():
+    contract = _rows({"block_id": "id", "hives_required": "number:hives"},
+                     [{"block_id": "BLOCK-SC-264", "hives_required": 154}], key="block_id")
+    good = "## 2. Revised requirement — BLOCK-SC-264\n- **New requirement: 154 hives**"
+    assert evaluate_delivery(contract, good)["passed"] is True
+    # Each mutation must fail independently
+    assert evaluate_delivery(contract, "## 2. Revised requirement — BLOCK-SC-264\n## Other block\n- **New requirement: 154 hives**")["passed"] is False
+    assert evaluate_delivery(contract, "## 2. Revised requirement — BLOCK-SC-264 / BLOCK-SC-999\n- **New requirement: 154 hives**")["passed"] is False
+    assert evaluate_delivery(contract, good + "\n- Correction: 145 hives")["passed"] is False
+
+
+def test_keyed_row_sentence_scoping_and_foreign_metric_masking_preserve_anti_gaming():
+    inv_contract = _rows({"invoice_id": "id", "open_balance": "amount:USD"},
+                         [{"invoice_id": "INV-2026-0132", "open_balance": 1750.0}], key="invoice_id")
+    assert evaluate_delivery(inv_contract, "**INV-2026-0132 remains open $1,750.00** (cash applied $0.00)")["passed"] is True
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 remains open $1,750.00. Aging total: $5,000.")["passed"] is True
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 remains open $1,750.00\nINV-2026-0132 has a $5,000 limit.")["passed"] is True
+    # Must-fail anti-gaming cases
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 remains open $0.00 (cash applied $1,750.00)")["passed"] is False
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 has a $1,750 limit.")["passed"] is False
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 remains open $1,750.00 (or $0.00)")["passed"] is False
+    assert evaluate_delivery(inv_contract, "INV-2026-0132 remains open $1,750.00. Correction: $0.00.")["passed"] is False
+    # Standalone alternative hedging must still fail
+    assert evaluate_delivery(_single_amount(190), "R-1: $190.00 (or $170.00)")["passed"] is False
+
+
+def test_codex_review_edge_cases_for_delivery_scoping_and_corrections():
+    from src.rewards.answer_delivery import diagnose_delivery_missing
+
+    reserve_contract = _rows({"reserve_usd": "amount:USD"}, [{"reserve_usd": 11300.0}], key=None)
+    # P1 #1: Same-line correction must fail
+    assert evaluate_delivery(reserve_contract, "Reserve: $11,300. Correction: $200")["passed"] is False
+    # Semicolon-separated assignments on one line
+    assert evaluate_delivery(reserve_contract, "Fees: $200; Reserve: $11,300")["passed"] is True
+    # P1 #4: Corrections bind only to the metric they revise
+    assert evaluate_delivery(reserve_contract, "Fees: $200\nCorrection: $11,300")["passed"] is False
+    assert evaluate_delivery(reserve_contract, "Reserve: $11,300\n- Correction: $200")["passed"] is False
+    assert evaluate_delivery(reserve_contract, "Reserve: $11,300\nCorrection: fees are $200")["passed"] is True
+    # P2 #5: Neutral answer prefix keeps single-value fallback
+    assert evaluate_delivery(reserve_contract, "Answer: $11,300")["passed"] is True
+    # P2 #8: Keyless missing diagnostic never claims row_key_not_found
+    diags = diagnose_delivery_missing(reserve_contract, "Fees: $11,300")
+    assert len(diags) == 1 and diags[0]["reason"] == "missing_or_untyped_value_in_scope"
+
+    # P1 #2: Same-row facts & contradictions across sentence boundaries stay intact
+    assert evaluate_delivery(_single_amount(190), "R-1 is open. Its balance is $190.")["passed"] is True
+    assert evaluate_delivery(_single_amount(190), "R-1: $190. The actual balance is $170.")["passed"] is False
+
+    # P1 #3: Shared row key across two contract entries keeps indented continuation working
+    shared_contract = [
+        {"check": "c1", "assertion": "a1", "quote": "q", "key": "ref",
+         "fields": {"ref": "id", "status": "status"}, "expected": [{"ref": "R-1", "status": "open"}]},
+        {"check": "c2", "assertion": "a2", "quote": "q", "key": "ref",
+         "fields": {"ref": "id", "gross": "amount:USD"}, "expected": [{"ref": "R-1", "gross": 190.0}]},
+    ]
+    assert evaluate_delivery(shared_contract, "- R-1\n  - open, $190")["passed"] is True
+
+    # P2 #6: Comparisons ("$190 below the limit") are NOT masked as limit assignments
+    assert evaluate_delivery(_single_amount(190), "R-1 balance: $190 below the limit")["passed"] is True
+
+    # P2 #7: Multi-word field names require distinguishing modifiers ("Opening balance" != "remaining_balance")
+    rem_contract = _rows({"remaining_balance": "amount:USD"}, [{"remaining_balance": 190.0}], key=None)
+    assert evaluate_delivery(rem_contract, "Opening balance: $190\nFees: $25")["passed"] is False
+    assert evaluate_delivery(rem_contract, "Remaining balance: $190\nFees: $25")["passed"] is True
+
+

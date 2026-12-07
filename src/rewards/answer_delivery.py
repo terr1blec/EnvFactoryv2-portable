@@ -162,7 +162,7 @@ def evaluate_delivery(contract: list[dict], reply: str | None) -> dict:
     for entry in contract:
         for index, row in enumerate(entry["expected"]):
             total_rows += 1
-            absent = _row_missing(text, entry, row)
+            absent = _row_missing(text, entry, row, contract=contract)
             if absent:
                 missing.append({
                     "check": entry["check"], "assertion": entry["assertion"],
@@ -338,8 +338,62 @@ def _table_amounts(lines: list[str], index: int, currency: str) -> list[Decimal]
 
 
 _KEY_ONLY_ITEM = re.compile(r"\s*(?:[-*+\u2022]|\d+[.)])\s+[\s:]*")
+_ATX_HEADING = re.compile(r"^\s*#{1,6}\s+(?:(?:\d+[.)])\s+)?")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s+")
+_CORRECTION_START = re.compile(r"^\s*(?:[-*+\u2022]\s+)?(?:correction|actually|updated|revised|wait)\s*[:\-]", re.IGNORECASE)
 _STRONG_BREAK = re.compile(r";|[.!?](?=\s|$)")
+_SENTENCE_BREAK = re.compile(r"[.!?](?=\s|$)")
 _WEAK_BREAK = re.compile(r",(?!\d)")
+_GENERIC_LABEL_WORDS = frozenset({
+    "total", "amount", "value", "usd", "eur", "gbp", "jpy", "cad", "aud", "chf", "cny",
+    "bytes", "byte", "count", "number", "num", "sum", "net", "gross", "final", "exact",
+    "current", "figure", "pct", "percent",
+})
+_NEUTRAL_ANSWER_LABELS = frozenset({
+    "answer", "result", "output", "summary", "figure", "response", "reply", "value", "total", "amount",
+})
+_LIMIT_MODIFIERS = (
+    r"(?:(?:per[- ]entry|delegated|approval|daily|monthly|annual|single|spending|"
+    r"policy|entry|account|hard|soft|max|maximum|credit|budget|entry)\s+){0,3}"
+)
+_FOREIGN_METRIC_RULES: tuple[tuple[frozenset[str], re.Pattern], ...] = (
+    # "cash applied $0.00" / "cash applied: $0.00" when target field is not cash_applied/applied
+    (
+        frozenset({"applied", "cash"}),
+        re.compile(
+            r"(?<!\w)cash\s+applied\s*(?::|=|is|of|at)?\s*"
+            r"(?P<val>(?:(?:" + _CURRENCY + r")\s*-?|-?(?:" + _CURRENCY + r")?\s*)" + _NUMBER
+            + r"(?:\s*(?:" + _CURRENCY + r"))?)",
+            re.IGNORECASE,
+        ),
+    ),
+    # "$10,000.00 per-entry delegated limit" / "$5,000 limit" (never comparisons like "$190 below the limit")
+    (
+        frozenset({"limit", "cap", "threshold", "delegated", "ceiling"}),
+        re.compile(
+            r"(?P<val>(?:(?:" + _CURRENCY + r")\s*-?|-?)" + _NUMBER + r"(?:\s*(?:" + _CURRENCY + r"))?)"
+            r"\s+" + _LIMIT_MODIFIERS + r"(?:limit|cap|ceiling|threshold)(?![A-Za-z])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        frozenset({"limit", "cap", "threshold", "delegated", "ceiling"}),
+        re.compile(
+            r"(?<!\w)(?:limit|cap|ceiling|threshold)\s*(?:of|:|=|is)\s*"
+            r"(?P<val>(?:(?:" + _CURRENCY + r")\s*-?|-?)" + _NUMBER + r"(?:\s*(?:" + _CURRENCY + r"))?)",
+            re.IGNORECASE,
+        ),
+    ),
+    # "aging total: $5,000" / "aging ... at $199,430.00" when target is not aging
+    (
+        frozenset({"aging"}),
+        re.compile(
+            r"(?<!\w)aging(?:\s+(?:total|balance|amount|figure))?\s*(?::|=|is|at|of)\s*"
+            r"(?P<val>(?:(?:" + _CURRENCY + r")\s*-?|-?)" + _NUMBER + r"(?:\s*(?:" + _CURRENCY + r"))?)",
+            re.IGNORECASE,
+        ),
+    ),
+)
 _NEGATED = re.compile(r"(?:\bnot|\bno longer|\bnever|n't|\bnon)[\s-]+"
                       r"(?:(?:yet|currently|still|been|be|marked|set to)\s+)?$", re.IGNORECASE)
 _REASON_NEGATED = re.compile(
@@ -356,8 +410,9 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _row_keys(text: str, entry: dict) -> list[tuple[int, int, str]]:
+def _row_keys(text: str, entry: dict, contract: list[dict] | None = None) -> list[tuple[int, int, str]]:
     key = entry["key"]
+    own_values = {_canonical("id", row[key]) for row in entry["expected"]}
     found = {(start, end, _canonical("id", row[key]))
              for row in entry["expected"] for start, end in _spans("id", row[key], text)}
     for row in entry["expected"]:
@@ -367,30 +422,240 @@ def _row_keys(text: str, entry: dict) -> list[tuple[int, int, str]]:
                               for part in re.split(r"(\d+)", value))
             for match in re.finditer(_BEFORE + pattern + _AFTER, text, re.IGNORECASE):
                 found.add((*match.span(), _canonical("id", match.group())))
+    own_spans = {(s, e) for s, e, _ in found}
+    if contract:
+        for other_entry in contract:
+            other_key = other_entry.get("key")
+            if not other_key or other_entry is entry:
+                continue
+            for other_row in other_entry.get("expected") or ():
+                oval = other_row.get(other_key)
+                if oval is None:
+                    continue
+                canon = _canonical("id", oval)
+                if canon in own_values:
+                    continue
+                for start, end in _spans("id", oval, text):
+                    if (start, end) not in own_spans:
+                        found.add((start, end, f"__other__:{canon}"))
     return sorted(found)
 
 
-def _row_missing(text: str, entry: dict, row: dict) -> list[str]:
-    return list(_missing_decisions(text, entry, row))
+def _row_missing(text: str, entry: dict, row: dict, contract: list[dict] | None = None) -> list[str]:
+    return list(_missing_decisions(text, entry, row, contract=contract))
 
 
-def _missing_decisions(text: str, entry: dict, row: dict, observed: dict | None = None) -> dict:
+def _field_anchor_tokens(name: str, entry: dict) -> set[str]:
+    """Conservative semantic anchor tokens derived from the frozen field name (and assertion if generic)."""
+    raw_tokens = [tok.casefold() for tok in re.split(r"[^A-Za-z0-9]+", name) if tok]
+    specific = {tok for tok in raw_tokens if len(tok) >= 3 and tok not in _GENERIC_LABEL_WORDS}
+    if not specific:
+        for src in (entry.get("assertion") or "", entry.get("check") or ""):
+            for tok in re.split(r"[^A-Za-z0-9]+", src):
+                low = tok.casefold()
+                if len(low) >= 4 and low not in _GENERIC_LABEL_WORDS:
+                    specific.add(low)
+            if specific:
+                break
+    return specific
+
+
+def _mask_foreign_metrics(text: str, field_name: str, entry: dict) -> str:
+    """Mask only typed values explicitly bound to a clearly different metric label."""
+    own_tokens = {
+        tok.casefold()
+        for src in (field_name, entry.get("assertion") or "", entry.get("check") or "")
+        for tok in re.split(r"[^A-Za-z0-9]+", src)
+        if tok
+    }
+    chars = list(text)
+    changed = False
+    for skip_tokens, pattern in _FOREIGN_METRIC_RULES:
+        if own_tokens & skip_tokens:
+            continue
+        for match in pattern.finditer(text):
+            v_start, v_end = match.span("val")
+            chars[v_start:v_end] = " " * (v_end - v_start)
+            changed = True
+    return "".join(chars) if changed else text
+
+
+def _keyless_labeled_scopes(text: str, entry: dict, field_name: str, kind: str) -> list[str] | None:
+    """For key=None amount/number fields, collect explicit target-labeled assignments when present.
+
+    Returns:
+      - list of RHS/line texts to evaluate independently (every one must agree) when target labels
+        or foreign-only labels are detected;
+      - None to fall back to the legacy whole-reply single-value path.
+    """
+    base_kind, _ = field_type(kind)
+    if base_kind not in ("amount", "number"):
+        return None
+    anchors = _field_anchor_tokens(field_name, entry)
+    if not anchors:
+        return None
+
+    lines = text.split("\n")
+    target_scopes: list[str] = []
+    foreign_labeled_lines = 0
+    unlabeled_value_lines = 0
+    active_section_matches = False
+
+    def _label_matches_anchors(label: str) -> bool:
+        words = {w.casefold() for w in re.findall(r"[A-Za-z0-9]+", label)}
+        if not words:
+            return False
+        # Require EVERY distinguishing anchor token to match (so "Opening balance" never matches "remaining_balance")
+        for anc in anchors:
+            stem = anc[:-1] if len(anc) > 4 and anc.endswith("s") else anc
+            if not any(w == anc or w == stem or (len(stem) >= 4 and w.startswith(stem)) for w in words):
+                return False
+        return True
+
+    def _is_neutral_label(label: str) -> bool:
+        words = {w.casefold() for w in re.findall(r"[A-Za-z0-9]+", label)}
+        return bool(words) and words.issubset(_NEUTRAL_ANSWER_LABELS)
+
+    def _extract_rhs_with_corrections(rhs: str) -> str:
+        # Keep full RHS up to a non-alternative clause break, UNLESS a trailing clause is a correction
+        # (e.g., "Reserve: $11,300. Correction: $200" must retain both values so contradiction fails!).
+        parts = re.split(r"(?:\s+[\u2014\u2013-]{1,2}\s+|,\s+which\b|;|[.!?](?=\s|$))", rhs)
+        kept = [parts[0].strip()]
+        for tail in parts[1:]:
+            t = tail.strip()
+            if t and (_CORRECTION_START.match(t) or re.match(r"^(?:or|rather|not)\b", t, re.IGNORECASE)):
+                kept.append(t)
+        return ". ".join(p for p in kept if p)
+
+    assign_re = re.compile(
+        r"^\s*(?:[-*+\u2022]|\d+[.)])?\s*(?:#{1,6}\s+)?(?P<label>[^:=|\n]{2,80}?)\s*(?::|=)\s*(?P<rhs>.+)$"
+    )
+    heading_re = re.compile(r"^\s*(?:#{1,6}\s+|(?=[A-Z]))(?P<head>[^:=|\n]{3,90})\s*$")
+    sub_value_label = re.compile(r"^(?:amount|total|net\s+total|grand\s+total|figure|value|payout|payment)$", re.IGNORECASE)
+    corr_foreign_subject = re.compile(
+        r"^\s*(?:[-*+\u2022]\s+)?(?:correction|actually|updated|revised|wait)\s*[:\-]\s*(?P<subj>[A-Za-z][A-Za-z0-9\s\-/]{1,40}?)\s+(?:is|are|was|were|=|:)\s+",
+        re.IGNORECASE,
+    )
+
+    last_assigned_was_target = False
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            active_section_matches = False
+            continue
+
+        # Handle explicit correction lines (including bulleted "- Correction: ...") bound to the metric revised
+        if _CORRECTION_START.match(stripped):
+            body_after = _CORRECTION_START.sub("", stripped).strip()
+            subj_m = corr_foreign_subject.match(stripped)
+            if _label_matches_anchors(body_after):
+                target_scopes.append(body_after)
+                last_assigned_was_target = True
+            elif subj_m and not _label_matches_anchors(subj_m.group("subj")) and not _is_neutral_label(subj_m.group("subj")):
+                # Correction explicitly names a DIFFERENT metric (e.g. "Correction: fees are $200")
+                foreign_labeled_lines += 1
+                last_assigned_was_target = False
+            elif last_assigned_was_target:
+                target_scopes.append(body_after)
+            else:
+                foreign_labeled_lines += 1
+            continue
+
+        # Split semicolon-separated assignments on a single line (e.g. "Fees: $200; Reserve: $11,300")
+        segments = [seg.strip() for seg in raw_line.split(";") if seg.strip()] if ";" in raw_line and "|" not in raw_line else [raw_line]
+        matched_any_assign = False
+        for seg in segments:
+            m = assign_re.match(seg)
+            if not m:
+                continue
+            matched_any_assign = True
+            label = m.group("label").strip()
+            rhs = m.group("rhs").strip()
+            if _label_matches_anchors(label) or (active_section_matches and sub_value_label.fullmatch(label)):
+                target_scopes.append(_extract_rhs_with_corrections(rhs))
+                last_assigned_was_target = True
+            elif _is_neutral_label(label):
+                unlabeled_value_lines += 1
+                last_assigned_was_target = False
+            else:
+                foreign_labeled_lines += 1
+                last_assigned_was_target = False
+        if matched_any_assign:
+            continue
+
+        if not _LIST_ITEM.match(raw_line) and "|" not in raw_line and not _amounts(raw_line):
+            hm = heading_re.match(raw_line)
+            if hm:
+                active_section_matches = _label_matches_anchors(hm.group("head"))
+                last_assigned_was_target = False
+                continue
+
+        inline_found = False
+        for seg in re.split(r";|[.!?](?=\s|$)", stripped):
+            im = re.search(r"(?P<label>[A-Za-z][A-Za-z0-9\s\-/]{1,45}?)\s*(?::|=)\s*(?P<rhs>.+)", seg)
+            if im and _label_matches_anchors(im.group("label")):
+                target_scopes.append(_extract_rhs_with_corrections(im.group("rhs").strip()))
+                last_assigned_was_target = True
+                inline_found = True
+        if inline_found:
+            continue
+
+        if _amounts(raw_line) or _numbers(raw_line, field_type(kind)[1]):
+            unlabeled_value_lines += 1
+            last_assigned_was_target = False
+
+    if target_scopes:
+        return target_scopes
+    if foreign_labeled_lines > 0 and unlabeled_value_lines == 0:
+        return []
+    return None
+
+
+def _missing_decisions(text: str, entry: dict, row: dict, observed: dict | None = None,
+                       contract: list[dict] | None = None) -> dict:
     fields = entry["fields"]
     decisions = {name: set() for name in fields}
-    for scopes in _row_scopes(text, entry, row):
+    if entry["key"] is None:
+        for name, kind in fields.items():
+            values = None if observed is None else observed.setdefault(name, [])
+            labeled = _keyless_labeled_scopes(text, entry, name, kind)
+            if labeled is not None:
+                for scope_text in labeled:
+                    decisions[name].add(
+                        _match_nearest_scope([(scope_text, None, None)], kind, row[name], entry, name, values)
+                    )
+            else:
+                decisions[name].add(
+                    _match_nearest_scope([(text, None, None)], kind, row[name], entry, name, values)
+                )
+        return {name: seen for name, seen in decisions.items() if True not in seen or False in seen}
+
+    for scopes in _row_scopes(text, entry, row, contract=contract):
         for name, kind in fields.items():
             values = None if observed is None else observed.setdefault(name, [])
             decisions[name].add(_match_nearest_scope(scopes, kind, row[name], entry, name, values))
     return {name: seen for name, seen in decisions.items() if True not in seen or False in seen}
 
 
-def _row_scopes(text: str, entry: dict, row: dict):
+def _sentence_bounds(text: str, line_start: int, line_end: int, start: int, occurrences: list) -> tuple[int, int]:
+    """Return sentence-ending bounds (`.` / `!` / `?`, preserving `;` within one sentence) around `start`."""
+    protected = [(a + line_start, b + line_start) for a, b, _ in _instants(text[line_start:line_end])]
+    protected += [match.span() for match in _AMOUNT.finditer(text, line_start, line_end)]
+    protected += [(a, b) for a, b, _ in occurrences if line_start <= a < line_end]
+    cuts = [match.start() for match in _SENTENCE_BREAK.finditer(text, line_start, line_end)
+            if not any(a <= match.start() < b for a, b in protected)]
+    low = max((cut + 1 for cut in cuts if cut < start), default=line_start)
+    high = min((cut for cut in cuts if cut >= start), default=line_end)
+    return low, high
+
+
+def _row_scopes(text: str, entry: dict, row: dict, contract: list[dict] | None = None):
     """Yield ordered fallback scopes for each mention of this row."""
     if entry["key"] is None:
         yield [(text, None, None)]
         return
     key = entry["key"]
-    occurrences = _row_keys(text, entry)
+    occurrences = _row_keys(text, entry, contract=contract)
     lines = text.split("\n")
     starts = [0]
     for line in lines[:-1]:
@@ -406,25 +671,47 @@ def _row_scopes(text: str, entry: dict, row: dict):
         if others:
             low, high = _clause(text, line_start, line_end, start, others, occurrences)
             following = [other for other in others if other > start]
+            _, sent_high = _sentence_bounds(text, line_start, line_end, start, occurrences)
+            trailing = text[sent_high + 1:line_end].strip() if sent_high < line_end else ""
+            sentence_cap = line_end if _CORRECTION_START.match(trailing) else sent_high
             if following:
                 after, _ = _clause(text, line_start, line_end, min(following),
                                    [position for position in keys if position != min(following)], occurrences)
-                stop = after if after > start else min(following)
+                stop = min(after if after > start else min(following), sentence_cap)
             else:
-                stop = line_end
+                stop = sentence_cap
             scopes = [(text[low:high], None, None), (text[start:stop], None, None)]
         else:
-            scopes = [(line, lines, number)]
-            if _KEY_ONLY_ITEM.fullmatch(line[:start - line_start] + line[end - line_start:]):
-                continuation = []
+            # ATX Markdown heading with a single row key binds its contiguous following list body
+            if _ATX_HEADING.match(line) and len(keys) == 1:
+                heading_clean = _ATX_HEADING.sub("", line).strip()
+                body_lines: list[str] = []
                 for later in range(number + 1, len(lines)):
                     candidate = lines[later]
-                    if (not candidate.strip() or _indent(candidate) <= _indent(line)
+                    if (not candidate.strip() or _ATX_HEADING.match(candidate)
                             or any(starts[later] <= item[0] < starts[later] + len(candidate) for item in occurrences)):
                         break
-                    continuation.append(candidate)
-                if continuation:
-                    scopes.append(("\n".join(continuation), None, None))
+                    if _LIST_ITEM.match(candidate) or (body_lines and _indent(candidate) > 0):
+                        body_lines.append(candidate)
+                    else:
+                        break
+                combined = "\n".join([heading_clean, *body_lines]) if body_lines else heading_clean
+                scopes = [(combined, None, None)]
+            else:
+                # Preserve full single-key line so same-row facts ("R-1 is open. Its balance is $190.")
+                # and same-row contradictions ("R-1: $190. The actual balance is $170.") both stay intact;
+                # explicitly foreign-labeled metrics (cash applied / limit / aging total) are masked by _mask_foreign_metrics.
+                scopes = [(line, lines, number)]
+                if _KEY_ONLY_ITEM.fullmatch(line[:start - line_start] + line[end - line_start:]):
+                    continuation = []
+                    for later in range(number + 1, len(lines)):
+                        candidate = lines[later]
+                        if (not candidate.strip() or _indent(candidate) <= _indent(line)
+                                or any(starts[later] <= item[0] < starts[later] + len(candidate) for item in occurrences)):
+                            break
+                        continuation.append(candidate)
+                    if continuation:
+                        scopes.append(("\n".join(continuation), None, None))
         yield scopes
 
 
@@ -438,9 +725,9 @@ def diagnose_delivery_missing(contract: list[dict], reply: str | None, *, limit:
         key = entry["key"]
         for index, row in enumerate(entry["expected"]):
             observed = {}
-            for name, decisions in _missing_decisions(text, entry, row, observed).items():
+            for name, decisions in _missing_decisions(text, entry, row, observed, contract=contract).items():
                 if not decisions:
-                    reason = "row_key_not_found"
+                    reason = "missing_or_untyped_value_in_scope" if key is None else "row_key_not_found"
                 elif False in decisions:
                     reason = "competing_or_wrong_values_in_scope"
                 else:
@@ -609,6 +896,8 @@ def _match_nearest_scope(scopes: list[tuple], kind: str, expected, entry: dict, 
         for start, end in spans:
             hidden[start:end] = " " * (end - start)
         masked = "".join(hidden)
+        if kind in ("number", "amount"):
+            masked = _mask_foreign_metrics(masked, name, entry)
         if kind == "number":
             found = _numbers(masked, qualifier)
             if not found and qualifier is not None and lines is not None:
