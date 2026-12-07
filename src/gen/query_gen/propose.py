@@ -109,6 +109,16 @@ async def propose(
         prompt += PROPOSE_RETRY_CONTEXT.format(blocked_routes=blocked_routes)
     if getattr(gen.config, "difficulty_tier", "standard") == "hard":
         prompt += PROPOSE_HARD_MODE_ADDENDUM
+    if (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply":
+        prompt += (
+            "\n# Read-Only Variant Constraint (ZERO WRITES)\n"
+            "This variant has expected_action_mode='readonly_reply'. Do NOT call any mutating/write tool "
+            "(even an idempotent write that leaves state unchanged) or alter any environment state; deliver "
+            "all requested reconciled facts in reference_reply and bind them via rows_equal + answer_facts. "
+            "On preservation constraint(s), bind BOTH unchanged state assertions AND a trajectory: true "
+            "rows_equal (expected=[]) assertion prohibiting any write/mutating tool call so even idempotent "
+            "writes fail grading. Reject if the Design spec requires writes.\n"
+        )
     reset_note = (
         "The disposable world was reset to the opening state for this retry: earlier writes "
         "no longer exist. Previously observed opening-state facts remain usable. Recheck only "
@@ -241,7 +251,12 @@ async def propose(
             raise
         if reference is not None:
             task.reference = reference
-            task.construction["execution"] = {"termination_reason": reference.termination_reason, "error": ""}
+            prev_exec = task.construction.get("execution") or {}
+            task.construction["execution"] = {
+                **prev_exec,
+                "termination_reason": reference.termination_reason,
+                "error": "",
+            }
         base_cache.pop(sub_id, None)
         return proposal
     raise ModelOutputValidationError("Propose failed binding validation.")
@@ -601,15 +616,40 @@ def _require_disposed_choices(
     from src.gen.grade_gen.bindings import (
         format_undisposed_choices, prune_stale_unbound_fields, unchanged_unbound_field_conflicts, undisposed_choices,
     )
-    from .execute import execute_calls, require_reference_delivery
+    from .execute import execute_calls, is_readonly_variant, require_reference_delivery
     attempt = reference
     if attempt is None:
-        attempt, error = execute_calls(
-            gen, context, proposal["task"]["request"], proposal["tool_calls"],
-            proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
-        )
+        readonly = is_readonly_variant(context)
+        readonly_report: dict | None = {} if readonly else None
+        if readonly:
+            attempt, error = execute_calls(
+                gen, context, proposal["task"]["request"], proposal["tool_calls"],
+                proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
+                readonly_report=readonly_report,
+            )
+        else:
+            attempt, error = execute_calls(
+                gen, context, proposal["task"]["request"], proposal["tool_calls"],
+                proposal["task"]["reference_reply"], f"{context.id}-{sub_id}:choices",
+            )
         if error: # The host's own plan execution reports a failing plan
             return
+        if task is not None:
+            exec_meta = task.construction.setdefault("execution", {})
+            if readonly_report:
+                if readonly_report.get("mutated_steps"):
+                    exec_meta["mutated_steps"] = list(readonly_report["mutated_steps"])
+                else:
+                    exec_meta.pop("mutated_steps", None)
+                if readonly_report.get("mutated_envs"):
+                    exec_meta["mutated_envs"] = list(readonly_report["mutated_envs"])
+                else:
+                    exec_meta.pop("mutated_envs", None)
+                exec_meta["readonly_checked"] = bool(readonly_report.get("checked"))
+            else:
+                exec_meta.pop("mutated_steps", None)
+                exec_meta.pop("mutated_envs", None)
+                exec_meta.pop("readonly_checked", None)
     auto_diff = bool(getattr(gen.config, "enable_auto_diff_binding", False))
     draft = None
     if auto_diff and task is not None and getattr(task, "spec", None) is not None:

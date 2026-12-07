@@ -24,7 +24,11 @@ from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
 
-from src.gen.query_gen.prompts import DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_HARD_MODE_ADDENDUM, DESIGN_USER_PROMPT
+from src.gen.query_gen.prompts import (
+    DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_HARD_MODE_ADDENDUM,
+    DESIGN_HARD_READONLY_AGENT_PROMPT, DESIGN_READONLY_AGENT_PROMPT,
+    DESIGN_READONLY_EVOLVE_PROMPT, DESIGN_READONLY_MODE_ADDENDUM, DESIGN_USER_PROMPT,
+)
 
 if TYPE_CHECKING:
     from .run import QueryGenContext
@@ -306,8 +310,13 @@ async def design(
     # A new turn may unlock the next phase's environments
     gen._prepare_context(context)
     tier = getattr(gen.config, "difficulty_tier", "standard")
+    is_readonly_variant = (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply"
 
     def build_prompt() -> str:
+        mode_addendum = (
+            DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant
+            else (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "")
+        )
         return DESIGN_USER_PROMPT.format(
             **_context_fields(
                 gen, context, "\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
@@ -320,7 +329,7 @@ async def design(
                 }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
-        ) + (DESIGN_HARD_MODE_ADDENDUM if tier == "hard" else "") + (
+        ) + mode_addendum + (
             "\nWorld obstructions observed on this opening world:\n"
             + json.dumps([w.prompt_entry() for w in world_obstructions], ensure_ascii=False)
             + "\nPivot to a genuinely different reachable goal or entity subset in the same difficulty tier. "
@@ -328,8 +337,14 @@ async def design(
             if world_obstructions else ""
         )
 
+    design_agent = gen.design_agent
+    if is_readonly_variant and hasattr(design_agent, "clone"):
+        design_agent = design_agent.clone(
+            instructions=DESIGN_HARD_READONLY_AGENT_PROMPT if tier == "hard" else DESIGN_READONLY_AGENT_PROMPT,
+        )
+
     output_json = await gen._run_stage(
-        gen.design_agent,
+        design_agent,
         id=context.id,
         sub_id=sub_id,
         context=context,
@@ -475,7 +490,10 @@ async def evolve_design(
     rejected_attempt: str = "",
 ) -> Optional[Tuple[TaskSpec, dict]]:
     """Ask Design for a child of a judged parent and its operator; None when the world supports no change."""
-    agent = gen.design_agent.clone(instructions=DESIGN_EVOLVE_PROMPT)
+    is_readonly_variant = (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply"
+    agent = gen.design_agent.clone(
+        instructions=DESIGN_READONLY_EVOLVE_PROMPT if is_readonly_variant else DESIGN_EVOLVE_PROMPT,
+    )
 
     def build_prompt() -> str:
         return DESIGN_EVOLVE_USER_PROMPT.format(
@@ -489,7 +507,7 @@ async def evolve_design(
                 f"{rejected_attempt}\n"
                 if rejected_attempt else ""
             ),
-        )
+        ) + (DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant else "")
 
     output_json = await gen._run_stage(
         agent, id=context.id, sub_id=sub_id, context=context, build_prompt=build_prompt,

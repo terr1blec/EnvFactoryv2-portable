@@ -8,7 +8,7 @@ import logging
 import re
 from copy import deepcopy
 from dataclasses import replace
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from agents import Agent
 
@@ -386,8 +386,119 @@ def unopenable_world(tool_manager: ToolManager, state: Dict[str, dict], envs) ->
     return ""
 
 
+def is_readonly_variant(context: QueryGenContext) -> bool:
+    """True when this context runs a contrastive variant whose contract forbids all state mutations."""
+    family = getattr(context, "family", None)
+    return isinstance(family, dict) and family.get("expected_action_mode") == "readonly_reply"
+
+
+def _is_write_tool_call(
+    tool_name: str,
+    assistant_tools: Optional[Sequence[dict]] = None,
+    env_names: Optional[Sequence[str]] = None,
+) -> bool:
+    """Return True when tool_name is a write/mutating tool per canonical naming or explicit read-only doc."""
+    from src.gen.env_gen.checks import _DECLARES_READ, _DECLARES_WRITE, is_read_tool
+
+    name = str(tool_name or "").strip()
+    if not name:
+        return False
+
+    short = ""
+    for env in sorted((env_names or ()), key=len, reverse=True):
+        prefix = f"{env}_"
+        if name.startswith(prefix):
+            short = name[len(prefix):]
+            break
+    if not short:
+        if is_read_tool(name):
+            return False
+        short = name.split("_", 1)[-1] if "_" in name else name
+
+    # Canonical read-verb tools (get_*, list_*, etc.) are treated as reads here so prose mentioning
+    # other write tools (e.g. "catalogs that every write tool enforces") never causes a false positive;
+    # any read-named tool that actually mutates state at runtime is still caught by step snapshots.
+    if is_read_tool(short):
+        return False
+
+    description = ""
+    for entry in assistant_tools or ():
+        if not isinstance(entry, dict):
+            continue
+        fn = entry.get("function") if isinstance(entry.get("function"), dict) else entry
+        if fn.get("name") == name:
+            description = str(fn.get("description") or "")
+            break
+    if description and _DECLARES_READ.search(description) and not _DECLARES_WRITE.search(description):
+        return False
+    return True
+
+
+def _planned_or_executed_calls(task: Task) -> List[Tuple[str, str]]:
+    """Return (step_id, tool_name) pairs from tool_calls or fallback trajectory."""
+    planned = (task.construction or {}).get("tool_calls") or []
+    if planned:
+        return [
+            (str(step.get("id") or f"step_{idx + 1}"), str(step.get("tool") or ""))
+            for idx, step in enumerate(planned)
+            if isinstance(step, dict) and step.get("tool")
+        ]
+    out: List[Tuple[str, str]] = []
+    if task.reference is not None:
+        idx = 0
+        for turn in task.reference.trajectory or ():
+            if turn.get("role") != "assistant":
+                continue
+            for call in turn.get("tools") or ():
+                if isinstance(call, dict) and call.get("name"):
+                    idx += 1
+                    out.append((f"call_{idx}", str(call["name"])))
+    return out
+
+
+def readonly_mutation_violation(context: QueryGenContext, task: Task) -> str:
+    """Return a concrete violation message if a readonly_reply variant mutated state or called a write tool."""
+    if not is_readonly_variant(context):
+        return ""
+    turn = getattr(context, "current_turn", None)
+    exec_meta = (task.construction or {}).get("execution") or {}
+    mutated_steps = list(exec_meta.get("mutated_steps") or [])
+    mutated_envs: list[str] = []
+    if exec_meta.get("readonly_checked"):
+        mutated_envs = list(exec_meta.get("mutated_envs") or [])
+    elif task.reference is not None and turn is not None and task.reference.final_state != turn.init_state:
+        init_s = turn.init_state if isinstance(turn.init_state, dict) else {}
+        final_s = task.reference.final_state if isinstance(task.reference.final_state, dict) else {}
+        mutated_envs = sorted(env for env in set(init_s) | set(final_s) if final_s.get(env) != init_s.get(env))
+
+    init_s = turn.init_state if (turn is not None and isinstance(turn.init_state, dict)) else {}
+    env_names = list(init_s.keys())
+    assistant_tools = getattr(context, "assistant_tools", None)
+    write_calls = [
+        f"{step_id} ({tool_name})"
+        for step_id, tool_name in _planned_or_executed_calls(task)
+        if _is_write_tool_call(tool_name, assistant_tools=assistant_tools, env_names=env_names)
+    ]
+
+    if not mutated_steps and not mutated_envs and not write_calls:
+        return ""
+    details = []
+    if mutated_steps:
+        details.append("mutating calls: " + ", ".join(mutated_steps[:8]))
+    if write_calls:
+        details.append("write-capable tool calls: " + ", ".join(write_calls[:8]))
+    if mutated_envs:
+        details.append("changed envs: " + ", ".join(mutated_envs))
+    return (
+        "Read-only variant violation (expected_action_mode='readonly_reply'): the reference plan "
+        f"violated zero-write isolation ({'; '.join(details)}). A readonly_synthesis_audit variant must "
+        "perform zero state mutations, call only read-only tools, and deliver all requested facts via answer_facts."
+    )
+
+
 def execute_calls(
     gen, context: QueryGenContext, query: str, calls: List[dict], reply: str, prefix: str,
+    *, mutated_steps: Optional[List[str]] = None, readonly_report: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Attempt, str]:
     """Execute an exact public-tool call plan on a disposable opening state; return it and its error."""
     turn = context.current_turn
@@ -402,10 +513,31 @@ def execute_calls(
     error = ""
     repeat_counts: Dict[tuple, int] = {}
     fuse_limit = gen.config.max_repeated_results
+    want_readonly_tracking = mutated_steps is not None or readonly_report is not None
+    track_step_mutations = want_readonly_tracking and hasattr(gen.tool_manager, "get_config")
+    initial_open_snapshots: Dict[str, object] = {}
+    env_snapshots: Dict[str, object] = {}
+    recorded_step_mutations: List[str] = []
 
     try:
         for step in calls:
             arguments = _resolve_argument(step["arguments"], results, step["id"])
+            step_env = None
+            if track_step_mutations:
+                try:
+                    step_env = gen.tool_manager.resolve_server(step["tool"])
+                except KeyError:
+                    step_env = None
+                if step_env and step_env not in initial_open_snapshots and step_env in clients:
+                    snap = deepcopy(gen.tool_manager.get_config(clients[step_env]))
+                    initial_open_snapshots[step_env] = snap
+                    env_snapshots[step_env] = deepcopy(snap)
+
+            def _record_initial_snap(opened_env: str, opened_cid: str) -> None:
+                if track_step_mutations and opened_env not in initial_open_snapshots:
+                    snap = deepcopy(gen.tool_manager.get_config(opened_cid))
+                    initial_open_snapshots[opened_env] = snap
+                    env_snapshots[opened_env] = deepcopy(snap)
 
             raw_result = _call_public_tool(
                 gen.tool_manager,
@@ -415,6 +547,7 @@ def execute_calls(
                 prefix,
                 step["tool"],
                 arguments,
+                on_open=_record_initial_snap if track_step_mutations else None,
             )
             shown_result = _fused_result(
                 repeat_counts,
@@ -439,6 +572,14 @@ def execute_calls(
                 raise ModelOutputValidationError(
                     f"{step['id']} ({step['tool']}) failed: {raw_result}"
                 )
+            if track_step_mutations and step_env and step_env in clients:
+                after_snap = gen.tool_manager.get_config(clients[step_env])
+                if after_snap != env_snapshots.get(step_env):
+                    entry = f"{step['id']} ({step['tool']} -> {step_env})"
+                    recorded_step_mutations.append(entry)
+                    if mutated_steps is not None:
+                        mutated_steps.append(entry)
+                    env_snapshots[step_env] = deepcopy(after_snap)
             results[step["id"]] = _decode_tool_result(raw_result)
         trajectory.append({"role": "assistant", "content": reply})
     except (ModelOutputValidationError, KeyError, TypeError) as exc:
@@ -447,6 +588,15 @@ def execute_calls(
     finally:
         for env, client_id in clients.items():
             final_state[env] = gen.tool_manager.close_client(client_id)
+        if readonly_report is not None:
+            readonly_report["checked"] = bool(track_step_mutations)
+            readonly_report["mutated_steps"] = list(recorded_step_mutations)
+            readonly_report["mutated_envs"] = sorted(
+                env for env in (set(init_state) | set(final_state))
+                if final_state.get(env) != (
+                    initial_open_snapshots[env] if env in initial_open_snapshots else init_state.get(env)
+                )
+            )
 
     if not error and (unopenable := unopenable_world(gen.tool_manager, final_state, active)):
         termination_reason = "plan_error"
@@ -484,14 +634,33 @@ def crashed_call(task: Task) -> str:
 def execute_plan(gen, context: QueryGenContext, task: Task) -> Attempt:
     """Execute Propose's exact public-tool plan on a disposable opening state."""
     assert task.spec is not None
-    attempt, error = execute_calls(
-        gen, context, task.query, task.construction["tool_calls"],
-        task.construction["reference_reply"],
-        f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}",
-    )
+    readonly = is_readonly_variant(context)
+    readonly_report: Optional[Dict[str, Any]] = {} if readonly else None
+    if readonly:
+        attempt, error = execute_calls(
+            gen, context, task.query, task.construction["tool_calls"],
+            task.construction["reference_reply"],
+            f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}",
+            readonly_report=readonly_report,
+        )
+    else:
+        attempt, error = execute_calls(
+            gen, context, task.query, task.construction["tool_calls"],
+            task.construction["reference_reply"],
+            f"{context.id}-plan:{len(context.turns)}:{task.candidate_index}",
+        )
     task.construction["execution"] = {
         "termination_reason": attempt.termination_reason,
         "error": error,
+        **(
+            {
+                "readonly_checked": bool(readonly_report.get("checked")),
+                **({"mutated_steps": list(readonly_report["mutated_steps"])} if readonly_report.get("mutated_steps") else {}),
+                **({"mutated_envs": list(readonly_report["mutated_envs"])} if readonly_report.get("mutated_envs") else {}),
+            }
+            if readonly_report
+            else {}
+        ),
     }
     return attempt
 
@@ -1360,10 +1529,20 @@ async def judge_candidate(
         from src.rewards.answer_delivery import contract_from_bindings, evaluate_delivery
         evidence_map = task.construction.get("evidence") or {}
         current_turn = getattr(context, "current_turn", None)
+        exec_meta = (task.construction or {}).get("execution") or {}
+        readonly_violation = readonly_mutation_violation(context, task)
         readonly_reference = (
             task.reference is not None
             and current_turn is not None
-            and task.reference.final_state == current_turn.init_state
+            and not readonly_violation
+            and (
+                (
+                    exec_meta.get("readonly_checked")
+                    and not exec_meta.get("mutated_steps")
+                    and not exec_meta.get("mutated_envs")
+                )
+                or task.reference.final_state == current_turn.init_state
+            )
         )
 
         def _is_readonly_delivery_subgoal(check_id: str) -> bool:
@@ -1383,6 +1562,12 @@ async def judge_candidate(
                 return False
             contract = contract_from_bindings({check_id: binding})
             return bool(contract) and not evaluate_delivery(contract, "")["passed"]
+
+        if readonly_violation:
+            findings.append({
+                "judge": "noop", "owner": "design", "check_id": "task",
+                "evidence": readonly_violation,
+            })
 
         idle = sorted(
             check.id for check in task.spec.checks

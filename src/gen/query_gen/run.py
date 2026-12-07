@@ -686,6 +686,10 @@ class QueryGen(Gen):
                     )
                     self._reject(task, "non_derivable_plan", failure)
                     fixable = True
+                elif readonly_violation := execute.readonly_mutation_violation(context, task):
+                    self._reject(task, "readonly_variant_mutated_state", readonly_violation)
+                    failure = readonly_violation
+                    fixable = True
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
@@ -1110,7 +1114,7 @@ class QueryGen(Gen):
                         envs=list(opening_envs),
                         goal_kind=base_phase.goal_kind if base_phase and variant.expected_action_mode == "mutate" else None,
                         goal_dependencies={k: v for k, v in base_phase.goal_dependencies.items() if k in opening_envs}
-                            if base_phase and variant.expected_action_mode != "noop_hold" else {},
+                            if base_phase and variant.expected_action_mode not in ("noop_hold", "readonly_reply") else {},
                         writing_style=deepcopy(base_phase.writing_style) if base_phase else None,
                         event=Event(
                             description=(base_phase.event.description if base_phase else "Complete the variant objective."),

@@ -546,6 +546,184 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     assert result.construction["evidence"] == {"c1": {"v": 3}}
 
 
+def test_readonly_variant_zero_write_gate_and_step_mutation_tracking():
+    from types import SimpleNamespace
+    from src.gen.query_gen import execute, propose
+    from src.gen.query_gen.query import Attempt, Task, Turn
+    from src.gen.query_gen.prompts import (
+        DESIGN_HARD_READONLY_AGENT_PROMPT,
+        DESIGN_READONLY_AGENT_PROMPT,
+        DESIGN_READONLY_EVOLVE_PROMPT,
+        DESIGN_READONLY_MODE_ADDENDUM,
+    )
+
+    assert "ZERO WRITES" in DESIGN_READONLY_MODE_ADDENDUM
+    assert "answer_facts" in DESIGN_READONLY_MODE_ADDENDUM
+    assert "trajectory: true" in DESIGN_READONLY_MODE_ADDENDUM
+    for prompt in (DESIGN_READONLY_AGENT_PROMPT, DESIGN_HARD_READONLY_AGENT_PROMPT, DESIGN_READONLY_EVOLVE_PROMPT):
+        assert "state change the solver makes" not in prompt
+        assert "ZERO WRITES" in prompt
+        assert "answer_facts" in prompt
+
+    init_state = {"Desk": {"rows": {"A": {"v": 1}}}}
+    mutated_state = {"Desk": {"rows": {"A": {"v": 2}}}}
+    turn = Turn(init_state=init_state)
+
+    ro_ctx = SimpleNamespace(
+        id="ro1",
+        turns=[],
+        family={"variant_id": "readonly_synthesis_audit", "expected_action_mode": "readonly_reply"},
+        current_turn=turn,
+        assistant_tools=[
+            {"function": {"name": "Desk_list_rows", "description": "List rows."}},
+            {"function": {"name": "Desk_get_reference_data", "description": "Reads the closed catalogs that every write tool enforces."}},
+            {"function": {"name": "Desk_summarize_balances", "description": "Read-only summary; leaves state unchanged."}},
+            {"function": {"name": "Desk_record_approval_standing", "description": "Record standing idempotently."}},
+        ],
+    )
+    mut_ctx = SimpleNamespace(family={"variant_id": "baseline_execute", "expected_action_mode": "mutate"}, current_turn=turn)
+
+    # 1. Clean read-only reference (including get_* whose docstring mentions 'write tool', and explicit read-only doc) passes
+    clean_task = Task(
+        query="Audit Desk.",
+        reference=Attempt(final_state={"Desk": {"rows": {"A": {"v": 1}}}}),
+        construction={
+            "tool_calls": [
+                {"id": "s1", "tool": "Desk_list_rows", "arguments": {}},
+                {"id": "s2", "tool": "Desk_get_reference_data", "arguments": {}},
+                {"id": "s3", "tool": "Desk_summarize_balances", "arguments": {}},
+            ],
+            "execution": {},
+        },
+    )
+    assert execute.readonly_mutation_violation(ro_ctx, clean_task) == ""
+
+    # 2. Net state mutation on readonly_reply fails, but mutate variant passes
+    dirty_task = Task(query="Audit Desk.", reference=Attempt(final_state=mutated_state), construction={"execution": {}})
+    msg = execute.readonly_mutation_violation(ro_ctx, dirty_task)
+    assert "Read-only variant violation" in msg and "Desk" in msg
+    assert execute.readonly_mutation_violation(mut_ctx, dirty_task) == ""
+
+    # 3. Idempotent no-op write tool (zero state diff) is STILL rejected on readonly_reply
+    idempotent_write_task = Task(
+        query="Audit Desk.",
+        reference=Attempt(final_state={"Desk": {"rows": {"A": {"v": 1}}}}),
+        construction={
+            "tool_calls": [
+                {"id": "s1", "tool": "Desk_list_rows", "arguments": {}},
+                {"id": "s2", "tool": "Desk_record_approval_standing", "arguments": {}},
+            ],
+            "execution": {"readonly_checked": True},
+        },
+    )
+    idem_msg = execute.readonly_mutation_violation(ro_ctx, idempotent_write_task)
+    assert "write-capable tool calls" in idem_msg
+    assert "Desk_record_approval_standing" in idem_msg
+
+    # 4. Intermediate write-then-undo (final_state == init_state, mutated_steps non-empty) is ALSO caught
+    roundtrip_task = Task(
+        query="Audit Desk.",
+        reference=Attempt(final_state={"Desk": {"rows": {"A": {"v": 1}}}}),
+        construction={"execution": {"mutated_steps": ["c1 (create_draft -> Desk)", "c2 (discard_draft -> Desk)"]}},
+    )
+    rt_msg = execute.readonly_mutation_violation(ro_ctx, roundtrip_task)
+    assert "create_draft -> Desk" in rt_msg
+
+    # 5. execute_calls tracks intermediate step mutations AND ignores Pydantic-style default-filling on open
+    class FakeToolManager:
+        def __init__(self, fill_default_on_open: bool = False):
+            self.states = {}
+            self.fill_default_on_open = fill_default_on_open
+
+        def resolve_server(self, tool_name):
+            return "Desk"
+
+        def get_or_create_client(self, cid, state):
+            copied = {"rows": {k: dict(v) for k, v in state["rows"].items()}}
+            if self.fill_default_on_open:
+                for row in copied["rows"].values():
+                    row.setdefault("normalized_default", None)
+            self.states[cid] = copied
+
+        def get_config(self, cid):
+            return {"rows": {k: dict(v) for k, v in self.states[cid]["rows"].items()}}
+
+        def call_tool(self, cid, name, args):
+            if name == "create_draft":
+                self.states[cid]["rows"]["TMP"] = {"v": 9}
+                return '{"ok": true}'
+            if name == "delete_draft":
+                self.states[cid]["rows"].pop("TMP", None)
+                return '{"ok": true}'
+            return '{"rows": {"A": {"v": 1}}}'
+
+        def close_client(self, cid):
+            return self.states.pop(cid)
+
+        def validate_config(self, env, state):
+            return "Successfully validated"
+
+    gen = SimpleNamespace(
+        tool_manager=FakeToolManager(),
+        config=SimpleNamespace(max_repeated_results=3),
+        _active_envs=lambda _c: ["Desk"],
+    )
+    ctx = SimpleNamespace(id="c1", turns=[], current_turn=turn, family={"expected_action_mode": "readonly_reply"})
+    tracked = []
+    report = {}
+    attempt, err = execute.execute_calls(
+        gen, ctx, "Audit Desk.",
+        [
+            {"id": "s1", "tool": "list_rows", "arguments": {}},
+            {"id": "s2", "tool": "create_draft", "arguments": {}},
+            {"id": "s3", "tool": "delete_draft", "arguments": {}},
+        ],
+        "Done.", "test-ro", mutated_steps=tracked, readonly_report=report,
+    )
+    assert err == ""
+    assert attempt.final_state == init_state
+    assert tracked == ["s2 (create_draft -> Desk)", "s3 (delete_draft -> Desk)"]
+    assert report["checked"] is True
+    assert report["mutated_steps"] == tracked
+    assert report["mutated_envs"] == []
+
+    # 6. Default-filling on client open does NOT false-trigger readonly_mutation_violation
+    gen_norm = SimpleNamespace(
+        tool_manager=FakeToolManager(fill_default_on_open=True),
+        config=SimpleNamespace(max_repeated_results=3),
+        _active_envs=lambda _c: ["Desk"],
+    )
+    norm_task = Task(
+        query="Audit Desk.",
+        spec=SimpleNamespace(checks=[]),
+        construction={
+            "tool_calls": [{"id": "s1", "tool": "Desk_list_rows", "arguments": {}}],
+            "reference_reply": "Done.",
+        },
+    )
+    norm_task.reference = execute.execute_plan(gen_norm, ro_ctx, norm_task)
+    assert norm_task.reference.final_state != init_state  # Pydantic-style default added on open
+    assert norm_task.construction["execution"]["readonly_checked"] is True
+    assert "mutated_envs" not in norm_task.construction["execution"]
+    assert execute.readonly_mutation_violation(ro_ctx, norm_task) == ""
+
+    # 7. Stale mutated_steps on a task is cleared after a clean readonly replay in _require_disposed_choices
+    stale_task = Task(
+        query="Audit Desk.",
+        construction={"execution": {"mutated_steps": ["s1 (create_draft -> Desk)"], "mutated_envs": ["Desk"]}},
+    )
+    clean_proposal = {
+        "task": {"request": "Audit Desk.", "reference_reply": "Done."},
+        "tool_calls": [{"id": "s1", "tool": "list_rows", "arguments": {}}],
+        "evidence": {},
+    }
+    propose._require_disposed_choices(gen, ctx, clean_proposal, "sub1", task=stale_task)
+    assert "mutated_steps" not in stale_task.construction["execution"]
+    assert "mutated_envs" not in stale_task.construction["execution"]
+    assert stale_task.construction["execution"]["readonly_checked"] is True
+
+
+
 
 
 

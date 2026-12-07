@@ -475,6 +475,26 @@ Require at least one state check whose target values cannot be isolated by a lis
 derive them from cross-record totals, date-effective rules, supersession or threshold branches.
 """
 
+DESIGN_READONLY_MODE_ADDENDUM = """
+
+# Hard read-only synthesis & audit contract (ZERO WRITES)
+This variant has expected_action_mode="readonly_reply". The solver MUST NOT modify any database,
+create/update/delete/import/export/discard any record, or call any mutating/write tool (even an
+idempotent write that leaves state unchanged).
+Use 3-5 independently gradable checks (including at least two read-only audit/reconciliation
+subgoals and at least one zero-mutation preservation constraint), and 3-4 distinct difficulty
+levers including at least two world levers and one request lever:
+- Keep the TaskSpec JSON schema unchanged: use evidence_kind="state" for each read-only audit,
+  reconciliation, discrepancy, or eligibility-synthesis subgoal (Propose binds the verified records
+  via rows_equal + answer_facts without performing any write), and evidence_kind="preservation" for
+  zero-mutation constraint(s) confirming BOTH unchanged state across the touched environments AND
+  zero executed write/mutating tool calls (via a trajectory: true expected=[] assertion so even
+  idempotent write attempts fail grading).
+- Do NOT design any write, import, export, status transition, or state-mutation subgoal.
+- Require cross-record derivation (totals, date-effective cutoffs, supersession chains, or threshold
+  branches) so the read-only audit remains genuinely hard without performing writes.
+"""
+
 _DESIGN_TEMPLATE = """# Role
 Design the TaskSpec of one hard but useful task for the CURRENT phase. You own its difficulty:
 decide what the solver must discover, derive and decide. Propose later binds the spec to real
@@ -601,8 +621,74 @@ Emit ONLY the four top-level keys ["checks", "goal", "levers", "rationale"] — 
 """
 
 
+def _build_readonly_design_prompt(initial_cap: int) -> str:
+    """Derive the Design system prompt for readonly_reply variants without write-mandating instructions."""
+    prompt = _DESIGN_TEMPLATE.replace("{initial_cap}", str(initial_cap))
+    replacements = (
+        (
+            "At least\n  one subgoal must be a state change the solver makes.",
+            "This variant has expected_action_mode=\"readonly_reply\" (ZERO WRITES): NO subgoal may\n"
+            "  mutate state or call any write/mutating tool. Every subgoal must be a read-only\n"
+            "  discovery, reconciliation, discrepancy, or eligibility-audit outcome whose structured\n"
+            "  facts Propose binds via rows_equal + answer_facts.",
+        ),
+        (
+            "When the Available Tools span several environments, cross them where the Situation's handoff\n"
+            "  supports it: whenever >= 2 active environments have writable public tools supporting the thread,\n"
+            "  prefer a coupled cross-system write handoff (facts discovered or created in system A drive a\n"
+            "  verified downstream write in system B with explicit join keys) rather than single-environment\n"
+            "  writes with read-only lookups. Do not add another system's chore just to touch it.",
+            "When the Available Tools span several environments, cross them where the Situation's\n"
+            "  reconciliation supports it: prefer coupled cross-system read-only reconciliation\n"
+            "  (joining records across system A and system B on explicit business keys to establish\n"
+            "  discrepancies, cutoffs, or eligibility) without performing any write in any system.\n"
+            "  Do not add another system's chore just to touch it.",
+        ),
+        (
+            "Pair at least one computation/resolution/dependency lever (derivation, reconciliation,\n"
+            "differential_treatment, prerequisite, ordering, or latent_goal) with real multi-step state work,\n"
+            "and avoid repeating the exact same lever combination from the immediately preceding turn.",
+            "Pair at least one computation/resolution/dependency lever (derivation, reconciliation,\n"
+            "differential_treatment, or latent_goal) with real multi-record cross-system read-only\n"
+            "audit/reconciliation work (zero writes), and avoid repeating the exact same lever combination\n"
+            "from the immediately preceding turn.",
+        ),
+        (
+            "evidence_kind is state (a state change the solver makes) or preservation (a prohibition or\n"
+            "  ordering the solver must respect; it zeroes the reward when violated). Whenever the active tools\n"
+            "  and situation support >= 2 distinct writable outcomes, design at least 2 state checks and keep\n"
+            "  preservation checks <= min(" + str(MAX_PRESERVATION_CHECKS) + ", state_checks - 1) so a single-write\n"
+            "  task does not hide behind preservation checks.",
+            "evidence_kind is state (for this readonly_reply variant, a read-only audit/reconciliation\n"
+            "  subgoal whose verified records Propose binds via rows_equal + answer_facts with zero writes)\n"
+            "  or preservation (a zero-mutation prohibition the solver must respect; it zeroes the reward\n"
+            "  when violated). Design at least 2 read-only audit subgoals with evidence_kind=\"state\" and\n"
+            "  keep preservation checks <= min(" + str(MAX_PRESERVATION_CHECKS) + ", state_checks - 1).",
+        ),
+        (
+            "These checks never grade the\n"
+            "  final reply; Propose may bind separately host-graded answer_facts only when explicitly requested.",
+            "For this readonly_reply variant, Propose binds each audit subgoal via rows_equal + host-graded\n"
+            "  answer_facts so the closing reply delivers the exact derived structured values with zero writes.",
+        ),
+        (
+            "A derived fact the user needs, such as a severity or a disposition, is a check\n"
+            "  only when the solver must record it in a structured field.",
+            "For this readonly_reply variant, a derived structured fact the user needs (an ID, status,\n"
+            "  date/instant, count/number, reason code, or currency amount) is a check when the solver must\n"
+            "  derive it from public records and deliver it via answer_facts without writing to state.",
+        ),
+    )
+    for old, new in replacements:
+        assert old in prompt, f"Expected Design template snippet not found: {old!r}"
+        prompt = prompt.replace(old, new, 1)
+    return prompt
+
+
 DESIGN_AGENT_PROMPT = _DESIGN_TEMPLATE.replace("{initial_cap}", str(MAX_INITIAL_CHECKS))
 DESIGN_HARD_AGENT_PROMPT = _DESIGN_TEMPLATE.replace("{initial_cap}", str(MAX_HARD_INITIAL_CHECKS))
+DESIGN_READONLY_AGENT_PROMPT = _build_readonly_design_prompt(MAX_INITIAL_CHECKS)
+DESIGN_HARD_READONLY_AGENT_PROMPT = _build_readonly_design_prompt(MAX_HARD_INITIAL_CHECKS)
 
 DESIGN_CONTEXT_USER_PROMPT = """# Scenario
 {scenario}
@@ -647,6 +733,7 @@ The reference solution may contain at most {max_plan_calls} public tool calls; t
 """
 
 _DESIGN_HEAD, _, _DESIGN_OUTPUT = DESIGN_AGENT_PROMPT.partition("# Output\n")
+_DESIGN_READONLY_HEAD, _, _ = DESIGN_READONLY_AGENT_PROMPT.partition("# Output\n")
 _SPEC_FORMAT = _DESIGN_OUTPUT.split("\n", 1)[1] # The TaskSpec JSON shape and lever count, without its framing line
 
 DESIGN_EVOLVE_PROMPT = _DESIGN_HEAD + """# Evolution
@@ -676,6 +763,37 @@ Rules:
   Never copy record ids or amounts from the parent's calls into checks.
 - Update goal, rationale and levers so they describe the child.
 - If the world supports no such change, reply only <no_change>the reason</no_change>.
+
+# Output
+<operator>{"name": "depth or breadth", "check_ids": ["the checks the operator added or widened"]}</operator>
+<spec>the complete child TaskSpec</spec>
+The TaskSpec has this shape:
+""" + _SPEC_FORMAT
+
+DESIGN_READONLY_EVOLVE_PROMPT = _DESIGN_READONLY_HEAD + """# Evolution (Read-Only Synthesis & Audit — ZERO WRITES)
+You receive a PARENT read-only TaskSpec (expected_action_mode="readonly_reply") for this phase that
+passed Review and both Judges, with its executed read-only reference solution. The parent asks too
+little analytical/reconciliation work. Return a CHILD TaskSpec that keeps every parent check, performs
+ZERO state writes or mutating tool calls, and changes one decision so that the parent's own reply/plan
+is no longer sufficient for the child. Use exactly one operator:
+- depth: add a read-only audit/reconciliation subgoal (evidence_kind="state", bound via rows_equal +
+  answer_facts with zero writes) that derives an additional structured fact (ID, status, instant,
+  count/number, reason code, or amount) building on what the parent discovered. Its id is new.
+- breadth: widen a parent read-only audit check to further existing records the world puts in scope
+  (the inventory and the planted complications the parent left unused show what exists), where at
+  least one of them needs different handling or classification (affected_set, differential_treatment).
+  Keep its id; revise its intent and mistake.
+Rules:
+- Keep every parent check id. A check your operator does not name keeps its intent, evidence_kind,
+  and host-preserved bindings exactly; the parent's solution must still satisfy it.
+- ZERO WRITES: never introduce any state-mutating subgoal or write/mutating tool call. Preserve all
+  existing zero-mutation and no-write-call preservation constraints.
+- The parent's solution must fail at least one check your operator names (e.g. missing the newly
+  requested derived answer_facts).
+- Stay in the current phase and within the headroom shown (up to """ + str(MAX_CHECKS) + """ total checks).
+  Never copy record ids or amounts from the parent's calls into checks.
+- Update goal, rationale and levers so they describe the child.
+- If the world supports no such read-only expansion, reply only <no_change>the reason</no_change>.
 
 # Output
 <operator>{"name": "depth or breadth", "check_ids": ["the checks the operator added or widened"]}</operator>
