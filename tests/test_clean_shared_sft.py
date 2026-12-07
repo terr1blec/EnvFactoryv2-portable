@@ -1,0 +1,146 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts.sft import clean_shared_sft as clean
+
+
+def call(args, **extra):
+    return dict(role="tool_call", content=json.dumps(dict(name="tool", arguments=args)), **extra)
+
+
+def row(args=None, *, think="inspect", **md):
+    return dict(tools=json.dumps([{"function": {"name": "tool", "parameters": {
+        "type": "object", "required": ["r"], "properties": {"r": {"type": ["string", "null"]}},
+    }}}]), metadata=md, messages=[
+        dict(role="system", content="provide complete, valid parameters"),
+        dict(role="user", content="hi"),
+        dict(role="assistant", content=f"<think>{think}</think>"),
+        call({"r": "x"} if args is None else args),
+        dict(role="tool_response", content='{"ok": true}'),
+        dict(role="assistant", content="done"),
+    ])
+
+
+def run(tmp, rows, *flags):
+    path = tmp / "input.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    opts = clean.parser().parse_args(["--input", str(path), "--out-dir", str(tmp), *flags])
+    stats = clean.clean(opts)
+    assert stats == json.loads((tmp / "clean_stats.json").read_text())
+    return [json.loads(s) for s in (tmp / "train_clean.jsonl").read_text().splitlines()], stats
+
+
+@pytest.mark.parametrize("policy", ["strip-optional", "drop-any-null", "keep"])
+def test_null_policies(tmp_path, policy):
+    args = {"r": None, "o": None, "nested": [{"a": None}], "string": "None"}
+    rows, stats = run(tmp_path, [row(args), row({"r": "x", "o": None})], "--null-policy", policy)
+    strict = policy == "drop-any-null"
+    assert len(rows) == (1 if strict else 2)
+    assert stats["required_null_rows_remaining"] == stats["required_null_calls_remaining"] == int(not strict)
+    assert stats["before"]["required_nulls"] == stats["before"]["nested_null_tcs"] == 1
+    assert stats["before"]["literal_None_str_tcs"] == 1
+    assert stats["optional_nulls_stripped"] == (0 if policy == "keep" else len(rows))
+    for kept in rows:
+        parsed = json.loads(kept["messages"][3]["content"])["arguments"]
+        assert "r" in parsed and ("o" in parsed) == (policy == "keep")
+        if parsed["r"] is None:
+            assert parsed["nested"] == args["nested"] and parsed["string"] == "None"
+
+
+def test_mask_pairing_and_history(tmp_path):
+    r = row()
+    msgs = r["messages"]
+    msgs[2:2] = [call({"r": "history"}, loss=False), dict(role="tool_response", content='{"error":"old"}'),
+                 dict(role="user", content="current")]
+    msgs[6]["loss"] = False
+    msgs[7:7] = [call({"r": "sibling"}, loss=False), dict(role="tool_response", content='{"error":"bad"}')]
+    kept, stats = run(tmp_path, [r], "--error-policy", "mask")
+    assert stats["error_calls_before"] == stats["error_calls_after"] == 1
+    assert stats["after"]["supervised_error_calls"] == 0
+    assert [m["loss"] for m in kept[0]["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    assert kept[0]["messages"][-1] == msgs[-1]
+    assert not run(tmp_path, [r])[0]
+    assert run(tmp_path, [r], "--max-tool-errors", "1")[0]
+    msgs[7], msgs[-1] = msgs[-1], msgs[7]
+    assert not run(tmp_path, [r], "--error-policy", "mask")[0]
+
+
+def test_hygiene_and_flags(tmp_path):
+    ref = row(trajectory_source="reference")
+    no = row()
+    no["messages"][2]["loss"] = False
+    leak = row(think="grade_fcn")
+    invalid = row({"extra": 1})
+    meta = row(think="task designer")
+    long = row(think="x" * 12001)
+    data = [ref, no, leak, invalid, meta, long]
+    kept, stats = run(tmp_path, data, "--max-single-think-chars", "12000", "--drop-meta-gaming")
+    assert not kept and stats["dropped"] == dict(reference=1, missing_think=1, audit_failed=2,
+                                                  long_think=1, meta_gaming=1)
+    kept, stats = run(tmp_path, data, "--keep-reference", "--allow-no-think", "--keep-schema-errors",
+                      "--normalize-system-prompt")
+    assert len(kept) == 6 and stats["max_think_gt12k_rows"] == stats["meta_gaming_rows"] == 1
+    assert all("omit unused optional arguments" in r["messages"][0]["content"] for r in kept)
+
+
+def test_deterministic_caps_splits_and_missing_identity(tmp_path):
+    data = [row({"r": value}, think=think, lifecycle_id="L", phase=phase, reward_split={"student_reward": rew})
+            for value, think, phase, rew in [
+                (None, "x", 0, 1), ("v", "grader", 0, 1), ("v", "ok", 0, 0.1),
+                ("v", "y", 1, 0.9), ("v", "long", 2, 0.9)]]
+    data += [row(reward_split={"student_reward": v}) for v in (0.2, 0.8)]
+    kept, stats = run(tmp_path, data)
+    assert len(kept) == 4 and stats["before"]["unique_phases"] == 3
+    assert stats["after"]["unique_phases"] == 2 and stats["after"]["unique_lifecycles"] == 1
+    for phase, bucket in enumerate(("hard", "easy")):
+        assert json.loads((tmp_path / f"train_clean_{bucket}.jsonl").read_text())["metadata"]["phase"] == phase
+    assert run(tmp_path, list(reversed(data)))[0] == kept
+    assert len(run(tmp_path, data, "--max-per-phase", "3", "--max-phases-per-lifecycle", "3")[0]) == 7
+
+
+def test_margin_and_counter_see_clean_data(tmp_path, monkeypatch):
+    def counter(messages, tools, raw):
+        assert "optional" not in json.loads(messages[3]["content"])["arguments"]
+        return 64000
+    monkeypatch.setattr(clean.sft, "build_token_length_counter", lambda *a, **kw: (counter, "hf_piecewise_est:test"))
+    r = row({"r": "ok", "optional": None})
+    kept, stats = run(tmp_path, [r])
+    assert not kept and stats["length_margin"] == 2048
+    assert run(tmp_path, [r], "--length-margin", "0")[0]
+
+
+def test_unknown_or_uninspectable_never_bypasses_strict_policy(tmp_path):
+    unknown = row({"r": None})
+    unknown["tools"] = []
+    unknown["messages"][3]["loss"] = False
+    invalid = row()
+    invalid["messages"][3]["content"] = "{"
+    kept, stats = run(tmp_path, [unknown, invalid], "--keep-schema-errors", "--null-policy", "drop-any-null")
+    assert not kept and stats["dropped"]["null_policy"] == 2
+    kept, _ = run(tmp_path, [unknown])
+    assert json.loads(kept[0]["messages"][3]["content"])["arguments"] == {"r": None}
+
+
+def test_strict_checks_masked_history_and_encoded_arguments(tmp_path):
+    r = row()
+    r["messages"][2:2] = [
+        call('{"r":null,"o":null}', loss=False), dict(role="tool_response", content="{}"),
+        dict(role="user", content="Next task"),
+    ]
+    kept, stats = run(tmp_path, [r])
+    assert stats["before"].get("supervised_required_nulls", 0) == 0
+    assert json.loads(json.loads(kept[0]["messages"][2]["content"])["arguments"]) == {"r": None}
+    assert not run(tmp_path, [r], "--null-policy", "drop-any-null")[0]
+
+
+def test_meta_and_think_are_supervision_scoped(tmp_path):
+    r = row()
+    r["messages"].insert(2, dict(role="assistant", content="<think>grader" + "x" * 12000 + "</think>", loss=False))
+    kept, stats = run(tmp_path, [r], "--drop-meta-gaming", "--max-single-think-chars", "7")
+    assert len(kept) == 1
+    assert stats["meta_gaming_rows"] == stats["max_think_gt12k_rows"] == 0
+    assert kept[0]["messages"][0]["content"] == r["messages"][0]["content"]

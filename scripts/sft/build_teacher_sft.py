@@ -99,7 +99,7 @@ def is_error_tool_response(result: Any) -> bool:
         err_val = parsed.get("error")
         if err_val not in (None, "", False):
             return True
-        if isinstance(parsed.get("result"), str) and parsed["result"].startswith(MALFORMED_PREFIXES):
+        if isinstance(parsed.get("result"), str) and parsed["result"].startswith((*MALFORMED_PREFIXES, "Error:", "ERROR:")):
             return True
     return False
 
@@ -230,6 +230,87 @@ def openai_to_swift_messages(
         elif role == "tool":
             out.append({"role": "tool_response", "content": format_tool_response(content)})
     return out
+
+
+NULL_POLICIES = ("strip-optional", "drop-any-null", "keep")
+META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
+THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
+
+
+def reasoning_metrics(messages: list[dict]) -> tuple[int, int, bool]:
+    blocks, longest, meta = 0, 0, False
+    for msg in messages:
+        if msg["role"] != "assistant" or msg.get("loss") is False:
+            continue
+        content = msg["content"]
+        meta |= bool(META_GAMING.search(content))
+        for match in THINK_BLOCK.finditer(content):
+            blocks += 1
+            longest = max(longest, len(match[1].strip("\n")))
+    return blocks, longest, meta
+
+
+def _leaves(value):
+    if isinstance(value, (dict, list)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _leaves(item)
+    else:
+        yield value
+
+
+def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Counter:
+    """Inspect every call, including masked history. Never infer optionality for unknown schemas."""
+    if policy not in NULL_POLICIES:
+        raise ValueError(f"Unknown null policy: {policy}")
+    counts = Counter()
+    for msg in messages:
+        if msg["role"] != "tool_call":
+            continue
+        try:
+            call = json.loads(msg["content"])
+            raw = call["arguments"]
+            args = json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(args, dict):
+                raise ValueError("non-object arguments")
+            params = schemas.get(call["name"], {}).get("function", {}).get("parameters")
+        except (KeyError, TypeError, ValueError):
+            counts["uninspectable_calls"] += 1
+            continue
+        nulls = {key for key, value in args.items() if value is None}
+        counts["nested_null_tcs"] += any(
+            leaf is None for v in args.values() if isinstance(v, (dict, list)) for leaf in _leaves(v)
+        )
+        counts["literal_None_str_tcs"] += any(leaf == "None" for leaf in _leaves(args))
+        if not nulls:
+            continue
+        if not isinstance(params, dict) or params.keys() & {
+            "$ref", "allOf", "anyOf", "oneOf", "if", "dependentRequired", "dependencies",
+            "dependentSchemas", "minProperties", "not",
+        }:
+            counts["unclassified_nulls"] += len(nulls)
+            continue
+        required = nulls.intersection(params.get("required", []))
+        optional = nulls - required
+        if msg.get("loss") is not False:
+            counts["supervised_required_nulls"] += len(required)
+            counts["supervised_optional_nulls"] += len(optional)
+        counts["required_nulls"] += len(required)
+        counts["required_null_calls"] += bool(required)
+        counts["optional_nulls"] += len(optional)
+        if optional and policy != "keep":
+            for key in optional:
+                del args[key]
+            call["arguments"] = json.dumps(args, ensure_ascii=False) if isinstance(raw, str) else args
+            msg["content"] = json.dumps(call, ensure_ascii=False)
+            counts["optional_nulls_stripped"] += len(optional)
+    counts["required_null_rows"] = int(bool(counts["required_nulls"]))
+    return counts
+
+
+def blocks_null_policy(counts: Counter, policy: str) -> bool:
+    return policy == "drop-any-null" and any(
+        counts[key] for key in ("required_nulls", "unclassified_nulls", "uninspectable_calls")
+    )
 
 
 def validate_tool_args_against_schema(
@@ -377,10 +458,14 @@ def audit_swift_row(
                 masked_tcs += 1
             try:
                 parsed = json.loads(m["content"])
-                errs = validate_tool_args_against_schema(
-                    parsed.get("name", ""), parsed.get("arguments"), schema_by_name
-                )
-                if errs and m.get("loss") is True:
+                args = parsed.get("arguments")
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        pass
+                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name)
+                if errs and m.get("loss") is not False:
                     sch_errs.append(f"{row_id}: {errs}")
             except Exception as exc:
                 fmt_errs.append(f"{row_id}: unparseable tool_call json: {exc}")
@@ -419,6 +504,7 @@ def build_sft_dataset(
     get_tools_fn: Callable[[dict], list[dict]],
     *,
     max_per_task: int = 2,
+    null_policy: str = "strip-optional",
     max_tool_errors: int = 2,
     max_length: int = 65536,
     extended_max_length: int = 98304,
@@ -470,6 +556,13 @@ def build_sft_dataset(
         "effective_extended_max_length": effective_ext_max_length,
         "max_tool_errors": max_tool_errors,
         "max_per_task": max_per_task,
+        "null_policy": null_policy,
+        "dropped_null_policy": 0,
+        "optional_nulls_stripped": 0,
+        "required_null_rows": 0,
+        "required_null_calls": 0,
+        "meta_gaming_rows": 0,
+        "max_single_think_gt12k_rows": 0,
         "mask_errored_tool_calls": mask_errored_tool_calls,
         "require_completed": require_completed,
         "total_attempts": len(attempts),
@@ -558,7 +651,7 @@ def build_sft_dataset(
         audit["passed_attempts"] += len(passing)
 
         # 2. Cleanliness scoring & pre-filtering
-        candidates: list[tuple[tuple[int, int, int, int], dict, int, int, list[dict], dict[str, Any]]] = []
+        candidates = []
         for a in passing:
             term = str(a.get("termination_reason") or "").strip()
             if require_completed and term != "completed":
@@ -582,26 +675,44 @@ def build_sft_dataset(
             if require_think and not has_think:
                 audit["dropped_missing_think"] += 1
                 continue
+            nulls = apply_null_policy(swift_msgs, schema_by_name, null_policy)
+            if blocks_null_policy(nulls, null_policy):
+                audit["dropped_null_policy"] += 1
+                continue
+            _, longest, meta = reasoning_metrics(swift_msgs)
+            rep_id = a.get("replicate", a.get("rep", 0))
+            row_idx = int(a.get("row_idx", 0))
+            eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
+            row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
+            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
+            if not row_audit["passed"]:
+                for key in ("format_errors", "schema_errors", "leak_hits"):
+                    audit[key].extend(row_audit[key])
+                audit["dropped_audit_failed"] += 1
+                continue
             tok_len = token_counter(swift_msgs, tools, tools_str)
             all_passing_token_lengths.append(tok_len)
-            think_chars = int(a.get("reasoning_chars") or sum(
-                len(str(m.get("reasoning_content") or "")) for m in msgs if m.get("role") == "assistant"
-            ))
-            rank_key = (
-                err_resps,
-                int(a.get("tool_calls", 0)),
-                think_chars,
-                int(a.get("turns", 0)),
-            )
+            rank_key = (meta, longest, nulls["required_nulls"], err_resps, tok_len)
             beh = classify_write_behavior(msgs)
-            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh))
+            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit))
 
         # 3. Rank cleanest first, deduplicate by tool-call sequence, enforce length & top-K
         candidates.sort(key=lambda x: x[0])
         seen_sigs: set[str] = set()
         kept_for_task = 0
-        for _rank_key, a, err_resps, tok_len, swift_msgs, beh in candidates:
+        for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit in candidates:
             msgs = a.get("messages") or []
+            if nulls["optional_nulls_stripped"]:
+                # Keep the selected OpenAI export and its dedup signature aligned with
+                # the training targets. The all-attempts viewer retains the raw trace.
+                msgs = copy.deepcopy(msgs)
+                functions = (tc["function"] for m in msgs if m["role"] == "assistant"
+                             for tc in m.get("tool_calls") or [])
+                for fn, call in zip(functions, (m for m in swift_msgs if m["role"] == "tool_call")):
+                    args = json.loads(call["content"])["arguments"]
+                    if isinstance(fn.get("arguments"), str) and not isinstance(args, str):
+                        args = json.dumps(args, ensure_ascii=False)
+                    fn["arguments"] = args
             sig = tool_call_sequence_signature(msgs)
             if sig in seen_sigs:
                 audit["dropped_dedup"] += 1
@@ -611,15 +722,6 @@ def build_sft_dataset(
             row_idx = int(a.get("row_idx", 0))
             eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
             row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
-
-            # 4. Strict blocking structural, schema & leakage audit BEFORE reserving dedup sig or emitting
-            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
-            if not row_audit["passed"]:
-                audit["format_errors"].extend(row_audit["format_errors"])
-                audit["schema_errors"].extend(row_audit["schema_errors"])
-                audit["leak_hits"].extend(row_audit["leak_hits"])
-                audit["dropped_audit_failed"] += 1
-                continue
 
             seen_sigs.add(sig)
 
@@ -665,6 +767,10 @@ def build_sft_dataset(
             audit["masked_tool_calls"] += row_audit["masked_tool_calls"]
 
             swift_rows.append(swift_row)
+            for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped"):
+                audit[key] += nulls[key]
+            audit["meta_gaming_rows"] += rank_key[0]
+            audit["max_single_think_gt12k_rows"] += rank_key[1] > 12000
             openai_rows.append({
                 "id": row_id,
                 "reward": a.get("reward", 1.0),
@@ -1231,6 +1337,7 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         attempts,
         get_tools_for_row,
         max_per_task=args.max_per_task,
+        null_policy=args.null_policy,
         max_tool_errors=args.max_tool_errors,
         max_length=args.max_length,
         extended_max_length=args.extended_max_length,
@@ -1251,14 +1358,13 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         )
 
     _write_jsonl(args.out_dir / "sft_swift.jsonl", result["swift_rows"])
-    if result["swift_extended_rows"]:
+    if result["swift_extended_rows"] or (args.out_dir / "sft_swift_extended.jsonl").exists():
         _write_jsonl(args.out_dir / "sft_swift_extended.jsonl", result["swift_extended_rows"])
     _write_jsonl(args.out_dir / "sft_openai.jsonl", result["openai_rows"])
     _write_jsonl(args.out_dir / "all_attempts_viewer.jsonl", result["all_viewer_rows"])
-    (args.out_dir / "sft_audit_report.json").write_text(
-        json.dumps(result["audit"], indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    report = json.dumps(result["audit"], indent=2, ensure_ascii=False) + "\n"
+    for filename in ("sft_audit_report.json", "sft_stats.json"):
+        (args.out_dir / filename).write_text(report, encoding="utf-8")
     print(json.dumps(result["audit"], indent=2, ensure_ascii=False))
 
 
@@ -1304,6 +1410,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--attempts", type=Path, required=True)
     p_sft.add_argument("--out-dir", type=Path, required=True)
     p_sft.add_argument("--max-per-task", type=int, default=2)
+    p_sft.add_argument("--null-policy", choices=NULL_POLICIES, default="strip-optional")
     p_sft.add_argument("--max-tool-errors", type=int, default=2)
     p_sft.add_argument("--max-length", type=int, default=65536)
     p_sft.add_argument("--extended-max-length", type=int, default=98304)

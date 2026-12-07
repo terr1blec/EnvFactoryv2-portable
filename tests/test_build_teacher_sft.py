@@ -432,6 +432,49 @@ def test_swift_template_counter_v4_api_train_mode_and_errors(monkeypatch):
     assert counter([{"role": "user", "content": "OVERSIZE"}], [], "[]") == sys.maxsize
 
 
+@pytest.mark.parametrize("policy", ["strip-optional", "drop-any-null", "keep"])
+def test_builder_null_policy_before_counting(policy):
+    msgs = _make_messages()
+    args = '{"bill_id": null, "comment": null}'
+    msgs[2]["tool_calls"][0]["function"]["arguments"] = args
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True, termination_reason="completed",
+                   messages=msgs)
+    seen = []
+
+    def count(messages, tools, raw):
+        seen.append(json.loads(next(m["content"] for m in messages if m["role"] == "tool_call"))["arguments"])
+        return 100
+
+    import copy
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    params = tools[0]["function"]["parameters"]
+    params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": "string"})
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy=policy, token_counter=count)
+    if policy == "drop-any-null":
+        assert not seen and not result["swift_rows"] and result["audit"]["dropped_null_policy"] == 1
+    else:
+        assert seen == [json.loads(args) if policy == "keep" else {"bill_id": None}]
+        assert result["audit"]["optional_nulls_stripped"] == int(policy != "keep")
+        assert result["audit"]["required_null_calls"] == result["audit"]["required_null_rows"] == 1
+        exported = result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]
+        assert json.loads(exported) == seen[0]
+    assert msgs[2]["tool_calls"][0]["function"]["arguments"] == args
+
+
+def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
+    attempts = []
+    for rep, (think, value) in enumerate([("grader", "meta"), ("x" * 12001, "ok"), ("short", None),
+                                         ("short", "winner")]):
+        msgs = _make_messages()
+        msgs[2]["reasoning_content"] = think
+        msgs[2]["tool_calls"][0]["function"]["arguments"] = json.dumps({"bill_id": value})
+        attempts.append(dict(task_id="t", replicate=rep, success=True, reward=1, collateral_passed=True,
+                             termination_reason="completed", messages=msgs))
+    result = sft.build_sft_dataset([{"id": "t"}], attempts, lambda _: SAMPLE_TOOLS, max_per_task=4)
+    assert [r["metadata"]["rep"] for r in result["swift_rows"]] == [3, 2, 1, 0]
+    assert result["audit"]["max_single_think_gt12k_rows"] == result["audit"]["meta_gaming_rows"] == 1
+
+
 def test_run_swift_sh_defaults_to_safe_delete_truncation():
     script = (REPO_ROOT / "scripts/sft/run_swift.sh").read_text(encoding="utf-8")
     assert "TRUNCATION_STRATEGY:-delete" in script
