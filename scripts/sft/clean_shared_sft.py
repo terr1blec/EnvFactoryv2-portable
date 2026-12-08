@@ -18,7 +18,6 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.sft import build_teacher_sft as sft
 
-
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--input", required=True, type=Path)
@@ -34,6 +33,7 @@ def parser():
         g.add_argument("--" + negative, dest=dest, action="store_false")
         p.set_defaults(**{dest: True})
     p.add_argument("--error-policy", choices=("mask", "drop"), default="drop")
+    sft.add_tool_turn_options(p)
     p.add_argument("--max-tool-errors", type=int, default=0)
     p.add_argument("--max-length", type=int, default=65536)
     p.add_argument("--length-margin", type=int, help="Default: 2048 with piecewise HF tokenization, else 0")
@@ -49,7 +49,7 @@ def parser():
 
 def pair_errors(messages, mask):
     """Swift flattened batches pair by position. Never unmask past phases or ambiguous batches."""
-    start = max((i for i, m in enumerate(messages) if m["role"] == "user"), default=-1) + 1
+    start = sft.current_phase_start(messages)
     errors = calls = supervised_errors = 0
     valid = True
     i = start
@@ -76,6 +76,57 @@ def pair_errors(messages, mask):
                 if repair_batch:
                     call["loss"] = not failed
     return errors, calls, valid, supervised_errors
+
+
+def clean_tool_turns(messages, *, strip_tool_turn_text: bool, mask_all_error_turn_think: bool) -> Counter:
+    stats = Counter()
+    start = sft.current_phase_start(messages)
+    cleaned = []
+    i = start
+    while i < len(messages):
+        first = i
+        while i < len(messages) and messages[i]["role"] == "assistant":
+            i += 1
+        mid = i
+        while i < len(messages) and messages[i]["role"] == "tool_call":
+            i += 1
+        calls = messages[mid:i]
+        end = i
+        while end < len(messages) and messages[end]["role"] == "tool_response":
+            end += 1
+        responses = messages[i:end]
+        mask = mask_all_error_turn_think and bool(calls) and (
+            len(responses) != len(calls)
+            or all(
+                sft.is_error_tool_response(m["content"]) or sft.is_malformed_tool_response(m["content"])
+                for m in responses
+            )
+        )
+        for msg in messages[first:mid]:
+            if calls and strip_tool_turn_text:
+                content = msg["content"]
+                blocks = sft.COMPLETE_THINK.findall(content)
+                visible = sft.COMPLETE_THINK.sub("", content).strip()
+                if visible:
+                    stats["stripped_tool_turn_texts"] += 1
+                if not blocks:
+                    continue
+                if visible:
+                    msg["content"] = "\n".join(blocks) + "\n"
+            if mask and msg.get("loss") is not False:
+                msg["loss"] = False
+                if sft.THINK_BLOCK.search(msg["content"]):
+                    stats["masked_all_error_turn_thinks"] += 1
+            cleaned.append(msg)
+        cleaned.extend(calls)
+        cleaned.extend(responses)
+        i = end
+        # Responses and any other roles separate assistant/call runs.
+        while i < len(messages) and messages[i]["role"] not in ("assistant", "tool_call"):
+            cleaned.append(messages[i])
+            i += 1
+    messages[start:] = cleaned
+    return stats
 
 
 def decode_row(line):
@@ -146,19 +197,30 @@ def clean(args):
             group = (str(life), str(phase)) if life is not None and phase is not None else None
             if group is not None:
                 groups_before.add(group)
-            blocks, longest, meta = sft.reasoning_metrics(msgs)
+            raw_blocks, raw_longest, raw_meta = sft.reasoning_metrics(msgs)
+            raw_leaked = any(
+                pat.search(m["content"])
+                for m in msgs if m["role"] == "assistant"
+                for pat in sft.LEAK_PATTERNS
+            )
             metrics = sft.apply_null_policy(msgs, schemas, args.null_policy)
             errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
-            metrics.update(dict(meta_gaming_rows=int(meta), max_think_gt12k_rows=int(longest > 12000),
+            metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
+                                            mask_all_error_turn_think=args.mask_all_error_turn_think))
+            metrics.update(dict(meta_gaming_rows=int(raw_meta), max_think_gt12k_rows=int(raw_longest > 12000),
                                 error_calls=errors, supervised_error_calls=supervised_errors,
-                                current_phase_calls=calls, no_think_rows=int(not blocks),
+                                current_phase_calls=calls, no_think_rows=int(not raw_blocks),
                                 reference_rows=int(md.get("trajectory_source") == "reference")))
             before.update(metrics)
+            blocks, longest, meta = sft.reasoning_metrics(msgs)
+            metrics["meta_gaming_rows"] = int(meta)
+            metrics["max_think_gt12k_rows"] = int(longest > 12000)
+            metrics["no_think_rows"] = int(not blocks)
             audit = sft.audit_swift_row(str(lineno), msgs, schemas)
             reason = next((label for condition, label in [
                 (args.drop_reference and metrics["reference_rows"], "reference"),
                 (args.require_think and not blocks, "missing_think"),
-                (args.drop_schema_errors and (not audit["passed"] or not paired), "audit_failed"),
+                (args.drop_schema_errors and (raw_leaked or not audit["passed"] or not paired), "audit_failed"),
                 (sft.blocks_null_policy(metrics, args.null_policy), "null_policy"),
                 (args.error_policy == "drop" and errors > args.max_tool_errors, "tool_errors"),
                 (args.drop_meta_gaming and meta, "meta_gaming"),
@@ -221,11 +283,14 @@ def clean(args):
         totals["unique_lifecycles"] = len({life for life, _ in groups})
         for key in ("rows", "optional_nulls", "optional_nulls_stripped", "required_nulls", "required_null_rows",
                     "required_null_calls", "nested_null_tcs", "literal_None_str_tcs", "error_calls",
-                    "meta_gaming_rows", "max_think_gt12k_rows"):
+                    "meta_gaming_rows", "max_think_gt12k_rows", "stripped_tool_turn_texts",
+                    "masked_all_error_turn_thinks"):
             totals.setdefault(key, 0)
     stats = dict(before=before, after=after, dropped=drops, tokenizer_mode=mode, length_margin=margin,
                  options={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
                  optional_nulls_stripped=after["optional_nulls_stripped"],
+                 stripped_tool_turn_texts=after["stripped_tool_turn_texts"],
+                 masked_all_error_turn_thinks=after["masked_all_error_turn_thinks"],
                  required_null_rows_remaining=after["required_null_rows"],
                  required_null_calls_remaining=after["required_null_calls"],
                  nested_null_tcs=after["nested_null_tcs"], literal_None_str_tcs=after["literal_None_str_tcs"],

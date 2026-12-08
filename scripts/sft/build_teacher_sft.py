@@ -104,10 +104,14 @@ def is_error_tool_response(result: Any) -> bool:
     return False
 
 
+def current_phase_start(messages: list[dict]) -> int:
+    return 1 + max((i for i, m in enumerate(messages) if m.get("role") == "user"), default=-1)
+
+
 def count_tool_response_errors(messages: list[dict]) -> int:
-    """Count tool responses in an OpenAI-format message list that returned errors."""
+    """Count current-phase tool errors in OpenAI-format messages."""
     return sum(
-        1 for m in messages
+        1 for m in messages[current_phase_start(messages):]
         if m.get("role") == "tool" and is_error_tool_response(m.get("content", ""))
     )
 
@@ -169,11 +173,25 @@ def tool_call_sequence_signature(messages: list[dict]) -> str:
     return hashlib.sha256(json.dumps(sig_items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def add_tool_turn_options(parser):
+    for positive, negative, dest in [
+        ("strip-tool-turn-text", "keep-tool-turn-text", "strip_tool_turn_text"),
+        ("mask-all-error-turn-think", "no-mask-all-error-turn-think", "mask_all_error_turn_think"),
+    ]:
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--" + positive, dest=dest, action="store_true")
+        group.add_argument("--" + negative, dest=dest, action="store_false")
+        parser.set_defaults(**{dest: True})
+
+
 def openai_to_swift_messages(
     messages: list[dict],
     *,
     think: bool = True,
     mask_errored_tool_calls: bool = True,
+    strip_tool_turn_text: bool = True,
+    mask_all_error_turn_think: bool = True,
+    stats: Counter | None = None,
 ) -> list[dict]:
     """Convert OpenAI-chat messages (with reasoning_content & tool_calls) into exact
     MS-Swift Agent SFT format matching src/data/process_data.py:convert_to_swift_format.
@@ -187,6 +205,7 @@ def openai_to_swift_messages(
     """
     out: list[dict] = []
     n = len(messages)
+    start = current_phase_start(messages)
     for i, msg in enumerate(messages):
         role = msg.get("role")
         content = msg.get("content") or ""
@@ -196,12 +215,11 @@ def openai_to_swift_messages(
             out.append({"role": "user", "content": content})
         elif role == "assistant":
             rc = msg.get("reasoning_content")
-            if rc and think:
-                out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": True})
-            if content:
-                out.append({"role": "assistant", "content": content, "loss": True})
             tcs = msg.get("tool_calls") or []
-            if tcs:
+            current = i >= start
+            call_losses = [False] * len(tcs)
+            turn_asst_loss = current
+            if current and tcs:
                 next_tool_resps: list[dict] = []
                 j = i + 1
                 while j < n and messages[j].get("role") == "tool":
@@ -213,20 +231,39 @@ def openai_to_swift_messages(
                         if is_malformed_tool_response(tr.get("content", "")):
                             batch_malformed = True
                             break
-                for idx, tc in enumerate(tcs):
-                    fn = tc.get("function") or {}
-                    name = fn.get("name", "")
-                    raw_args = fn.get("arguments", "{}")
-                    try:
-                        args_obj = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                    except Exception:
-                        args_obj = raw_args
-                    call_loss = not batch_malformed
-                    if call_loss and mask_errored_tool_calls and idx < len(next_tool_resps):
-                        if is_error_tool_response(next_tool_resps[idx].get("content", "")):
-                            call_loss = False
-                    payload = json.dumps({"name": name, "arguments": args_obj}, ensure_ascii=False)
-                    out.append({"role": "tool_call", "content": payload, "loss": call_loss})
+                call_errored = [
+                    batch_malformed or is_error_tool_response(next_tool_resps[idx].get("content", ""))
+                    for idx in range(len(tcs))
+                ]
+                call_losses = [not batch_malformed and not (mask_errored_tool_calls and err) for err in call_errored]
+                turn_asst_loss = not (mask_all_error_turn_think and all(call_errored))
+            if current and rc and think:
+                out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": turn_asst_loss})
+                if not turn_asst_loss and stats is not None:
+                    stats["masked_all_error_turn_thinks"] += 1
+            if content:
+                if current and tcs and strip_tool_turn_text:
+                    blocks = COMPLETE_THINK.findall(content)
+                    if stats is not None and COMPLETE_THINK.sub("", content).strip():
+                        stats["stripped_tool_turn_texts"] += 1
+                    if blocks:
+                        out.append({"role": "assistant", "content": "\n".join(blocks) + "\n", "loss": turn_asst_loss})
+                        if not turn_asst_loss and stats is not None:
+                            stats["masked_all_error_turn_thinks"] += 1
+                else:
+                    out.append({"role": "assistant", "content": content, "loss": turn_asst_loss})
+                    if current and not turn_asst_loss and stats is not None and THINK_BLOCK.search(content):
+                        stats["masked_all_error_turn_thinks"] += 1
+            for tc, call_loss in zip(tcs, call_losses):
+                fn = tc.get("function") or {}
+                name = fn.get("name", "")
+                raw_args = fn.get("arguments", "{}")
+                try:
+                    args_obj = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                except Exception:
+                    args_obj = raw_args
+                payload = json.dumps({"name": name, "arguments": args_obj}, ensure_ascii=False)
+                out.append({"role": "tool_call", "content": payload, "loss": call_loss})
         elif role == "tool":
             out.append({"role": "tool_response", "content": format_tool_response(content)})
     return out
@@ -235,6 +272,13 @@ def openai_to_swift_messages(
 NULL_POLICIES = ("strip-optional", "drop-any-null", "keep")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
+COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
+
+
+def has_nonempty_think(messages: list[dict]) -> bool:
+    # Presence, unlike length/ranking, includes reasoning on fully masked turns.
+    return any(match[1].strip() for m in messages[current_phase_start(messages):] if m["role"] == "assistant"
+               for match in THINK_BLOCK.finditer(m["content"]))
 
 
 def reasoning_metrics(messages: list[dict]) -> tuple[int, int, bool]:
@@ -440,10 +484,7 @@ def audit_swift_row(
         fmt_errs.append(f"{row_id}: missing non-empty user message")
     if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
         fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
-    has_think = any(
-        m.get("role") == "assistant" and str(m.get("content") or "").startswith("<think>\n")
-        for m in swift_msgs
-    )
+    has_think = has_nonempty_think(swift_msgs)
 
     tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
     tr_count = sum(1 for m in swift_msgs if m.get("role") == "tool_response")
@@ -510,6 +551,9 @@ def build_sft_dataset(
     extended_max_length: int = 98304,
     length_margin: int | None = None,
     mask_errored_tool_calls: bool = True,
+    strip_tool_turn_text: bool = True,
+    mask_all_error_turn_think: bool = True,
+    max_single_think_chars: int = 0,
     require_think: bool = True,
     require_completed: bool = True,
     token_counter: Callable[[list[dict], list[dict], str], int] | None = None,
@@ -564,6 +608,12 @@ def build_sft_dataset(
         "meta_gaming_rows": 0,
         "max_single_think_gt12k_rows": 0,
         "mask_errored_tool_calls": mask_errored_tool_calls,
+        "strip_tool_turn_text": strip_tool_turn_text,
+        "mask_all_error_turn_think": mask_all_error_turn_think,
+        "max_single_think_chars": max_single_think_chars,
+        "stripped_tool_turn_texts": 0,
+        "masked_all_error_turn_thinks": 0,
+        "dropped_long_think": 0,
         "require_completed": require_completed,
         "total_attempts": len(attempts),
         "unique_tasks_attempted": len(by_task_all),
@@ -665,14 +715,27 @@ def build_sft_dataset(
             if err_resps > max_tool_errors:
                 audit["dropped_tool_errors"] += 1
                 continue
+            rep_id = a.get("replicate", a.get("rep", 0))
+            row_idx = int(a.get("row_idx", 0))
+            eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
+            row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
+            leak_hits = [
+                f"{row_id}: matched {pat.pattern} in {field}"
+                for msg in msgs if msg.get("role") == "assistant"
+                for field in ("content", "reasoning_content")
+                for pat in LEAK_PATTERNS if pat.search(str(msg.get(field) or ""))
+            ]
+            if leak_hits:
+                audit["leak_hits"].extend(leak_hits)
+                audit["dropped_audit_failed"] += 1
+                continue
+            hygiene = Counter()
             swift_msgs = openai_to_swift_messages(
-                msgs, think=True, mask_errored_tool_calls=mask_errored_tool_calls
+                msgs, think=True, mask_errored_tool_calls=mask_errored_tool_calls,
+                strip_tool_turn_text=strip_tool_turn_text, mask_all_error_turn_think=mask_all_error_turn_think,
+                stats=hygiene,
             )
-            has_think = any(
-                m["role"] == "assistant" and m["content"].startswith("<think>\n")
-                for m in swift_msgs
-            )
-            if require_think and not has_think:
+            if require_think and not has_nonempty_think(swift_msgs):
                 audit["dropped_missing_think"] += 1
                 continue
             nulls = apply_null_policy(swift_msgs, schema_by_name, null_policy)
@@ -680,10 +743,9 @@ def build_sft_dataset(
                 audit["dropped_null_policy"] += 1
                 continue
             _, longest, meta = reasoning_metrics(swift_msgs)
-            rep_id = a.get("replicate", a.get("rep", 0))
-            row_idx = int(a.get("row_idx", 0))
-            eco = str(a.get("ecosystem") or md.get("ecosystem") or "unknown")
-            row_id = f"task{row_idx:03d}_rep{rep_id}_{eco}"
+            if max_single_think_chars > 0 and longest > max_single_think_chars:
+                audit["dropped_long_think"] += 1
+                continue
             row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
@@ -694,13 +756,13 @@ def build_sft_dataset(
             all_passing_token_lengths.append(tok_len)
             rank_key = (meta, longest, nulls["required_nulls"], err_resps, tok_len)
             beh = classify_write_behavior(msgs)
-            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit))
+            candidates.append((rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene))
 
         # 3. Rank cleanest first, deduplicate by tool-call sequence, enforce length & top-K
         candidates.sort(key=lambda x: x[0])
         seen_sigs: set[str] = set()
         kept_for_task = 0
-        for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit in candidates:
+        for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene in candidates:
             msgs = a.get("messages") or []
             if nulls["optional_nulls_stripped"]:
                 # Keep the selected OpenAI export and its dedup signature aligned with
@@ -767,6 +829,8 @@ def build_sft_dataset(
             audit["masked_tool_calls"] += row_audit["masked_tool_calls"]
 
             swift_rows.append(swift_row)
+            for key, value in hygiene.items():
+                audit[key] += value
             for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped"):
                 audit[key] += nulls[key]
             audit["meta_gaming_rows"] += rank_key[0]
@@ -1343,6 +1407,9 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         extended_max_length=args.extended_max_length,
         length_margin=margin_arg,
         mask_errored_tool_calls=not args.no_mask_errored_tool_calls,
+        strip_tool_turn_text=args.strip_tool_turn_text,
+        mask_all_error_turn_think=args.mask_all_error_turn_think,
+        max_single_think_chars=args.max_single_think_chars,
         require_think=not args.allow_no_think,
         require_completed=not args.allow_non_completed,
         token_counter=token_counter,
@@ -1419,6 +1486,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--use-swift-template", action="store_true", help="Encode via MS-Swift get_template().encode() for exact training token count")
     p_sft.add_argument("--agent-template", type=str, default="qwen3_5")
     p_sft.add_argument("--no-mask-errored-tool-calls", action="store_true")
+    add_tool_turn_options(p_sft)
+    p_sft.add_argument("--max-single-think-chars", type=int, default=0)
     p_sft.add_argument("--allow-no-think", action="store_true")
     p_sft.add_argument("--allow-non-completed", action="store_true")
     p_sft.set_defaults(func=cmd_build_sft)

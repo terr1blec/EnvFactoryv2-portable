@@ -69,6 +69,58 @@ def test_mask_pairing_and_history(tmp_path):
     assert not run(tmp_path, [r], "--error-policy", "mask")[0]
 
 
+def test_tool_turn_hygiene_at_phase_and_turn_boundaries(tmp_path):
+    r = row()
+    history = r["messages"] + [dict(role="user", content="next")]
+    history[2].update(content="<think>past</think> old narration")
+    history[3]["loss"] = False
+    failed = dict(role="tool_response", content='{"error":"bad"}')
+    inline = dict(role="assistant", content="grader <think>one</think> then <think>two</think>.")
+    narration = dict(role="assistant", content="Running now.")
+    partial = dict(role="assistant", content="<think>parallel</think>", loss=True)
+    final = dict(role="assistant", content="<think>finished</think> Done.")
+    r["messages"] = history + [inline, narration, call({"r": "a"}), failed,
+                               partial, call({"r": "b"}), call({"r": "c"}), failed,
+                               dict(role="tool_response", content="{}"), final]
+    kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--drop-meta-gaming")
+    messages = kept[0]["messages"]
+    assert messages[:len(history)] == history
+    current = messages[len(history):]
+    assert current[0] == dict(role="assistant", content="<think>one</think>\n<think>two</think>\n", loss=False)
+    assert current[1]["role"] == "tool_call" and current[1]["loss"] is False
+    assert current[3] == partial and [m["loss"] for m in current[4:6]] == [False, True]
+    assert current[-1] == final
+    assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 2
+    assert stats["before"]["meta_gaming_rows"] == 1 and stats["after"]["meta_gaming_rows"] == 0
+
+    kept, stats = run(tmp_path, [r], "--error-policy", "mask", "--keep-tool-turn-text", "--no-mask-all-error-turn-think")
+    assert kept[0]["messages"][len(history):][:2] == [inline, narration]
+    assert stats["masked_all_error_turn_thinks"] == stats["stripped_tool_turn_texts"] == 0
+
+
+def test_drop_policy_masks_failed_turn_but_only_counts_reasoning(tmp_path):
+    r = row()
+    msgs = r["messages"]
+    msgs[4]["content"] = '{"ok":false}'
+    msgs.insert(3, dict(role="assistant", content="Checking now."))
+    msgs[-1]["content"] = "<think>review</think> Done."
+    kept, stats = run(tmp_path, [r], "--error-policy", "drop", "--max-tool-errors", "1", "--keep-tool-turn-text")
+    result = kept[0]["messages"]
+    assert result[2:4] == [dict(msg, loss=False) for msg in msgs[2:4]]
+    assert result[4:] == msgs[4:]
+    assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 0
+
+
+def test_cleaner_rejects_prestrip_leak_and_preserves_masked_success_think(tmp_path):
+    leaked = row()
+    leaked["messages"].insert(3, dict(role="assistant", content="See reference_reply before calling."))
+    masked_ok = row()
+    masked_ok["messages"][3]["loss"] = False
+    kept, stats = run(tmp_path, [leaked, masked_ok])
+    assert len(kept) == 1 and stats["dropped"] == {"audit_failed": 1}
+    assert kept[0]["messages"][2].get("loss") is not False and stats["masked_all_error_turn_thinks"] == 0
+
+
 def test_hygiene_and_flags(tmp_path):
     ref = row(trajectory_source="reference")
     no = row()
@@ -117,6 +169,7 @@ def test_unknown_or_uninspectable_never_bypasses_strict_policy(tmp_path):
     unknown = row({"r": None})
     unknown["tools"] = []
     unknown["messages"][3]["loss"] = False
+    unknown["messages"][-1]["content"] = "<think>report result</think> Done."
     invalid = row()
     invalid["messages"][3]["content"] = "{"
     kept, stats = run(tmp_path, [unknown, invalid], "--keep-schema-errors", "--null-policy", "drop-any-null")

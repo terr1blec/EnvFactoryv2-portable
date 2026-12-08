@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -174,6 +175,80 @@ def test_openai_to_swift_masks_errored_tool_call_only():
     bad_swift = sft.openai_to_swift_messages(bad_msgs, think=True, mask_errored_tool_calls=True)
     bad_tcs = [m for m in bad_swift if m["role"] == "tool_call"]
     assert bad_tcs[0]["loss"] is False
+
+
+def test_prior_phase_is_context_only():
+    history = _make_messages(err_count=1, include_write=False)
+    history[2]["content"] = "<think>old</think> fetching now"
+    msgs = history + _make_messages(think=False, include_write=False)[1:]
+    stats = Counter()
+    swift = sft.openai_to_swift_messages(msgs, stats=stats)
+    past = swift[:next(i for i, m in enumerate(swift) if i > 1 and m["role"] == "user")]
+    assert [m["content"] for m in past if m["role"] == "assistant"] == [history[2]["content"], history[-1]["content"]]
+    assert all(m["loss"] is False for m in past if m["role"] in ("assistant", "tool_call"))
+    assert not stats and sft.count_tool_response_errors(msgs) == 0
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS, max_tool_errors=0)
+    assert result["audit"]["dropped_missing_think"] == 1 and not result["swift_rows"]
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_leakage_before_stripping(history):
+    msgs = _make_messages()
+    msgs[2]["reasoning_content" if history else "content"] = "Check reference_reply."
+    if history:
+        msgs.extend(_make_messages()[1:])
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS)
+    assert result["audit"]["leak_hits"] and result["audit"]["dropped_audit_failed"] == 1
+    assert not result["openai_rows"] and not result["swift_rows"]
+
+
+@pytest.mark.parametrize("narration", ["", " Fetching. "])
+def test_inline_reasoning_masked_independently_of_call_loss(narration):
+    msgs = _make_messages(think=False, include_write=False)
+    msgs[2]["content"] = f"<think>inspect</think>{narration}<think>retry</think>"
+    msgs[3]["content"] = '{"ok":false}'
+    stats = Counter()
+    swift = sft.openai_to_swift_messages(msgs, mask_errored_tool_calls=False, stats=stats)
+    assert swift[2] == dict(role="assistant", content="<think>inspect</think>\n<think>retry</think>\n", loss=False)
+    assert swift[3]["role"] == "tool_call" and swift[3]["loss"] is True
+    assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == bool(narration)
+    keep_stats = Counter()
+    kept_swift = sft.openai_to_swift_messages(
+        msgs, mask_errored_tool_calls=False, strip_tool_turn_text=False, stats=keep_stats,
+    )
+    assert kept_swift[2] == dict(role="assistant", content=msgs[2]["content"], loss=False)
+    assert keep_stats["masked_all_error_turn_thinks"] == 1 and keep_stats["stripped_tool_turn_texts"] == 0
+
+
+def test_tool_turn_hygiene_and_supervised_think_limit():
+    msgs = _make_messages(think=False, include_write=False)
+    msgs[2].update(reasoning_content="too long", content="Fetching now.")
+    msgs[3]["content"] = '{"error":"failed"}'
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    original = json.dumps(attempt)
+
+    def build(**options):
+        return sft.build_sft_dataset([{"id": "t"}], [attempt, attempt], lambda _: SAMPLE_TOOLS, **options)
+
+    result = build(max_single_think_chars=1)
+    swift = result["swift_rows"][0]["messages"]
+    assert [m["role"] for m in swift[2:]] == ["assistant", "tool_call", "tool_response", "assistant"]
+    assert swift[2] == dict(role="assistant", content="<think>\ntoo long\n</think>\n", loss=False)
+    assert swift[-1] == dict(role="assistant", content=msgs[-1]["content"], loss=True)
+    assert result["audit"]["masked_all_error_turn_thinks"] == result["audit"]["stripped_tool_turn_texts"] == 1
+    assert result["openai_rows"][0]["messages"] == msgs and json.dumps(attempt) == original
+
+    kept = build(strip_tool_turn_text=False)["swift_rows"][0]["messages"]
+    assert kept[3] == dict(role="assistant", content="Fetching now.", loss=False)
+    dropped = build(mask_all_error_turn_think=False, max_single_think_chars=7)
+    assert not dropped["swift_rows"] and dropped["audit"]["dropped_long_think"] == 2
+    assert dropped["audit"]["stripped_tool_turn_texts"] == 0
+    assert build(mask_all_error_turn_think=False, max_single_think_chars=8)["swift_rows"]
 
 
 def test_build_sft_dataset_cleanliness_dedup_length_and_taxonomy():
