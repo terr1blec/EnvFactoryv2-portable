@@ -84,14 +84,93 @@ def _bound_proposal():
                         "fields": ["name", "done"], "expected": [{"name": "Alice", "done": True}],
                         "sources": [{"kind": "request", "quote": "Mark Alice done"}]}],
         "allowed_variation": "Any supported route; generated record ids may vary.",
+        "mutations": [{"env": "Env", "collection": "records", "fields": [["done"]],
+                       "create": False, "delete": False,
+                       "reason": "Requested completion on the observed Alice record; other fields protected"}],
     }
     return result
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_proposal_rejects_executable_plan_references_in_binding_literals(nested):
+    packet = _bound_proposal()
+    ref = {"$from": {"call": "mark", "path": ["id"]}}
+    packet["evidence"]["finish"]["binding"]["assertions"][0]["expected"][0]["name"] = (
+        {"ordinary": [ref]} if nested else ref
+    )
+    with pytest.raises(ModelOutputValidationError, match=r"cannot contain \$from"):
+        parse_proposal(packet, design=_design(), tool_names={"Env_mark"}, max_steps=3, require_bindings=True)
+
+
+def test_proposal_accepts_nested_ordinary_binding_literals():
+    packet = _bound_proposal()
+    expected = [{"name": {"ordinary": ["Alice", {"call": "mark", "path": ["id"]}]}, "done": True}]
+    packet["evidence"]["finish"]["binding"]["assertions"][0]["expected"] = expected
+    parsed = parse_proposal(packet, design=_design(), tool_names={"Env_mark"}, max_steps=3, require_bindings=True)
+    assert parsed["evidence"]["finish"]["binding"]["assertions"][0]["expected"] == expected
+
+
+@pytest.mark.parametrize("mode", ["repair", "full_packet", "extra_field", "inherited_change", "unsupported", "rejection", "missing_reference"])
+def test_binding_only_propose_freezes_host_fields_and_reuses_capture(monkeypatch, mode):
+    public_input = "  Use the signed correction, not the draft.\n"
+    context = QueryGenContext(config=None, id="binding-only", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00",
+        phases=[Phase(id="phase", event=Event(description="Start", public_input=public_input))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    context.start_turn()
+    full = _bound_proposal()
+    task = Task(query="  Mark Alice done.\n\nPublic input:\n" + public_input, spec=_design(), reference=Attempt(
+        termination_reason="assistant_final"), construction={
+        "reference_reply": "  Done — ungraded reply.\n", "tool_calls": deepcopy(full["tool_calls"]),
+        "original_request": "  Mark Alice done using any supported route.\n\nPublic input:\n" + public_input,
+    })
+    frozen = (task.query, task.construction["original_request"], task.construction["reference_reply"],
+              deepcopy(task.construction["tool_calls"]), deepcopy(task.spec))
+    reference = task.reference
+    packet = {"evidence": deepcopy(full["evidence"])}
+    preserved = {}
+    if mode == "full_packet":
+        packet = full
+    elif mode == "extra_field":
+        packet["task"] = full["task"]
+    elif mode == "inherited_change":
+        preserved = deepcopy(full["evidence"])
+        packet["evidence"]["finish"]["binding"]["allowed_variation"] = "Changed inherited predicate"
+    elif mode == "unsupported":
+        packet["evidence"]["finish"]["binding"]["assertions"][0]["op"] = "invented_operation"
+    elif mode == "rejection":
+        packet = {"rejection": {"reason": "inaccessible_evidence", "evidence": "No observable relation"}}
+    elif mode == "missing_reference":
+        task.reference = reference = None
+    loop = AsyncMock(return_value=([
+        {"role": "assistant", "content": json.dumps(packet)},
+    ], {}, "assistant_final", {}))
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    execute_calls = Mock(side_effect=AssertionError("Binding repair must reuse the retained reference"))
+    monkeypatch.setattr(execute_stage, "execute_calls", execute_calls)
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="ProposeAgent"),
+                          config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24), context_manager=GenContextManager())
+    run = propose_stage.propose(gen, context, task, sub_id="binding", binding_only=True, preserved_evidence=preserved)
+    if mode == "missing_reference":
+        with pytest.raises(ValueError, match="requires the retained reference"):
+            asyncio.run(run)
+        loop.assert_not_awaited()
+    elif mode in {"repair", "rejection"}:
+        assert asyncio.run(run) == packet
+        assert loop.await_count == 1
+    else:
+        with pytest.raises((ModelOutputError, ModelOutputValidationError)):
+            asyncio.run(run)
+    assert (task.query, task.construction["original_request"], task.construction["reference_reply"],
+            task.construction["tool_calls"], task.spec) == frozen
+    assert task.reference is reference
+    execute_calls.assert_not_called()
 
 
 def test_design_requires_known_distinct_levers_and_a_mistake_per_check():
     raw = asdict(_design())
     for levers, message in (
-        (raw["levers"][:1], "2 to 4"),
+        (raw["levers"] * 3, "0 to 4"),
         ([{"lever": "call_count", "realization": "Many calls"}, *raw["levers"]], "must be one of"),
         ([raw["levers"][0], raw["levers"][0]], "listed twice"),
     ):
@@ -100,6 +179,29 @@ def test_design_requires_known_distinct_levers_and_a_mistake_per_check():
     del raw["checks"][0]["mistake"]
     with pytest.raises(ModelOutputValidationError, match="exactly"):
         parse_task_spec(raw)
+
+
+def test_zero_lever_routine_design_still_requires_a_state_outcome():
+    raw = {"goal": "Mark Alice done", "rationale": "A routine authorized update", "levers": [],
+           "checks": [{"id": "finish", "intent": "Alice is done", "evidence_kind": "state",
+                       "mistake": "Leave Alice pending"}]}
+    spec = parse_task_spec(raw, authoring=True)
+    assert spec.levers == [] and spec.checks[0].evidence_kind == "state"
+    packet = _review()
+    packet["levers"] = []
+    result = parse_review(packet, spec, "Mark Alice done.", _bound_proposal()["evidence"])
+    assert result["accepted"] and result["items"]["quality"]["family"] == "routine_execution"
+    raw["checks"][0]["evidence_kind"] = "preservation"
+    with pytest.raises(ModelOutputValidationError):
+        parse_task_spec(raw, authoring=True)
+
+
+def test_review_sentence_inventory_keeps_single_token_structured_facts():
+    fields = ["ticket:INC-42", "priority:urgent", '{"approved":true}']
+    request = "Close the approved ticket.\n" + "\n".join(f"- {field}" for field in fields)
+    sentences = review_stage.request_sentences(request)
+    assert sentences[1:] == fields
+    assert len(sentences) == 1 + len(fields)
 
 
 def test_design_inventory_exposes_progress_without_record_identities():
@@ -247,10 +349,10 @@ def test_propose_keeps_the_packet_forced_by_the_futility_fuse(monkeypatch, reaso
         {"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"},
     ]
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, reason, {})))
-    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *_args: None)
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", lambda *_args: None)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3),
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24),
         context_manager=GenContextManager(),
     )
     run = propose_stage.propose(gen, context, Task(spec=_design()), sub_id="proposal")
@@ -281,9 +383,7 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
     context.start_turn()
     packet = _bound_proposal()
     malformed = {**packet, "purpose": "An extra non-contract field"}
-    call = {"name": "Env_mark", "arguments": {"name": "Alice"}}
-    explored = [{"role": "assistant", "content": "", "tools": [call]},
-                {"role": "assistant", "content": "", "tools": [call]},
+    explored = [{"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
                 {"role": "assistant", "content": f"<proposal>{json.dumps(malformed)}</proposal>"}]
     corrected = [{"role": "assistant", "content": f"<proposal>{json.dumps(packet)}</proposal>"}]
     runs = iter([explored, corrected])
@@ -293,23 +393,61 @@ def test_propose_retry_keeps_the_exploration_of_its_earlier_run(monkeypatch):
         return next(runs), {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
-    monkeypatch.setattr(propose_stage, "_require_disposed_choices", lambda *_args: None)
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", lambda *_args: None)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3, output_max_retries=1),
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24, output_max_retries=1),
         context_manager=GenContextManager(),
     )
     task = Task(spec=_design())
     result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
     assert result["task"] == _proposal()["task"]
     assert result["tool_calls"] == packet["tool_calls"] and result["evidence"] == packet["evidence"]
-    assert task.construction["exploration"]["tool_calls"] == 2
-    assert task.construction["exploration"]["calls"] == [{"tool": "Env_mark", "arguments": {"name": "Alice"}}]
+    assert task.construction["exploration"]["tool_calls"] == 1
 
     # Neither run explored, so the retry cannot skip exploration
     runs = iter([corrected, corrected])
     with pytest.raises(ModelOutputError, match="exploratory"):
         asyncio.run(propose_stage.propose(gen, context, Task(spec=_design()), sub_id="proposal"))
+
+
+@pytest.mark.parametrize("retry_kind", ["binding", "output"])
+def test_propose_preserves_first_request_before_validation_and_across_saved_retries(monkeypatch, retry_kind):
+    context = QueryGenContext(config=None, id="intent-retry", scenarios=[Scenario(
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    turn = context.start_turn()
+    original = "Mark Alice done using any supported route."
+    invalid = _bound_proposal()
+    invalid["task"]["request"] = original
+    invalid["extra"] = "Invalid packet shape"
+    narrowed = _bound_proposal()
+    narrowed["task"]["request"] = "Mark Alice done using only the reference route."
+    prompts = []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, reset_note, **_kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        prompts.append((prompt, reset_note))
+        trajectory = ([{"role": "assistant", "tools": [{"name": "Env_mark"}]}]
+                      if len(prompts) == 1 else [])
+        trajectory.append({"role": "assistant", "content": json.dumps(invalid if len(prompts) == 1 else narrowed)})
+        return trajectory, {}, "assistant_final", {}
+
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", lambda *_args: None)
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"),
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24), context_manager=GenContextManager())
+    task = Task(spec=_design())
+    if retry_kind == "output":
+        task.construction["_binding_retries_used"] = 2
+    turn.tasks.append(task)
+    result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
+    task.query = result["task"]["request"]
+    assert len(prompts) == 2 and original in prompts[1][1]
+    assert review_stage.original_request(context, task) == original
+    restored = load_turn(asdict(turn))
+    restored_task = restored.tasks[0]
+    assert review_stage.original_request(SimpleNamespace(current_turn=restored), restored_task) == original
 
 
 def test_propose_corrects_all_opening_paths_in_session_before_reference_execution(monkeypatch):
@@ -346,7 +484,7 @@ def test_propose_corrects_all_opening_paths_in_session_before_reference_executio
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
     gen = SimpleNamespace(propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3), context_manager=GenContextManager())
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24), context_manager=GenContextManager())
     task = Task(spec=_design())
     result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
     assert result == packet
@@ -424,19 +562,25 @@ def test_no_argument_reference_calls_are_exportable():
     assert _gold_tool_calls(trajectory) == [{"name": "Env_list", "arguments": {}}]
 
 
-
-
-def _review(verdict="ok", problem="", leak="", clauses=None):
-    return {
+def _review(verdict="ok", problem="", leak="", clauses=None, *, request="Mark Alice done."):
+    packet = {
         "checks": [{"check_id": "finish", "verdict": verdict, "problem": problem}],
-        "levers": [{"lever": "implicit_reference", "leak": leak}, {"lever": "affected_set", "leak": ""}],
+        "levers": [{"lever": "implicit_reference", "leak": leak, "choice_id": ""},
+                   {"lever": "affected_set", "leak": "", "choice_id": ""}],
+        "quality": {"family": "routine_execution", "presentation": "short_request", "naturalness": "",
+                    "intent_drift": "", "decision_delta": "", "choices": [], "goal_narrowing": ""},
         "clauses": clauses if clauses is not None else [
-            {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
+            {"sentence": 1, "kind": "obligation", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
              "mandatory_fields": {"Env.records.name": ["finish", "done", "name"],
                                   "Env.records.done": ["finish", "done", "done"]},
              "why": "done compares Alice's name and completed status on the same row", "problem": "", "violation": ""},
         ],
     }
+    for clause in packet["clauses"]:
+        clause.setdefault("exceptions", [])
+        clause.setdefault("evidence_modes", ["context" if clause["kind"] == "context" else "state"])
+        clause.setdefault("satisfiable", "yes")
+    return packet
 
 
 def test_review_derives_acceptance_and_owner_from_items():
@@ -451,12 +595,63 @@ def test_review_derives_acceptance_and_owner_from_items():
         parse_review({**_review(), "levers": _review()["levers"][:1]}, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
 
 
+@pytest.mark.parametrize("mutation", ["missing_decision", "missing_evidence", "duplicate_decision",
+                                     "unknown_choice", "leaked_decision", "unrealized_delta", "drift_delta"])
+def test_review_rejects_missing_or_contradictory_decision_evidence(mutation):
+    packet = _review()
+    choice = {"id": "eligible", "kind": "consumer_selected", "decision": "Choose the eligible record",
+              "evidence": "Public lookup distinguishes eligibility"}
+    packet["quality"]["choices"] = [choice]
+    lever = packet["levers"][0]
+    lever["choice_id"] = choice["id"]
+    if mutation.startswith("missing_"):
+        del choice[mutation.removeprefix("missing_")]
+    elif mutation == "duplicate_decision":
+        lever["decision"] = choice["decision"]  # No second authority, even an exact duplicate.
+    elif mutation == "unknown_choice":
+        lever["choice_id"] = "not_recorded"
+    elif mutation == "leaked_decision":
+        lever["leak"] = "Alice"
+    else:
+        packet["quality"]["decision_delta"] = "Choose a new supported treatment"
+        if mutation == "drift_delta":
+            packet["quality"]["intent_drift"] = "Repair excludes an originally supported treatment"
+        else:
+            lever["choice_id"] = ""
+    with pytest.raises(AssertionError):
+        parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
+
+
+def test_review_retains_evidenced_decisions_and_unrealized_levers_separately():
+    packet = _review()
+    packet["levers"][1]["choice_id"] = "eligibility"
+    packet["quality"]["choices"] = [{"id": "eligibility", "kind": "consumer_selected",
+                                     "decision": "Resolve eligibility using current approval, not the stale status",
+                                     "evidence": "Env_list shows stale status; public approval rule and Env_get resolve it"}]
+    packet["quality"]["family"] = "adjudication"
+    result = parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
+    assert result["accepted"] and result["items"] == packet
+    assert not result["items"]["levers"][0]["choice_id"]
+
+
+@pytest.mark.parametrize("field,value", [("family", "unsupported"), ("presentation", "unsupported"),
+                                        ("naturalness", False), ("intent_drift", []), ("decision_delta", None)])
+def test_review_requires_supported_quality_labels_and_text_fields(field, value):
+    packet = _review()
+    packet["quality"][field] = value
+    with pytest.raises(AssertionError):
+        parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
+
+
 _MALFORMED_REVIEWS = [
     pytest.param(json.dumps(_review([])), id="list-verdict"),
     pytest.param(json.dumps(_review({})), id="object-verdict"),
     pytest.param("[]", id="empty-list"),
     pytest.param("{}", id="empty-object"),
     pytest.param("null", id="null"),
+    pytest.param(json.dumps(_review(clauses=[{
+        **_review()["clauses"][0], "coverage": "unknown",
+    }])), id="invalid-coverage"),
 ]
 
 
@@ -501,6 +696,119 @@ def test_review_retries_malformed_payload_with_a_fresh_session(review_verifier, 
     assert gen.context_manager.get_prompt_contract(context.id, "review") is None
 
 
+@pytest.mark.parametrize("promote", [False, True])
+def test_leak_citation_repair_cannot_upgrade_public_given_difficulty(review_verifier, promote):
+    gen, context, task = review_verifier
+    rejected = _review(leak="The user already picked Alice")
+    rejected["quality"]["choices"] = [{"id": "recipient", "kind": "public_given",
+        "decision": "Act on Alice", "evidence": "The request explicitly names Alice"}]
+    corrected = deepcopy(rejected)
+    corrected["levers"][0]["leak"] = ""
+    if promote:
+        corrected["quality"]["choices"][0]["kind"] = "consumer_selected"
+        corrected["levers"][0]["choice_id"] = "recipient"
+    frozen = deepcopy((task.query, task.spec, task.reference, task.construction["evidence"]))
+    gen._run_agent.side_effect = [SimpleNamespace(final_output=f"<review>{json.dumps(packet)}</review>")
+                                 for packet in (rejected, corrected)]
+    if promote:
+        with pytest.raises(ModelOutputError, match="Citation repair cannot change quality classifications"):
+            asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+        assert task.construction["_review_quote_claims"]["choices"] == {"recipient": "public_given"}
+    else:
+        result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+        assert result["accepted"]
+        assert result["items"]["quality"]["choices"][0]["kind"] == "public_given"
+        assert all(not lever["choice_id"] for lever in result["items"]["levers"])
+        assert "_review_quote_claims" not in task.construction
+    assert (task.query, task.spec, task.reference, task.construction["evidence"]) == frozen
+
+
+def _generated_link_review(task):
+    task.spec.checks.append(TaskCheck("link", "subgoal", "Keep the source relationship", "state", "Wrong source"))
+    task.construction["evidence"]["link"] = {"task_description": "Link Alice's completion", "binding": {
+        "assertions": [{"id": "same_reference", "op": "rows_equal", "scope": "Alice and her source",
+                        "fields": ["matches"], "expected": [{"matches": True}],
+                        "sources": [{"kind": "request", "quote": "Mark Alice done"}]}],
+        "allowed_variation": "Generated spelling may vary while the relationship holds"}}
+    packet = _review()
+    packet["checks"].append({"check_id": "link", "verdict": "ok", "problem": ""})
+    packet["clauses"][0]["mandatory_fields"]["Env.records.source_id"] = ["link", "same_reference", "matches"]
+    return packet
+
+
+@pytest.mark.parametrize("defect", ["foreign_assertion", "unprojected_field"])
+def test_generated_ledger_retries_review_and_accepts_existing_foreign_link_without_candidate_mutation(
+        review_verifier, defect):
+    gen, context, task = review_verifier
+    incomplete = _generated_link_review(task)
+    path = "Env.records.source_id"
+    ledger = incomplete["clauses"][0]["mandatory_fields"]
+    if defect == "foreign_assertion":
+        ledger[path] = ["finish", "same_reference", "matches"]
+    elif defect == "unprojected_field":
+        ledger[path] = ["link", "same_reference", "invented"]
+    corrected = deepcopy(incomplete)
+    corrected["clauses"][0]["mandatory_fields"][path] = ["link", "same_reference", "matches"]
+    construction, spec, reference = deepcopy((task.construction, task.spec, task.reference))
+    gen._run_agent.side_effect = [
+        SimpleNamespace(final_output=f"<review>{json.dumps(packet)}</review>")
+        for packet in (incomplete, corrected)
+    ]
+
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+
+    assert result["accepted"] and result["feedback"] == []
+    assert gen._run_agent.await_count == 2
+    first, second = gen._run_agent.await_args_list
+    assert first.kwargs["session"] is not second.kwargs["session"]
+    assert (task.construction, task.spec, task.reference) == (construction, spec, reference)
+    assert gen.context_manager.get_prompt_contract(context.id, "review") is None
+
+
+def test_generated_relationship_gap_rejects_without_a_format_retry(review_verifier):
+    gen, context, task = review_verifier
+    packet = _generated_link_review(task)
+    # A material relationship with no comparison is a candidate defect, not a formatting retry.
+    del task.construction["evidence"]["link"]
+    task.spec.checks.pop()
+    packet["checks"].pop()
+    packet["checks"][0].update(verdict="propose", problem="The required source relationship is not bound")
+    packet["clauses"][0]["mandatory_fields"]["Env.records.source_id"] = []
+    construction = deepcopy(task.construction)
+    gen._run_agent.return_value = SimpleNamespace(final_output=f"<review>{json.dumps(packet)}</review>")
+
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+
+    assert not result["accepted"] and gen._run_agent.await_count == 1
+    assert all(item["owner"] == "propose" for item in result["feedback"])
+    assert "required source relationship" in result["feedback"][0]["problem"]
+    assert any("no compared-field disposition" in item["problem"] for item in result["feedback"])
+    assert task.construction == construction
+
+
+def test_generated_ledger_exhaustion_is_bounded_infrastructure_not_candidate_repair(monkeypatch, review_verifier):
+    gen, context, task = review_verifier
+    incomplete = _generated_link_review(task)
+    incomplete["clauses"][0]["mandatory_fields"]["Env.records.source_id"] = ["link", "same_reference", "invented"]
+    gen._run_agent.return_value = SimpleNamespace(final_output=f"<review>{json.dumps(incomplete)}</review>")
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={
+        "decision": True, "evidence": "Publicly derivable",
+    }))
+    noop = AsyncMock(return_value={"finish": False, "link": False})
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+    construction = deepcopy(task.construction)
+
+    result = asyncio.run(judge_candidate(gen, context, task))
+
+    assert not result["accepted"] and result["route"] == "infrastructure" and result["reason"] == "unverified"
+    assert [(item["judge"], item["owner"]) for item in result["feedback"]] == [("review", "infrastructure")]
+    assert gen._run_agent.await_count == 2
+    assert task.construction["evidence"] == construction["evidence"]
+    assert gen.context_manager.prompt_contracts == {}
+    noop.assert_not_awaited()
+
+
 @pytest.mark.parametrize("payload", _MALFORMED_REVIEWS)
 def test_real_review_exhaustion_is_infrastructure_not_a_proposal_defect(monkeypatch, review_verifier, payload):
     gen, context, task = review_verifier
@@ -527,18 +835,21 @@ def test_review_prefers_a_parsed_payload_over_a_later_prose_tag():
     assert result["accepted"] and result["items"] == _review()
 
 
-def test_review_leaks_need_exact_request_quotes_and_ungraded_sentences_are_propose_findings():
+def test_review_leaks_need_exact_quotes_and_response_only_work_routes_to_design():
     request = "Mark Alice (record R-7) done. Send me a rundown."
     clauses = [
-        {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
-        {"sentence": 2, "kind": "obligation", "assertions": {}, "mandatory_fields": {},
-         "why": "The requested rundown is only in the ungraded final reply", "problem": "reply only", "violation": ""},
+        {"sentence": 1, "kind": "obligation", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
+         "mandatory_fields": {"Env.records.name": ["finish", "done", "name"],
+                              "Env.records.done": ["finish", "done", "done"]},
+         "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": "obligation", "coverage": "unsupported", "assertions": {}, "mandatory_fields": {},
+         "why": "The requested rundown is only in the ungraded final reply", "problem": "reply only", "violation": "",
+         "evidence_modes": ["reply"], "satisfiable": "yes"},
     ]
-    result = parse_review(_review(leak="record R-7", clauses=clauses), _design(), request, _bound_proposal()["evidence"])
-    assert [item["owner"] for item in result["feedback"]] == ["propose", "propose"]
+    result = parse_review(_review(leak="record R-7", clauses=clauses, request=request), _design(), request, _bound_proposal()["evidence"])
+    assert [item["owner"] for item in result["feedback"]] == ["propose", "design"]
     with pytest.raises(ModelOutputValidationError):
-        parse_review(_review(leak="record R-9", clauses=clauses), _design(), request, _bound_proposal()["evidence"])
+        parse_review(_review(leak="record R-9", clauses=clauses, request=request), _design(), request, _bound_proposal()["evidence"])
 
 
 def test_review_must_map_every_request_sentence_in_order():
@@ -550,17 +861,19 @@ def test_review_must_map_every_request_sentence_in_order():
     assertion.update(op="rows_include", scope="Alice and Bob's records in Env",
                      extras="Other selected records may have any status")
     clauses = [
-        {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
-        {"sentence": 2, "kind": "prohibition", "assertions": {"finish": {"done": ["name", "done"]}},
+        {"sentence": 1, "kind": "obligation", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
+         "mandatory_fields": {"Env.records.name": ["finish", "done", "name"],
+                              "Env.records.done": ["finish", "done", "done"]},
+         "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": "prohibition", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
          "mandatory_fields": {},
          "why": "done selects Alice and Bob but only requires Alice's completed row; Bob's status is unconstrained",
          "problem": "Bob is not protected", "violation": "close Bob too"},
     ]
-    result = parse_review(_review(clauses=clauses), _design(), request, evidence)
+    result = parse_review(_review(clauses=clauses, request=request), _design(), request, evidence)
     assert "only partly graded" in result["feedback"][0]["problem"] and "close Bob too" in result["feedback"][0]["problem"]
     clauses[1]["violation"] = ""
-    result = parse_review(_review(clauses=clauses), _design(), request, evidence)
+    result = parse_review(_review(clauses=clauses, request=request), _design(), request, evidence)
     assert not result["accepted"] and "Bob is not protected" in result["feedback"][0]["problem"]
 
 
@@ -573,18 +886,21 @@ def test_review_must_map_every_request_sentence_in_order():
 ])
 def test_review_accepts_only_explained_host_covered_checkless_prohibitions(kind, why, problem, violation, accepted):
     clauses = [
-        {"sentence": 1, "kind": "obligation", "assertions": {"finish": {"done": ["name", "done"]}},
-         "mandatory_fields": {}, "why": "done compares Alice's name and status", "problem": "", "violation": ""},
-        {"sentence": 2, "kind": kind, "assertions": {}, "mandatory_fields": {},
+        {"sentence": 1, "kind": "obligation", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
+         "mandatory_fields": {"Env.records.name": ["finish", "done", "name"],
+                              "Env.records.done": ["finish", "done", "done"]},
+         "why": "done compares Alice's name and status", "problem": "", "violation": ""},
+        {"sentence": 2, "kind": kind, "coverage": "covered", "assertions": {}, "mandatory_fields": {},
          "why": why, "problem": problem, "violation": violation},
     ]
-    result = parse_review(_review(clauses=clauses), _design(), "Mark Alice done. Leave Bob as is.", _bound_proposal()["evidence"])
+    request = "Mark Alice done. Leave Bob as is."
+    result = parse_review(_review(clauses=clauses, request=request), _design(), request, _bound_proposal()["evidence"])
     assert result["accepted"] is accepted
     if not accepted:
         assert [(item["owner"], item["check_id"]) for item in result["feedback"]] == [("propose", "task")]
 
 
-def test_review_refuses_required_but_waived_linked_clause_and_accepts_full_coverage():
+def test_review_refuses_missing_material_value_and_accepts_full_coverage():
     from src.gen.grade_gen.grade import bind_grade_spec, compile_grade_fcn
 
     request = "Mark Alice's inspection done for climate zone 5B."
@@ -592,11 +908,12 @@ def test_review_refuses_required_but_waived_linked_clause_and_accepts_full_cover
     evidence = _bound_proposal()["evidence"]
     evidence["finish"]["task_description"] = request
     binding = evidence["finish"]["binding"]
+    binding["mutations"] = [{"env": "Env", "collection": "inspections",
+                             "fields": [["done"], ["zone"], ["note"]], "create": False, "delete": False,
+                             "reason": "Inspection completion and publicly permitted zone/note edits on Alice"}]
     assertion = binding["assertions"][0]
     assertion["scope"] = "Alice's inspection in Env.inspections"
     assertion["sources"] = [{"kind": "request", "quote": request}]
-    binding["unbound_fields"] = {"Env.inspections.zone": "Any string is accepted",
-                                 "Env.inspections.note": "Optional internal note"}
     opening = {"Env": {"inspections": {"a": {"name": "Alice", "done": False, "zone": "5B", "note": ""}}}}
     wrong = deepcopy(opening)
     wrong["Env"]["inspections"]["a"].update(done=True, zone="4A", note="A permitted optional note")
@@ -607,20 +924,19 @@ def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     weak = compile_grade_fcn(bind_grade_spec(grade_spec_from_contract(spec, evidence), observer))
     assert weak.evaluate([], opening, wrong).success
 
-    review = _review()
+    review = _review(request=request)
     clause = review["clauses"][0]
     clause.update(why="done establishes the complete requested inspection",
                   mandatory_fields={"Env.inspections.name": ["finish", "done", "name"],
                                     "Env.inspections.done": ["finish", "done", "done"],
-                                    "Env.inspections.zone": ["finish", "done", "done"]})
+                                    "Env.inspections.zone": []})
     rejected = parse_review(review, spec, request, evidence)
     assert not rejected["accepted"]
     assert "Env.inspections.zone" in rejected["feedback"][0]["problem"]
-    assert "unbound_fields" in rejected["feedback"][0]["problem"] and clause["problem"] == clause["violation"] == ""
+    assert "no compared-field disposition" in rejected["feedback"][0]["problem"]
 
     assertion["fields"].append("zone")
     assertion["expected"][0]["zone"] = "5B"
-    del binding["unbound_fields"]["Env.inspections.zone"]
     clause["assertions"]["finish"]["done"].append("zone")
     clause["mandatory_fields"]["Env.inspections.zone"] = ["finish", "done", "zone"]
     clause.update(why="done compares Alice, completed status and requested zone 5B on the same inspection; note is optional",
@@ -671,9 +987,10 @@ def test_review_cannot_claim_coverage_from_a_missing_or_another_checks_assertion
     review = _review()
     review["checks"].append({"check_id": "keep", "verdict": "ok", "problem": ""})
     review["clauses"][0]["assertions"] = {"finish": {assertion_id: ["name", "done"]}}
-    review["clauses"].append({"sentence": 2, "kind": "prohibition",
+    review["clauses"].append({"sentence": 2, "kind": "prohibition", "coverage": "covered",
                              "assertions": {"keep": {"protected": ["done"]}}, "mandatory_fields": {},
-                             "why": "protected compares Bob's entire record", "problem": "", "violation": ""})
+                             "why": "protected compares Bob's entire record", "problem": "", "violation": "",
+                             "exceptions": [], "evidence_modes": ["state"], "satisfiable": "yes"})
     with pytest.raises(ModelOutputValidationError, match="frozen assertion ids"):
         parse_review(review, spec, "Mark Alice done. Leave Bob as is.", evidence)
 
@@ -681,19 +998,30 @@ def test_review_cannot_claim_coverage_from_a_missing_or_another_checks_assertion
 def test_review_keeps_genuine_courtesy_and_dependent_context_without_an_extra_deliverable():
     request = "Mark Alice done. Payroll tomorrow depends on that confirmed completion. Let me know."
     clauses = [*_review()["clauses"],
-               {"sentence": 2, "kind": "context", "assertions": {"finish": {"done": ["name", "done"]}},
+               {"sentence": 2, "kind": "context", "coverage": "covered", "assertions": {"finish": {"done": ["name", "done"]}},
                 "mandatory_fields": {},
                 "why": "Payroll explains why the current completion matters; done compares Alice and status, not new payroll work",
                 "problem": "", "violation": ""},
-               {"sentence": 3, "kind": "context", "assertions": {}, "mandatory_fields": {},
+               {"sentence": 3, "kind": "context", "coverage": "covered", "assertions": {}, "mandatory_fields": {},
                 "why": "Let me know is courtesy, not a separate deliverable", "problem": "", "violation": ""}]
-    assert parse_review(_review(clauses=clauses), _design(), request, _bound_proposal()["evidence"])["accepted"]
+    assert parse_review(_review(clauses=clauses, request=request), _design(), request, _bound_proposal()["evidence"])["accepted"]
 
 
-@pytest.mark.parametrize("verdict", [None, "unknown", "perhaps", {"satisfied": True}, 1])
-def test_whole_request_completion_remains_unverified_when_passing_checks_lack_a_boolean_verdict(verdict):
-    satisfied, gap = execute_stage._parse_request_verdict({"request_satisfied": verdict}, "Mark Alice done.", True)
+def test_whole_request_completion_remains_unverified_for_explicit_unknown():
+    satisfied, gap = execute_stage._parse_request_verdict(
+        {"request_satisfied": "unknown"}, "Mark Alice done.", True)
     assert satisfied is None and gap["quote"] == "" and "unverified" in gap["problem"]
+
+
+@pytest.mark.parametrize("verdict", [None, "perhaps", {"satisfied": True}, 1])
+def test_whole_request_completion_rejects_malformed_verdict(verdict):
+    with pytest.raises(AssertionError):
+        execute_stage._parse_request_verdict({"request_satisfied": verdict}, "Mark Alice done.", True)
+
+
+def test_whole_request_completion_rejects_missing_verdict():
+    with pytest.raises(AssertionError):
+        execute_stage._parse_request_verdict({}, "Mark Alice done.", True)
 
 
 def test_expected_negative_incompletion_is_not_a_contract_gap():
@@ -706,8 +1034,6 @@ def test_expected_negative_incompletion_is_not_a_contract_gap():
     assert satisfied is False and gap == payload["request_gap"]
 
 
-
-
 def test_review_sees_each_reference_call_with_its_executed_result():
     task = Task(query="Mark Alice done.", construction={"tool_calls": _proposal()["tool_calls"]})
     task.reference = Attempt(trajectory=[
@@ -717,9 +1043,160 @@ def test_review_sees_each_reference_call_with_its_executed_result():
         {"role": "assistant", "content": "Alice is done."},
     ])
     assert review_stage.executed_calls(task, 1000) == [{
-        "id": "mark", "tool": "Env_mark", "arguments": {"name": "Alice"},
+        "id": "mark", "tool": "Env_mark", "arguments": {"name": "Alice"}, "position": 0, "ok": True,
         "result": '{"due": "2026-11-07"}',
     }]
+
+
+@pytest.mark.parametrize("query_text,observed,problem", [
+    ("Bill Alice's October work.", {"invoice_status": "DRAFT", "line_status": "UNBILLED"},
+     "Public issuance accepts September only; drafting does not bill the requested October work"),
+    ("Explain Alice's preview before posting.", {"posted": True},
+     "Only a final explanation was captured; a preview result is not prior user-visible explanation"),
+    ("Record the supplier's ISSUED credit status.", {"supplier_status": "unapplied"},
+     "The enum has no faithful ISSUED representation or documented public alias"),
+    ("Record the supplied field-varroa observation.", {"field_findings": [], "lab_report": None},
+     "The supplied field finding was dropped; no laboratory result may be invented"),
+])
+def test_review_receives_actual_outcome_and_blocks_detected_unsupported_material_scope(
+        monkeypatch, review_verifier, query_text, observed, problem):
+    gen, context, task = review_verifier
+    task.query = query_text
+    task.construction["original_request"] = query_text
+    task.construction["tool_calls"] = [{"id": "finish", "tool": "Env_finish", "arguments": {}}]
+    task.reference.trajectory = [
+        {"role": "user", "content": query_text},
+        {"role": "assistant", "content": "", "tools": [{"name": "Env_finish", "arguments": {}}]},
+        {"role": "tool", "tools": [{"name": "Env_finish", "result": observed}]},
+        {"role": "assistant", "content": "Only the supported portion was completed."},
+    ]
+    task.reference.final_state = {"Env": {"records": {"a": observed}}}
+    packet = _review(request=query_text)
+    # Explicit semantic finding, not an English keyword classifier or a check-label override.
+    packet["clauses"][0].update(coverage="unsupported", problem=problem)
+    captured = []
+
+    async def review_packet(*args, **kwargs):
+        supplied = kwargs["context"]
+        captured.append(supplied)
+        assert supplied.original_request == query_text
+        assert json.dumps(observed, separators=(",", ":")) in supplied.reference_records
+        dialogue = json.loads(supplied.reference_dialogue)
+        assert [message["content"] for message in dialogue if message["role"] == "assistant"] == [
+            "", "Only the supported portion was completed.",
+        ]
+        assert supplied.executed_calls == [{
+            "id": "finish", "tool": "Env_finish", "arguments": {}, "position": 0,
+            "ok": True, "result": str(observed),
+        }]
+        return {"review": packet}
+
+    gen._run_stage = review_packet
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "Derivable"}))
+    backward, noop = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(execute_stage, "judge_backward", backward)
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+    frozen = deepcopy((task.reference, task.spec, task.construction["evidence"]))
+
+    result = asyncio.run(judge_candidate(gen, context, task))
+
+    assert len(captured) == 1 and not result["accepted"] and result["route"] == "design"
+    assert all(item["reason"] == "unsupported_contract" for item in result["feedback"])
+    assert (task.reference, task.spec, task.construction["evidence"]) == frozen
+    backward.assert_not_awaited()
+    noop.assert_not_awaited()
+
+
+@pytest.mark.parametrize("kind", ["obligation", "context"])
+@pytest.mark.parametrize("coverage,owner", [("missing", "propose"), ("unsupported", "design")])
+def test_compound_coverage_gap_reaches_candidate_router_without_output_retry(
+        monkeypatch, review_verifier, kind, coverage, owner):
+    gen, context, task = review_verifier
+    task.query = "Mark Alice done and preserve all the signed evidence in the completion."
+    packet = _review(request=task.query)
+    packet["clauses"][0].update(
+        kind=kind, coverage=coverage,
+        why="Name and done are compared, but the signed source's required explanation is not",
+    )
+    packet["clauses"][0]["evidence_modes"] = ["context" if kind == "context" else "state"]
+    # Valid partial field citations and an ok check must not hide the rest of a compound clause.
+    gen._run_agent.return_value = SimpleNamespace(final_output=f"<review>{json.dumps(packet)}</review>")
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={
+        "decision": True, "evidence": "Publicly derivable",
+    }))
+    backward, noop = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(execute_stage, "judge_backward", backward)
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
+    frozen = deepcopy((task.spec, task.reference, task.construction["evidence"]))
+
+    result = asyncio.run(judge_candidate(gen, context, task))
+
+    assert not result["accepted"] and not result["quality_only"] and result["route"] == owner
+    assert [(item["judge"], item["owner"]) for item in result["feedback"]] == [("review", owner)]
+    assert gen._run_agent.await_count == 1
+    assert (task.spec, task.reference, task.construction["evidence"]) == frozen
+    backward.assert_not_awaited()
+    noop.assert_not_awaited()
+
+
+def test_reference_dialogue_preserves_actual_explanation_before_post_without_using_tool_results():
+    trajectory = [
+        {"role": "user", "content": "Explain the preview before posting."},
+        {"role": "assistant", "content": "", "tools": [{"name": "Desk_preview"}]},
+        {"role": "tool", "tools": [{"name": "Desk_preview", "result": "INTERNAL_ONLY_PREVIEW"}]},
+        {"role": "assistant", "content": "The charge is 12 USD: 10 base plus 2 tax."},
+        {"role": "assistant", "content": "", "tools": [{"name": "Desk_post"}]},
+        {"role": "assistant", "content": "Posted."},
+    ]
+    rendered = execute_stage._render_candidate_dialogue(trajectory)
+    messages = json.loads(rendered)
+    assert messages[2] == {"position": 3, "role": "assistant",
+                           "content": "The charge is 12 USD: 10 base plus 2 tax.", "tools": []}
+    assert messages[3]["tools"] == ["Desk_post"] and messages[3]["position"] == 4
+    assert "INTERNAL_ONLY_PREVIEW" not in rendered
+    # A legacy normalized event list cannot prove that no intermediate prose existed.
+    assert "unverified" in execute_stage._render_candidate_dialogue([
+        {"call_id": 0, "name": "Desk_post", "arguments": {}, "result": {}, "ok": True},
+    ])
+
+
+@pytest.mark.parametrize("padding", ["x", "\"\\\n"])
+def test_bounded_dialogue_keeps_pre_post_positions_and_marks_omitted_content(padding):
+    explanation = "Charge: 10 USD base plus 2 USD tax."
+    trajectory = [
+        {"role": "user", "content": padding * 10000},
+        {"role": "assistant", "content": "", "tools": [{"name": "Desk_preview"}]},
+        {"role": "tool", "tools": [{"name": "Desk_preview", "result": "internal preview"}]},
+        {"role": "assistant", "content": explanation},
+        {"role": "assistant", "content": "", "tools": [{"name": "Desk_post"}]},
+        {"role": "assistant", "content": padding * 10000},
+    ]
+    original = deepcopy(trajectory)
+    rendered = execute_stage._render_candidate_dialogue(trajectory, max_chars=1600)
+    messages = json.loads(rendered)
+    assert len(rendered) <= 1600
+    assert messages[2] == {"position": 3, "role": "assistant", "content": explanation, "tools": []}
+    assert messages[3]["position"] == 4 and messages[3]["tools"] == ["Desk_post"]
+    assert all("omitted communication is unverified" in messages[index]["content"] for index in (0, 4))
+    assert trajectory == original
+    # Even when only metadata cannot fit, the renderer must not imply an empty dialogue.
+    omitted = execute_stage._render_candidate_dialogue(trajectory * 100, max_chars=1600)
+    assert len(omitted) <= 1600 and "500 messages" in omitted and "not proved absent" in omitted
+
+
+@pytest.mark.parametrize("captured", [[], [("Env_mark", True), ("Env_extra", False)], [("Env_other", False)]])
+def test_review_call_handoff_does_not_zip_away_mismatched_execution(captured):
+    results = [{"recorded": name} if ok else {"error": "blocked"} for name, ok in captured]
+    task = Task(construction={"tool_calls": _proposal()["tool_calls"]}, reference=Attempt(trajectory=[
+        {"call_id": position, "name": name, "arguments": {"position": position},
+         "result": results[position], "ok": ok} for position, (name, ok) in enumerate(captured)
+    ]))
+    rows = review_stage.executed_calls(task, 1000)
+    assert [row["tool"] for row in rows] == [name for name, _ in captured]
+    assert [row["position"] for row in rows] == list(range(len(captured)))
+    assert [row["ok"] for row in rows] == [ok for _, ok in captured]
+    assert all(row["id"] is None for row in rows)
+    assert [row["result"] for row in rows] == [str(result) for result in results]
 
 
 def test_propose_context_does_not_expose_opening_state():
@@ -734,12 +1211,59 @@ def test_propose_context_does_not_expose_opening_state():
         )],
     )
     current.start_turn()
+    current.plan["quality_target"] = {"family": "routine_execution", "presentation": "checklist"}
     gen = SimpleNamespace(_active_envs=lambda _context: ["Env"])
 
     rendered = render_context(gen, current)
 
     assert "private_record_id" not in rendered
     assert "secret-123" not in rendered
+    assert json.dumps(current.plan["quality_target"]) in rendered
+
+
+def test_original_request_tracks_one_design_not_equal_restarts_or_latest_repair():
+    spec = _design()
+    earlier_design = Task(query="Earlier unrelated intent", spec=deepcopy(spec))
+    failed = Task(spec=spec)
+    original = Task(query="Mark Alice done using any supported route.", spec=spec)
+    drifted = Task(query="Mark Alice done using only the reference route.", spec=spec)
+    current = Task(spec=spec)
+    for candidate in (failed, original, drifted, current):
+        candidate.construction["design_origin"] = 1
+    context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[earlier_design, failed, original, drifted, current]))
+    assert review_stage.original_request(context, current) == original.query
+    restarted = Task(query="A new explicit Design intent", spec=deepcopy(spec), construction={"design_origin": 5})
+    context.current_turn.tasks.append(restarted)
+    assert restarted.spec == spec and restarted.spec is not spec
+    assert review_stage.original_request(context, restarted) == restarted.query
+
+
+def test_review_receives_original_intent_and_explicit_evolution_parent(review_verifier):
+    gen, context, task = review_verifier
+    context.persona = "An operations engineer who naturally uses structured incident reports."
+    context.current_scenario = SimpleNamespace(narrative="Resolve a reported deployment failure.")
+    parent = Task(candidate_index=1, query="Perform the parent operation.", spec=replace(task.spec, goal="Parent goal"),
+                  construction={"tool_calls": [], "judges": {"review": {"items": _review()}}}, reference=Attempt())
+    original = Task(candidate_index=2, query="Mark Alice done using any supported route.", spec=task.spec)
+    prior_repair = Task(candidate_index=3, query="Mark Alice done using only the reference route.", spec=task.spec)
+    task.candidate_index = 4
+    task.construction["evolution"] = {"role": "child", "parent": 1}
+    for candidate in (original, prior_repair, task):
+        candidate.construction["design_origin"] = 2
+    context.current_turn.tasks = [parent, original, prior_repair, task]
+    gen._run_stage = AsyncMock(return_value={"review": _review()})
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+    assert result["accepted"]
+    supplied = gen._run_stage.call_args.kwargs["context"]
+    assert supplied.original_request == original.query
+    assert supplied.parent == {"request": parent.query, "spec": asdict(parent.spec), "executed_calls": [],
+                               "review": parent.construction["judges"]["review"]["items"]}
+    rendered = review_stage.get_review_agent_instructions(SimpleNamespace(context=supplied), None)
+    assert original.query in rendered and parent.query in rendered
+    assert context.persona in rendered and context.current_scenario.narrative in rendered
+    assert prior_repair.query not in rendered
+    task.construction.pop("evolution")
+    assert review_stage._evolution_parent(context, task, 1000) is None
 
 
 @pytest.mark.parametrize("env", ["Author", "Clock", "author", "clock", "Internal"])
@@ -867,7 +1391,7 @@ def test_candidate_preservation_must_hold_on_noop_before_contrast(monkeypatch, p
     for stage in (review, backward, forward, noop):
         stage.assert_awaited_once()
     if not preserved:
-        assert result["route"] == "propose" and not result["leaks_only"]
+        assert result["route"] == "propose" and not result["quality_only"]
         assert [(item["judge"], item["owner"], item["check_id"]) for item in result["feedback"]] == [
             ("noop", "propose", "keep"),
         ]
@@ -928,6 +1452,27 @@ def test_staged_failure_cancels_and_joins_a_suspended_sibling(monkeypatch, faile
     asyncio.run(run())
 
 
+def test_judge_cancellation_is_not_converted_to_infrastructure(monkeypatch):
+    task = Task(spec=_design(), reference=Attempt())
+    gen = SimpleNamespace(
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+    )
+
+    async def cancel(*_args, **_kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(review_stage, "review", cancel)
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        execute_stage,
+        "judge_forward",
+        AsyncMock(return_value={"decision": True, "evidence": "ok"}),
+    )
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
 
 
 @pytest.mark.parametrize("failed_stage", ["review", "backward", "forward", "noop"])
@@ -1004,7 +1549,6 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
             )],
         )
         first, second = _design(), _design()
-        second.goal = "A revised reachable goal"
         proposal = {**_proposal(), "exploration": {"tool_calls": 1}}
         gen = SimpleNamespace(
             config=SimpleNamespace(max_designs=3, max_repairs=2, max_task_evolve=0),
@@ -1049,12 +1593,12 @@ def test_construct_redesigns_only_for_design_owned_failures(monkeypatch):
     design_mock, context = run_case("design")
     assert design_mock.await_count == 2
     assert context.current_turn.best_task.candidate_index == 1
+    assert [task.construction["design_origin"] for task in context.current_turn.tasks] == [0, 1]
 
     design_mock, context = run_case("propose")
     assert design_mock.await_count == 1
     assert context.current_turn.best_task.candidate_index == 1
-
-
+    assert [task.construction["design_origin"] for task in context.current_turn.tasks] == [0, 0]
 
 
 def test_plan_ids_must_come_from_public_evidence():
@@ -1121,8 +1665,15 @@ def test_seed_manifest_absent_is_advisory_and_resolved():
         "/Desk/claims/C9/label_id = absent"]
 
 
-
-
+def test_design_sees_the_manifest_of_its_own_phase():
+    scenario = Scenario(seed_receipt={"manifest": [{"claim": "seeded", "paths": ["/E/x"]}]})
+    context = SimpleNamespace(turns=[], current_scenario=scenario)
+    assert design_stage._phase_manifest(context)[0]["claim"] == "seeded"
+    later = SimpleNamespace(advance=SimpleNamespace(seed_manifest=[{"claim": "new env", "paths": ["/F/y"]}]))
+    context.turns = [later]
+    assert design_stage._phase_manifest(context)[0]["claim"] == "new env"
+    context.turns = [SimpleNamespace(advance=None)]
+    assert design_stage._phase_manifest(context) == []
 
 
 def test_gradegen_uses_reviewed_reference_as_its_positive_case():
@@ -1210,7 +1761,7 @@ def test_public_tool_exploration_uses_disposable_state():
         ),
         context_manager=SimpleNamespace(get_session=lambda **kwargs: object()),
         logger=SimpleNamespace(
-            reset_run=lambda *args: None, flush_run=lambda *args: None,
+            reset_run=lambda *args: None, flush_run=lambda *args, **kwargs: None,
             logger=logging.getLogger("query-gen-test"),
         ),
         _active_envs=lambda context: ["Env"],
@@ -1401,7 +1952,6 @@ def test_json_decoder_overflow_remains_a_controlled_unparsed_result(monkeypatch,
     assert execute_stage._decode_tool_result("[1]") == "[1]"
 
 
-
 def test_propose_retry_keeps_its_session_and_contract():
     manager = GenContextManager()
     inputs, sessions = [], []
@@ -1425,7 +1975,7 @@ def test_propose_retry_keeps_its_session_and_contract():
         ),
         context_manager=manager,
         logger=SimpleNamespace(
-            reset_run=lambda *args: None, flush_run=lambda *args: None,
+            reset_run=lambda *args: None, flush_run=lambda *args, **kwargs: None,
             logger=logging.getLogger("query-gen-test"),
         ),
         _active_envs=lambda context: ["Env"],
@@ -1736,11 +2286,9 @@ def test_audit_cannot_accept_on_rejected_cases_only():
         ]}},
         {"audit": {"accepted": True, "feedback": []}},
     ]
-    with pytest.raises(AssertionError, match="No case has tested this implementation yet"):
+    with pytest.raises(AssertionError):
         asyncio.run(gen._generate(context))
     assert not context.trustworthy and not context.audit_trials and len(context.audit_rejections) == 1
-
-
 
 
 def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence(monkeypatch):
@@ -1773,14 +2321,21 @@ def test_grade_adapter_reuses_public_contrast_runner_and_persists_audit_evidence
                               assistant_tools=[{"function": {"name": "Env_mark"}}], current_scenario=SimpleNamespace(phases=[]),
                               current_turn=SimpleNamespace(init_state=fixture.initial_state))
     asyncio.run(evidence_stage.generate_grader(gen, context, task))
+    assert runner.await_args.kwargs["target_check_ids"] == ["finish"]
+    assert runner.await_args.kwargs["baseline"]["provenance"] == "reference"
     assert task.construction["audit_cases"][0]["id"] == "audit_1"
     digest = evidence_stage.qualification_evidence_digest(task)
     task.construction["audit_cases"][0]["judge_evidence"] = "changed"
     assert evidence_stage.qualification_evidence_digest(task) != digest
 
 
-def test_audit_cannot_execute_more_cases_after_its_shared_budget_is_exhausted():
+def test_audit_budget_is_shared_across_reviews_and_challenges_are_scoped():
+    from src.gen.grade_gen.state import parse_audit
+
     valid = {"check_id": "finish", "expect": "fail", "instruction": "Wrong version."}
+    for challenges in ([valid] * 3, [{**valid, "check_id": "invented"}], [{**valid, "instruction": ""}]):
+        with pytest.raises(AssertionError):
+            parse_audit({"challenges": challenges}, check_ids=["finish"], remaining=2)
     context = _audit_test_context()
     gen = _test_grade_gen(context)
     from src.gen.grade_gen.grade import compile_grade_fcn
@@ -1875,8 +2430,6 @@ def test_contrast_edits_resolve_against_the_reference_plan():
     assert edits["near_misses"] == {} and set(edits["rejected"]) == {"finish", "report"}
 
 
-
-
 def test_noop_dispute_feedback_retains_judge_rationale():
     from src.gen.grade_gen.grade import compile_grade_fcn, bind_grade_spec
     from src.gen.task_contract import TaskCheck
@@ -1952,10 +2505,6 @@ def test_audit_provider_failure_does_not_spend_counterexample_budget():
         asyncio.run(gen._generate(context))
     assert provider_failure_kind(caught.value) == "balance"
     assert not context.audit_rejections and not context.audit_trials
-
-
-
-
 
 
 def test_runtime_regression_on_previously_evaluated_cases_is_retained():
@@ -2056,8 +2605,6 @@ def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
         parse_task_spec(raw, authoring=True)
 
 
-
-
 def test_saved_probe_outcomes_of_older_folders_still_classify():
     assert execute_stage.probe_outcome({"solved": True}) == "solved"
     assert execute_stage.probe_outcome({"solved": False, "termination": "assistant_final"}) == "failed"
@@ -2110,7 +2657,7 @@ def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_p
     folder = gen.task_folder(context)
     sample = load_query_sample(folder)
     assert folder == tmp_path / "task" / f"requests_{folder.name.split('_')[1]}_abcdef01"
-    assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json", "status.json"]
+    assert sorted(path.name for path in folder.iterdir()) == ["envs", "lifecycle.json", "phase_0", "phase_1", "plan.json", "run.json", "status.json"]
     assert sorted(path.name for path in (folder / "envs").iterdir()) == ["Clock.py", "Requests.py"]
     assert json.loads((folder / "plan.json").read_text()) == {**context.plan, "run_id": json.loads((folder / "status.json").read_text())["run_id"]}
     # Runnable material is split from diagnostics; text keeps its exact line endings
@@ -2137,6 +2684,27 @@ def test_task_folder_holds_one_snapshot_and_runnable_phases_that_load_back(tmp_p
     with pytest.raises(ValueError, match="changed within lifecycle"):
         gen._save_sample(context, status="finalized", outcome="succeeded")
 
+
+def test_saved_quality_separates_consumer_choices_from_computed_answers_and_goal_narrowing(tmp_path):
+    gen, context = _saving_gen(tmp_path), _saved_lifecycle()
+    task = context.scenarios[0].turns[0].best_task
+    task.construction["judges"] = {"review": {"items": {
+        "levers": [{"decision": "Inflated legacy arithmetic claim", "evidence": "Preview", "leak": ""}],
+        "quality": {"family": "routine_execution", "presentation": "short_request",
+                    "goal_narrowing": "Publication narrowed to an observable correction request.",
+                    "choices": [
+                        {"id": "authority", "kind": "consumer_selected", "decision": "Choose the current authority",
+                         "evidence": "Public sources conflict; the latest signed version governs."},
+                        {"id": "amount", "kind": "tool_computed", "decision": "Calculate the total", "evidence": "Preview supplies it."},
+                        {"id": "hold", "kind": "public_given", "decision": "Hold publication", "evidence": "The request says to hold."},
+                    ]},
+    }}}
+    gen._save_sample(context, status="finalized", outcome="succeeded")
+    quality = json.loads((gen.task_folder(context) / "run.json").read_text())["quality"]
+    assert quality["examples"][0]["decisions"] == [{
+        "decision": "Choose the current authority", "evidence": "Public sources conflict; the latest signed version governs."}]
+    assert quality["examples"][0]["choice_counts"] == {"consumer_selected": 1, "tool_computed": 1, "public_given": 1}
+    assert quality["examples"][0]["goal_narrowing"] == "Publication narrowed to an observable correction request."
 
 @pytest.mark.asyncio
 async def test_lifecycle_logs_move_into_its_task_folder(tmp_path):
@@ -2268,6 +2836,27 @@ def _desk_case(explored, max_plan_calls=4):
     return gen, context, task, ack
 
 
+def test_reference_records_observed_effects_without_extra_public_calls():
+    class ObservedDesk(_DeskTools):
+        def get_config(self, client_id):
+            return deepcopy(self.clients[client_id])
+
+    gen, context, _, ack = _desk_case([])
+    gen.tool_manager = ObservedDesk()
+    gen.tool_manager.call_tool = Mock(wraps=gen.tool_manager.call_tool)
+    reference, error = execute_stage.execute_calls(
+        gen, context, "Handle the report.", [{"id": "list", "tool": "Desk_list", "arguments": {}}, ack],
+        "Done.", "observed-effects",
+    )
+    assert not error
+    calls = [call for step in reference.trajectory if step["role"] == "assistant" for call in step.get("tools", [])]
+    assert [call["state_changed"] for call in calls] == [False, True]
+    assert gen.tool_manager.call_tool.call_count == 4 # Original two calls plus the existing replay only
+    profile = reference_profile(reference.trajectory)
+    assert profile["observed_writes"] == profile["writes"] == 1
+    assert profile["observed_noops"] == 1 and profile["unknown_effects"] == 0
+
+
 def test_host_prepends_the_exploration_read_that_exposed_an_underived_id():
     mutating = {"tool": "Desk_ack", "arguments": {"report_id": "VR-2026-0039"}}
     listing = {"tool": "Desk_list", "arguments": {}}
@@ -2291,6 +2880,30 @@ def test_host_leaves_the_plan_alone_without_a_read_only_source_or_room():
     assert task.construction["tool_calls"] == [ack]
 
 
+def test_propose_records_the_distinct_exploration_calls(monkeypatch):
+    context = QueryGenContext(
+        config=None, id="test",
+        scenarios=[Scenario(start_time="2026-01-01T00:00:00", phases=[Phase(id="phase", event=Event(description="Start"))])],
+        assistant_tools=[{"function": {"name": "Env_mark"}}],
+    )
+    context.start_turn()
+    call = {"name": "Env_mark", "arguments": {"name": "Alice"}}
+    trace = [{"role": "assistant", "content": "", "tools": [call]}, {"role": "assistant", "content": "", "tools": [call]},
+             {"role": "assistant", "content": f"<proposal>{json.dumps(_bound_proposal())}</proposal>"}]
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        return trace, {}, "assistant_final", {}
+
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", lambda *_args: None)
+    gen = SimpleNamespace(
+        propose_agent=SimpleNamespace(name="ProposeAgent"),
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24, output_max_retries=1), context_manager=GenContextManager(),
+    )
+    task = Task(spec=_design())
+    asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
+    assert task.construction["exploration"]["calls"] == [{"tool": "Env_mark", "arguments": {"name": "Alice"}}]
 
 
 def test_construct_tries_every_design_when_each_is_blocked(monkeypatch):
@@ -2322,7 +2935,9 @@ def test_construct_tries_every_design_when_each_is_blocked(monkeypatch):
     assert discarded[0][0] == "construction_budget_exhausted"
 
 
-def test_leaks_only_acceptance_is_valid_and_leaves_the_review_verdict_untouched(monkeypatch):
+@pytest.mark.parametrize("reason", ["naturalness", "lever_leak", "intent_drift"])
+@pytest.mark.parametrize("max_repairs", [0, 1])
+def test_bounded_quality_acceptance_preserves_raw_review_and_never_waives_drift(monkeypatch, reason, max_repairs):
     context = QueryGenContext(
         config=None, id="test",
         scenarios=[Scenario(
@@ -2331,26 +2946,150 @@ def test_leaks_only_acceptance_is_valid_and_leaves_the_review_verdict_untouched(
         )],
     )
     gen = SimpleNamespace(
-        config=SimpleNamespace(max_designs=1, max_repairs=0),
+        config=SimpleNamespace(max_designs=1, max_repairs=max_repairs),
         logger=SimpleNamespace(logger=logging.getLogger("query-gen-test")),
         design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        review_agent=SimpleNamespace(name="ReviewAgent"),
+        forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
     )
-    leak = [{"judge": "review", "owner": "propose", "check_id": "", "lever": "derivation", "evidence": "leaked"}]
+    packet = _review(leak="Alice" if reason == "lever_leak" else "")
+    if reason == "naturalness":
+        packet["quality"]["naturalness"] = "Unnecessary procedural narration"
+    elif reason == "intent_drift":
+        packet["quality"].update(naturalness="Unnecessary procedural narration",
+                                 intent_drift="Repair invents an exclusive route preference")
+    raw_review = parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
 
-    async def judge(_gen, _context, task):
-        task.construction["judges"] = {"review": {"accepted": False}, "backward": {}, "forward": {}}
-        return {"accepted": False, "leaks_only": True, "feedback": leak, "route": "propose", "reason": "lever_leak"}
 
     monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *a, **k: _design()))
-    monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=_proposal()))
-    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: SimpleNamespace(termination_reason="assistant_final"))
+    proposals = AsyncMock(return_value=_proposal())
+    monkeypatch.setattr(propose_stage, "propose", proposals)
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: Attempt(
+        termination_reason="assistant_final", judge=Judge(decision=True, check_results={"finish": True}, request_satisfied=True)))
     monkeypatch.setattr(execute_stage, "crashed_call", lambda task: "")
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda context, task: [])
-    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    monkeypatch.setattr(review_stage, "review", AsyncMock(return_value=raw_review))
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "Public"}))
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    monkeypatch.setattr(execute_stage, "judge_noop", AsyncMock(return_value={"finish": False}))
     gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    discarded = []
+    gen._discard_turn = lambda *args, **kwargs: discarded.append((args, kwargs))
     task = asyncio.run(QueryGen.construct_task(gen, context))
-    assert task.validity_status == "valid" and task.construction["lever_leaks"] == leak
-    assert task.construction["judges"]["review"]["accepted"] is False
+    if reason == "intent_drift":
+        assert task is None and len(discarded) == 1
+        assert all(candidate.validity_status != "valid" for candidate in context.current_turn.tasks)
+        assert all(not candidate.construction["review"]["quality_only"] for candidate in context.current_turn.tasks)
+        assert proposals.await_count == max_repairs + 2 # Existing final material repair is not a waiver
+    else:
+        assert task.validity_status == "valid"
+        assert task.construction["judges"]["review"] == raw_review
+        assert task.construction["review"]["quality_only"]
+        assert "lever_leaks" not in task.construction and "quality_issues" not in task.construction
+        assert task.construction["quality_acceptance"] == {
+            "status": "waived", "source": "review", "reasons": [reason], "repair_count": max_repairs}
+        assert task.construction["difficulty_profile"]["empirical"]["status"] == "unmeasured"
+        assert proposals.await_count == max_repairs + 1
+
+
+def test_construct_preserves_original_request_after_noop_relabel(monkeypatch):
+    context = QueryGenContext(config=None, id="intent-relabel", scenarios=[Scenario(
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+    )])
+    spec = _design()
+    spec.checks.append(TaskCheck("preserve", "subgoal", "Keep Bob open", "state", "Close Bob"))
+    original = "Mark Alice done using any supported route and keep Bob open."
+    prompts = []
+
+    async def propose(_gen, context, task, **_kwargs):
+        prompts.append(review_stage.original_request(context, task))
+        packet = _proposal()
+        packet["task"]["request"] = original if len(prompts) == 1 else "Mark Alice done and keep Bob open."
+        return packet
+
+    async def judge(_gen, _context, task):
+        if len(prompts) == 1:
+            # judge_candidate replaces TaskSpec when no-op labeling discovers an already-satisfied subgoal.
+            task.spec = replace(task.spec, checks=[task.spec.checks[0],
+                replace(task.spec.checks[1], kind="constraint", evidence_kind="preservation")])
+            task.construction["judges"] = {"review": {"feedback": [{"problem": "Stilted wording"}]}}
+            return {"accepted": False, "quality_only": True, "route": "propose", "reason": "defect",
+                    "feedback": [{"owner": "propose", "reason": "naturalness", "problem": "Stilted wording"}]}
+        return {"accepted": True}
+
+    gen = SimpleNamespace(config=SimpleNamespace(max_designs=1, max_repairs=1),
+        logger=SimpleNamespace(logger=logging.getLogger("intent-relabel-test")),
+        design_agent=SimpleNamespace(name="Design"), propose_agent=SimpleNamespace(name="Propose"))
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    monkeypatch.setattr(design_stage, "design", AsyncMock(return_value=spec))
+    monkeypatch.setattr(propose_stage, "propose", propose)
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *_args: Attempt(termination_reason="assistant_final"))
+    monkeypatch.setattr(execute_stage, "crashed_call", lambda _task: "")
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *_args: [])
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    task = asyncio.run(QueryGen.construct_task(gen, context))
+    assert task is not None and prompts == ["", original]
+    assert review_stage.original_request(context, task) == original
+    assert [candidate.construction["design_origin"] for candidate in context.current_turn.tasks] == [0, 0]
+    restored = load_turn(asdict(context.current_turn))
+    assert review_stage.previous_findings(SimpleNamespace(current_turn=restored), restored.tasks[-1]) == ["Stilted wording"]
+
+
+@pytest.mark.parametrize("reason", ["naturalness", "lever_leak", "intent_drift"])
+def test_binding_repair_uses_bounded_quality_acceptance_without_losing_original_intent(monkeypatch, reason):
+    from src.gen.query_gen import run as run_stage
+
+    packet = _bound_proposal()
+    task = Task(query=packet["task"]["request"], spec=_design(), reference=Attempt(), construction={
+        "original_request": "Mark Alice done using any supported route.",
+        "design_origin": 0,
+        "tool_calls": packet["tool_calls"], "reference_reply": packet["task"]["reference_reply"],
+        "evidence": {"finish": {"task_description": "Mark Alice done"}},
+        "grade_feedback": {"feedback": [{"owner": "query_gen", "kind": "contract_defect", "problem": "Missing binding"}]},
+    })
+    turn = Turn(tasks=[task], best_task=task)
+    context = SimpleNamespace(current_turn=turn, turns=[])
+    gen = SimpleNamespace(config=SimpleNamespace(max_repairs=1),
+        propose_agent=SimpleNamespace(name="Propose"), logger=SimpleNamespace(logger=logging.getLogger("repair-test")))
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    seen = []
+
+    async def propose(_gen, context, candidate, **_kwargs):
+        seen.append(review_stage.original_request(context, candidate))
+        assert _kwargs["binding_only"] is True
+        return {"evidence": packet["evidence"]}
+
+    raw = _review(leak="Alice" if reason == "lever_leak" else "")
+    if reason != "lever_leak":
+        raw["quality"][reason] = "The request needs correction"
+    parsed = parse_review(raw, task.spec, task.query, packet["evidence"])
+
+    async def judge(_gen, _context, candidate):
+        candidate.construction["judges"] = {"review": parsed}
+        return {"accepted": False, "quality_only": reason != "intent_drift", "reason": "defect",
+                "route": "propose", "feedback": parsed["feedback"]}
+
+    async def qualify(_context, candidate, *, reuse_contrast=False):
+        candidate.grade_trustworthy = True
+
+    gen._qualify_grade = AsyncMock(side_effect=qualify)
+    monkeypatch.setattr(propose_stage, "propose", propose)
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    monkeypatch.setattr(run_stage.evidence, "inherit_repair_bank", AsyncMock())
+    monkeypatch.setattr(run_stage.evolve, "repaired_witness", lambda *_args: True)
+    repaired = asyncio.run(QueryGen._repair_grade_contract(gen, context, task))
+    assert seen == [task.construction["original_request"]]
+    assert gen._qualify_grade.await_count == (reason != "intent_drift")
+    assert (repaired is task) == (reason == "intent_drift")
+    assert repaired.query == task.query
+    assert repaired.spec == task.spec
+    assert repaired.construction["reference_reply"] == task.construction["reference_reply"]
+    assert repaired.construction["tool_calls"] == task.construction["tool_calls"]
+    inherited_bank = run_stage.evidence.inherit_repair_bank
+    assert inherited_bank.await_count == (reason != "intent_drift")
+    assert turn.tasks[-1].construction["judges"]["review"] == parsed
+    assert turn.tasks[-1].construction["design_origin"] == 0
 
 
 def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
@@ -2380,7 +3119,7 @@ def test_a_propose_owned_judge_finding_earns_one_extra_repair(monkeypatch):
     propose_mock = AsyncMock(return_value=_proposal())
     monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *a, **k: _design()))
     monkeypatch.setattr(propose_stage, "propose", propose_mock)
-    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: SimpleNamespace(termination_reason="assistant_final"))
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *a: Attempt(termination_reason="assistant_final"))
     monkeypatch.setattr(execute_stage, "crashed_call", lambda task: "")
     monkeypatch.setattr(execute_stage, "underived_identifiers", lambda context, task: [])
     monkeypatch.setattr(execute_stage, "judge_candidate", judge)
@@ -2444,7 +3183,7 @@ def test_binding_paths_reject_keys_on_lists_and_missing_object_keys():
 
 def test_trajectory_arguments_reach_graders_and_exploration_as_objects():
     from src.utils.parser import json_object
-    from src.gen.evidence import normalize_trajectory
+    from src.utils.trajectory import normalize_trajectory
 
     assert json_object('{"account_id": "A1"}') == {"account_id": "A1"}
     assert json_object({"account_id": "A1"}) == {"account_id": "A1"}
@@ -2592,9 +3331,8 @@ def test_unclosed_tag_leaves_no_dangling_fence_in_the_grader_source():
     assert unwrap_payload(code) == code
 
 
-
-
-def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypatch):
+@pytest.mark.parametrize("reason", ["lever_leak", "naturalness", "intent_drift"])
+def test_quality_routing_keeps_full_judging_but_never_waives_intent_drift(monkeypatch, reason):
     task = Task(spec=_design(), reference=Attempt(judge=Judge(
         decision=True, evidence="Done", check_results={"finish": True}, request_satisfied=True,
     )))
@@ -2603,14 +3341,22 @@ def test_leak_only_review_is_marked_for_acceptance_once_repairs_run_out(monkeypa
         backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
         forward_judge_agent=SimpleNamespace(name="ForwardJudgeAgent"),
     )
-    leak = parse_review(_review(leak="Alice"), _design(), "Mark Alice done.", _bound_proposal()["evidence"])
-    monkeypatch.setattr(review_stage, "review", AsyncMock(return_value=leak))
-    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(return_value=None))
+    packet = _review(leak="Alice" if reason == "lever_leak" else "")
+    if reason != "lever_leak":
+        packet["quality"][reason] = "Repair changed the required user preference" if reason == "intent_drift" else "Stilted dictation"
+    parsed = parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
+    monkeypatch.setattr(review_stage, "review", AsyncMock(return_value=parsed))
+    backward = AsyncMock(return_value=None)
+    monkeypatch.setattr(execute_stage, "judge_backward", backward)
     monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(return_value={"decision": True, "evidence": "ok"}))
-    monkeypatch.setattr(execute_stage, "judge_noop", AsyncMock(return_value={"finish": False}))
+    noop = AsyncMock(return_value={"finish": False})
+    monkeypatch.setattr(execute_stage, "judge_noop", noop)
     result = asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
-    assert not result["accepted"] and result["leaks_only"] and result["route"] == "propose"
-    assert result["feedback"][0]["lever"] == "implicit_reference"
+    assert not result["accepted"] and result["route"] == "propose"
+    assert result["quality_only"] is (reason != "intent_drift")
+    assert result["feedback"][0]["reason"] == reason
+    assert backward.await_count == noop.await_count == (reason != "intent_drift")
+    assert task.construction["judges"]["review"] == parsed
 
 
 def test_a_malformed_call_is_the_solvers_mistake_not_a_tool_crash():
@@ -2627,10 +3373,75 @@ def test_a_repaired_candidate_is_reviewed_against_its_predecessor_findings():
         "feedback": [{"problem": "Bob is not protected"}]}}})
     other = Task(query="Other", spec=replace(design, goal="Different goal"))
     new = Task(query="Mark Alice done.", spec=design)
+    for candidate in (old, new):
+        candidate.construction["design_origin"] = 1
     context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[other, old, new]))
     assert review_stage.previous_findings(context, new) == ["Bob is not protected"]
     fresh = Task(query="Other", spec=replace(design, goal="Third goal"))
     assert review_stage.previous_findings(SimpleNamespace(current_turn=SimpleNamespace(tasks=[old, fresh])), fresh) == []
+
+
+def test_review_repair_history_keeps_missing_meaning_and_overrestriction_findings():
+    design = _design()
+    missing = "The required determination is missing from the source reason"
+    overfixed = "The reference reason wording is not required"
+    old = Task(spec=design, construction={"judges": {"review": {"feedback": [{"problem": missing}]}}})
+    repair = Task(spec=design, construction={"judges": {"review": {
+        "feedback": [{"problem": missing}, {"problem": overfixed}]}}})
+    reviewed = Task(spec=design, construction={"judges": {"review": {"feedback": None}}})
+    current = Task(spec=design)
+    later = Task(spec=design, construction={"judges": {"review": {
+        "feedback": [{"problem": "A later candidate is not this candidate's history"}]}}})
+    for candidate in (old, repair, reviewed, current, later):
+        candidate.construction["design_origin"] = 0
+    context = SimpleNamespace(current_turn=SimpleNamespace(tasks=[old, repair, reviewed, current, later]))
+    assert review_stage.previous_findings(context, current) == [missing, overfixed]
+    context.current_turn.tasks = [old, repair]
+    assert review_stage.previous_findings(context, current) == [missing, overfixed]
+    restarted = Task(spec=replace(design), construction={"design_origin": 5})
+    context.current_turn.tasks = [old, repair, restarted]
+    assert review_stage.previous_findings(context, restarted) == []
+
+
+@pytest.mark.parametrize("restored", [False, True])
+@pytest.mark.parametrize("spec_replaced", [False, True])
+def test_binding_repair_review_keeps_copied_spec_ancestry_and_rejected_sibling_findings(
+        review_verifier, restored, spec_replaced):
+    gen, context, task = review_verifier
+    missing = "Required reason is not established by two caller-authored copies"
+    overfixed = "Reference wording wrongly excludes a supported paraphrase"
+    first = Task(candidate_index=0, query=task.query, spec=task.spec, construction={
+        "design_origin": 0, "judges": {"review": {"feedback": [{"problem": missing}]}},
+    })
+    parent = Task(candidate_index=1, query=task.query, spec=task.spec, construction={"design_origin": 0})
+    if spec_replaced:
+        # No-op judging replaces the TaskSpec without starting a new Design.
+        parent.spec = replace(parent.spec)
+    rejected = Task(candidate_index=2, query=task.query, spec=deepcopy(task.spec), construction={
+        "design_origin": 0, "contract_repair": {"parent": 1},
+        "judges": {"review": {"feedback": [{"problem": overfixed}]}},
+    })
+    accepted = Task(candidate_index=3, query=task.query, spec=deepcopy(task.spec), construction={
+        "design_origin": 0, "contract_repair": {"parent": 1}, "judges": {"review": {"feedback": []}},
+    })
+    child = Task(candidate_index=4, query="A distinct evolved request", spec=deepcopy(task.spec), construction={
+        "design_origin": 4, "evolution": {"role": "child", "parent": 3},
+        "judges": {"review": {"feedback": [{"problem": "The rejected child needs unrelated work"}]}},
+    })
+    task.candidate_index = 5
+    task.construction.update(design_origin=0, contract_repair={"parent": 3})
+    turn = Turn(tasks=[first, parent, rejected, accepted, child, task])
+    if restored:
+        turn = load_turn(asdict(turn))
+        task = turn.tasks[-1]
+    context.current_turn = turn
+    gen._run_stage = AsyncMock(return_value={"review": _review()})
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="binding-review"))
+    assert result["accepted"]
+    assert gen._run_stage.call_args.kwargs["context"].previous == [missing, overfixed]
+    restarted = Task(candidate_index=6, query=task.query, spec=deepcopy(task.spec), construction={"design_origin": 6})
+    turn.tasks.append(restarted)
+    assert review_stage.previous_findings(context, restarted) == []
 
 
 def _trajectory(results):
@@ -2668,7 +3479,7 @@ def test_a_completed_reference_is_solvability_evidence():
 
 
 @pytest.mark.parametrize("serialized", [False, True])
-def test_plaid_profile_excludes_cached_reads_but_counts_sync_refresh_and_verification(serialized):
+def test_profile_uses_explicit_effects_not_endpoint_names(serialized):
     calls = [
         ("accounts_get", {"item_id": "item-123"}),
         ("get_balance", {"item_id": "item-123", "live": False}),
@@ -2681,9 +3492,15 @@ def test_plaid_profile_excludes_cached_reads_but_counts_sync_refresh_and_verific
         for name, arguments in calls
     ]}]
 
+    unknown = reference_profile(trajectory)
+    assert unknown["unknown_effects"] == 5 and unknown["writes"] == 0
+    for index, call in enumerate(trajectory[0]["tools"]):
+        call["state_changed"] = index >= 2
     assert reference_profile(trajectory) == {
         "calls": 5, "writes": 3, "write_values": 7,
         "capped_write_values": 7, "unique_write_tools": 3, "write_envs": 1,
+        "unknown_effects": 0, "observed_writes": 3, "observed_noops": 2,
+        "source": "structure", "calibration": "unmeasured",
     }
 
 
@@ -2728,7 +3545,9 @@ def test_reference_changes_no_row_claims_are_retried_in_session_without_a_repair
     context.evidence = {"finish": {"task_description": "Publish Alice with the expected version", "binding": {
         "assertions": [{"id": "done", "op": "rows_equal", "scope": "order o1", "fields": ["done"],
                         "expected": [{"done": True}], "sources": [{"kind": "request", "quote": "Publish Alice"}]}],
-        "allowed_variation": "any route"}}}
+        "allowed_variation": "any route", "mutations": [
+            {"env": "Env", "collection": "orders", "fields": [["done"]], "create": False, "delete": False,
+             "reason": "Requested completion on the observed order"}]}}}
     context.grade_spec = grade_spec_from_contract(context.spec, context.evidence)
     gen = _test_grade_gen(context)
     gen.config.output_max_retries = 1
@@ -2802,7 +3621,9 @@ _BINDING = {"assertions": [{
     "id": "completion", "op": "rows_equal", "scope": "Alice's request",
     "fields": ["subject", "done"], "expected": [{"subject": "Alice", "done": True}],
     "sources": [{"kind": "request", "quote": _BINDING_REQUEST}],
-}], "allowed_variation": "Generated ids and unrelated fields may vary."}
+}], "allowed_variation": "Generated ids and unrelated fields may vary.", "mutations": [
+    {"env": "Env", "collection": "records", "fields": [["done"]], "create": False, "delete": False,
+     "reason": "Requested completion on the identified Alice record"}]}
 
 
 def _binding_packet():
@@ -2821,7 +3642,7 @@ def test_flat_binding_is_rejected_without_mutating_or_silently_repairing_the_pro
         parse_proposal(packet, design=_BINDING_SPEC, tool_names={"env_finish"}, max_steps=3, require_bindings=True)
     assert packet == original
 
-    entry["binding"] = {key: entry.pop(key) for key in ("assertions", "allowed_variation")}
+    entry["binding"] = {key: entry.pop(key) for key in ("assertions", "allowed_variation", "mutations")}
     assert parse_proposal(packet, design=_BINDING_SPEC, tool_names={"env_finish"}, max_steps=3,
                           require_bindings=True) == packet
 
@@ -2844,8 +3665,6 @@ def test_row_assertion_extra_and_missing_keys_are_rejected_without_coercion():
     del assertion["env"]
     assert parse_proposal(packet, design=_BINDING_SPEC, tool_names={"env_finish"}, max_steps=3,
                           require_bindings=True) == packet
-
-
 
 
 @pytest.mark.parametrize("where", ["initial_source", "preservation"])
@@ -2881,7 +3700,7 @@ def test_backward_runs_only_after_successful_forward_and_viable_review(monkeypat
         finished.add("review")
         return {"accepted": not leak, "feedback": [{
             "owner": "propose", "check_id": "task", "problem": "Names the record id",
-            "suggestion": "Describe the record", "lever": "implicit_reference",
+            "suggestion": "Describe the record", "lever": "implicit_reference", "reason": "lever_leak",
         }] if leak else []}
 
     async def forward(*args, **kwargs):
@@ -2900,7 +3719,7 @@ def test_backward_runs_only_after_successful_forward_and_viable_review(monkeypat
     monkeypatch.setattr(execute_stage, "judge_noop", noop)
     result = asyncio.run(judge_candidate(gen, SimpleNamespace(turns=[]), task))
     assert result["accepted"] is not leak
-    assert result["leaks_only"] is leak
+    assert result["quality_only"] is leak
     assert task.construction["judges"]["backward"]["status"] == "judged"
     noop.assert_awaited_once()
 
@@ -2935,13 +3754,12 @@ def test_propose_binding_only_retry_recovers_after_json_retry_without_reexplorin
     valid = _bound_proposal()
     valid["evidence"]["finish"]["binding"]["assertions"][0]["fields"] = ["status"]
     valid["evidence"]["finish"]["binding"]["assertions"][0]["expected"] = [{"status": "issued"}]
-    valid["evidence"]["finish"]["binding"]["unbound_fields"] = {
-        "Env.reviews.note": "arbitrary note", "Env.reviews.review_version": "minted sequence",
-    }
+    valid["evidence"]["finish"]["binding"]["mutations"] = [{
+        "env": "Env", "collection": "reviews", "fields": [], "create": True, "delete": False,
+        "reason": "Create the requested review record",
+    }]
     pinned = deepcopy(valid)
-    pinned["evidence"]["finish"]["binding"]["assertions"][0]["fields"] = ["review_version", "status"]
-    pinned["evidence"]["finish"]["binding"]["assertions"][0]["expected"] = [{"review_version": 1, "status": "issued"}]
-    pinned["evidence"]["finish"]["binding"]["unbound_fields"] = {}
+    pinned["evidence"]["finish"]["binding"]["mutations"] = []
 
     reference = Attempt(
         final_state=final, termination_reason="assistant_final",
@@ -2949,61 +3767,172 @@ def test_propose_binding_only_retry_recovers_after_json_retry_without_reexplorin
     )
     monkeypatch.setattr(execute_stage, "execute_calls", Mock(return_value=(reference, "")))
 
-    # Attempt 1: malformed JSON (burns outer @retry), Attempt 2: valid JSON but version-pin + undisposed choice,
-    # Attempt 3: fixed inside the lightweight binding-only retry without burning outer retry budget.
+    # Attempt 1: malformed JSON; attempt 2: valid JSON missing required creation permission.
+    # Attempt 3 fixes only the binding, preserving the captured reference.
     replies = iter([
         [{"role": "assistant", "content": "", "tools": [{"name": "Env_mark"}]},
          {"role": "assistant", "content": "<proposal>{bad json</proposal>"}],
         [{"role": "assistant", "content": f"<proposal>{json.dumps(pinned)}</proposal>"}],
         [{"role": "assistant", "content": f"<proposal>{json.dumps(valid)}</proposal>"}],
     ])
-    sessions = []
+    prompts_seen = []
+    reset_notes_seen = []
 
-    async def loop(gen, context, agent, prompt, *, sub_id, **_kwargs):
+    async def loop(gen, context, agent, prompt, *, sub_id, reset_note="", **_kwargs):
         gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
-        sessions.append(gen.context_manager.get_session(context.id, sub_id))
+        prompts_seen.append(gen.context_manager.get_prompt(context.id, sub_id))
+        reset_notes_seen.append(reset_note)
         return next(replies), {}, "assistant_final", {}
 
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
     gen = SimpleNamespace(
         propose_agent=SimpleNamespace(name="ProposeAgent"),
-        config=SimpleNamespace(max_plan_calls=3),
+        config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24),
         context_manager=GenContextManager(),
     )
     task = Task(spec=_design())
     result = asyncio.run(propose_stage.propose(gen, context, task, sub_id="proposal"))
     assert result["evidence"] == valid["evidence"]
-    assert len(sessions) == 3
-    assert task.reference is reference
-    assert task.construction["exploration"]["tool_calls"] == 1
+    assert len(prompts_seen) == 3
+    assert "Format/binding fix only" in reset_notes_seen[1]
+    assert "Format/binding fix only" in reset_notes_seen[2]
+    assert "mutations" in prompts_seen[2]
 
 
-def test_backward_records_renders_full_changed_records_and_opening_sources_with_cap():
+def test_backward_records_renders_authoritative_opening_and_executed_changes_with_cap():
     opening = {"Env": {
         "orders": {"o1": {"id": "o1", "status": "open", "amount": 100},
-                   "o2": {"id": "o2", "status": "open", "amount": 50}},
+                   "o2": {"id": "o2", "status": "open", "amount": 50},
+                   "removed": {"id": "removed", "status": "draft"}},
+        "policies": {"p1": {"rule": "Any current authorized version is valid"}},
     }}
     final = {"Env": {
         "orders": {"o1": {"id": "o1", "status": "approved", "amount": 100, "approved_by": "CFO"},
                    "o2": {"id": "o2", "status": "open", "amount": 50},
                    "o3": {"id": "o3", "status": "draft", "amount": 75}},
+        "policies": opening["Env"]["policies"],
     }}
-    evidence = {"approve": {"binding": {
-        "assertions": [{
-            "id": "a1", "op": "rows_equal", "scope": "o1", "fields": ["status"],
-            "expected": [{"status": "approved"}],
-            "sources": [{"kind": "initial", "env": "Env", "path": ["orders", "o1"], "tool": "Env_get"}],
-        }],
-        "allowed_variation": "none",
-    }}}
-    rendered = execute_stage._render_backward_records(evidence, opening, final, max_chars=2000)
-    assert "# Changed & Referenced Full Records (final_state)" in rendered
-    assert "# Resolved Opening Sources (initial_state)" in rendered
+    rendered = execute_stage._render_backward_records(opening, final, max_chars=2000)
+    assert "# Authoritative Opening State (initial_state)" in rendered
+    assert "# Executed Changed Records (opening and final)" in rendered
     assert '"approved_by":"CFO"' in rendered and '"o3"' in rendered
-    assert '"o2"' not in rendered # unchanged record omitted
+    assert '"o2"' in rendered and '"policies"' in rendered # Not selected by a binding
+    assert '"removed":{"opening":{"id":"removed","status":"draft"},"final":"<absent>"}' in rendered
+    assert '"opening":"<absent>"' in rendered
+    capped = execute_stage._render_backward_records(opening, final, max_chars=40)
+    assert "...[truncated " in capped and "omitted facts are unverified" in capped
+    assert len(capped) < 40 + 250
 
-    capped = execute_stage._render_backward_records(evidence, opening, final, max_chars=40)
-    assert "...[truncated " in capped
+
+def test_review_corrects_missing_material_ledger_without_repairing_valid_candidate(review_verifier):
+    gen, context, task = review_verifier
+    incomplete = _review()
+    incomplete["clauses"][0]["mandatory_fields"] = {}
+    with pytest.raises(ModelOutputValidationError, match="material-field ledger"):
+        parse_review(deepcopy(incomplete), task.spec, task.query, task.construction["evidence"])
+    frozen = deepcopy((task.spec, task.construction, task.reference))
+    gen._run_agent.side_effect = [
+        SimpleNamespace(final_output=f"<review>{json.dumps(packet)}</review>")
+        for packet in (incomplete, _review())
+    ]
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+    assert result["accepted"] and result["feedback"] == []
+    assert gen._run_agent.await_count == 2
+    assert (task.spec, task.construction, task.reference) == frozen
+
+
+def test_review_keeps_event_only_process_evidence_without_artificial_stored_fields():
+    evidence = _bound_proposal()["evidence"]
+    assertion = evidence["finish"]["binding"]["assertions"][0]
+    assertion.update(trajectory=True, fields=["subject", "source_revision", "observed_before_action"],
+                     expected=[{"subject": "Alice", "source_revision": 2, "observed_before_action": True}])
+    packet = _review(request="Read Alice's current authorization before acting.")
+    packet["clauses"][0]["evidence_modes"] = ["event"]
+    clause = packet["clauses"][0]
+    clause.update(assertions={"finish": {"done": assertion["fields"]}}, mandatory_fields={},
+                  why="Alice's authoritative revision 2 observation precedes her first action in executed events")
+    assert parse_review(packet, _design(), "Read Alice's current authorization before acting.", evidence)["accepted"]
+
+
+def test_review_reports_required_unobservable_prose_as_unsupported_contract_not_a_waiver():
+    request = "Record that Alice's internal foam was crushed."
+    evidence = _bound_proposal()["evidence"]
+    evidence["finish"]["task_description"] = request
+    packet = _review("design", "Required condition is available only in unauthoritative free prose", request=request)
+    clause = packet["clauses"][0]
+    clause.update(mandatory_fields={"Env.records.note": []},
+                  why="Name and status do not establish the required crushed-foam condition on Alice's artifact",
+                  coverage="unsupported", problem="No independent structured condition or authoritative public template")
+    result = parse_review(packet, _design(), request, evidence)
+    assert not result["accepted"]
+    assert all(item["owner"] == "design" and item["reason"] == "unsupported_contract" for item in result["feedback"])
+    assert "Env.records.note" in result["feedback"][-1]["problem"]
+
+
+def test_new_proposal_requires_explicit_mutations_even_for_read_only_bindings():
+    packet = _bound_proposal()
+    del packet["evidence"]["finish"]["binding"]["mutations"]
+    with pytest.raises(ModelOutputValidationError, match="mutations"):
+        parse_proposal(packet, design=_design(), tool_names={"Env_mark"}, max_steps=3, require_bindings=True)
+    packet["evidence"]["finish"]["binding"]["mutations"] = []
+    assert parse_proposal(packet, design=_design(), tool_names={"Env_mark"}, max_steps=3,
+                          require_bindings=True)["evidence"]["finish"]["binding"]["mutations"] == []
+
+
+@pytest.mark.parametrize("request_satisfied", [True, False])
+def test_backward_constructs_binding_blind_authoritative_prompt_and_parses_independent_verdict(request_satisfied):
+    opening = {"Env": {
+        "records": {"alice": {"name": "Alice", "done": False, "case_number": "PUBLIC-CASE"}},
+        "policy": {"p1": {"rule": "Any authorized current version, not only a direct predecessor"}},
+    }}
+    final = deepcopy(opening)
+    final["Env"]["records"]["alice"].update(done=True,
+        case_number="PUBLIC-CASE" if request_satisfied else "WRONG-CASE")
+    request = "Mark Alice done and preserve her case number."
+    evidence = _bound_proposal()["evidence"]
+    evidence["finish"]["basis"] = "PRIVATE_BINDING_NORMATIVE_RESTRICTION"
+    binding = evidence["finish"]["binding"]
+    binding["assertions"][0].update(scope="PRIVATE_DIRECT_PREDECESSOR_PIN",
+                                  expected=[{"name": "PRIVATE_FROZEN_EXPECTED_ROW", "done": True}])
+    binding["allowed_variation"] = "PRIVATE_REFERENCE_PREFERRED_PATH"
+    task = Task(query=request, spec=_design(), construction={
+        "evidence": evidence, "reference_reply": "PRIVATE_REFERENCE_REPLY",
+        "tool_calls": [{"id": "PRIVATE_REFERENCE_CALL", "tool": "Env_preferred", "arguments": {}}],
+    })
+    attempt = Attempt(final_state=final, state_diff=execute_stage.render_state_diff(opening, final),
+        trajectory=[{"call_id": 0, "name": "Env_mark", "arguments": {"name": "Alice"},
+                     "result": {"name": "Alice", "done": True}, "ok": True}])
+    context = SimpleNamespace(id="blind-judge", current_time="2026-11-24T10:00:00Z", turns=[],
+                              current_turn=SimpleNamespace(init_state=opening), assistant_tools=[])
+    response = {"decision": True, "evidence": "Alice is done; preservation checked independently",
+                "check_results": {"finish": True}, "request_satisfied": request_satisfied,
+                "request_gap": {"quote": "preserve her case number", "problem": "Case number was changed"},
+                "reasoning_content": ""}
+    gen = SimpleNamespace(
+        backward_judge_agent=SimpleNamespace(name="BackwardJudgeAgent"),
+        context_manager=GenContextManager(),
+        config=SimpleNamespace(output_max_retries=0, max_interaction_steps=1, max_sdk_turns=1,
+                               max_tool_result_chars=1000, max_evidence_item_chars=1000),
+        _active_envs=lambda _context: [], tool_manager=SimpleNamespace(),
+        _bind_tools=lambda agent, tools, call_tool: agent,
+        logger=SimpleNamespace(reset_run=Mock(), flush_run=Mock(), logger=logging.getLogger("blind-judge")),
+        _run_agent=AsyncMock(return_value=SimpleNamespace(final_output="verdict")),
+        log=AsyncMock(return_value=response), _handle_agent_output=Mock(return_value=(None, "assistant_final")),
+    )
+    try:
+        asyncio.run(execute_stage.judge_backward(gen, context, sub_id="judge", task=task, attempt=attempt))
+        prompt = gen._run_agent.await_args.kwargs["input"]
+        assert request in prompt and '"case_number":"PUBLIC-CASE"' in prompt
+        assert opening["Env"]["policy"]["p1"]["rule"] in prompt
+        assert '"name": "Env_mark"' in prompt and '"name": "Alice"' in prompt
+        assert "# Authoritative Opening State" in prompt and "# Executed Changed Records" in prompt
+        assert "PRIVATE_" not in prompt and '"binding"' not in prompt and '"expected"' not in prompt
+        assert '"mistake"' not in prompt and "# Materialized Phase Boundary" not in prompt
+        assert attempt.judge.decision is True and attempt.judge.check_results == {"finish": True}
+        assert attempt.judge.request_satisfied is request_satisfied
+        assert attempt.judge.request_gap == ({} if request_satisfied else response["request_gap"])
+    finally:
+        gen.context_manager.close_session(context.id)
 
 
 def test_loads_lenient_closes_deep_eof_stack_and_validate_check_results_names_typo():
@@ -3068,13 +3997,11 @@ def test_construct_task_contains_gateway_content_rejection_to_candidate(monkeypa
     assert "gateway content policy" in turn.tasks[0].validity_evidence
 
 
-
-
-
-def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(monkeypatch):
+def test_binding_only_proposal_checks_permissions_without_reexecuting_its_reference(monkeypatch):
     import src.gen.grade_gen.bindings as bindings
 
     packet = _bound_proposal()
+    packet["evidence"]["finish"]["binding"]["mutations"][0]["collection"] = "items"
     opening = {"Env": {"items": {"Alice": {"name": "Alice", "done": False}}}}
     context = QueryGenContext(config=None, id="binding-reuse", scenarios=[Scenario(
         start_time="2026-01-01T00:00:00", state=opening,
@@ -3094,16 +4021,582 @@ def test_binding_only_proposal_checks_choices_without_reexecuting_its_reference(
         "contract_repair": {"parent": 0},
     })
     frozen = asdict(reference)
-    trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark", "arguments": {"name": "Alice"}}]},
-                  {"role": "assistant", "content": json.dumps(packet)}]
+    trajectory = [{"role": "assistant", "content": json.dumps({"evidence": packet["evidence"]})}]
     monkeypatch.setattr(propose_stage, "run_public_tool_loop", AsyncMock(return_value=(trajectory, {}, "assistant_final", {})))
     execute = Mock(side_effect=AssertionError("A binding repair must reuse the judged execution"))
     monkeypatch.setattr(execute_stage, "execute_calls", execute)
     choices = Mock(return_value=[])
-    monkeypatch.setattr(bindings, "undisposed_choices", choices)
-    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"), config=SimpleNamespace(max_plan_calls=3))
+    monkeypatch.setattr(bindings, "unpermitted_reference_changes", choices)
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="Propose"), config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24))
 
-    result = asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="binding"))
+    result = asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="binding", binding_only=True))
     assert task.reference is reference and asdict(reference) == frozen
-    choices.assert_called_once_with(result["evidence"], opening, reference.final_state, reference.trajectory)
+    choices.assert_called_once_with(result["evidence"], opening, reference.final_state)
     execute.assert_not_called()
+
+
+def test_review_rejects_retired_top_level_waiver_schema():
+    packet = _review()
+    packet["waivers"] = []
+    with pytest.raises(AssertionError, match="exactly checks, levers, clauses and quality"):
+        parse_review(packet, _design(), "Mark Alice done.", _bound_proposal()["evidence"])
+
+
+def test_required_source_note_gap_blocks_without_disposition_bookkeeping():
+    evidence = _bound_proposal()["evidence"]
+    packet = _review()
+    packet["clauses"][0]["mandatory_fields"]["Env.records.note"] = []
+    result = parse_review(packet, _design(), "Mark Alice done.", evidence)
+    assert not result["accepted"]
+    assert result["feedback"][0]["owner"] == "propose"
+
+
+@pytest.mark.parametrize("representation", ["mismatch", "equality"])
+def test_generated_identity_review_accepts_relationships_not_missing_joins(representation):
+    from src.gen.grade_gen.grade import bind_grade_spec, compile_grade_fcn
+
+    evidence = _bound_proposal()["evidence"]
+    binding = evidence["finish"]["binding"]
+    binding["mutations"][0]["fields"].append(["source_id"])
+    binding["assertions"].append({
+        "id": "source_link", "op": "rows_equal", "scope": "Alice's completion references the current source",
+        "fields": ["linked"], "expected": [] if representation == "mismatch" else [{"linked": True}],
+        "sources": [{"kind": "request", "quote": "Mark Alice done"}],
+    })
+    packet = _review()
+    clause = packet["clauses"][0]
+    clause["mandatory_fields"]["Env.records.source_id"] = ["finish", "source_link", "linked"]
+    assert parse_review(deepcopy(packet), _design(), "Mark Alice done.", evidence)["accepted"]
+    observer = '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [row for row in table(final_state, "records", env="Env").values() if row["name"] == "Alice"]
+    if assertion_id == "done":
+        return rows
+    source_id = final_state["Env"]["sources"]["current"]["id"]
+    facts = [{"linked": bool(row.get("source_id")) and row.get("source_id") == source_id} for row in rows]
+'''
+    observer += ("    return [row for row in facts if not row['linked']]\n" if representation == "mismatch"
+                 else "    return facts\n")
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec_from_contract(_design(), evidence), observer))
+    for identity in ("minted-A", "minted-Z"):
+        opening = {"Env": {"records": {"a": {"name": "Alice", "done": False}},
+                           "sources": {"current": {"id": identity}}}}
+        final = deepcopy(opening)
+        final["Env"]["records"]["a"].update(done=True, source_id=identity)
+        assert grader.evaluate([], opening, final).success
+        final["Env"]["records"]["a"]["source_id"] = "unrelated"
+        assert not grader.evaluate([], opening, final).success
+        del final["Env"]["records"]["a"]["source_id"]
+        assert not grader.evaluate([], opening, final).success
+    clause["mandatory_fields"]["Env.records.source_id"] = []
+    result = parse_review(packet, _design(), "Mark Alice done.", evidence)
+    assert not result["accepted"] and "source_id" in result["feedback"][0]["problem"]
+
+
+def test_review_vocabulary_preserves_citations_and_nonblocking_caller_values():
+    from src.gen.grade_gen.bindings import reference_choices, resolved_binding_sources
+
+    evidence = _bound_proposal()["evidence"]
+    binding = evidence["finish"]["binding"]
+    binding["assertions"].extend([
+        {"id": "preserve", "op": "unchanged", "scope": "The current source",
+         "env": "Env", "path": ["sources"], "shape": "collection", "where": {},
+         "ignore_fields": ["updated_at"], "sources": []},
+        {"id": "no_wrong_subject", "op": "rows_equal", "scope": "Bob completions",
+         "fields": ["name", "done"], "expected": [], "sources": [], "trajectory": True},
+    ])
+    opening = {"Env": {"records": {"a": {"name": "Alice", "done": False, "note": ""}},
+                       "sources": {"s": {"text": "Authoritative source", "updated_at": "yesterday"}}}}
+    final = deepcopy(opening)
+    final["Env"]["records"]["a"].update(done=True, note="Caller replacement")
+    trajectory = [{"call_id": 0, "name": "Env_mark", "arguments": {"note": "Caller replacement"},
+                   "result": {}, "ok": True}]
+    facts = resolved_binding_sources(evidence, opening)
+    supplement = review_stage._render_citation_inventory(evidence, facts)
+    assert supplement == '- finish / preserve: fields=["text"]'
+    choices = reference_choices(opening, final, trajectory)
+    assert choices == {"choices": [{"record": "a", "field": "Env.records.note", "value": "Caller replacement"}],
+                       "omitted": 0}
+    ctx = review_stage.ReviewContext(id="review", query="Mark Alice done.", spec=_design(), evidence=evidence,
+                                    executed_calls=[], history="", tools="", source_facts=facts,
+                                    caller_choices=choices)
+    prompt = review_stage.get_review_agent_instructions(SimpleNamespace(context=ctx), None)
+    assert prompt.count(json.dumps(evidence, ensure_ascii=False, separators=(",", ":"))) == 1
+    assert json.dumps(choices, ensure_ascii=False, separators=(",", ":")) in prompt
+
+
+def test_unsupported_clause_keeps_missing_material_content_with_design_owner():
+    evidence = _bound_proposal()["evidence"]
+    packet = _review()
+    packet["clauses"][0]["mandatory_fields"]["Env.records.note"] = []
+    packet["clauses"][0].update(coverage="unsupported", problem="Required authorization is not publicly observable")
+    result = parse_review(packet, _design(), "Mark Alice done.", evidence)
+    assert not result["accepted"]
+    assert all(item["owner"] == "design" and item["reason"] == "unsupported_contract"
+               for item in result["feedback"])
+
+
+def test_required_literal_gap_retains_independent_check_and_clause_findings():
+    evidence = _bound_proposal()["evidence"]
+    packet = _review("propose", "The completion status must not be arbitrary")
+    packet["clauses"][0]["mandatory_fields"]["Env.records.done"] = []
+    result = parse_review(packet, _design(), "Mark Alice done.", evidence)
+    assert not result["accepted"]
+    assert len(result["feedback"]) == 2
+    check, clause = result["feedback"]
+    assert check["owner"] == clause["owner"] == "propose"
+    assert "The completion status must not be arbitrary" in check["problem"]
+    assert "Mandatory field Env.records.done" in clause["problem"]
+
+
+def test_review_caller_metadata_does_not_invent_public_obligations(review_verifier):
+    gen, context, task = review_verifier
+    context.current_turn.init_state = {"Env": {"records": {"a": {"name": "Alice", "done": False, "note": ""}}}}
+    task.reference.final_state = {"Env": {"records": {"a": {"name": "Alice", "done": True, "note": "incidental"}}}}
+    task.reference.trajectory = [{"call_id": 0, "name": "Env_mark", "arguments": {"note": "incidental"},
+                                  "result": {}, "ok": True}]
+    frozen = deepcopy(task.construction)
+    gen._run_agent.return_value = SimpleNamespace(final_output=f"<review>{json.dumps(_review())}</review>")
+    result = asyncio.run(review_stage.review(gen, context, task, sub_id="review"))
+    assert result["accepted"] and gen._run_agent.await_count == 1
+    assert task.construction == frozen
+
+
+def test_construct_consumes_failed_permission_capture_without_reexecuting_plan(monkeypatch):
+    import src.gen.grade_gen.bindings as bindings
+
+    packet = _bound_proposal()
+    context = QueryGenContext(config=None, id="failed-plan-handoff", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {"records": {}}},
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    failed = Attempt(termination_reason="plan_error", final_state={"Env": {"records": {}}},
+                     trajectory=[{"role": "user", "content": packet["task"]["request"]}])
+    error = "mark (Env_mark) failed: unknown target Alice"
+    execute = Mock(return_value=(failed, error))
+    monkeypatch.setattr(execute_stage, "execute_calls", execute)
+    monkeypatch.setattr(execute_stage, "execute_plan", Mock(side_effect=AssertionError("Already captured this plan")))
+    monkeypatch.setattr(execute_stage, "judge_candidate", AsyncMock(side_effect=AssertionError("Failed plans are not judged")))
+    choices = Mock(side_effect=AssertionError("Failed execution has no permission audit"))
+    monkeypatch.setattr(bindings, "unpermitted_reference_changes", choices)
+    rejection = {"rejection": {"reason": "unsupported_transition", "evidence": "No public completion route"}}
+    outputs = [
+        [{"role": "assistant", "tools": [{"name": "Env_mark", "arguments": {}}]},
+         {"role": "assistant", "content": json.dumps(packet)}],
+        [{"role": "assistant", "content": json.dumps(rejection)}],
+    ]
+    loop = AsyncMock(side_effect=[(steps, {}, "assistant_final", {}) for steps in outputs])
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_designs=1, max_repairs=0, max_plan_calls=3, max_propose_steps=24),
+        context_manager=GenContextManager(), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        logger=SimpleNamespace(logger=logging.getLogger("failed-plan-handoff")), _discard_turn=Mock(),
+    )
+    gen._reject = lambda task, reason, evidence: QueryGen._reject(gen, task, reason, evidence)
+    assert asyncio.run(QueryGen.construct_task(gen, context, spec=_design())) is None
+    first = context.current_turn.tasks[0]
+    assert first.reference is failed
+    assert first.construction["execution"] == {"termination_reason": "plan_error", "error": error}
+    assert error in first.validity_evidence
+    execute.assert_called_once()
+    choices.assert_not_called()
+
+
+def test_binding_repair_reuses_parent_forward_backward_and_noop_when_non_evidence_unchanged(monkeypatch):
+    """binding_only contract repair skips redundant Forward/Backward/Noop LLM calls when only evidence changed."""
+    from src.gen.query_gen.query import Judge
+
+    packet = _bound_proposal()
+    spec = _design()
+    ref = Attempt(
+        termination_reason="assistant_final",
+        trajectory=[{"role": "user", "content": packet["task"]["request"]}],
+        final_state={"Env": {"records": {"Alice": {"done": True}}}},
+        judge=Judge(decision=True, evidence="ok", check_results={"finish": True}, request_satisfied=True),
+    )
+    parent = Task(
+        candidate_index=0, query=packet["task"]["request"], spec=spec, reference=deepcopy(ref),
+        covered=["phase"], construction={
+            "design_origin": 0, "tool_calls": deepcopy(packet["tool_calls"]),
+            "reference_reply": packet["task"]["reference_reply"],
+            "evidence": deepcopy(packet["evidence"]),
+            "judges": {
+                "forward": {"decision": True, "evidence": "derivable"},
+                "backward": {"status": "judged", "decision": True, "evidence": "ok",
+                             "check_results": {"finish": True}, "request_satisfied": True, "request_gap": {}},
+            },
+            "noop_check_results": {"finish": False},
+            "noop_evidence": "noop unchanged",
+        },
+    )
+    candidate = Task(
+        candidate_index=1, query=packet["task"]["request"], spec=deepcopy(spec), reference=deepcopy(ref),
+        covered=["phase"], construction={
+            "design_origin": 0, "tool_calls": deepcopy(packet["tool_calls"]),
+            "reference_reply": packet["task"]["reference_reply"],
+            "evidence": deepcopy(packet["evidence"]),
+            "contract_repair": {"parent": 0, "round": 1, "feedback": []},
+        },
+    )
+    context = QueryGenContext(config=None, id="reuse-judges", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {"records": {"Alice": {"done": False}}}},
+        phases=[Phase(id="phase", event=Event(description="Start"))],
+    )])
+    context.current_turn = Turn(tasks=[parent, candidate], best_task=parent, init_state={"Env": {"records": {"Alice": {"done": False}}}})
+    gen = SimpleNamespace(
+        review_agent=SimpleNamespace(name="Review"),
+        forward_judge_agent=SimpleNamespace(name="Forward"),
+        backward_judge_agent=SimpleNamespace(name="Backward"),
+        logger=SimpleNamespace(logger=logging.getLogger("reuse-judges")),
+    )
+    monkeypatch.setattr(review_stage, "review", AsyncMock(return_value={"accepted": True, "feedback": [], "items": {}}))
+    monkeypatch.setattr(execute_stage, "judge_forward", AsyncMock(side_effect=AssertionError("Forward must not re-run")))
+    monkeypatch.setattr(execute_stage, "judge_backward", AsyncMock(side_effect=AssertionError("Backward must not re-run")))
+    monkeypatch.setattr(execute_stage, "judge_noop", AsyncMock(side_effect=AssertionError("Noop must not re-run")))
+    result = asyncio.run(execute_stage.judge_candidate(gen, context, candidate))
+    assert result["accepted"] is True
+    assert candidate.construction["noop_check_results"] == {"finish": False}
+    assert candidate.construction["judges"]["forward"]["decision"] is True
+    assert candidate.construction["judges"]["backward"]["request_satisfied"] is True
+
+
+def test_binding_repair_earns_one_in_place_review_retry_and_accepts_quality_only(monkeypatch):
+    """A propose-owned binding defect during contract_repair earns one cheap in-place retry; quality_only accepts immediately."""
+    from src.gen.query_gen import run as run_stage
+
+    packet = _bound_proposal()
+    spec = _design()
+    task = Task(
+        candidate_index=0, query="Mark Alice done", spec=spec,
+        reference=Attempt(termination_reason="assistant_final", final_state={"Env": {"records": {"Alice": {"done": True}}}}),
+        covered=["phase"], grade_status="failed", grade_trustworthy=False,
+        construction={
+            "design_origin": 0, "original_request": "Mark Alice done",
+            "tool_calls": deepcopy(packet["tool_calls"]), "reference_reply": "Done.",
+            "evidence": {"finish": {"task_description": "Mark Alice done"}},
+            "grade_feedback": {"feedback": [{"owner": "query_gen", "kind": "contract_defect", "problem": "Missing field"}]},
+        },
+    )
+    turn = Turn(tasks=[task], best_task=task)
+    context = SimpleNamespace(current_turn=turn, turns=[])
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_repairs=1),
+        propose_agent=SimpleNamespace(name="Propose"),
+        logger=SimpleNamespace(logger=logging.getLogger("rebind-retry")),
+    )
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    ev1 = deepcopy(packet["evidence"])
+    ev2 = deepcopy(packet["evidence"])
+    ev2["finish"]["binding"]["allowed_variation"] = "Retry fixed adjacent field."
+    propose_calls = AsyncMock(side_effect=[{"evidence": ev1}, {"evidence": ev2}])
+    judge_calls = AsyncMock(side_effect=[
+        {"accepted": False, "quality_only": False, "route": "propose", "reason": "defect",
+         "feedback": [{"judge": "review", "owner": "propose", "check_id": "finish", "evidence": "Missed adjacent field"}]},
+        {"accepted": False, "quality_only": True, "route": "propose", "reason": "defect",
+         "feedback": [{"judge": "review", "owner": "propose", "check_id": "task", "reason": "lever_leak", "evidence": "Frozen request leak"}]},
+    ])
+
+    async def qualify(_context, candidate, *, reuse_contrast=False):
+        candidate.grade_trustworthy = True
+
+    gen._qualify_grade = AsyncMock(side_effect=qualify)
+    monkeypatch.setattr(propose_stage, "propose", propose_calls)
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge_calls)
+    monkeypatch.setattr(run_stage.evidence, "inherit_repair_bank", AsyncMock())
+    monkeypatch.setattr(run_stage.evolve, "repaired_witness", lambda *_args: True)
+
+    repaired = asyncio.run(QueryGen._repair_grade_contract(gen, context, task))
+    assert propose_calls.await_count == 2
+    assert judge_calls.await_count == 2
+    assert gen._qualify_grade.await_count == 1
+    assert repaired is not task and repaired.grade_trustworthy is True
+    assert "Binding-Only Contract Repair" in review_stage.get_review_agent_instructions(
+        SimpleNamespace(context=review_stage.ReviewContext(
+            id="x", query="q", spec=spec, evidence=ev2, executed_calls=[], history="", tools="", binding_repair=True,
+        )),
+        None,
+    )
+
+
+def test_query_gen_config_validates_and_caps_max_advance_steps():
+    from src.gen.query_gen import run as run_stage
+
+    cfg = run_stage.QueryGenConfig()
+    assert cfg.max_advance_steps == 16
+    assert cfg.max_propose_steps == 24
+    with pytest.raises(ValueError, match="max_advance_steps"):
+        run_stage.QueryGenConfig(max_advance_steps=0)
+    with pytest.raises(ValueError, match="max_propose_steps"):
+        run_stage.QueryGenConfig(max_propose_steps=0)
+
+
+def test_repair_grade_contract_runs_cheap_label_adjudication_after_binding_repair(monkeypatch):
+    """A post-rebind label_dispute still receives its dedicated label_only adjudication round."""
+    from src.gen.query_gen import execute as execute_stage, propose as propose_stage, run as run_stage
+
+    packet = _bound_proposal()
+    spec = _design()
+    ref = Attempt(
+        trajectory=[{"role": "assistant", "content": "Done.", "tools": []}],
+        final_state={"Env": {"records": {"Alice": {"done": True}}}},
+        state_diff="Alice done",
+        termination_reason="assistant_final",
+        judge=Judge(decision=True, check_results={"finish": True}, request_satisfied=True,
+                    evidence="ok", termination_reason="assistant_final"),
+    )
+    task = Task(
+        query=packet["task"]["request"], candidate_index=0, covered=["p1"], spec=spec,
+        reference=ref,
+        construction={
+            "tool_calls": packet["tool_calls"], "reference_reply": packet["task"]["reference_reply"],
+            "evidence": deepcopy(packet["evidence"]),
+            "noop_check_results": {"finish": False}, "noop_evidence": "untouched",
+            "grade_feedback": {"accepted": False, "feedback": [
+                {"kind": "contract_defect", "owner": "query_gen", "check_id": "finish", "problem": "Scope narrow"},
+            ]},
+        },
+        validity_status="valid", grade_trustworthy=False,
+    )
+    turn = SimpleNamespace(tasks=[task], best_task=task, init_state={"Env": {"records": {"Alice": {"done": False}}}})
+    context = SimpleNamespace(id="c", turns=[turn], current_turn=turn)
+    gen = SimpleNamespace(
+        config=SimpleNamespace(max_repairs=1),
+        propose_agent=SimpleNamespace(name="Propose"),
+        logger=SimpleNamespace(logger=logging.getLogger("rebind-then-label")),
+    )
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    rebound_ev = deepcopy(packet["evidence"])
+    rebound_ev["finish"]["binding"]["allowed_variation"] = "Expanded scope."
+    propose_calls = AsyncMock(return_value={"evidence": rebound_ev})
+    judge_calls = AsyncMock(return_value={"accepted": True, "quality_only": False, "route": "ok", "feedback": []})
+    qualify_modes = []
+
+    async def qualify(_context, candidate, *, reuse_contrast=False):
+        qualify_modes.append(reuse_contrast)
+        if any(item["kind"] == "contract_defect" for item in candidate.construction["contract_repair"]["feedback"]):
+            candidate.grade_trustworthy = False
+            candidate.construction["grade_feedback"] = {"accepted": False, "feedback": [
+                {"kind": "label_dispute", "owner": "query_gen", "trial_id": "audit_1", "check_ids": ["finish"]},
+            ]}
+        else:
+            candidate.grade_trustworthy = True
+
+    gen._qualify_grade = AsyncMock(side_effect=qualify)
+    monkeypatch.setattr(propose_stage, "propose", propose_calls)
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge_calls)
+    monkeypatch.setattr(run_stage.evidence, "inherit_repair_bank", AsyncMock())
+    monkeypatch.setattr(run_stage.evolve, "repaired_witness", lambda *_args: True)
+
+    final_task = asyncio.run(QueryGen._repair_grade_contract(gen, context, task))
+    assert propose_calls.await_count == 1
+    assert qualify_modes == [True, True]
+    assert final_task.grade_trustworthy is True
+
+
+def test_repair_feedback_preserves_captured_facts_without_reusing_postwrite_state_as_opening():
+    calls = [
+        ("Env_read", {"name": "Alice"}, False, '{"id":"A","done":false}'),
+        ("Env_mark", {"name": "Alice"}, True, '{"id":"A","done":true}'),
+        ("Env_read", {"name": "Alice"}, False, '{"id":"A","done":true}'),
+    ]
+    trajectory = []
+    for name, arguments, changed, result in calls:
+        trajectory.extend([
+            {"role": "assistant", "tools": [{"name": name, "arguments": arguments, "state_changed": changed}]},
+            {"role": "tool", "tools": [{"name": name, "result": result}]},
+        ])
+    task = Task(query="Mark Alice done.", spec=_design(), reference=Attempt(
+        trajectory=trajectory, final_state={"Env": {"done": True}}))
+    frozen = deepcopy(task)
+    feedback = propose_stage.proposal_feedback(task, "The binding names the wrong record")
+    facts = json.loads(feedback.split("# Captured reference facts\n", 1)[1])
+    assert [fact["scope"] for fact in facts["facts"]] == ["opening_read", "captured_execution", "captured_execution"]
+    assert facts["facts"][0]["arguments"] == {"name": "Alice"}
+    assert facts["facts"][0]["result"] == calls[0][3]
+    assert task == frozen
+    task.reference.trajectory[1]["tools"][0]["result"] = '{"id":"B","done":false}'
+    assert propose_stage._repair_facts(task)["capture_sha256"] != facts["capture_sha256"]
+
+
+def test_repair_facts_omit_oversized_results_instead_of_fabricating_truncated_evidence():
+    task = Task(reference=Attempt(trajectory=[
+        {"call_id": 0, "name": "Env_large", "arguments": {}, "result": "x" * 1000, "state_changed": False},
+        {"call_id": 2, "name": "Env_small", "arguments": {}, "result": "exact", "state_changed": False},
+    ]))
+    facts = propose_stage._repair_facts(task, max_chars=220)
+    assert facts["omitted"] == [{"event_index": 0, "call_id": 0, "name": "Env_large"}]
+    assert [(fact["name"], fact["result"], fact["scope"]) for fact in facts["facts"]] == [
+        ("Env_small", "exact", "opening_read")]
+
+
+@pytest.mark.parametrize("authored,expected", [
+    ("Mark Alice done.", "Mark Alice done.\n\nPublic input:\n  Use 54 miles, not 687.\n"),
+    ("  Use 54 miles, not 687.\n", "  Use 54 miles, not 687.\n"),
+    ("Message:\n  Use 54 miles, not 687.\nKeep the history.",
+     "Message:\n  Use 54 miles, not 687.\nKeep the history."),
+    ("Mark Alice done.\n\nPublic input:\n  Use 54 miles, not 687.\n",
+     "Mark Alice done.\n\nPublic input:\n  Use 54 miles, not 687.\n"),
+    ("The caller mentioned 54 miles; mark Alice done.",
+     "The caller mentioned 54 miles; mark Alice done.\n\nPublic input:\n  Use 54 miles, not 687.\n"),
+    ("Use 54 miles, not 687.", "Use 54 miles, not 687.\n\nPublic input:\n  Use 54 miles, not 687.\n"),
+])
+def test_public_input_preserves_exact_message_without_duplicating_an_inline_copy(authored, expected):
+    literal = "  Use 54 miles, not 687.\n"
+    assert propose_stage._with_public_input(authored, literal) == expected
+    assert propose_stage._with_public_input(expected, literal) == expected
+    assert propose_stage._with_public_input(authored, "") == authored
+
+
+@pytest.mark.parametrize("placement", ["omitted", "appendix", "inline"])
+def test_propose_preserves_literal_public_input_before_citation_validation_and_reference_handoff(monkeypatch, placement):
+    literal = "  The signed correction names Alice, not Alicia.\nKeep the supplied identity exactly.\t\n"
+    appendix = "\n\nPublic input:\n" + literal
+    context = QueryGenContext(config=None, id="literal-public-input", scenarios=[Scenario(
+        narrative="Private planning context is not an additional user instruction",
+        start_time="2026-01-01T00:00:00",
+        state={"Env": {"records": {"a": {"name": "Alice", "done": False}}}},
+        phases=[Phase(id="phase", event=Event(description="The caller supplied a correction", public_input=literal))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    context.start_turn()
+    opening = deepcopy(context.current_turn.init_state)
+    packet = _bound_proposal()
+    expected = packet["task"]["request"] + appendix
+    if placement == "appendix":
+        packet["task"]["request"] = expected
+    elif placement == "inline":
+        expected = "Message:\n" + literal + "\n" + packet["task"]["request"]
+        packet["task"]["request"] = expected
+    # This public citation exists only in the host-supplied appendix, never private Design prose.
+    packet["evidence"]["finish"]["binding"]["assertions"][0]["sources"].append({
+        "kind": "request", "quote": "The signed correction names Alice, not Alicia.",
+    })
+    trajectory = [{"role": "assistant", "tools": [{"name": "Env_mark", "arguments": {"name": "Alice"}}]},
+                  {"role": "assistant", "content": json.dumps(packet)}]
+    loop = AsyncMock(return_value=(trajectory, {}, "assistant_final", {}))
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    handed_off = []
+
+    def permissions(gen, context, proposal, sub_id, task):
+        handed_off.append(proposal["task"]["request"])
+        assert proposal["task"]["request"] == expected
+        assert task.construction["original_request"] == expected
+        return Attempt(termination_reason="assistant_final", final_state=deepcopy(opening))
+
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", permissions)
+    gen = SimpleNamespace(propose_agent=SimpleNamespace(name="ProposeAgent"),
+                          config=SimpleNamespace(max_plan_calls=3, max_propose_steps=24))
+    task = Task(spec=_design())
+    result = asyncio.run(propose_stage.propose.__wrapped__(gen, context, task, sub_id="proposal"))
+    assert result["task"]["request"] == expected
+    assert result["task"]["request"].count(literal) == 1
+    assert task.construction["original_request"] == expected and handed_off == [expected]
+    prompt = loop.await_args.args[3]
+    assert "# Literal public input for the next request (not persisted world state)\n" + literal in prompt
+    assert context.current_turn.init_state == opening
+
+
+def test_construct_keeps_exact_public_input_through_format_retry_and_task_acceptance(monkeypatch):
+    literal = "  Use Alice's signed correction, not Alicia's draft.\n"
+    appendix = "\n\nPublic input:\n" + literal
+    context = QueryGenContext(config=None, id="public-input-retry", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00",
+        state={"Env": {"records": {"a": {"name": "Alice", "done": False}}}},
+        phases=[Phase(id="phase", event=Event(description="A user message arrived", public_input=literal))],
+    )], assistant_tools=[{"function": {"name": "Env_mark"}}])
+    packet = _bound_proposal()
+    expected = packet["task"]["request"] + appendix
+    packet["evidence"]["finish"]["binding"]["assertions"][0]["sources"].append({
+        "kind": "request", "quote": "Use Alice's signed correction, not Alicia's draft.",
+    })
+    malformed = {**deepcopy(packet), "extra": "format defect"}
+    corrected = deepcopy(packet)
+    corrected["task"]["request"] = expected
+    responses = iter([
+        [{"role": "assistant", "tools": [{"name": "Env_mark", "arguments": {"name": "Alice"}}]},
+         {"role": "assistant", "content": json.dumps(malformed)}],
+        [{"role": "assistant", "content": json.dumps(corrected)}],
+    ])
+    prompts = []
+
+    async def loop(gen, context, agent, prompt, *, sub_id, **kwargs):
+        gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
+        prompts.append(kwargs["reset_note"])
+        return next(responses), {}, "assistant_final", {}
+
+    def permissions(gen, context, proposal, sub_id, task):
+        assert proposal["task"]["request"] == task.construction["original_request"] == expected
+        return Attempt(termination_reason="assistant_final", final_state={
+            "Env": {"records": {"a": {"name": "Alice", "done": True}}}})
+
+    async def judge(gen, context, task):
+        assert task.query == task.construction["original_request"] == expected
+        assert task.query.count(appendix) == 1
+        return {"accepted": True}
+
+    monkeypatch.setattr(propose_stage, "propose", propose_stage.propose.__wrapped__)
+    monkeypatch.setattr(propose_stage, "run_public_tool_loop", loop)
+    monkeypatch.setattr(propose_stage, "_validate_reference_permissions", permissions)
+    monkeypatch.setattr(execute_stage, "execute_plan", Mock(side_effect=AssertionError("Reference is already captured")))
+    monkeypatch.setattr(execute_stage, "crashed_call", lambda _task: "")
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *_args: [])
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    gen = SimpleNamespace(config=SimpleNamespace(max_designs=1, max_repairs=0, max_plan_calls=3, max_propose_steps=24),
+                          context_manager=GenContextManager(), propose_agent=SimpleNamespace(name="ProposeAgent"),
+                          logger=SimpleNamespace(logger=logging.getLogger("public-input-retry")))
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    task = asyncio.run(QueryGen.construct_task(gen, context, spec=_design()))
+    assert task is context.current_turn.best_task and task.validity_status == "valid"
+    assert task.query == task.construction["original_request"] == expected
+    assert len(prompts) == 2 and "Format/binding fix only" in prompts[1]
+    assert len(context.current_turn.tasks) == 1
+
+
+@pytest.mark.parametrize("source_contains_reply", [False, True])
+@pytest.mark.parametrize("fixed_child", [False, True])
+def test_immutable_reply_failure_stops_without_erasing_input_or_discarding_a_parent(
+        monkeypatch, source_contains_reply, fixed_child):
+    reply_duty = "Tell me the issued reference."
+    public_input = reply_duty if source_contains_reply else "Mark Alice done."
+    context = QueryGenContext(config=None, id="immutable-reply", scenarios=[Scenario(
+        start_time="2026-01-01T00:00:00", state={"Env": {"records": {}}},
+        phases=[Phase(id="phase", event=Event(description="New input", public_input=public_input))],
+    )])
+    turn = context.start_turn()
+    parent = Task(spec=_design(), query="An already accepted parent.")
+    if fixed_child:
+        turn.tasks.append(parent)
+        turn.best_task = parent
+    gen = SimpleNamespace(config=SimpleNamespace(max_designs=2, max_repairs=0),
+        logger=SimpleNamespace(logger=logging.getLogger("immutable-reply")),
+        design_agent=SimpleNamespace(name="DesignAgent"), propose_agent=SimpleNamespace(name="ProposeAgent"),
+        _discard_turn=Mock())
+    gen._reject = lambda *args: QueryGen._reject(gen, *args)
+    monkeypatch.setattr(design_stage, "design", AsyncMock(side_effect=lambda *args, **kwargs: _design()))
+    proposal = _proposal()
+    proposal["task"]["request"] = "Mark Alice done.\n" + reply_duty
+    monkeypatch.setattr(propose_stage, "propose", AsyncMock(return_value=proposal))
+    monkeypatch.setattr(execute_stage, "execute_plan", lambda *args: Attempt(termination_reason="assistant_final"))
+    monkeypatch.setattr(execute_stage, "crashed_call", lambda *args: "")
+    monkeypatch.setattr(execute_stage, "underived_identifiers", lambda *args: [])
+
+    async def judge(gen, context, task):
+        task.construction["judges"] = {"review": {"items": {"clauses": [
+            {"sentence": 1, "evidence_modes": ["state"]},
+            {"sentence": 2, "evidence_modes": ["reply"]},
+        ]}}}
+        return {"accepted": False, "route": "design", "reason": "defect", "feedback": [{
+            "owner": "design", "reason": "unsupported_contract", "evidence": reply_duty,
+        }]}
+
+    monkeypatch.setattr(execute_stage, "judge_candidate", judge)
+    result = asyncio.run(QueryGen.construct_task(gen, context, spec=_design() if fixed_child else None))
+    assert result is None and context.current_scenario.pending_phases[0].event.public_input == public_input
+    attempts = [task for task in turn.tasks if task is not parent]
+    assert len(attempts) == (1 if source_contains_reply or fixed_child else 2)
+    assert all(task.validity_status == "defect" and reply_duty in task.validity_evidence for task in attempts)
+    if fixed_child:
+        assert turn.best_task is parent
+        gen._discard_turn.assert_not_called()
+    else:
+        expected_reason = "unsupported_public_input" if source_contains_reply else "construction_budget_exhausted"
+        assert gen._discard_turn.call_args.args[2] == expected_reason

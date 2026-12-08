@@ -10,17 +10,29 @@ from src.gen.evidence import current_time_note
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
 from src.gen.query_gen.prompts import REFERENCE_ASSISTANT_PROMPT as INSTRUCTION
-from src.gen.query_gen.complexity import difficulty_level, reference_profile
+from src.gen.query_gen.complexity import workload_level, reference_profile
 from src.gen.query_gen.execute import probe_outcome
+from src.gen.task_quality import quality_acceptance, review_quality_metrics
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME, ToolManager
 from src.utils.data_root import portable_path, resolve_data_path
-from src.utils.hashing import sha256_text
+from src.utils.hashing import sha256_json, sha256_text
 from src.utils.run_metadata import atomic_write
 from src.utils.parser import to_JSON
 from src.utils.tool_result import MALFORMED_CALL
 from src.utils.query_sample import (
     is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
 )
+
+
+_QUARANTINE = json.loads(Path(__file__).with_name("grade_quarantine.json").read_text(encoding="utf-8"))
+_QUARANTINED_SOURCES = frozenset(record["grade_fcn_sha256"] for record in _QUARANTINE["sources"])
+_QUARANTINED_REFERENCES = frozenset(record["reference_sha256"] for record in _QUARANTINE["references"])
+
+
+def _quarantined_reference(reference: dict) -> bool:
+    return isinstance(reference, dict) and sha256_json({
+        key: reference.get(key) for key in ("trajectory", "final_state")
+    }) in _QUARANTINED_REFERENCES
 
 
 def _sample_tool_manager(sample: dict, tool_manager=None, *, frozen: bool = False):
@@ -146,7 +158,7 @@ def _task_and_attempts(
     require_trust: bool,
     reject=lambda reason: None,
 ) -> tuple[dict, list[dict]] | None:
-    """Require current qualification for RL; retain judged-reference selection for SFT."""
+    """Require qualification for RL; keep SFT references free of known unresolved waivers."""
     task = turn.get("best_task")
     if not isinstance(task, dict):
         reject("no_task")
@@ -166,6 +178,17 @@ def _task_and_attempts(
     ):
         reject("invalid_reference")
         return None
+    if _quarantined_reference(reference):
+        reject("reference_quality_exclusion")
+        return None
+    if not require_trust:
+        acceptance = quality_acceptance(task.get("construction"))
+        if acceptance["status"] == "waived":
+            reject("quality_waiver:" + ",".join(acceptance["reasons"]))
+            return None
+    if require_trust and sha256_text(task["grade_fcn"]) in _QUARANTINED_SOURCES:
+        reject("source_exclusion")
+        return None
     if require_trust:
         if problem := qualification_problem(task):
             reject(problem)
@@ -181,7 +204,7 @@ class ExportLog:
 
     def __init__(self, *, source_exclusions: set[str] | None = None, task_exclusions=None):
         self.counts, self.excluded = Counter(), []
-        self.source_exclusions = frozenset(source_exclusions or ())
+        self.source_exclusions = _QUARANTINED_SOURCES | frozenset(source_exclusions or ())
         self.task_exclusions = dict(task_exclusions or {})
 
     def reject(self, sample: dict, turn: dict, reason: str) -> None:
@@ -205,11 +228,11 @@ class ExportLog:
             identity, phase = record.get("lifecycle_id"), record.get("phase")
             if not isinstance(identity, str) or not identity or not isinstance(phase, str) or not phase:
                 raise ValueError("Task exclusions require lifecycle_id and phase")
-            digest = record.get("grade_fcn_sha256")
-            if digest is not None and (not isinstance(digest, str) or len(digest) != 64
-                                      or any(c not in "0123456789abcdef" for c in digest)):
-                raise ValueError("Task exclusion hashes must be lowercase SHA256 identities")
-            tasks[(identity, phase)] = digest
+            digest, input_digest = record.get("grade_fcn_sha256"), record.get("input_sha256")
+            if any(not isinstance(value, str) or len(value) != 64
+                   or any(c not in "0123456789abcdef" for c in value) for value in (digest, input_digest)):
+                raise ValueError("Task exclusions require current grader and frozen input SHA256 identities; regenerate older reports")
+            tasks[(identity, phase)] = (digest, input_digest)
         return cls(source_exclusions=sources, task_exclusions=tasks)
 
 
@@ -221,6 +244,8 @@ def _task_folder(sample: dict) -> str | None:
 def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log: ExportLog | None = None) -> list:
     """Each committed turn's selected task, with the history of earlier committed turns."""
     result = []
+    unsafe_history = False
+    waived_history = False
     builtin = {name.lower() for name in BUILTIN_ENVS | set(getattr(tool_manager, "builtin_servers", ()))}
     for turn, phases in turns_with_phases(sample):
         if log is not None:
@@ -228,15 +253,44 @@ def _training_turns(sample: dict, *, require_trust: bool, tool_manager=None, log
         selected = selected_task_turn(sample, turn)
         reject = (lambda reason: log.reject(sample, turn, reason)) if log is not None else (lambda reason: None)
         admitted = _task_and_attempts(turn, require_trust=require_trust, reject=reject)
+        reference = (turn.get("best_task") or {}).get("reference") or {}
+        unsafe_history |= _quarantined_reference(reference)
+        if unsafe_history and admitted is not None:
+            reject("reference_history_exclusion")
+            admitted = None
+        if not require_trust:
+            acceptance = quality_acceptance((turn.get("best_task") or {}).get("construction"))
+            if log is not None:
+                log.counts[f"quality_acceptance_{acceptance['status']}"] += 1
+            if waived_history and admitted is not None:
+                reject("quality_history_exclusion")
+                admitted = None
+            # A masked prior reference is still in the SFT prompt. Do not silently keep it,
+            # or drop its context and pretend a later history-dependent task is unchanged.
+            waived_history |= (acceptance["status"] == "waived" and isinstance(reference, dict)
+                               and bool(reference.get("trajectory")))
         if admitted is not None and require_trust and log is not None:
             source = admitted[0]["construction"]["qualification"]["grade_fcn_sha256"]
             if source in log.source_exclusions:
                 reject("source_exclusion")
                 admitted = None
             task_key = (sample.get("id"), turn.get("phase"))
-            if task_key in log.task_exclusions and log.task_exclusions[task_key] in {None, source}:
-                reject("task_quality_exclusion")
-                admitted = None
+            exclusion = log.task_exclusions.get(task_key)
+            if exclusion is not None and exclusion[0] == source:
+                registry = Path(sample.get("environment_config_path") or "")
+                if registry.name == LIFECYCLE:
+                    from src.grade.scanner import _files, _hash, scan_task_phases
+
+                    phase = scan_task_phases([registry.parent / turn["phase"]])[-1]
+                    frozen = load_query_sample(phase.folder)
+                    effective = {item["phase"]: (item, unlocked_envs(ladder, item, item.get("init_state") or {}))
+                                 for item, ladder in turns_with_phases(sample)}
+                    matches = all(effective.get(item["phase"]) == (
+                        item, unlocked_envs(ladder, item, item.get("init_state") or {}))
+                        for item, ladder in turns_with_phases(frozen))
+                    if matches and _hash(_files(phase, diagnostics=True)) == exclusion[1]:
+                        reject("task_quality_exclusion")
+                        admitted = None
         task = turn.get("best_task") or {}
         reference = task.get("reference")
         reference = reference if isinstance(reference, dict) else {}
@@ -323,22 +377,30 @@ def split_raw_data(samples: list, train_val_split_ratio: float = 1.0):
 def _task_metrics(task: dict, reference: dict) -> dict:
     """Per-task construction metrics carried into RL rows for filtering and curricula."""
     construction = task.get("construction") or {}
+    review = (construction.get("judges") or {}).get("review") or {}
+    items = review.get("items") or {}
+    quality = review_quality_metrics(items)
     return {
         "grade_score": float(reference.get("grade_score") or 0.0),
         "solver_probe": probe_outcome(construction.get("solver_probe")),
+        "quality_status": quality["attribution_status"],
+        **({"quality": quality} if quality["attribution_status"] != "unknown" else {}),
+        "quality_acceptance": quality_acceptance(construction),
+        **({"difficulty_profile": construction["difficulty_profile"]}
+           if isinstance(construction.get("difficulty_profile"), dict) else {}),
         **({"assessments": [{key: value for key, value in run.items() if key != "trials"}
                             for run in construction["assessments"]]} if construction.get("assessments") else {}),
     }
 
 
 def _task_difficulty(task: dict, reference: dict) -> dict:
-    """One difficulty label for curricula, from the work the judged reference does."""
+    """Uncalibrated structural workload; unknown effects stay unassessed, not easy."""
     trajectory = reference.get("trajectory") or []
     profile = reference_profile(trajectory)
     raw_checks = (task.get("spec") or {}).get("checks") or []
     checks = len(raw_checks)
     return {
-        "level": difficulty_level(profile, raw_checks), "source": "structure", **profile, "checks": checks,
+        "level": workload_level(profile, raw_checks), **profile, "checks": checks,
         "reference_calls": len(_gold_tool_calls(trajectory)),
         "levers": [lever.get("lever") for lever in (task.get("spec") or {}).get("levers") or []],
     }
@@ -504,7 +566,7 @@ def _slime_rows(sample, tool_manager, log, training_turns):
 
 
 def convert_to_swift_format(
-        sample: dict, tool_manager: ToolManager,
+        sample: dict, tool_manager: ToolManager, *, log: ExportLog | None = None,
     ) -> list:
     """MS-Swift Agent SFT Format (https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#agent-format)"""
     def _format_tool_response(tr: dict) -> str:
@@ -602,7 +664,8 @@ def convert_to_swift_format(
 
     rows = []
     history = []
-    for turn, phases, exportable in _training_turns(sample, require_trust=False, tool_manager=tool_manager):
+    history_quality = []
+    for turn, phases, exportable in _training_turns(sample, require_trust=False, tool_manager=tool_manager, log=log):
         # Tools must match the toolset the turn's gold trace actually ran under
         unlocked = unlocked_envs(phases, turn, turn.get("init_state") or {})
         tools = json.dumps(tool_manager.filter_tools(unlocked or sample["envs"]), ensure_ascii=False)
@@ -618,7 +681,13 @@ def convert_to_swift_format(
                 )
                 rows.append({
                     "messages": messages, "tools": tools,
+                    "metadata": {
+                        "quality_acceptance": quality_acceptance(task.get("construction")),
+                        "history_quality_acceptance": list(history_quality),
+                    },
                 })
+                if log is not None:
+                    log.counts["exported"] += 1
 
         # Add best attempt messages to history
         best_task = turn.get("best_task") or {}
@@ -627,6 +696,10 @@ def convert_to_swift_format(
             history.extend(_trajectory_to_swift_messages(
                 trajectory=reference["trajectory"], think=False, loss=False,
             ))
+            history_quality.append({
+                "phase_id": (best_task.get("covered") or [None])[0],
+                **quality_acceptance(best_task.get("construction")),
+            })
     return rows
 
 
@@ -657,6 +730,7 @@ def convert_to_swift_data(
     environment_config_path: str | None = None,
     shuffle: bool = False,
     seed: int = 42,
+    log: ExportLog | None = None,
 ) -> list:
     """Convert a split to MS-Swift agent-format SFT rows, write them as JSONL, and return them."""
     tool_manager = (
@@ -670,7 +744,7 @@ def convert_to_swift_data(
             manager = None
             try:
                 manager = _sample_tool_manager(sample, tool_manager)
-                rows.extend(convert_to_swift_format(sample, manager))
+                rows.extend(convert_to_swift_format(sample, manager, **({"log": log} if log is not None else {})))
             except Exception as e:
                 print(f"⚠️ Swift SFT conversion error ({path}): {e}")
             finally:
@@ -812,7 +886,9 @@ def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
         "files": {str(file): {"kind": kind, "split": split, "rows": len(rows), "sha256": _file_sha256(file)}
                   for kind, split, file, rows in outputs},
         "filters": {kind: dict(sorted(log.counts.items())) for kind, log in logs.items()},
-        "excluded": first.excluded if first else [], # Every RL format applies the same filters
+        "excluded": first.excluded if first else [], # Retained for older manifest readers.
+        "excluded_by_format": {kind: log.excluded for kind, log in logs.items()},
+        "sft_quality_policy": "exclude_known_waivers_and_their_history; retain_explicitly_unknown_legacy",
         "source_exclusions": sorted(first.source_exclusions) if first else [],
     }
     path = Path(path)
@@ -840,7 +916,7 @@ def parse_args():
     parser.add_argument("--manifest_path", type=str, default=None,
                         help="Where to write manifest.json; default: next to the first output file.")
     parser.add_argument("--source_exclusions_path", type=str, default=None,
-                        help="Source-bound quarantine JSON (sources[].grade_fcn_sha256) for RL only.")
+                        help="Additional source-bound RL quarantine JSON; bundled audited exclusions always apply.")
     parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
@@ -887,9 +963,10 @@ def main():
             print_stats(args.slime_output_val_path, val, val_rows)
 
     if args.swift_sft_output_path:
+        logs["sft"] = ExportLog()
         swift_rows = convert_to_swift_data(
             samples, args.swift_sft_output_path, args.environment_config_path,
-            shuffle=args.shuffle, seed=args.seed,
+            shuffle=args.shuffle, seed=args.seed, log=logs["sft"],
         )
         print_stats(args.swift_sft_output_path, samples, swift_rows)
         outputs.append(("sft", "all", args.swift_sft_output_path, swift_rows))

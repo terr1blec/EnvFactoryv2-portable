@@ -429,7 +429,7 @@ class EnvGenContext:
 
 
 class EnvGen(EnvEvolution, Gen):
-    revision_only = False # Instances from for_evolution() support private revisions for both evolution and repair.
+    revision_only = False # Instances from for_evolution() only critique and revise shared environments.
     def __init__(self, config: EnvGenConfig, *, revision_only: bool = False):
         self.revision_only = revision_only
         self.tool_manager = None if revision_only else ToolManager(check_determinism=False)
@@ -495,7 +495,7 @@ class EnvGen(EnvEvolution, Gen):
                 instructions=get_agent_judge_instructions,
             )
 
-    def _replay_prior_judge(self, env_name: str, state: dict, prior_ledger: list, excluded: set) -> tuple[set, str]:
+    def _replay_prior_judge(self, env_name: str, state: dict, prior_ledger: list) -> tuple[set, str]:
         """Replay previous judge calls on the new code in an isolated client to avoid redundant rejudge turns."""
         if not hasattr(self.tool_manager, "get_or_create_client") or not hasattr(self.tool_manager, "call_tool"):
             return set(), ""
@@ -520,7 +520,7 @@ class EnvGen(EnvEvolution, Gen):
                 new_outcome = _tool_outcome(result)
                 if new_outcome == "success":
                     succeeded += 1
-                    if tool != ADVANCE_TIME and tool not in excluded:
+                    if tool != ADVANCE_TIME:
                         replayed_ok.add(tool)
                 if new_outcome != entry.get("outcome"):
                     changed.append(f"{tool}: {entry.get('outcome')} -> {new_outcome} ({str(result)[:120]})")
@@ -632,7 +632,7 @@ class EnvGen(EnvEvolution, Gen):
         pre_verified_replayed, replay_summary = set(), ""
         if context.verdict and context.verdict.tool_ledger:
             pre_verified_replayed, replay_summary = await self._checks(
-                self._replay_prior_judge, context.env_name, state, context.verdict.tool_ledger, set(),
+                self._replay_prior_judge, context.env_name, state, context.verdict.tool_ledger,
             )
         pre_verified_tools = pre_verified_reads | pre_verified_replayed
 
@@ -978,24 +978,28 @@ class EnvGen(EnvEvolution, Gen):
         tool_names = [tool["name"] for tool in tools]
         assert all(tool_names) and len(tool_names) == len(set(tool_names)), (
             "Sketch tool names must be unique. List each method once after removing its environment prefix.")
-        from src.utils.agent_tools import validate_sketch_tool_entry
-        tool_errors = []
         for tool in tools:
-            errors = validate_sketch_tool_entry(tool)
-            tool_errors.extend(errors)
-            if not errors:
-                for parameter in tool.get("parameters", []):
-                    label = f"{tool['name']}.{parameter['name']}"
-                    if "default" in parameter and wire_type_conflict(parameter["default"], parameter):
-                        tool_errors.append(
-                            f"{label} default must match its declared JSON type and nullable semantics."
-                        )
-        assert not tool_errors, (
-            "Invalid tool schema in <sketch>:\n- " + "\n- ".join(tool_errors)
-            + ("\nCall save_draft_items to overwrite the affected tool(s) (or include the corrected tool objects "
-               "inline in <sketch>) and reissue BOTH <sketch> and <guidelines>."
-               if context.draft_parts is not None else "")
-        )
+            assert type(tool.get("writes")) is bool, f"{tool['name']} must declare a boolean writes."
+            assert isinstance(tool.get("outputs", []), list), f"{tool['name']} outputs must be an array."
+            parameters = tool.get("parameters", [])
+            assert isinstance(parameters, list), f"{tool['name']} parameters must be an array."
+            names = [p.get("name") for p in parameters if isinstance(p, dict)]
+            assert len(names) == len(parameters) and all(isinstance(n, str) and n for n in names), (
+                f"{tool['name']} parameters need non-empty names."
+            )
+            assert len(names) == len(set(names)), f"{tool['name']} parameter names must be unique."
+            for parameter in parameters:
+                label = f"{tool['name']}.{parameter['name']}"
+                assert type(parameter.get("required")) is bool, f"{label} must declare a boolean required."
+                assert isinstance(parameter.get("type"), str) and parameter["type"] in {
+                    "string", "integer", "number", "boolean", "array", "object"}, (
+                    f"{label} must use a JSON Schema type."
+                )
+                assert "nullable" not in parameter or type(parameter["nullable"]) is bool, f"{label} nullable must be boolean."
+                assert not parameter["required"] or "default" not in parameter, f"{label} is required; omit default."
+                assert "default" not in parameter or not wire_type_conflict(parameter["default"], parameter), (
+                    f"{label} default must match its declared JSON type and nullable semantics."
+                )
         from .instructions import draft_tool_limit
         tool_limit = draft_tool_limit(self.config, name)
         assert len(tools) <= tool_limit, (

@@ -1,0 +1,1935 @@
+{
+  "name": "MillworkDetail",
+  "description": "MillworkDetail is the Kalispell shop-drawing and field-measurement studio console inside the CedarWorks 2026 network. The principal receives CedarWorks Millwork field-measurement requests, records site readings and dimension conflicts, issues versioned measurement reports and drawing sets, and records relayed architect submittal reviews for the Glacier Ridge Lodge renovation.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "StudioProfile",
+      "role": "Holds MillworkDetail's own party profile and contact block used on measurement reports and drawing-set covers.",
+      "visibility": "direct",
+      "lifecycle": "Preloaded at opening and read by get_project_reference; no workflow creates, edits, or withdraws it.",
+      "fields": [
+        {
+          "name": "party_id",
+          "type": "string",
+          "description": "Fixed party identifier MDT-032 for MillworkDetail."
+        },
+        {
+          "name": "studio_name",
+          "type": "string",
+          "description": "Legal display name MillworkDetail."
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "description": "Studio address 135 Depot Street, Kalispell, MT 59901."
+        },
+        {
+          "name": "principal_name",
+          "type": "string",
+          "description": "Name of the signed-in principal used in the set cover contact block; local simulator profile value."
+        },
+        {
+          "name": "contact_email",
+          "type": "string",
+          "description": "Studio contact email used on issued set covers; local simulator profile value."
+        },
+        {
+          "name": "timezone",
+          "type": "string",
+          "description": "IANA time zone America/Denver used to interpret visit and sheet dates."
+        }
+      ]
+    },
+    {
+      "name": "ProjectReference",
+      "role": "Read-only shared account, opportunity, site, facility and party lookup used to identify the case and validate inbound requests.",
+      "visibility": "direct",
+      "lifecycle": "Preloaded at opening and read by get_project_reference; never edited by this member.",
+      "fields": [
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Shared account identifier CW-0142 for Glacier Ridge Lodge."
+        },
+        {
+          "name": "account_name",
+          "type": "string",
+          "description": "Display name Glacier Ridge Lodge."
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "Shared opportunity identifier OPP-2026-0017 for the public-spaces renovation."
+        },
+        {
+          "name": "opportunity_name",
+          "type": "string",
+          "description": "Display name Glacier Ridge Lodge Public Spaces Renovation."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Project site 2450 Big Mountain Road, Whitefish, MT 59937."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Manufacturer facility CWM-KAL-01, the requesting mill facility."
+        },
+        {
+          "name": "facility_name",
+          "type": "string",
+          "description": "Display name CedarWorks Millwork - Kalispell."
+        },
+        {
+          "name": "parties",
+          "type": "array",
+          "description": "Array of party records with party_id, party_name and role for CWM-001, NRG-004, GDS-014, HWB-021 and ALP-009; used for set-cover contact blocks and authority checks."
+        }
+      ]
+    },
+    {
+      "name": "FinishSchedule",
+      "role": "Read-only architect-issued finish schedule whose callout lines the drawing set must copy verbatim.",
+      "visibility": "direct",
+      "lifecycle": "Preloaded at opening and read by get_project_reference; create_drawing_set_draft and issue_drawing_set copy its lines and validate approved_finish_code against them. GlacierDesignStudio is the authority; MillworkDetail never changes it.",
+      "fields": [
+        {
+          "name": "finish_schedule_ref",
+          "type": "string",
+          "description": "Architect schedule reference FS-2026-03."
+        },
+        {
+          "name": "finish_code",
+          "type": "string",
+          "description": "Primary finish lookup code CW-WHITE-OAK-03."
+        },
+        {
+          "name": "lines",
+          "type": "array",
+          "description": "Verbatim finish callout lines from FS-2026-03; currently one line, CW-WHITE-OAK-03."
+        },
+        {
+          "name": "authority_party_id",
+          "type": "string",
+          "description": "Party ID GDS-014, Glacier Design Studio, authority for the finish schedule."
+        }
+      ]
+    },
+    {
+      "name": "FieldMeasurementRequest",
+      "role": "Versioned inbound request from CedarWorks Millwork that gates measurement and drawing-set work for a sold job.",
+      "visibility": "direct",
+      "lifecycle": "Created only by receive_field_measurement_request. A higher version supersedes the prior; a WITHDRAWN version is terminal. create_measurement_draft, revise_measurement_report and issue_drawing_set require a current ISSUED request.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Business identifier for the request, format FMR-2026-####."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; currentness is the highest version for the request_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately preceding version, or null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN. Only ISSUED gates new work."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Shared account CW-0142."
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "Shared opportunity OPP-2026-0017."
+        },
+        {
+          "name": "site_address",
+          "type": "string",
+          "description": "Project site 2450 Big Mountain Road, Whitefish, MT 59937."
+        },
+        {
+          "name": "purchase_order_id",
+          "type": "string",
+          "description": "GC purchase-order ID the request rests on."
+        },
+        {
+          "name": "purchase_order_version",
+          "type": "integer",
+          "description": "Version of the purchase order the request rests on."
+        },
+        {
+          "name": "finish_schedule_ref",
+          "type": "string",
+          "description": "Finish schedule FS-2026-03 the sheets must call out."
+        },
+        {
+          "name": "facility_id",
+          "type": "string",
+          "description": "Requesting mill facility CWM-KAL-01."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "Timezone-aware instant the mill requested measurement."
+        }
+      ]
+    },
+    {
+      "name": "MeasurementDraft",
+      "role": "Local unsent workbench holding visit facts and readings before a measurement report version is issued.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_measurement_draft or revise_measurement_report; updated by update_measurement_draft, add/correct/remove reading; discarded by discard_draft; consumed and deleted by issue_measurement_report. It has no wire version and consumes no FM ID.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier, format MD-####."
+        },
+        {
+          "name": "source_report_id",
+          "type": "string",
+          "description": "For a revision draft, the existing measurement_report_id being revised; null for a new report."
+        },
+        {
+          "name": "source_report_version",
+          "type": "integer",
+          "description": "For a revision draft, the current issued version being revised; null for a new report."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Field-measurement request business ID the draft cites."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Current ISSUED request version the draft cites; updateable before issue."
+        },
+        {
+          "name": "visit_date",
+          "type": "string",
+          "description": "America/Denver calendar date of the site visit."
+        },
+        {
+          "name": "conflict_tolerance_inches",
+          "type": "number",
+          "description": "Studio-local absorber threshold in decimal inches, 0.00 to 12.00 at two decimals; not an AWI tolerance."
+        },
+        {
+          "name": "readings",
+          "type": "array",
+          "description": "Array of readings; each object has reading_id, opening_id, location, drawn_inches, measured_inches, difference_inches, is_conflict and note. difference_inches is measured minus drawn to two decimals; note is empty for non-conflicts and non-empty for conflicts."
+        },
+        {
+          "name": "dimension_conflict_count",
+          "type": "integer",
+          "description": "Derived count of readings whose absolute difference exceeds conflict_tolerance_inches."
+        },
+        {
+          "name": "conflict_notes",
+          "type": "string",
+          "description": "Derived summary of conflict readings in reading order; empty string exactly when dimension_conflict_count is 0."
+        }
+      ]
+    },
+    {
+      "name": "MeasurementReport",
+      "role": "Issued versioned measurement evidence exported to CedarWorks Millwork and used as the basis for drawing sets.",
+      "visibility": "direct",
+      "lifecycle": "Created by issue_measurement_report; superseded by a higher version; terminal WITHDRAWN version created by withdraw_measurement_report. list_measurement_reports and get_case_readiness read it; create_drawing_set_draft and revise_drawing_set consume its current version.",
+      "fields": [
+        {
+          "name": "measurement_report_id",
+          "type": "string",
+          "description": "Business identifier, format FM-2026-####."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; currentness is the highest version for the measurement_report_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately preceding version, or null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN. Only current ISSUED reports authorize a drawing set."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "description": "Field-measurement request business ID relied on."
+        },
+        {
+          "name": "request_version",
+          "type": "integer",
+          "description": "Request version relied on."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Shared account CW-0142."
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "Shared opportunity OPP-2026-0017."
+        },
+        {
+          "name": "visit_date",
+          "type": "string",
+          "description": "America/Denver calendar date of the site visit."
+        },
+        {
+          "name": "conflict_tolerance_inches",
+          "type": "number",
+          "description": "Studio-local absorber threshold used for this report version, in decimal inches to two decimals."
+        },
+        {
+          "name": "readings",
+          "type": "array",
+          "description": "Array of measured-vs-drawn readings with reading_id, opening_id, location, drawn_inches, measured_inches, difference_inches, is_conflict and note."
+        },
+        {
+          "name": "dimension_conflict_count",
+          "type": "integer",
+          "description": "Count of conflict readings in this report version."
+        },
+        {
+          "name": "conflict_notes",
+          "type": "string",
+          "description": "Conflict summary; empty string exactly when dimension_conflict_count is 0."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware instant this version was issued; for a WITHDRAWN version, the withdrawal instant."
+        }
+      ]
+    },
+    {
+      "name": "DrawingSetDraft",
+      "role": "Local unsent drawing-set draft holding the measurement basis, verbatim finish callouts and ordered sheet list before issue.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_drawing_set_draft or revise_drawing_set; sheets set by set_drawing_sheets; discarded by discard_draft; consumed and deleted by issue_drawing_set. It has no wire version and consumes no DS ID.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Local draft identifier, format DD-####."
+        },
+        {
+          "name": "source_drawing_set_id",
+          "type": "string",
+          "description": "For a revision draft, the existing drawing_set_id being revised; null for a new set."
+        },
+        {
+          "name": "source_version",
+          "type": "integer",
+          "description": "For a revision draft, the current issued version being revised; null for a new set."
+        },
+        {
+          "name": "measurement_report_id",
+          "type": "string",
+          "description": "Measurement report business ID this set is drawn from."
+        },
+        {
+          "name": "measurement_report_version",
+          "type": "integer",
+          "description": "Current ISSUED measurement-report version cited by the draft."
+        },
+        {
+          "name": "finish_schedule_ref",
+          "type": "string",
+          "description": "Finish schedule reference FS-2026-03 copied from the measurement request context."
+        },
+        {
+          "name": "finish_callouts",
+          "type": "array",
+          "description": "Verbatim finish callout lines copied from FS-2026-03; caller cannot edit or add finish decisions."
+        },
+        {
+          "name": "sheets",
+          "type": "array",
+          "description": "Ordered sheet list; each object has sheet_number, title, sheet_size and sheet_date. Sheet numbers share a prefix and increase by one in array order."
+        },
+        {
+          "name": "drawing_sheet_count",
+          "type": "integer",
+          "description": "Derived count equal to the number of sheets in the draft."
+        }
+      ]
+    },
+    {
+      "name": "DrawingSet",
+      "role": "Issued versioned shop-drawing set whose sheet count the mill publishes on its submittal and whose review standing determines installation-release readiness.",
+      "visibility": "direct",
+      "lifecycle": "Created by issue_drawing_set; superseded by a higher version; terminal WITHDRAWN version created by withdraw_drawing_set; review standing set by receive_submittal_review_relay. list_drawing_sets and get_case_readiness read it.",
+      "fields": [
+        {
+          "name": "drawing_set_id",
+          "type": "string",
+          "description": "Business identifier, format DS-2026-####."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; currentness is the highest version for the drawing_set_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately preceding version, or null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN. Only a current ISSUED set can be submitted or released."
+        },
+        {
+          "name": "account_id",
+          "type": "string",
+          "description": "Shared account CW-0142."
+        },
+        {
+          "name": "opportunity_id",
+          "type": "string",
+          "description": "Shared opportunity OPP-2026-0017."
+        },
+        {
+          "name": "measurement_report_id",
+          "type": "string",
+          "description": "Measurement report business ID this set was drawn from."
+        },
+        {
+          "name": "measurement_report_version",
+          "type": "integer",
+          "description": "Measurement-report version this set cites."
+        },
+        {
+          "name": "finish_schedule_ref",
+          "type": "string",
+          "description": "Finish schedule FS-2026-03 cited on the set."
+        },
+        {
+          "name": "finish_callouts",
+          "type": "array",
+          "description": "Verbatim finish callout lines copied from FS-2026-03."
+        },
+        {
+          "name": "sheets",
+          "type": "array",
+          "description": "Ordered issued sheet list with sheet_number, title, sheet_size and sheet_date."
+        },
+        {
+          "name": "drawing_sheet_count",
+          "type": "integer",
+          "description": "Number of sheets in this set version; the mill republishes this value on its submittal."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "Timezone-aware instant this version was issued; for a WITHDRAWN version, the withdrawal instant."
+        },
+        {
+          "name": "review_standing",
+          "type": "string",
+          "description": "Derived from the current relay for this exact set version: AWAITING_REVIEW when none or withdrawn, CLOSED_AS_REVIEWED on approved family with resubmittal_required false, REOPENED_FOR_REWORK on REVISE_AND_RESUBMIT, REJECTED or resubmittal_required true. Not a wire field."
+        },
+        {
+          "name": "citable",
+          "type": "boolean",
+          "description": "Derived true only while this is the current ISSUED version, its measurement basis and request are current ISSUED, it has sheets, and review_standing is not REOPENED_FOR_REWORK. Not a wire field."
+        }
+      ]
+    },
+    {
+      "name": "ReviewRelay",
+      "role": "Versioned inbound relay of the architect's submittal review, recorded against the exact drawing-set version it names.",
+      "visibility": "direct",
+      "lifecycle": "Created only by receive_submittal_review_relay. A higher relay version supersedes the prior; a WITHDRAWN version is terminal. The current relay for a set version sets review_standing; list_review_relays and get_case_readiness read it.",
+      "fields": [
+        {
+          "name": "relay_id",
+          "type": "string",
+          "description": "Business identifier for the relay, format RR-2026-####."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Positive integer version; currentness is the highest version for the relay_id."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Immediately preceding version, or null on version 1."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "ISSUED, SUPERSEDED or WITHDRAWN. Only an ISSUED relay affects review standing."
+        },
+        {
+          "name": "review_id",
+          "type": "string",
+          "description": "Architect submittal-review business ID."
+        },
+        {
+          "name": "review_version",
+          "type": "integer",
+          "description": "Architect submittal-review version."
+        },
+        {
+          "name": "submittal_id",
+          "type": "string",
+          "description": "Submittal package business ID reviewed by the architect."
+        },
+        {
+          "name": "submittal_version",
+          "type": "integer",
+          "description": "Submittal package version reviewed by the architect."
+        },
+        {
+          "name": "decision",
+          "type": "string",
+          "description": "APPROVED, APPROVED_AS_NOTED, REVISE_AND_RESUBMIT or REJECTED."
+        },
+        {
+          "name": "resubmittal_required",
+          "type": "boolean",
+          "description": "True when the architect requires a corrected resubmittal; closure requires false."
+        },
+        {
+          "name": "approved_finish_code",
+          "type": "string",
+          "description": "Finish code approved by the architect; non-null only for APPROVED or APPROVED_AS_NOTED and must match an FS-2026-03 line; null otherwise."
+        },
+        {
+          "name": "comments",
+          "type": "string",
+          "description": "Architect comments relayed by the mill; null when no text."
+        },
+        {
+          "name": "drawing_set_id",
+          "type": "string",
+          "description": "Drawing-set business ID the relay applies to."
+        },
+        {
+          "name": "drawing_set_version",
+          "type": "integer",
+          "description": "Exact drawing-set version the relay applies to."
+        },
+        {
+          "name": "relayed_at",
+          "type": "string",
+          "description": "Timezone-aware instant the mill relayed the review."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_measurement_reading",
+      "goal": "Adds one opening or run reading to an unsent measurement draft and derives its difference and conflict classification.",
+      "behavior": "Requires the draft. opening_id must be unique in the draft; location non-empty; drawn_inches and measured_inches positive decimal inches to two decimals within 0.01 to 1200.00. Computes difference_inches as measured minus drawn to two decimals and is_conflict when the absolute difference exceeds the draft tolerance. A conflict requires a non-empty note; a non-conflict requires an empty note. Recomputes dimension_conflict_count and conflict_notes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement draft ID.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opening or run identifier unique within the draft, such as LBY-N-01.",
+          "name": "opening_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable location, such as Lobby north wall.",
+          "name": "location",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Architect's drawn dimension in decimal inches, 0.01 to 1200.00.",
+          "name": "drawn_inches",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Field-measured dimension in decimal inches, 0.01 to 1200.00.",
+          "name": "measured_inches",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Conflict note; required when the difference exceeds the draft tolerance and must be empty otherwise. Defaults to empty.",
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0001",
+              "source_report_id": null,
+              "source_report_version": null,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "advance_time",
+      "goal": "Moves the single shared simulator clock forward so later field-measurement requests, site visits, sheet dates, set issues and review relays can be recorded at their real operational time.",
+      "behavior": "Sets current_time to the supplied timezone-aware instant when it is strictly later than the current clock; returns previous_time and current_time. Refuses equal or earlier instants and invalid ISO 8601 input. It does not backdate existing records or change any business record; subsequent tools compare requested_at, visit_date, sheet_date, relayed_at and issued_at against the new clock. This is the only way the simulator clock advances.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target ISO 8601 instant with a UTC offset, strictly later than the current clock. America/Denver calendar dates are derived from it.",
+          "name": "instant",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previous_time": "2026-04-06T15:00:00Z",
+            "current_time": "2026-04-07T15:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_measurement_reading",
+      "goal": "Corrects or clears an existing reading in an unsent measurement draft before issue.",
+      "behavior": "Requires the draft and reading. Accepts at least one of opening_id, location, drawn_inches, measured_inches or note. Revalidates unique opening, dimensions and the note-versus-conflict rule after the edit. Recomputes difference, counts and notes. If an edit makes a reading non-conflict while a non-empty note is retained, refuses until note is set to empty. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement draft ID.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reading identifier within the draft.",
+          "name": "reading_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opening identifier; omit to leave unchanged.",
+          "nullable": true,
+          "name": "opening_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected location; omit to leave unchanged.",
+          "nullable": true,
+          "name": "location",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected drawn dimension in decimal inches; omit to leave unchanged.",
+          "nullable": true,
+          "name": "drawn_inches",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected measured dimension in decimal inches; omit to leave unchanged.",
+          "nullable": true,
+          "name": "measured_inches",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected note; must be empty when the corrected reading is within the absorber.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0001",
+              "source_report_id": null,
+              "source_report_version": null,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 121.2,
+                  "difference_inches": 0.2,
+                  "is_conflict": false,
+                  "note": ""
+                }
+              ],
+              "dimension_conflict_count": 0,
+              "conflict_notes": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_drawing_set_draft",
+      "goal": "Starts an unsent drawing-set draft from a current measurement-report version, copying finish callouts from FS-2026-03.",
+      "behavior": "Requires the measurement report version to be current and ISSUED and its request to be current ISSUED. Derives finish_schedule_ref and finish_callouts verbatim from FS-2026-03; the caller cannot supply or change callouts or any approved_finish_code. Creates a draft with null source set fields, empty sheets and drawing_sheet_count 0.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement report business ID to draw from.",
+          "name": "measurement_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED measurement-report version to cite.",
+          "name": "measurement_report_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DD-0001",
+              "source_drawing_set_id": null,
+              "source_version": null,
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [],
+              "drawing_sheet_count": 0
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_measurement_draft",
+      "goal": "Starts an unsent measurement draft against a current request so visit facts and readings can be corrected before issuing a version.",
+      "behavior": "Requires the request to exist, be current and have status ISSUED. visit_date must be on or after the request's America/Denver requested date and not after the current clock's Denver date. conflict_tolerance_inches is a studio-local absorber threshold in decimal inches, 0.00 to 12.00 rounded to two decimals, not an AWI tolerance. Creates a draft with null source_report_id and source_report_version, empty readings, count 0 and empty conflict_notes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Field-measurement request business ID from list_field_measurement_requests.",
+          "name": "request_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED request version being measured.",
+          "name": "request_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "America/Denver site-visit date, YYYY-MM-DD.",
+          "name": "visit_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Absorber threshold in decimal inches, 0.00 to 12.00.",
+          "name": "conflict_tolerance_inches",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0001",
+              "source_report_id": null,
+              "source_report_version": null,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [],
+              "dimension_conflict_count": 0,
+              "conflict_notes": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_draft",
+      "goal": "Discards an unsent measurement or drawing-set draft without consuming a wire business ID.",
+      "behavior": "Deletes the draft identified by draft_type and draft_id. No issued version is changed and no FM or DS identifier is consumed. Returns discarded true, draft_type and draft_id. Refuses an unknown draft; a draft that has already been issued no longer exists.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft kind to discard: measurement or drawing_set.",
+          "enum": [
+            "measurement",
+            "drawing_set"
+          ],
+          "name": "draft_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local draft ID to discard.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "discarded": true,
+            "draft_type": "measurement",
+            "draft_id": "MD-0001"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_readiness",
+      "goal": "Computes the current case chain and tells the operator whether a submittal can be published or installation released.",
+      "behavior": "For the opportunity, selects the current request as the highest request version, the current measurement report as the highest version of the most recently issued current ISSUED measurement business ID, the current drawing set as the highest version of the most recently issued current ISSUED drawing-set business ID, and the current relay for that exact set version. submittal_publication_ready is true only when the current set is citable and has sheets. installation_release_ready adds review_standing CLOSED_AS_REVIEWED. Returns current records, as_of from the current clock, both readiness flags and blockers for missing, stale, awaiting or reopened records. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Shared opportunity ID to evaluate, normally OPP-2026-0017.",
+          "name": "opportunity_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "opportunity_id": "OPP-2026-0017",
+            "as_of": "2026-04-08T16:05:00Z",
+            "current_request": {
+              "request_id": "FMR-2026-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "site_address": "2450 Big Mountain Road, Whitefish, MT 59937",
+              "purchase_order_id": "PO-2026-0044",
+              "purchase_order_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "facility_id": "CWM-KAL-01",
+              "requested_at": "2026-04-06T15:10:00Z"
+            },
+            "current_measurement_report": {
+              "measurement_report_id": "FM-2026-0003",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber.",
+              "issued_at": "2026-04-06T16:30:00Z"
+            },
+            "current_drawing_set": {
+              "drawing_set_id": "DS-2026-0011",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [
+                {
+                  "sheet_number": "A-101",
+                  "title": "Lobby Casework Plan and Elevations",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                }
+              ],
+              "drawing_sheet_count": 1,
+              "issued_at": "2026-04-06T18:00:00Z",
+              "review_standing": "REOPENED_FOR_REWORK",
+              "citable": false
+            },
+            "current_relay": {
+              "relay_id": "RR-2026-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "review_id": "SR-2026-0005",
+              "review_version": 1,
+              "submittal_id": "SUB-2026-0002",
+              "submittal_version": 1,
+              "decision": "REVISE_AND_RESUBMIT",
+              "resubmittal_required": true,
+              "approved_finish_code": null,
+              "comments": "Field dimension at lobby north wall conflicts with drawing A-101; revise sheet and resubmit.",
+              "drawing_set_id": "DS-2026-0011",
+              "drawing_set_version": 1,
+              "relayed_at": "2026-04-08T16:00:00Z"
+            },
+            "submittal_publication_ready": false,
+            "installation_release_ready": false,
+            "blockers": [
+              "drawing_set_reopened_for_rework"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_project_reference",
+      "goal": "Loads the read-only studio profile, shared project references, finish schedule and party contact block needed to identify the Glacier Ridge Lodge case and populate drawing-set covers; no case records are created.",
+      "behavior": "Returns the preloaded MDT-032 profile, CW-0142 and OPP-2026-0017, the Whitefish site, CWM-KAL-01, FS-2026-03 with its verbatim callout lines and the party lookup. These references are read-only; the tool never changes them and has no refusal for the fixed set.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "studio": {
+              "party_id": "MDT-032",
+              "studio_name": "MillworkDetail",
+              "address": "135 Depot Street, Kalispell, MT 59901",
+              "principal_name": "Dana Whitlock",
+              "contact_email": "dana@millworkdetail.example",
+              "timezone": "America/Denver"
+            },
+            "project": {
+              "account_id": "CW-0142",
+              "account_name": "Glacier Ridge Lodge",
+              "opportunity_id": "OPP-2026-0017",
+              "opportunity_name": "Glacier Ridge Lodge Public Spaces Renovation",
+              "site_address": "2450 Big Mountain Road, Whitefish, MT 59937"
+            },
+            "facility": {
+              "facility_id": "CWM-KAL-01",
+              "facility_name": "CedarWorks Millwork - Kalispell"
+            },
+            "finish_schedule": {
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_code": "CW-WHITE-OAK-03",
+              "lines": [
+                "CW-WHITE-OAK-03"
+              ],
+              "authority_party_id": "GDS-014"
+            },
+            "parties": [
+              {
+                "party_id": "CWM-001",
+                "party_name": "CedarWorks Millwork",
+                "role": "manufacturer"
+              },
+              {
+                "party_id": "NRG-004",
+                "party_name": "Northridge Rep Group",
+                "role": "manufacturer representative"
+              },
+              {
+                "party_id": "GDS-014",
+                "party_name": "Glacier Design Studio",
+                "role": "project architect"
+              },
+              {
+                "party_id": "HWB-021",
+                "party_name": "Highwood Builders",
+                "role": "general contractor"
+              },
+              {
+                "party_id": "ALP-009",
+                "party_name": "Alpine Installation",
+                "role": "installation subcontractor"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_drawing_set",
+      "goal": "Issues the draft as the next version of a drawing set and exports the complete wire whose drawing_sheet_count the mill publishes on its submittal.",
+      "behavior": "Requires the draft, a current ISSUED measurement report whose request is current ISSUED, a non-empty valid sheet list, and callouts still matching FS-2026-03. A new draft generates the next DS-2026-#### with version 1 and predecessor null. A revision draft requires its source set current ISSUED; the new version is source plus one with predecessor naming the source, and the prior set becomes SUPERSEDED. Creates the ISSUED set with issued_at equal to the current clock and initial review_standing AWAITING_REVIEW, deletes the draft, and returns payload_path drawing_set plus the complete wire. Refuses a stale measurement basis, stale source set or missing sheets.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawing-set draft ID to issue.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload_path": "drawing_set",
+            "drawing_set": {
+              "drawing_set_id": "DS-2026-0011",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [
+                {
+                  "sheet_number": "A-101",
+                  "title": "Lobby Casework Plan and Elevations",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                },
+                {
+                  "sheet_number": "A-102",
+                  "title": "Reception Desk and Wall Paneling Details",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                }
+              ],
+              "drawing_sheet_count": 2,
+              "issued_at": "2026-04-06T18:00:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_measurement_report",
+      "goal": "Issues the draft as the next version of a measurement report and exports the complete wire to CedarWorks Millwork.",
+      "behavior": "Requires the draft, a current ISSUED request, at least one reading, and counts and notes consistent with the readings. A new draft generates the next FM-2026-#### with version 1 and predecessor null. A revision draft requires its source report still current ISSUED; the new version is source plus one with predecessor naming the source, and the prior version becomes SUPERSEDED. Creates the ISSUED report with issued_at equal to the current clock, deletes the draft, and returns payload_path measurement_report plus the complete wire. Refuses if the request is superseded, the draft is stale or the reading totals are inconsistent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement draft ID to issue.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload_path": "measurement_report",
+            "measurement_report": {
+              "measurement_report_id": "FM-2026-0003",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber.",
+              "issued_at": "2026-04-06T16:30:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_drawing_sets",
+      "goal": "Reads drawing-set versions, sheet counts, review standing and citable status for the case.",
+      "behavior": "Returns all matching versions sorted by drawing_set_id and version, with is_current true only for the highest version of that ID, review_standing AWAITING_REVIEW, CLOSED_AS_REVIEWED or REOPENED_FOR_REWORK, and citable true only while the set is current ISSUED, its measurement basis and request are current ISSUED, it has sheets, and review_standing is not REOPENED_FOR_REWORK. Filters are exact-match; current_only true returns only highest versions. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact drawing-set ID to filter; omit for all.",
+          "nullable": true,
+          "name": "drawing_set_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact opportunity ID to filter, normally OPP-2026-0017.",
+          "nullable": true,
+          "name": "opportunity_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each drawing-set ID.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drawing_sets": [
+              {
+                "drawing_set_id": "DS-2026-0011",
+                "version": 1,
+                "predecessor_version": null,
+                "status": "ISSUED",
+                "account_id": "CW-0142",
+                "opportunity_id": "OPP-2026-0017",
+                "measurement_report_id": "FM-2026-0003",
+                "measurement_report_version": 1,
+                "finish_schedule_ref": "FS-2026-03",
+                "finish_callouts": [
+                  "CW-WHITE-OAK-03"
+                ],
+                "sheets": [
+                  {
+                    "sheet_number": "A-101",
+                    "title": "Lobby Casework Plan and Elevations",
+                    "sheet_size": "ARCH C",
+                    "sheet_date": "2026-04-06"
+                  }
+                ],
+                "drawing_sheet_count": 1,
+                "issued_at": "2026-04-06T18:00:00Z",
+                "is_current": true,
+                "review_standing": "AWAITING_REVIEW",
+                "citable": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_field_measurement_requests",
+      "goal": "Discovers inbound field-measurement requests and their versions so the operator can choose the current request before measuring.",
+      "behavior": "Returns every matching request version sorted by request_id and version, with is_current true only for the highest version of that request_id. Filters are exact-match; current_only true returns only highest versions. Returns an empty requests array when none exist. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact request business ID to filter; omit for all.",
+          "nullable": true,
+          "name": "request_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact opportunity ID to filter, normally OPP-2026-0017.",
+          "nullable": true,
+          "name": "opportunity_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact wire status to filter.",
+          "enum": [
+            "ISSUED",
+            "SUPERSEDED",
+            "WITHDRAWN",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each request ID.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "requests": [
+              {
+                "request_id": "FMR-2026-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "status": "ISSUED",
+                "account_id": "CW-0142",
+                "opportunity_id": "OPP-2026-0017",
+                "site_address": "2450 Big Mountain Road, Whitefish, MT 59937",
+                "purchase_order_id": "PO-2026-0044",
+                "purchase_order_version": 1,
+                "finish_schedule_ref": "FS-2026-03",
+                "facility_id": "CWM-KAL-01",
+                "requested_at": "2026-04-06T15:10:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_measurement_reports",
+      "goal": "Reads measurement-report versions and currentness so the operator can confirm issue, correction and withdrawal effects.",
+      "behavior": "Returns all matching versions sorted by measurement_report_id and version, with is_current true only for the highest version of that ID. Filters are exact-match; current_only true returns only highest versions. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact measurement report ID to filter; omit for all.",
+          "nullable": true,
+          "name": "measurement_report_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact opportunity ID to filter, normally OPP-2026-0017.",
+          "nullable": true,
+          "name": "opportunity_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each report ID.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "measurement_reports": [
+              {
+                "measurement_report_id": "FM-2026-0003",
+                "version": 1,
+                "predecessor_version": null,
+                "status": "ISSUED",
+                "request_id": "FMR-2026-0001",
+                "request_version": 1,
+                "account_id": "CW-0142",
+                "opportunity_id": "OPP-2026-0017",
+                "visit_date": "2026-04-06",
+                "conflict_tolerance_inches": 0.25,
+                "readings": [
+                  {
+                    "reading_id": "RD-0001",
+                    "opening_id": "LBY-N-01",
+                    "location": "Lobby north wall",
+                    "drawn_inches": 121.0,
+                    "measured_inches": 122.5,
+                    "difference_inches": 1.5,
+                    "is_conflict": true,
+                    "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                  }
+                ],
+                "dimension_conflict_count": 1,
+                "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber.",
+                "issued_at": "2026-04-06T16:30:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_review_relays",
+      "goal": "Reads relayed review versions and their currentness for audit and standing checks.",
+      "behavior": "Returns all matching relay versions sorted by relay_id and version, with is_current true only for the highest version of that relay ID. Filters are exact-match; current_only true returns only highest versions. No state change.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact relay business ID to filter; omit for all.",
+          "nullable": true,
+          "name": "relay_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact drawing-set ID whose relays should be returned.",
+          "nullable": true,
+          "name": "drawing_set_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact architect review ID to filter.",
+          "nullable": true,
+          "name": "review_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest version of each relay ID.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "relays": [
+              {
+                "relay_id": "RR-2026-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "status": "ISSUED",
+                "review_id": "SR-2026-0005",
+                "review_version": 1,
+                "submittal_id": "SUB-2026-0002",
+                "submittal_version": 1,
+                "decision": "REVISE_AND_RESUBMIT",
+                "resubmittal_required": true,
+                "approved_finish_code": null,
+                "comments": "Field dimension at lobby north wall conflicts with drawing A-101; revise sheet and resubmit.",
+                "drawing_set_id": "DS-2026-0011",
+                "drawing_set_version": 1,
+                "relayed_at": "2026-04-08T16:00:00Z",
+                "is_current": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_field_measurement_request",
+      "goal": "Imports CedarWorks Millwork's versioned field-measurement request, the gate for any site measurement or drawing set.",
+      "behavior": "Accepts the exact 12-key request payload. Validates account, opportunity, site, finish schedule and facility against shared references, positive version, predecessor ordering, and requested_at not after advance_time's current clock. Duplicate same version and payload is idempotent and returns the stored record with created false. A higher version must name the current highest version as predecessor; the prior version becomes SUPERSEDED. A lower version, same-version different payload, or a version after WITHDRAWN is refused. Stores the wire verbatim and returns payload_path request, request and created.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Exact 12-key request wire: request_id, version, predecessor_version, status, account_id, opportunity_id, site_address, purchase_order_id, purchase_order_version, finish_schedule_ref, facility_id, requested_at.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "payload",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload_path": "request",
+            "request": {
+              "request_id": "FMR-2026-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "site_address": "2450 Big Mountain Road, Whitefish, MT 59937",
+              "purchase_order_id": "PO-2026-0044",
+              "purchase_order_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "facility_id": "CWM-KAL-01",
+              "requested_at": "2026-04-06T15:10:00Z"
+            },
+            "created": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_precondition",
+              "message": "Field-measurement request FMR-2026-0001 version 2 cannot be stored because its predecessor does not name the current version.",
+              "field": "predecessor_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "receive_submittal_review_relay",
+      "goal": "Imports CedarWorks Millwork's relay of the architect's submittal review and applies the exact-set-version review standing.",
+      "behavior": "Accepts the exact 15-key relay payload. Requires drawing_set_id and drawing_set_version to name a current ISSUED set whose measurement basis and request are current ISSUED, and relayed_at not earlier than the set's issued_at nor later than the current clock. Approved-family decisions require a non-null approved_finish_code matching an FS-2026-03 line; REVISE_AND_RESUBMIT and REJECTED require null. One current relay business ID per drawing-set version; a duplicate review_id and review_version is refused. A higher version of the same relay ID supersedes the prior and may correct a decision; a lower version is refused, and a WITHDRAWN relay version is terminal. Stores the relay and recomputes set standing: approved family with resubmittal_required false becomes CLOSED_AS_REVIEWED; REVISE_AND_RESUBMIT, REJECTED or resubmittal_required true becomes REOPENED_FOR_REWORK; withdrawn or no ISSUED relay becomes AWAITING_REVIEW. Returns payload_path relay, relay, created and a drawing_set summary.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Exact 15-key relay wire: relay_id, version, predecessor_version, status, review_id, review_version, submittal_id, submittal_version, decision, resubmittal_required, approved_finish_code, comments, drawing_set_id, drawing_set_version, relayed_at.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "payload",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success_revise",
+          "writes": true,
+          "return": {
+            "payload_path": "relay",
+            "relay": {
+              "relay_id": "RR-2026-0001",
+              "version": 1,
+              "predecessor_version": null,
+              "status": "ISSUED",
+              "review_id": "SR-2026-0005",
+              "review_version": 1,
+              "submittal_id": "SUB-2026-0002",
+              "submittal_version": 1,
+              "decision": "REVISE_AND_RESUBMIT",
+              "resubmittal_required": true,
+              "approved_finish_code": null,
+              "comments": "Field dimension at lobby north wall conflicts with drawing A-101; revise sheet and resubmit.",
+              "drawing_set_id": "DS-2026-0011",
+              "drawing_set_version": 1,
+              "relayed_at": "2026-04-08T16:00:00Z"
+            },
+            "created": true,
+            "drawing_set": {
+              "drawing_set_id": "DS-2026-0011",
+              "version": 1,
+              "review_standing": "REOPENED_FOR_REWORK",
+              "citable": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_measurement_reading",
+      "goal": "Removes a reading from an unsent measurement draft and recomputes conflict totals.",
+      "behavior": "Requires the draft and reading; removes the reading, recomputes dimension_conflict_count and conflict_notes, and returns the updated draft. Refuses unknown draft or reading.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement draft ID.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reading identifier to remove.",
+          "name": "reading_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0001",
+              "source_report_id": null,
+              "source_report_version": null,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [],
+              "dimension_conflict_count": 0,
+              "conflict_notes": ""
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_drawing_set",
+      "goal": "Creates an editable draft for a new drawing-set version after a review requires rework or after the measurement basis is corrected.",
+      "behavior": "Requires drawing_set_id and source_version to be the current version with status ISSUED. measurement_report_version must be current ISSUED and have the same measurement_report_id as the source set; its request must be current ISSUED. Copies sheets and callouts into a draft with source_drawing_set_id and source_version and updates the measurement basis. Does not alter the issued set until issue. Refuses a stale source set or stale measurement basis.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawing-set business ID to revise.",
+          "name": "drawing_set_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED set version to revise.",
+          "name": "source_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED measurement-report version to cite on the new set version.",
+          "name": "measurement_report_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DD-0002",
+              "source_drawing_set_id": "DS-2026-0011",
+              "source_version": 1,
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 2,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [
+                {
+                  "sheet_number": "A-101",
+                  "title": "Lobby Casework Plan and Elevations",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                }
+              ],
+              "drawing_sheet_count": 1
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "revise_measurement_report",
+      "goal": "Creates an editable draft for a new version of an existing measurement report after a sent version needs correction or replacement.",
+      "behavior": "Requires measurement_report_id and source_version to be the current version of that report and status ISSUED. Copies request_id, request_version, visit_date, tolerance and readings into a draft carrying source_report_id and source_report_version and preserving reading_id. Does not alter the issued report until issue. Refuses stale, superseded or withdrawn source versions.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement report business ID from list_measurement_reports.",
+          "name": "measurement_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED version of that report to revise.",
+          "name": "source_version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0002",
+              "source_report_id": "FM-2026-0003",
+              "source_report_version": 1,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_drawing_sheets",
+      "goal": "Sets the ordered sheet list on an unsent drawing-set draft and derives drawing_sheet_count.",
+      "behavior": "Replaces the draft sheets with a non-empty array of objects containing sheet_number, title, sheet_size and sheet_date. Sheet numbers must share a prefix and have numeric suffixes increasing by exactly one in array order, with no duplicates. Titles and sizes must be non-empty. sheet_date must be on or after the cited measurement visit_date and not after the current clock's Denver date. drawing_sheet_count becomes the array length. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawing-set draft ID.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Ordered array of objects with sheet_number, title, sheet_size and sheet_date (YYYY-MM-DD); at least one sheet is required.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "sheets",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "DD-0001",
+              "source_drawing_set_id": null,
+              "source_version": null,
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [
+                {
+                  "sheet_number": "A-101",
+                  "title": "Lobby Casework Plan and Elevations",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                },
+                {
+                  "sheet_number": "A-102",
+                  "title": "Reception Desk and Wall Paneling Details",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                }
+              ],
+              "drawing_sheet_count": 2
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_measurement_draft",
+      "goal": "Corrects visit date, tolerance, or the request version cited by an unsent measurement draft and recomputes conflicts.",
+      "behavior": "Requires at least one of visit_date, conflict_tolerance_inches or request_version. A new request_version must be a current ISSUED version of the same request_id. visit_date must satisfy that request's requested date and the current clock. Tolerance is 0.00 to 12.00 at two decimals. Recomputes difference, is_conflict, dimension_conflict_count and conflict_notes; refuses if any resulting conflict has a blank note or any resulting non-conflict has a non-blank note. Returns the updated draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement draft ID from create_measurement_draft or revise_measurement_report.",
+          "name": "draft_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected America/Denver visit date, YYYY-MM-DD; omit to leave unchanged.",
+          "nullable": true,
+          "name": "visit_date",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected absorber threshold in decimal inches, 0.00 to 12.00; omit to leave unchanged.",
+          "nullable": true,
+          "name": "conflict_tolerance_inches",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "New current ISSUED version of the same request; omit to leave unchanged.",
+          "nullable": true,
+          "name": "request_version",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft": {
+              "draft_id": "MD-0001",
+              "source_report_id": null,
+              "source_report_version": null,
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.5,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.50 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.50 in absorber."
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_drawing_set",
+      "goal": "Withdraws a current issued drawing set by publishing a terminal WITHDRAWN version.",
+      "behavior": "Requires drawing_set_id and version to be the current version with status ISSUED. Creates a new version of the same ID, status WITHDRAWN, predecessor_version equal to the withdrawn version, same content, and issued_at equal to the current clock; the previous version becomes SUPERSEDED. Returns payload_path drawing_set plus the complete wire. Refuses non-current, already terminal or unknown versions. Withdrawal remains possible even if the measurement basis is stale.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawing-set business ID to withdraw.",
+          "name": "drawing_set_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED set version to withdraw.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload_path": "drawing_set",
+            "drawing_set": {
+              "drawing_set_id": "DS-2026-0011",
+              "version": 2,
+              "predecessor_version": 1,
+              "status": "WITHDRAWN",
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "measurement_report_id": "FM-2026-0003",
+              "measurement_report_version": 1,
+              "finish_schedule_ref": "FS-2026-03",
+              "finish_callouts": [
+                "CW-WHITE-OAK-03"
+              ],
+              "sheets": [
+                {
+                  "sheet_number": "A-101",
+                  "title": "Lobby Casework Plan and Elevations",
+                  "sheet_size": "ARCH C",
+                  "sheet_date": "2026-04-06"
+                }
+              ],
+              "drawing_sheet_count": 1,
+              "issued_at": "2026-04-08T17:30:00Z"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_measurement_report",
+      "goal": "Withdraws a current issued measurement report by publishing a terminal WITHDRAWN version and retiring its contribution.",
+      "behavior": "Requires measurement_report_id and version to be the current version with status ISSUED. Creates a new version of the same ID, status WITHDRAWN, predecessor_version equal to the withdrawn version, same content, and issued_at equal to the current clock; the previous version becomes SUPERSEDED. Returns payload_path measurement_report plus the complete wire. Refuses non-current, already terminal or unknown versions. Withdrawal remains possible even if the cited request is no longer current.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Measurement report business ID to withdraw.",
+          "name": "measurement_report_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Current ISSUED version to withdraw.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payload_path": "measurement_report",
+            "measurement_report": {
+              "measurement_report_id": "FM-2026-0003",
+              "version": 2,
+              "predecessor_version": 1,
+              "status": "WITHDRAWN",
+              "request_id": "FMR-2026-0001",
+              "request_version": 1,
+              "account_id": "CW-0142",
+              "opportunity_id": "OPP-2026-0017",
+              "visit_date": "2026-04-06",
+              "conflict_tolerance_inches": 0.25,
+              "readings": [
+                {
+                  "reading_id": "RD-0001",
+                  "opening_id": "LBY-N-01",
+                  "location": "Lobby north wall",
+                  "drawn_inches": 121.0,
+                  "measured_inches": 122.5,
+                  "difference_inches": 1.5,
+                  "is_conflict": true,
+                  "note": "Wall out of square; filler exceeds the 0.25 in absorber."
+                }
+              ],
+              "dimension_conflict_count": 1,
+              "conflict_notes": "LBY-N-01 (Lobby north wall): measured 122.50 in vs drawn 121.00 in, difference +1.50 in; Wall out of square; filler exceeds the 0.25 in absorber.",
+              "issued_at": "2026-04-08T17:00:00Z"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

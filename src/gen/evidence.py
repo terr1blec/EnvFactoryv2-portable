@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from src.utils.diff import diff_dict
-from src.utils.trajectory import FINAL_REPLY, decode_arguments, final_reply_text, normalize_trajectory
 
 
 def last_payload(value: object) -> object:

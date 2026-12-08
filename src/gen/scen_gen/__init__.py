@@ -4,22 +4,26 @@ import logging
 import random
 import re
 import traceback
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional
 from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, RunContextWrapper, set_tracing_disabled
+from agents import Agent, RunContextWrapper, function_tool, set_tracing_disabled
 
 from src.data.task_bundle import RUN, save_environment_snapshots, save_plan, save_status
 from src.utils.hashing import sha256_json
 from src.utils.run_metadata import merge_run_metadata
 from src.gen import Gen, GenConfig
 from src.gen.grade_gen import GradeGenConfig
+from src.gen.task_contract import (
+    OPENING_REQUEST_STYLES, REQUEST_STYLES, SITUATION_ARCHETYPES, TASK_FAMILIES,
+)
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext
 from src.gen.query_gen.instructions import get_world_agent_instructions
 from src.gen.query_gen.query import (
@@ -30,13 +34,18 @@ from src.gen.query_gen.query import (
 )
 from src.gen.eco_gen import EcoGen
 from src.gen.eco_gen.registry import (
-    load_ecosystems, read_prior_storylines, render_ecosystem,
+    load_ecosystems, read_prior_storylines, read_quality_coverage, render_ecosystem,
 )
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
     PLAN_PHASE_SCHEMA_SCOPED, PLAN_PHASE_SCHEMA_SINGLE, PLAN_SCOPE_GUIDELINE_SCOPED,
     SEED_AGENT_PROMPT, SEED_AGENT_USER_PROMPT,
 )
+from src.gen.scen_gen.quality import (
+    TARGET_POOLS, capability_report, check_semantics_focus, public_tool_contracts,
+    render_capabilities, validate_capability_overrides,
+)
+from src.gen.scen_gen.witness import validate_problem_witness
 from src.tools.tool_manager import ToolManager
 from src.tools.world_author import (
     apply_edits,
@@ -48,7 +57,7 @@ from src.tools.world_author import (
 )
 from src.utils.decorator import ContextOverflowError, ModelOutputValidationError, retry
 from src.utils.agent_tools import search, extract, web_tools
-from src.utils.parser import json_error_context, loads_lenient, parse_iso_time, truncate, utc_time
+from src.utils.parser import json_error_context, loads_lenient, parse_iso_time, utc_time
 from src.utils.sketch import load_sketches_from_config
 
 load_dotenv()
@@ -60,6 +69,32 @@ logger = logging.getLogger(__name__)
 _PRIOR_WORK = re.compile(r"\b(?:(?:earlier|previous|prior|first)[ -](?:phase|turn)s?|earlier work(?! order))(?![-\w])", re.IGNORECASE)
 _TIME_FIELDS = ("_at", "_by", "_date", "_time", "timestamp", "_ts")
 _FIX_HINT = " Reply with only a <fix> (see Corrections)."
+
+
+@function_tool
+async def hash_seed_json(json_text: str, ensure_ascii: bool) -> str:
+    """Compute SHA-256 of JSON using sorted keys, compact separators and UTF-8.
+
+    Supply the exact content projection named by the environment's invariant and
+    its ensure_ascii setting. This only computes a digest; it never edits state.
+    """
+    canonical = json.dumps(json.loads(json_text), sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=ensure_ascii, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@function_tool
+async def hash_seed_text(text: str) -> dict:
+    """Hash exact UTF-8 text, without JSON quoting, trimming or normalization.
+
+    For a normalized-email digest, pass the normalized email specified by the
+    environment invariant. The receipt records exact input bytes' provenance;
+    it does not authenticate a source or edit the seed.
+    """
+    encoded = text.encode("utf-8")
+    return {"text": text, "encoding": "utf-8", "byte_size": len(encoded),
+            "sha256": hashlib.sha256(encoded).hexdigest()}
+
 
 def _seed_proposal(value) -> dict:
     """Select the final Seed tag and parse its strict JSON object."""
@@ -141,7 +176,7 @@ def _show(value, field: str, limit: int = 80) -> str:
 
 
 def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
-    """The claims whose cited records hold in the state, with their resolved values, and the dropped ones with their problems."""
+    """Resolve cited paths, not claim semantics/public authority; retain failed citations separately."""
     manifest, dropped = [], []
     for item in _manifest_items(value):
         facts, problems = [], []
@@ -154,12 +189,30 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
             try:
                 found = resolve_pointer(state, pointer)
             except (KeyError, IndexError, TypeError, ValueError):
-                # Every collection is materialized, so a missing record or its field must sit in an existing collection
+                # An invalid/ambiguous pointer is not evidence that its record is absent.
                 parent, container = _nearest(state, pointer)
-                if parent.count("/") < 2 or not isinstance(container, (dict, list)):
-                    problems.append(f"{pointer} sits in no existing collection")
-                else:
+                missing = False
+                if pointer.startswith("/") and parent.count("/") >= 2:
+                    token = parts(pointer)[len(parts(parent))]
+                    if isinstance(container, dict):
+                        missing = token not in container
+                    elif isinstance(container, list):
+                        missing = not any(
+                            isinstance(row, dict) and any(
+                                (key == "id" or key.endswith("_id")) and str(value) == token
+                                for key, value in row.items()
+                            ) for row in container
+                        )
+                        try:
+                            index = int(token)
+                        except ValueError:
+                            pass  # A missing nonnumeric row identity is a legitimate absence.
+                        else:
+                            missing = missing and index >= len(container)
+                if missing:
                     facts.append(f"{pointer} = absent")
+                else:
+                    problems.append(f"{pointer} is invalid, ambiguous, or sits in no existing collection")
                 continue
             if found in (None, "", [], {}):
                 facts.append(f"{pointer} = {_show(found, pointer.rsplit('/', 1)[-1])}")
@@ -182,6 +235,10 @@ class ScenGenConfig(GenConfig):
     max_lifecycle_envs: int = 8 # Distinct-env cap across one lifecycle ladder
     max_ecosystem_envs: int = 16
     max_phases: int = 4
+    enable_capability_sampling: bool = False # Explicit canary/rollback; Hard always filters unknowns
+    capability_overrides: dict = field(default_factory=dict) # Operator-reviewed, source-hash-pinned
+    enable_problem_witness: bool = False
+    max_problem_reseeds: int = 0 # Fresh opening only, never a historical world
 
     # File management
     sketch_folder: str = "envs/sketches"
@@ -190,6 +247,14 @@ class ScenGenConfig(GenConfig):
 
     def __post_init__(self):
         super().__post_init__()
+        for name in ("enable_capability_sampling", "enable_problem_witness"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} must be a boolean")
+        if type(self.max_problem_reseeds) is not int or not 0 <= self.max_problem_reseeds <= 1:
+            raise ValueError("max_problem_reseeds must be 0 or 1")
+        if self.max_problem_reseeds and not self.enable_problem_witness:
+            raise ValueError("max_problem_reseeds requires enable_problem_witness")
+        validate_capability_overrides(self.capability_overrides)
         if not 1 <= self.max_phases <= 4:
             raise ValueError(
                 "max_phases must satisfy 1 <= max_phases <= 4."
@@ -218,9 +283,9 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
     """Plan only within supplied ecosystem capabilities."""
     config = context.context.config
     single = config.max_phases == 1 # A two-phase example made single-phase plans retry
-    example_envs = ["EnvName", "AnotherEnv", "ThirdEnv"][:config.max_lifecycle_envs]
+    example_envs = ["EnvName", "AnotherEnv"][:config.max_lifecycle_envs]
     phase_schema = (PLAN_PHASE_SCHEMA_SINGLE if single else PLAN_PHASE_SCHEMA_SCOPED).format(
-        opening_envs=json.dumps(example_envs[:2]),
+        opening_envs=json.dumps(example_envs[:1]),
         later_envs=json.dumps(example_envs),
     )
     return PLAN_AGENT_PROMPT.format(
@@ -229,6 +294,9 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
         phase_rule=PLAN_PHASE_RULE_SINGLE if single else PLAN_PHASE_RULE_MULTI,
         scope_guideline=PLAN_SCOPE_GUIDELINE_SCOPED,
         phase_schema=phase_schema,
+        task_families=json.dumps(TASK_FAMILIES, ensure_ascii=False),
+        request_styles=json.dumps(REQUEST_STYLES, ensure_ascii=False),
+        situation_archetypes=json.dumps(SITUATION_ARCHETYPES, ensure_ascii=False),
     )
 
 
@@ -246,7 +314,16 @@ class ScenGen(Gen):
         batch_folder: Path,
     ):
         self.batch_folder = Path(batch_folder)
-        self.tool_manager = ToolManager(str(config.environment_config_path))
+        selected_servers = None
+        if config.ecosystem_name and config.ecosystem_config_path.exists():
+            try:
+                spec = load_ecosystems(config.ecosystem_config_path).get(config.ecosystem_name)
+                if isinstance(spec, dict) and isinstance(spec.get("environments"), dict):
+                    selected_servers = set(spec["environments"])
+            except Exception:
+                selected_servers = None
+        self.tool_manager = ToolManager(str(config.environment_config_path), server_names=selected_servers)
+        self._loaded_server_scope = selected_servers
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
         self.query_gen.seed_environments = self._seed_environment_states
         super().__init__(config)
@@ -277,6 +354,7 @@ class ScenGen(Gen):
             model=self.seed_model,
             model_settings=self.agent_model_settings("seed"),
             instructions=get_world_agent_instructions,
+            tools=[hash_seed_json, hash_seed_text],
         )
 
 
@@ -286,8 +364,9 @@ class ScenGen(Gen):
         phases = []
         for index, item in enumerate(raw_items):
             assert isinstance(item, dict), "Every phase must be a JSON object."
-            assert set(item) == {"at", "event", "situation", "envs"}, (
-                "Every phase must contain exactly at, event, situation, and envs."
+            required = {"at", "event", "situation", "envs"}
+            assert required <= set(item) <= required | {"public_input"}, (
+                "Every phase needs at, event, situation, envs, and optionally public_input."
             )
             assert isinstance(item["at"], str) and item["at"].strip(), (
                 "Phase at must be a non-empty ISO timestamp."
@@ -296,6 +375,10 @@ class ScenGen(Gen):
                 assert isinstance(item[name], str) and item[name].strip(), (
                     f"Phase {name} must be a non-empty string."
                 )
+            public_input = item.get("public_input", "")
+            assert isinstance(public_input, str) and (not public_input or public_input.strip()), (
+                "Phase public_input must be empty or the complete non-blank incoming user text."
+            )
             envs = item.get("envs", [])
             assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
             assert len(envs) == len(set(envs)), "Phase envs must not contain duplicates."
@@ -306,6 +389,7 @@ class ScenGen(Gen):
                     # Env clocks parse UTC `Z`; an offset written verbatim breaks their date parsers
                     scheduled_at=utc_time(item["at"]) or item["at"].strip(),
                     situation=item["situation"].strip(),
+                    public_input=public_input,
                 ),
                 envs=list(envs),
             ))
@@ -323,11 +407,6 @@ class ScenGen(Gen):
                 f"Phase '{item.id}' names environment(s) outside its preselected "
                 f"capability scope: {outside}."
             )
-        minimum = min(2, len(chain.planning_envs), self.config.max_lifecycle_envs)
-        assert len(phases[0].envs) >= minimum, (
-            f"The opening phase must use at least {minimum} supplied environments; normally choose "
-            "2-3 with a concrete information handoff or coordinated business action."
-        )
         return phases
 
     def _validate_ladder(
@@ -394,9 +473,11 @@ class ScenGen(Gen):
                 + ". Replace requires an existing target; a broad object replacement may change its permitted "
                   "contents but is not an undeclared keyed upsert. Every edit remains subject to protected "
                   f"paths {policy.get('protected') or []}, schema and domain invariants. "
-                  "Do not assume an earlier task created records or reached a status. If an event cannot be "
-                  "materialized within these capabilities, deliver its news outside the system and leave "
-                  "the authorized recording or processing to the user's task."
+                  "Do not assume an earlier task created records or reached a status. A producer correction "
+                  "does not authorize rewriting an immutable receiver snapshot. Use a permitted producer "
+                  "version and public import, or a complete legitimate external wire supplied publicly to "
+                  "the user's task. If neither route supplies the required facts, redesign or block the "
+                  "phase; private news or a planned document is not a substitute for missing evidence."
             )
         return notes
 
@@ -412,47 +493,166 @@ class ScenGen(Gen):
         return f"{brief}\n\n{catalog}" if brief else catalog
 
     def _tool_capabilities(self, env_names: Optional[List[str]]) -> str:
-        """One line per public tool: its parameters and first sentence, so plans rest on enforced behavior."""
+        """Inputs, return contracts and conservative effects; never infer semantics from names."""
         if not env_names:
-            return "See the environment capability above."
-        lines = []
-        for tool in self.tool_manager.filter_tools(env_names):
-            fn = tool.get("function", tool)
-            schema = fn.get("parameters") or {}
-            required = set(schema.get("required") or [])
-            params = []
-            for name in schema.get("properties") or {}:
-                params.append(name + ("" if name in required else "?"))
-            summary = " ".join((fn.get("description") or "").split()).split(". ")[0]
-            lines.append(f"- {fn.get('name', '')}({', '.join(params)}): {truncate(summary, 200)}")
-        return "\n".join(lines) or "No public tools."
+            return "See the environment capability above; unreviewed capabilities remain unknown."
+        return render_capabilities(public_tool_contracts(self.tool_manager, env_names))
+
+    def _target_pool(self) -> str:
+        config = getattr(getattr(self, "query_gen", None), "config", None)
+        value = getattr(config, "target_pool", "standard_rl")
+        return value if value in TARGET_POOLS else "standard_rl"
+
+    def _reserve_quality_target(self, chain: QueryGenContext) -> dict:
+        """Reserve before the next await: the runner's lifecycles see each other's plans.
+
+        Opening presentations exclude `follow_up` (no prior conversation exists on phase 0);
+        a distinct `followup_presentation` and `archetype` rotate across batches.
+        Planned-count damping prevents 0%-yield families from starving achievable families.
+        """
+        path = self.batch_folder / "plan.json"
+
+        def valid(target):
+            return (isinstance(target, dict)
+                    and {"family", "presentation"} <= set(target)
+                    <= {"family", "presentation", "followup_presentation", "archetype", "target_pool",
+                        "capability_sampling", "eligible", "excluded", "unknown", "capability_evidence",
+                        "capability_scope", "fallback_reason", "check_semantics_focus", "coverage_source"}
+                    and isinstance(target.get("family"), str) and target["family"] in TASK_FAMILIES
+                    and isinstance(target.get("presentation"), str) and target["presentation"] in REQUEST_STYLES
+                    and ("followup_presentation" not in target
+                         or (isinstance(target["followup_presentation"], str)
+                             and target["followup_presentation"] in REQUEST_STYLES))
+                    and ("archetype" not in target
+                         or (isinstance(target["archetype"], str)
+                             and target["archetype"] in SITUATION_ARCHETYPES)))
+
+        target = chain.plan.get("quality_target")
+        if valid(target):
+            if not path.exists():
+                save_plan(self.batch_folder, chain.plan)
+            return target
+        if path.exists():
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(saved, dict):
+                raise ValueError(f"{path} must contain a JSON object.")
+            if not chain.plan:
+                chain.plan = saved
+            target = saved.get("quality_target")
+            if valid(target):
+                chain.plan["quality_target"] = dict(target)
+                return chain.plan["quality_target"]
+        coverage = read_quality_coverage(self.batch_folder.parent, exclude=self.batch_folder)
+        effective = coverage["actual"] + coverage["pending"]
+        families, presentations = Counter(), Counter()
+        planned_families, planned_presentations = Counter(), Counter()
+        for (family, presentation), count in effective.items():
+            families[family] += count
+            presentations[presentation] += count
+        for (family, presentation), count in coverage["planned"].items():
+            planned_families[family] += count
+            planned_presentations[presentation] += count
+        # Count recent archetypes and followup presentations from sibling plan.json files so openings and phase 2+ voices rotate.
+        archetype_counts = Counter()
+        followup_planned = Counter()
+        for plan_path in sorted(self.batch_folder.parent.glob("*/plan.json")):
+            if plan_path.parent == self.batch_folder:
+                continue
+            try:
+                other_qt = json.loads(plan_path.read_text(encoding="utf-8")).get("quality_target") or {}
+            except (OSError, ValueError, AttributeError):
+                continue
+            arch = other_qt.get("archetype")
+            if isinstance(arch, str) and arch in SITUATION_ARCHETYPES:
+                archetype_counts[arch] += 1
+            fup = other_qt.get("followup_presentation")
+            if isinstance(fup, str) and fup in REQUEST_STYLES:
+                followup_planned[fup] += 1
+        rng = random.Random(f"{self.config.seed}:{self.batch_folder.name}")
+        target_pool = self._target_pool()
+        sampling = getattr(self.config, "enable_capability_sampling", False) or target_pool == "hard_teacher"
+        capabilities = capability_report(
+            getattr(self, "tool_manager", None), list(getattr(chain, "planning_envs", None) or []),
+            getattr(self.config, "capability_overrides", None),
+        )
+        eligible = list(capabilities["eligible"]) if sampling else list(TASK_FAMILIES)
+        fallback_reason = ""
+        if target_pool == "hard_teacher":
+            eligible = [name for name in eligible if name != "routine_execution"]
+        if not eligible:
+            # A routine hint is a safe downgrade, NOT proof that any task is executable.
+            eligible = ["routine_execution"]
+            fallback_reason = "no_supported_hard_family" if target_pool == "hard_teacher" else "no_supported_family"
+        cells = [(family, presentation) for family in eligible for presentation in OPENING_REQUEST_STYLES]
+        rng.shuffle(cells)
+        family, presentation = min(cells, key=lambda cell: (
+            families[cell[0]] + planned_families[cell[0]],
+            presentations[cell[1]] + planned_presentations[cell[1]] // 2,
+            effective[cell],
+            coverage["planned"][cell],
+        ))
+        archetypes = list(SITUATION_ARCHETYPES)
+        rng.shuffle(archetypes)
+        archetype = min(archetypes, key=lambda name: archetype_counts[name])
+        followup_choices = [style for style in REQUEST_STYLES if style != presentation]
+        rng.shuffle(followup_choices)
+        followup_presentation = min(followup_choices, key=lambda style: (
+            presentations[style] + followup_planned[style],
+            followup_planned[style],
+        ))
+        chain.plan["quality_target"] = {
+            "family": family,
+            "presentation": presentation,
+            "followup_presentation": followup_presentation,
+            "archetype": archetype,
+            "target_pool": target_pool,
+            "capability_sampling": sampling,
+            "capability_scope": capabilities["scope"],
+            "eligible": capabilities["eligible"],
+            "excluded": capabilities["excluded"],
+            "unknown": capabilities["unknown"],
+            "capability_evidence": capabilities["families"],
+            "fallback_reason": fallback_reason,
+            "check_semantics_focus": check_semantics_focus(
+                family, coverage.get("check_semantics", Counter()), rng,
+            ),
+            "coverage_source": "review_reported_not_independent_proof",
+        }
+        save_plan(self.batch_folder, chain.plan)
+        return chain.plan["quality_target"]
 
     @retry("plan_agent")
     async def _plan_scenario(self, chain: QueryGenContext, *, context: ScenGenContext) -> None:
         """Plan the persona, background, and cumulative phase events."""
         agent = self.plan_agent
+        quality_target = self._reserve_quality_target(chain)
 
         def build_prompt() -> str:
             prompt = PLAN_AGENT_USER_PROMPT.format(
                 persona=chain.persona,
                 sketches=self._planning_catalog(chain),
                 capabilities=self._tool_capabilities(chain.planning_envs),
+                quality_target=json.dumps(quality_target, ensure_ascii=False),
             )
             target = self._target_env
             if target:
                 prompt += (
                     f"\n\nThis lifecycle is scheduled to use {target}. Choose a plausible "
                     "persona with the operator responsibilities for this environment, and "
-                    "include it in the first phase's core work. Choose complementary supplied systems "
-                    "with concrete information handoffs or coordinated actions, following the phase "
-                    "scope rules; do not leave companion systems as unused background."
+                    "include it in the first phase's core work. Add complementary supplied systems "
+                    "only for necessary information handoffs or coordinated actions; a coherent "
+                    "single-environment lifecycle is welcome."
                 )
-                if prior := read_prior_storylines(self.batch_folder.parent, target, self.batch_folder):
-                    prompt += (
-                        f"\n\nOther lifecycles already opened {target} with these personas and events. "
-                        "Build a different business thread the tools support, with a persona of a different "
-                        "name and employer:\n" + "\n".join(f"- {line}" for line in prior)
-                    )
+            if prior := read_prior_storylines(self.batch_folder.parent, target or "", self.batch_folder,
+                                             include_recent=True, related_envs=chain.planning_envs):
+                prompt += (
+                    "\n\nRecent planned situations and selected-task examples, including other ecosystems "
+                    "and preferring related capabilities (requested hints, Review actuals and grader "
+                    "qualification are distinct; none proves independent quality). Seek supported gaps "
+                    "in goals and residual decisions, not merely different names or employers, family "
+                    "labels or formats. Do not force an unsupported family:\n"
+                    + "\n".join(f"- {line}" for line in prior)
+                )
             return prompt
 
         output_json = await self._run_stage(
@@ -477,6 +677,7 @@ class ScenGen(Gen):
         self._validate_ladder(phases, start_time=start_time)
 
         chain.plan = deepcopy(plan)
+        chain.plan["quality_target"] = dict(quality_target)
         chain.persona = plan["persona"].strip()
         chain.scenarios.append(Scenario(
             narrative=plan["scenario"].strip(),
@@ -496,15 +697,16 @@ class ScenGen(Gen):
         existing_state: Optional[dict] = None,
         *,
         sub_id: str,
+        problem_feedback: str = "",
     ) -> tuple[dict, dict]:
-        """Generate and validate complete states for newly introduced environments."""
+        """Initialize entering worlds with the workflow's source ownership, not existing receiver edits."""
         scenario = chain.current_scenario
         assert scenario is not None, "Seed requires a planned Scenario."
         assert envs, "Seed requires at least one new environment."
         chain.world_prompt = SEED_AGENT_PROMPT
         drafts = self._seed_drafts
         ecosystem = {key: value for key, value in getattr(self, "ecosystem", {}).items()
-                     if key in ("name", "description", "facts", "environments")}
+                     if key in ("name", "description", "facts", "environments", "workflow")}
         try:
             output = await self._run_stage(
                 self.seed_agent, id=chain.id, sub_id=sub_id, context=chain,
@@ -518,11 +720,20 @@ class ScenGen(Gen):
                     time=effective_at, epoch=_epoch(effective_at),
                     opening_event=phase.event.description,
                     situation=phase.event.situation,
+                    public_input=phase.event.public_input or "None: this is a persisted world event.",
                     envs=json.dumps(envs, ensure_ascii=False),
                     existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
                     invariants=self.tool_manager.seed_context(envs) or "None",
                     schema=self.tool_manager.get_config_schema(envs),
                     public_tools=json.dumps(self.tool_manager.filter_tools(envs), ensure_ascii=False, indent=2),
+                    quality_target=json.dumps(chain.plan.get("quality_target", {}), ensure_ascii=False),
+                    problem_witness=(
+                        "Include optional problem_witness facts for the materialized complication using the manifest extension below. "
+                        "The host only verifies cited values and supported isolated public readback, not semantic truth or difficulty."
+                        if getattr(self.config, "enable_problem_witness", False) else
+                        "Problem witness is disabled for this run; the ordinary manifest format is unchanged."
+                    ),
+                    problem_feedback=problem_feedback or "None: first materialization attempt.",
                 ),
             )
         except ContextOverflowError:
@@ -553,7 +764,12 @@ class ScenGen(Gen):
         except (ValueError, KeyError, TypeError, IndexError) as exc:
             raise ModelOutputValidationError(f"Complete Seed state is invalid: {exc}." + _FIX_HINT) from exc
         # A later situation may rest on existing environments, which Advance edits after Seed
-        receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
+        opening = {**(existing_state or {}), **state}
+        receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, opening)
+        if getattr(self.config, "enable_problem_witness", False):
+            receipt["problem_witness"] = validate_problem_witness(
+                self.tool_manager, manifest, opening, list(opening), public_input=phase.event.public_input or "",
+            )
         drafts.pop(sub_id, None)
         return state, receipt
 
@@ -561,15 +777,43 @@ class ScenGen(Gen):
         """Generate complete opening states for the first phase."""
         scenario = chain.current_scenario
         assert scenario is not None, "seed() requires a planned Scenario."
+        if scenario.state or scenario.turns or chain.current_turn is not None or scenario.seed_receipt:
+            raise ValueError("Seed may initialize only a new, unfrozen opening; historical worlds cannot be reseeded")
         envs = list(scenario.phases[0].envs)
-        state, receipt = await self._seed_environment_states(
-            chain,
-            envs,
-            scenario.phases[0],
-            scenario.start_time,
-            sub_id=f"{self.seed_agent.name}:{scenario.phases[0].id}",
-        )
-        receipt["state_sha256"] = sha256_json(state)
+        witness_enabled = getattr(self.config, "enable_problem_witness", False)
+        limit = getattr(self.config, "max_problem_reseeds", 0) if witness_enabled else 0
+        attempts, feedback = [], ""
+        for attempt in range(limit + 1):
+            kwargs = {"sub_id": f"{self.seed_agent.name}:{scenario.phases[0].id}" + (f":problem{attempt}" if attempt else "")}
+            if feedback:
+                kwargs["problem_feedback"] = feedback
+            state, receipt = await self._seed_environment_states(
+                chain, envs, scenario.phases[0], scenario.start_time, **kwargs,
+            )
+            receipt["state_sha256"] = sha256_json(state)
+            if not witness_enabled:
+                break
+            witness = receipt.get("problem_witness") or {}
+            attempts.append({"attempt": attempt, "opening_sha256": receipt["state_sha256"],
+                             "witness_status": witness.get("status", "unknown"),
+                             "reason_codes": list((witness.get("summary") or {}).get("reason_codes") or [])})
+            receipt["problem_seed_attempts"] = deepcopy(attempts)
+            # Retain bounded attempt hashes even when the rejected opening is never published.
+            if getattr(self, "batch_folder", None) is not None:
+                merge_run_metadata(self.batch_folder, problem_seed_attempts=attempts)
+            if witness.get("status") != "failed":
+                break # Missing/unsafe evidence is unknown/unresolved, never a verified Hard claim.
+            if attempt == limit:
+                scenario.seed_receipt = receipt
+                raise ValueError("Problem witness failed before opening freeze; bounded reseed budget exhausted: "
+                                 + ", ".join(attempts[-1]["reason_codes"]))
+            feedback = (
+                "The preceding NEW opening failed its cited-fact/public-readback check: "
+                + json.dumps(witness.get("claims", []), ensure_ascii=False)[:8000]
+                + ". Materialize a corrected complete new opening without changing the planned public input, "
+                  "dropping mandatory evidence, pre-completing solver work, or touching an existing world. "
+                  "This is the only problem reseed. If the request is unsupported, do not fabricate a passing claim."
+            )
         scenario.state = state
         scenario.seed_receipt = receipt
         self.logger.logger.info(
@@ -614,6 +858,8 @@ class ScenGen(Gen):
         if not isinstance(registry, dict):
             raise ValueError("Environment registry must be a JSON object.")
         envs = list(registry)
+        if getattr(self, "_loaded_server_scope", None):
+            envs = [env for env in envs if env in self._loaded_server_scope]
         for env in envs:
             try:
                 if env not in self.tool_manager.servers:
@@ -704,6 +950,7 @@ class ScenGen(Gen):
                                     planning_envs=list(self.ecosystem["environments"]))
             self.query_gen.use_task_folder(chain.id, folder)
             self._target_env = self._first_target
+            self._reserve_quality_target(chain)
             # Persist the selected role before model work, including failed/interrupted plans.
             self._write_batch_summary(context, chain)
             # Freeze every ecosystem environment before Plan; later phases are a subset.
@@ -716,36 +963,44 @@ class ScenGen(Gen):
             batch_error = f"{type(exc).__name__}: {exc}"
             # KeyboardInterrupt, SystemExit and CancelledError are not Exceptions.
             interrupted = not isinstance(exc, Exception)
-            save_status(folder, stage=_status_stage(self._stage), outcome="interrupted" if interrupted else "failed",
-                        reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
+            try:
+                save_status(folder, stage=_status_stage(self._stage), outcome="interrupted" if interrupted else "failed",
+                            reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
+            except Exception:
+                self.logger.logger.exception("Could not save batch status; preserving the primary exception.")
             raise
         finally:
+            cleanup_error = None
             # Preserve committed prefixes even if orchestration was interrupted.
             if chain is not None and chain.turns and chain.status != "finalized":
                 try:
                     await self.query_gen.gen(context=chain, finalize=True)
-                except Exception as exc:
+                except BaseException as exc:
                     finalization_error = f"finalization: {type(exc).__name__}: {exc}"
                     chain.error = (
                         f"{chain.error}\n{finalization_error}"
                         if chain.error else finalization_error
                     )
                     self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
-            try:
-                await self.dump_pending_logs()
-                await self.query_gen.dump_pending_logs()
-                await self.query_gen.grade_gen.dump_pending_logs()
-            finally:
-                summary_error = None
+                    if not isinstance(exc, Exception):
+                        cleanup_error = exc
+            for generator in (self, self.query_gen, self.query_gen.grade_gen):
                 try:
-                    self._write_batch_summary(context, chain, batch_error)
-                except Exception as exc:
-                    summary_error = exc
-                    self.logger.logger.exception("Failed to write batch summary.")
-                finally:
-                    self.context_manager.close_session(context.id)
-                    if chain is not None:
-                        self.context_manager.close_session(chain.id)
-                if summary_error is not None and batch_error is None:
-                    raise summary_error
+                    await generator.dump_pending_logs()
+                except BaseException as exc:
+                    cleanup_error = cleanup_error or exc
+                    self.logger.logger.exception("Log cleanup failed; preserving any primary batch exception.")
+            try:
+                self._write_batch_summary(context, chain, batch_error)
+            except BaseException as exc:
+                cleanup_error = cleanup_error or exc
+                self.logger.logger.exception("Failed to write batch summary.")
+            for session_id in (context.id, chain.id) if chain is not None else (context.id,):
+                try:
+                    self.context_manager.close_session(session_id)
+                except BaseException as exc:
+                    cleanup_error = cleanup_error or exc
+                    self.logger.logger.exception("Failed to close batch session.")
+            if cleanup_error is not None and batch_error is None:
+                raise cleanup_error
         return [chain] if chain is not None else []

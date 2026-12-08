@@ -15,6 +15,7 @@ from src.gen.artifacts import report_root
 from src.gen.eco_gen import EcoGen, EcoGenConfig, EcoGenContext
 from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems, usable_ecosystems, validate_ecosystem
 from src.tools.environment_library import settle_commit
+from src.gen.env_gen import EnvGenConfig
 from src.utils.decorator import ModelOutputValidationError
 from src.utils.hashing import sha256_json
 
@@ -100,6 +101,14 @@ def gen(tmp_path):
         environment_config_path=tmp_path / "environments.json",
         sketch_folder=tmp_path / "envs/sketches", log_folder=tmp_path / "logs",
     )
+    g._env_base = EnvGenConfig(
+        environment_config_path=g.config.environment_config_path,
+        ecosystem_config_path=g.config.ecosystem_config_path,
+        tool_folder=tmp_path / "envs/tools", sketch_folder=g.config.sketch_folder,
+        research_folder=tmp_path / "envs/research", judge_folder=tmp_path / "envs/judges",
+        temp_folder=tmp_path / "envs/temp", rejected_folder=tmp_path / "envs/rejected",
+        log_folder=tmp_path / "logs/environments",
+    )
     g.logger = SimpleNamespace(logger=logging.getLogger("test-binding"))
     g.config.environment_config_path.write_text(json.dumps({name: {} for name in ("EnvA", "NewDesk", "OtherDesk")}))
     g._admit = lambda: (["EnvA", "NewDesk", "OtherDesk"], {})
@@ -180,6 +189,7 @@ async def test_batch_creation_covers_all_unbound_and_may_reuse_old_members(gen):
     report = await gen.bind()
     assert report["unbound"] == []
     assert report["bindings"]["EnvA"] == ["Campus", "Partner"]
+    gen.match.assert_awaited()
 
 
 @pytest.mark.asyncio
@@ -299,7 +309,7 @@ def test_selection_respects_explicit_name_and_isolation():
                                   name=None, rng=random.Random(30))
     assert target in chosen["environments"]
     chosen["environments"]["Another"] = "local edit"
-    assert "Another" not in registry[chosen["name"]]["environments"]
+    assert "Another" not in registry["Two"]["environments"]
     chosen, _ = EcoGen.select(registry, ["EnvA", "EnvB"], max_envs=16,
                               name="One", rng=random.Random(30))
     assert chosen["name"] == "One"

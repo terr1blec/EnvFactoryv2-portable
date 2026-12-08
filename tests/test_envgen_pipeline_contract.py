@@ -309,47 +309,6 @@ async def test_named_member_uses_parts_from_first_hpc4_request(tmp_path, draft_h
 
 
 @pytest.mark.asyncio
-async def test_save_draft_items_validates_writes_and_normalizes_date_types(tmp_path):
-    from agents.tool_context import ToolContext
-    from src.utils.agent_tools import save_draft_items
-
-    packet = _draft_packet()
-    env, ctx = _draft_env(tmp_path, packet, {"guidelines": ["retain receipts"]})
-    ctx.draft_parts = {"entities": {}, "tools": {}}
-
-    bad_tool = {
-        "name": "get_reference_data",
-        "parameters": [{"name": "effective_date", "type": "date", "required": True}],
-    }
-    bad_args = json.dumps({"section": "tools", "items_json": json.dumps([bad_tool])})
-    bad_ctx = ToolContext(context=ctx, tool_name=save_draft_items.name, tool_call_id="bad", tool_arguments=bad_args)
-    bad_reply = await save_draft_items.on_invoke_tool(bad_ctx, bad_args)
-    assert "Invalid tool definition" in bad_reply and "boolean writes" in bad_reply
-    assert ctx.draft_parts["tools"] == {}
-
-    good_tool = {**bad_tool, "writes": False}
-    good_args = json.dumps({"section": "tools", "items_json": json.dumps([good_tool])})
-    good_ctx = ToolContext(context=ctx, tool_name=save_draft_items.name, tool_call_id="good", tool_arguments=good_args)
-    good_reply = await save_draft_items.on_invoke_tool(good_ctx, good_args)
-    assert "Saved tools: get_reference_data" in good_reply
-    assert ctx.draft_parts["tools"]["get_reference_data"]["parameters"][0]["type"] == "string"
-
-    # Draft stage also normalizes date/datetime aliases inline and aggregates missing-writes errors.
-    inline_date = deepcopy(packet)
-    inline_date["tools"][0]["parameters"].append({"name": "expected_date", "type": "date", "required": False})
-    env2, ctx2 = _draft_env(tmp_path, inline_date, {"guidelines": ["retain receipts"]})
-    assert await EnvGen.draft.__wrapped__(env2, ctx2) == EnvGenState.Coding
-    assert ctx2.sketch["tools"][0]["parameters"][-1]["type"] == "string"
-
-    missing_writes = deepcopy(packet)
-    missing_writes["tools"][0].pop("writes")
-    missing_writes["tools"].append({"name": "get_catalog", "parameters": []})
-    env3, ctx3 = _draft_env(tmp_path, missing_writes, {"guidelines": ["retain receipts"]})
-    with pytest.raises(AssertionError, match=r"(?s)record_lot must declare a boolean writes.*get_catalog must declare a boolean writes"):
-        await EnvGen.draft.__wrapped__(env3, ctx3)
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("saved_portion", [False, True])
 async def test_initial_code_gateway_retry_keeps_the_sketch_and_any_saved_module(tmp_path, saved_portion):
     import litellm
@@ -1676,7 +1635,7 @@ TOOL_CLASS = Demo
             {"tool_name": "demo_add_item", "arguments": {"value": "b"}, "outcome": "success"},
             {"tool_name": "demo_add_item", "arguments": {"value": ""}, "outcome": "rejected"},
         ]
-        replayed, summary = env._replay_prior_judge("Demo", default_state, prior, set())
+        replayed, summary = env._replay_prior_judge("Demo", default_state, prior)
         assert replayed == {"demo_add_item"}
         assert "Replayed 2 prior calls" in summary
         assert manager.default_world("Demo")["items"] == ["a"]

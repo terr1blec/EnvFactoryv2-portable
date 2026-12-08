@@ -30,9 +30,6 @@ def expand(value):
 def load(path, *, input_path=None, query_json_path=None, row=None, samples=None, judge_modes=None):
     load_dotenv(ROOT / '.env')
     raw = yaml.safe_load(Path(path).read_text())
-    query_defaults = raw.pop('query_defaults', {})
-    if query_json_path is not None:
-        raw.update(query_defaults)
     if input_path is not None and query_json_path is not None:
         raise ValueError('Choose one input: RL JSONL or QueryGen JSON')
     if input_path is not None:
@@ -52,7 +49,7 @@ def load(path, *, input_path=None, query_json_path=None, row=None, samples=None,
     runtime = cfg.setdefault('runtime', {})
     if 'profile' in runtime:
         raise ValueError('ToolAgent evaluation runtime is independent; set overrides in this config instead of using a training profile')
-    defaults = yaml.safe_load(Path(__file__).with_name('runtime_defaults.yaml').read_text())
+    defaults = yaml.safe_load((CONFIG_DIR / 'runtime_defaults.yaml').read_text())
     cfg['runtime'] = {**defaults, **runtime}
     cfg['runtime']['profile_overrides'] = {k: value for k, value in runtime.items()
                                            if k in defaults and value != defaults[k]}

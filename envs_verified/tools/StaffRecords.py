@@ -2577,13 +2577,15 @@ class StaffRecords:
             task_reference: Task the check was gathered for, e.g. TSK-4416-02; omit for standalone.
             issued_on: Document issue date YYYY-MM-DD, or omit when unknown.
             expires_on: Expiry YYYY-MM-DD; mandatory for food_handler_card, which must expire
-                after the start date to be verified.
+                after the start date to be verified; an earlier card is recorded only as expired,
+                rejected or not_presented.
             note: Remark on the outcome, e.g. why a card was rejected; omit for none.
 
         Returns:
             The stored check (check_reference, result, checked_at) plus task_status and
-            task_reopened; expiry_precludes_verification when a card expires on or before the
-            start date, and record_cancelled or unknown_task when the case forbids it.
+            task_reopened; expiry_precludes_verification when a card expiring on or before the
+            start date is presented as verified, while expired, rejected and not_presented
+            results are stored; record_cancelled or unknown_task when the case forbids it.
         """
         try:
             ref = self._require_str(employee_reference, "employee_reference")
@@ -2639,11 +2641,11 @@ class StaffRecords:
                     )
                 start = self._parse_date(record.start_date, "start_date")
                 expiry = self._parse_date(expires, "expires_on")
-                if expiry <= start and result != "expired":
+                if expiry <= start and result == "verified":
                     raise _Refuse(
                         "expiry_precludes_verification",
                         f"Card expiring {expires} on or before start_date {record.start_date} "
-                        "cannot be recorded as " + result + "; record it as expired.",
+                        "cannot be recorded as verified; record it as expired instead.",
                         "expires_on",
                     )
             check_ref = self._new_check_reference(ref)

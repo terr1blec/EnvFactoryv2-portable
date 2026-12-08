@@ -3,6 +3,7 @@ import asyncio
 import json
 import re
 import traceback
+from collections import Counter
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -26,7 +27,7 @@ from src.gen.query_gen.instructions import (
     get_propose_agent_instructions,
     get_world_agent_instructions,
 )
-from src.gen.query_gen.review import get_review_agent_instructions
+from src.gen.query_gen.review import get_review_agent_instructions, immutable_reply_obligations, original_request
 from src.gen.query_gen.query import (
     AdvanceRecord,
     Phase,
@@ -50,13 +51,15 @@ from src.gen.query_gen.prompts import (
 from src.gen.grade_gen import contrast, evidence
 
 from . import design, evolve, execute, propose
-from .complexity import DIFFICULTY_LEVELS
+from .complexity import WORKLOAD_LEVELS
+from .difficulty import TARGET_POOLS, quality_acceptance, record_difficulty_profile
+from src.gen.task_quality import quality_acceptance as task_quality_acceptance, review_quality_metrics
 from .execute import replay_public_calls
 from src.gen.grade_gen.evidence import qualification_evidence_digest
 from src.gen.grade_gen.state import QUALIFICATION_POLICY_VERSION, BOUND_POLICY_VERSION
 from src.gen.grade_gen.bindings import bound_evidence
 from src.utils.hashing import sha256_json, sha256_text
-from src.utils.run_metadata import atomic_write
+from src.utils.run_metadata import atomic_write, merge_run_metadata
 
 
 load_dotenv()
@@ -71,7 +74,9 @@ class QueryGenConfig(GenConfig):
     max_evidence_item_chars: int = 2048 # Characters per item in rendered evidence and diagnostics
     max_tool_result_chars: int = 16000 # Characters per live tool result sent to an agent; 0 preserves the full result
     max_history_chars: int = 260000 # Session characters before old results and long messages are shortened (~85k tokens at 3.1 chars/token); 0 disables
-    max_interaction_steps: int = 40 # Tool rounds per Propose, Judge, Contrast, or Advance run
+    max_interaction_steps: int = 40 # Tool rounds per Judge or Contrast run
+    max_propose_steps: int = 24 # Tool rounds per Propose exploration/repair run (prevents runaway 30+ step sessions)
+    max_advance_steps: int = 16 # Tool rounds per Advance phase-boundary run (prevents runaway patch loops)
     max_repeated_results: int = 3 # Identical call/result triples tolerated before the futility fuse warns; 2x hard-stops the attempt
     max_plan_calls: int = 28 # Public calls allowed in a Propose reference plan
 
@@ -80,8 +85,12 @@ class QueryGenConfig(GenConfig):
     max_repairs: int = 2 # Propose repairs per Design before it is redesigned
 
     # Task evolution before GradeGen: each round evolves the last accepted child
-    max_task_evolve: int = 2 # Evolution rounds per phase (easy up to 2, medium capped at 1); 0 disables
-    task_evolve_levels: tuple = ("easy", "medium") # Difficulty levels whose parents are evolved
+    max_task_evolve: int = 2 # Maximum challenge-increase rounds; 0 disables
+    task_evolve_levels: tuple = ("easy", "medium", "unassessed") # Eligible workload buckets, not measured difficulty
+
+    # Generation intent only: no inferred solver performance or implicit budget increase.
+    target_pool: str = "standard_rl"
+    record_difficulty_profile: bool = True
 
     # File management
     save_folder: str = "tasks"
@@ -91,6 +100,8 @@ class QueryGenConfig(GenConfig):
 
         positive = {
             "max_interaction_steps": self.max_interaction_steps,
+            "max_propose_steps": self.max_propose_steps,
+            "max_advance_steps": self.max_advance_steps,
             "max_designs": self.max_designs,
         }
         for name, value in positive.items():
@@ -105,8 +116,12 @@ class QueryGenConfig(GenConfig):
         if type(self.max_task_evolve) is not int or self.max_task_evolve < 0:
             raise ValueError("max_task_evolve must be a non-negative integer.")
         self.task_evolve_levels = tuple(self.task_evolve_levels)
-        if not set(self.task_evolve_levels) <= set(DIFFICULTY_LEVELS):
-            raise ValueError(f"task_evolve_levels must be drawn from {DIFFICULTY_LEVELS}.")
+        if not set(self.task_evolve_levels) <= set(WORKLOAD_LEVELS):
+            raise ValueError(f"task_evolve_levels must be drawn from {WORKLOAD_LEVELS}.")
+        if self.target_pool not in TARGET_POOLS:
+            raise ValueError(f"target_pool must be one of {TARGET_POOLS}.")
+        if type(self.record_difficulty_profile) is not bool:
+            raise ValueError("record_difficulty_profile must be a boolean.")
         self.save_folder = Path(self.save_folder)
         self.save_folder.mkdir(parents=True, exist_ok=True)
 
@@ -203,6 +218,27 @@ def _plan_of(sample: dict) -> dict:
          "situation": phase["event"].get("situation", ""), "envs": phase["envs"]}
         for phase in scenario["phases"]
     ]}
+
+
+def _reference_problem(task: Task) -> str:
+    """A retained reference dispute invalidates the execution, not only its grader."""
+    reference = task.reference
+    cases = (task.construction.get("repair_bank") or {}).get("cases") or []
+    if not cases:
+        return ""  # No retained adjudication supersedes the construction verdict.
+    if reference is None:
+        return "The current reference execution is missing."
+    key = evidence.attempt_identity({"trajectory": reference.trajectory, "final_state": reference.final_state})
+    retained = [case for case in cases if evidence.attempt_identity(case) == key]
+    if not retained or any(case.get("attempt_sha256") != key for case in retained):
+        return "The retained bank has no authenticated current reference capture."
+    if any(case.get("semantic_disputed") or case.get("request_satisfied") is not True for case in retained):
+        return "The retained reference has a negative or unresolved whole-request verdict."
+    if (reference.termination_reason != "assistant_final"
+            or reference.judge.termination_reason in {"error", "missing_verdict"}
+            or reference.judge.decision is not True or reference.judge.request_satisfied is not True):
+        return "The current reference is not independently verified complete."
+    return ""
 
 
 class QueryGen(Gen):
@@ -339,7 +375,7 @@ class QueryGen(Gen):
         """Run Design -> Propose -> reference -> Review and two Judges with repair, evolve, then grade and commit."""
         task = await self.construct_task(context)
         if task is not None:
-            parent = task
+            base = parent = task
             if self.config.max_task_evolve and past_soft_deadline():
                 # Past the batch's soft deadline the judged parent is graded as it is
                 task.construction.setdefault("evolution", {"role": "parent"})["outcome"] = "skipped_soft_deadline"
@@ -349,18 +385,25 @@ class QueryGen(Gen):
             evolved_child = task is not parent
             context.current_turn.best_task = task
             task = await self._grade_for_commit(context, task)
-            if evolved_child and task.grade_trustworthy is not True and task.grade_status != "infra_error":
-                # An evolved child GradeGen could not qualify falls back to its judged parent
+            while evolved_child and task.grade_trustworthy is not True and task.grade_status != "infra_error":
+                # Walk the real ancestry: an unqualified intermediate child is not a safe fallback.
                 parent_index = task.construction.get("evolution", {}).get("parent")
                 parent = next(
-                    (item for item in context.current_turn.tasks if item.candidate_index == parent_index),
-                    parent,
+                    (item for item in context.current_turn.tasks
+                     if item.candidate_index == parent_index and item.candidate_index < task.candidate_index),
+                    base,
                 )
                 parent.construction.setdefault("evolution", {})["outcome"] = "child_not_qualified"
                 self.logger.logger.info("🧬 Evolve | child %d not qualified; grading parent %d",
                                         task.candidate_index, parent.candidate_index)
                 task = context.current_turn.best_task = parent
                 task = await self._grade_for_commit(context, task)
+                evolved_child = task.construction.get("evolution", {}).get("role") == "child"
+            if task.validity_status != "valid":
+                self._discard_turn(context, task, "reference_invalidated", task.validity_evidence)
+                return None
+            if task.grade_trustworthy is True and task.construction.get("evolution", {}).get("role") == "child":
+                task.construction["evolution"]["outcome"] = "qualified_child"
             await self._commit_turn(context, len(context.turns))
         return task
 
@@ -377,6 +420,7 @@ class QueryGen(Gen):
         fixed = spec is not None
         rejected: List[Tuple[TaskSpec, str]] = []
         design_spec: Optional[TaskSpec] = spec
+        design_origin = len(turn.tasks)
         feedback = ""
         repairs = 0
         designs = self.config.max_designs if fixed else 0
@@ -393,6 +437,18 @@ class QueryGen(Gen):
                         self, context, rejected,
                         sub_id=f"{self.design_agent.name}:{len(context.turns)}:{len(turn.tasks)}",
                     )
+                    if isinstance(design_spec, dict):
+                        rejection = design_spec["rejection"]
+                        task = Task(
+                            candidate_index=len(turn.tasks),
+                            covered=[context.current_scenario.pending_phases[0].id],
+                            construction={"design_disposition": design_spec},
+                        )
+                        turn.tasks.append(task)
+                        self._reject(task, rejection["reason"], rejection["evidence"])
+                        self._discard_turn(context, task, "unsupported_public_input", rejection["evidence"])
+                        return None
+                    design_origin = len(turn.tasks)
                     repairs = 0
                     extra_repaired = False
                 except ModelOutputError as exc:
@@ -411,11 +467,13 @@ class QueryGen(Gen):
                 covered=[pending[0].id],
                 spec=design_spec,
                 # Child rejections test the evolved spec, not the environment: EnvGen evidence skips them
-                construction={"evolution": {
+                construction={"design_origin": design_origin, **({"evolution": {
                     "role": "child",
                     **({"preserved_check_ids": sorted(preserved_evidence)} if preserved_evidence else {}),
-                }} if fixed else {},
+                }} if fixed else {})},
             )
+            if repairs and (original := original_request(context, turn.tasks[-1])):
+                task.construction["original_request"] = original
             if fixed and turn.best_task is not None:
                 task.construction["evolution"]["parent"] = turn.best_task.candidate_index
             turn.tasks.append(task)
@@ -506,20 +564,33 @@ class QueryGen(Gen):
                 else:
                     # Provider failures come back as an infrastructure route, never as an exception
                     review_result = await execute.judge_candidate(self, context, task)
-                    if review_result.get("leaks_only") and repairs >= self.config.max_repairs:
-                        task.construction["lever_leaks"] = review_result["feedback"]
+                    if review_result.get("quality_only") and repairs >= self.config.max_repairs:
+                        # Keep Review's original findings; style is not task invalidity.
                         review_result["accepted"] = True
                     if review_result["accepted"]:
                         task.validity_status = "valid"
                         task.validity_evidence = (
-                            "Review, Backward Judge, and Forward Judge accepted "
-                            "the executed proposal."
+                            "Reference and no-op outcomes verified; remaining presentation/lever findings "
+                            "are retained in Review after the repair allowance."
+                            if review_result.get("quality_only") else
+                            "Review, Backward Judge, and Forward Judge accepted the executed proposal."
                         )
+                        task.construction["quality_acceptance"] = quality_acceptance(review_result, repairs)
+                        record_difficulty_profile(self, context, task)
                         turn.best_task = task
                         return task
                     failure = json.dumps(review_result["feedback"], ensure_ascii=False)
                     self._reject(task, review_result["reason"], failure)
                     if review_result["route"] == "design":
+                        obligations = immutable_reply_obligations(task, pending[0].event.public_input)
+                        if obligations:
+                            if not fixed:
+                                self._discard_turn(
+                                    context, task, "unsupported_public_input",
+                                    "Immutable input requires ungraded communication: "
+                                    + json.dumps(obligations, ensure_ascii=False),
+                                )
+                            return None
                         design_feedback = [
                             item for item in review_result["feedback"]
                             if item["owner"] == "design"
@@ -572,105 +643,197 @@ class QueryGen(Gen):
         return None
 
     async def _grade_for_commit(self, context: QueryGenContext, task: Task) -> Task:
-        """Qualify, then repair contract defects without changing the request or reference."""
+        """Qualify, then repair bindings or adjudicate labels without changing the request or reference."""
         await self._qualify_grade(context, task)
-        return await self._repair_grade_contract(context, task)
+        task = await self._repair_grade_contract(context, task)
+        if problem := _reference_problem(task):
+            self._reject(task, "reference_invalidated", problem)
+            task.grade_trustworthy = False
+            if task.grade_status != "infra_error":
+                task.grade_status, task.grade_error = "failed", problem
+                task.construction["qualification"] = {"status": "failed", "stage": "reference", "error": problem}
+        record_difficulty_profile(self, context, task)
+        return task
 
     async def _repair_grade_contract(self, context: QueryGenContext, task: Task) -> Task:
-        """Repair diagnosed bindings while preserving the judged request and reference."""
+        """Consume QueryGen-owned findings within the same binding/label repair allowance."""
         previous_rejection = next((
             deepcopy(attempt.construction["rejection"])
             for attempt in reversed(context.current_turn.tasks)
             if attempt.construction.get("contract_repair", {}).get("parent") == task.candidate_index
             and attempt.construction.get("rejection", {}).get("reason") == "defect"
         ), None)
-        for repair in range(self.config.max_repairs):
+        grade_rounds = 0
+        label_rounds = 0
+        evidence_parent = task  # Evidence survives even a rejected evolution-binding repair.
+        seen_label_disputes = set(task.construction.get("label_adjudication_signatures") or [])
+        accepted_best_error = task.grade_error
+        stop_reason = ""
+        binding_review_retries = 0
+        max_binding_review_retries = 1
+        while True:
             feedback = task.construction.get("grade_feedback") or {}
             findings = [
                 item for item in feedback.get("feedback", [])
-                if item.get("kind") == "contract_defect" and item.get("owner") == "query_gen"
+                if (item.get("kind") in {"contract_defect", "label_dispute"} and item.get("owner") == "query_gen")
+                or evidence.ownership_adjudicable(task, item)
             ]
             if task.grade_trustworthy is True or task.grade_status == "infra_error" or not findings:
+                if not task.grade_trustworthy and any(item.get("kind") == "ownership_unresolved" for item in feedback.get("feedback", [])):
+                    stop_reason = "ownership_unresolved_without_controlling_public_evidence"
+                break
+            evolution = task.construction.get("evolution") or {}
+            inherited = set(evolution.get("preserved_check_ids", []))
+            defective = sorted({item["check_id"] for item in findings
+                                if item["kind"] == "contract_defect" and item.get("check_id") in inherited})
+            if evolution.get("role") == "child" and defective:
+                # Child repair cannot change these predicates. Fallback qualifies and repairs
+                # the parent against its own request, opening, and retained executions.
+                evolution["outcome"] = "inherited_contract_defect"
+                evolution.setdefault("witness", {})["invalidated"] = {"inherited_check_ids": defective}
+                break
+            label_only = all(item["kind"] in {"label_dispute", "ownership_unresolved"} for item in findings)
+            if label_only:
+                dispute_sig = sha256_json(sorted(
+                    (str(item.get("trial_id") or ""), str(item.get("check_id") or ""),
+                     ",".join(sorted(item.get("check_ids") or ()))) for item in findings
+                ))
+                if label_rounds >= self.config.max_repairs or dispute_sig in seen_label_disputes:
+                    stop_reason = ("repeated_label_signature_unresolved" if dispute_sig in seen_label_disputes
+                                   else "label_adjudication_budget_exhausted")
+                    break
+                seen_label_disputes.add(dispute_sig)
+                task.construction["label_adjudication_signatures"] = sorted(seen_label_disputes)
+            elif grade_rounds >= self.config.max_repairs:
+                stop_reason = "contract_repair_budget_exhausted"
                 break
             turn = context.current_turn
             candidate = Task(
                 query=task.query, candidate_index=len(turn.tasks), covered=list(task.covered),
                 spec=deepcopy(task.spec), reference=deepcopy(task.reference),
                 construction={
+                    "design_origin": task.construction.get("design_origin"),
+                    "original_request": original_request(context, task),
                     "tool_calls": deepcopy(task.construction["tool_calls"]),
                     "reference_reply": task.construction["reference_reply"],
+                    "label_adjudication_signatures": sorted(seen_label_disputes),
                     "contract_repair": {
-                        "parent": task.candidate_index, "round": repair + 1,
+                        "parent": task.candidate_index, "round": (label_rounds if label_only else grade_rounds) + 1,
                         "feedback": deepcopy(findings),
                         **({"previous_rejection": deepcopy(previous_rejection)}
                            if previous_rejection else {}),
                     },
                     **({"evolution": deepcopy(task.construction["evolution"])}
                        if "evolution" in task.construction else {}),
+                    # Binding-only repair cannot repair a frozen request's style/lever waiver.
+                    "quality_acceptance": task_quality_acceptance(task.construction),
                 },
             )
             turn.tasks.append(candidate)
             try:
-                packet = await propose.propose(
-                    self, context, candidate,
-                    sub_id=f"{self.propose_agent.name}:{len(context.turns)}:{candidate.candidate_index}:binding",
-                    preserved_evidence={
-                        check_id: deepcopy(task.construction["evidence"][check_id])
-                        for check_id in task.construction.get("evolution", {}).get("preserved_check_ids", [])
-                    },
-                    feedback=propose.proposal_feedback(
-                        task,
-                        "Grade audit found a request-grounded contract defect:\n"
-                        + json.dumps(findings, ensure_ascii=False)
-                        + ("\nThe previous binding repair was rejected by the candidate judges:\n"
-                           + json.dumps(previous_rejection, ensure_ascii=False)
-                           if previous_rejection else "")
-                        + "\nRepair only evidence bindings. Keep task.request, reference_reply and tool_calls "
-                          "exactly unchanged. Cover the quoted obligation and its entire relationship scope; "
-                          'use executed events (with "trajectory": true on the assertion) for required order '
-                          "or no-touch rules. Do not delete an obligation, narrow a scope, "
-                          "or require this reference's particular route. Reject if it cannot be observed.",
-                    ),
-                )
-                if "rejection" in packet:
-                    rejection = packet["rejection"]
-                    self._reject(candidate, rejection["reason"], rejection["evidence"])
-                    break
-                if (
-                    packet["task"]["request"] != task.query
-                    or packet["task"]["reference_reply"] != task.construction["reference_reply"]
-                    or sha256_json(packet["tool_calls"]) != sha256_json(task.construction["tool_calls"])
-                ):
-                    self._reject(candidate, "contract_repair_drift", "A binding repair must preserve the request and reference calls.")
-                    break
-                if sha256_json(packet["evidence"]) == sha256_json(task.construction["evidence"]):
-                    self._reject(candidate, "contract_repair_unchanged", "The audit defect received no binding change.")
-                    break
-                candidate.construction["evidence"] = packet["evidence"]
-                reviewed = await execute.judge_candidate(self, context, candidate)
-                if not reviewed["accepted"]:
-                    self._reject(candidate, reviewed["reason"], json.dumps(reviewed["feedback"], ensure_ascii=False))
-                    if reviewed["route"] == "infrastructure":
-                        task.grade_status = "infra_error"
-                        task.grade_error = json.dumps(reviewed["feedback"], ensure_ascii=False)
-                        task.construction["qualification"] = {
-                            "status": "infra_error", "stage": "binding", "error": task.grade_error,
-                            **({"failure_kind": reviewed["failure_kind"]} if reviewed.get("failure_kind") else {}),
-                        }
+                if label_only:
+                    # The accepted inputs did not change: adjudicate saved captures, not another proposal.
+                    candidate.construction.update({
+                        key: deepcopy(task.construction[key])
+                        for key in ("evidence", "noop_check_results", "noop_evidence", "review", "judges",
+                                    "execution", "env_refused_checks")
+                        if key in task.construction
+                    })
+                else:
+                    packet = await propose.propose(
+                        self, context, candidate,
+                        binding_only=True,
+                        sub_id=f"{self.propose_agent.name}:{len(context.turns)}:{candidate.candidate_index}:binding",
+                        preserved_evidence={
+                            check_id: deepcopy(task.construction["evidence"][check_id])
+                            for check_id in task.construction.get("evolution", {}).get("preserved_check_ids", [])
+                        },
+                        feedback=propose.proposal_feedback(
+                            evidence_parent,
+                            "Grade audit found a request-grounded contract defect:\n"
+                            + json.dumps(findings, ensure_ascii=False)
+                            + ("\nThe previous binding repair was rejected by the candidate judges:\n"
+                               + json.dumps(previous_rejection, ensure_ascii=False)
+                               if previous_rejection else "")
+                            + "\nRepair only evidence bindings. Keep task.request, reference_reply and tool_calls "
+                              "exactly unchanged. Cover the quoted obligation and its entire relationship scope; "
+                              'use executed events (with "trajectory": true on the assertion) for required order '
+                              "or no-touch rules. Do not delete an obligation, narrow a scope, "
+                              "or require this reference's particular route. Reject if it cannot be observed.",
+                        ),
+                    )
+                    if "rejection" in packet:
+                        rejection = packet["rejection"]
+                        self._reject(candidate, rejection["reason"], rejection["evidence"])
                         break
-                    previous_rejection = deepcopy(candidate.construction["rejection"])
-                    continue
-                if candidate.spec != task.spec:
-                    self._reject(candidate, "contract_repair_drift", "A binding repair must preserve every Design check.")
-                    break
+                    if sha256_json(packet["evidence"]) == sha256_json(task.construction["evidence"]):
+                        self._reject(candidate, "contract_repair_unchanged", "The audit defect received no binding change.")
+                        break
+                    candidate.construction["evidence"] = packet["evidence"]
+                    reviewed = await execute.judge_candidate(self, context, candidate)
+                    # task.query is frozen during binding_only repair; never reject on nonmaterial request style/lever diagnostics.
+                    if reviewed.get("quality_only"):
+                        reviewed["accepted"] = True
+                    if not reviewed["accepted"]:
+                        self._reject(candidate, reviewed["reason"], json.dumps(reviewed["feedback"], ensure_ascii=False))
+                        if reviewed["route"] == "infrastructure":
+                            task.grade_status = "infra_error"
+                            task.grade_error = json.dumps(reviewed["feedback"], ensure_ascii=False)
+                            task.construction["qualification"] = {
+                                "status": "infra_error", "stage": "binding", "error": task.grade_error,
+                                **({"failure_kind": reviewed["failure_kind"]} if reviewed.get("failure_kind") else {}),
+                            }
+                            break
+                        previous_rejection = deepcopy(candidate.construction["rejection"])
+                        has_intent_drift = any(
+                            item.get("reason") == "intent_drift" for item in reviewed.get("feedback") or ()
+                        )
+                        if (
+                            reviewed["route"] == "propose"
+                            and not has_intent_drift
+                            and binding_review_retries < max_binding_review_retries
+                        ):
+                            binding_review_retries += 1
+                            continue
+                        grade_rounds += 1
+                        binding_review_retries = 0
+                        continue
+                    if candidate.spec != task.spec:
+                        self._reject(candidate, "contract_repair_drift", "A binding repair must preserve every Design check.")
+                        break
+                if not label_only and candidate.construction["quality_acceptance"]["status"] != "waived":
+                    candidate.construction["quality_acceptance"] = quality_acceptance(reviewed, grade_rounds + 1)
                 candidate.validity_status = "valid"
-                candidate.validity_evidence = "Binding repair accepted by Review, both Judges and the no-op gate."
-                await self._qualify_grade(context, candidate)
+                candidate.validity_evidence = (
+                    task.validity_evidence if label_only else
+                    "Binding repair and reference/no-op outcomes verified; remaining presentation/lever "
+                    "findings are retained in Review after the repair allowance."
+                    if reviewed.get("quality_only") else
+                    "Binding repair accepted by Review, both Judges and the no-op gate."
+                )
+                await evidence.inherit_repair_bank(self, context, evidence_parent, candidate)
+                if problem := _reference_problem(candidate):
+                    self._reject(candidate, "reference_invalidated", problem)
+                    candidate.grade_status, candidate.grade_trustworthy = "failed", False
+                    candidate.grade_error = problem
+                    task = candidate  # Do not restore an older positive opinion of this same capture.
+                    stop_reason = "reference_invalidated"
+                    break
+                # Immutable scope was checked above: private rebinding changes no native execution.
+                # Re-evaluate every retained witness and require a fresh final-source Audit.
+                await self._qualify_grade(context, candidate, reuse_contrast=True)
+                if label_only:
+                    label_rounds += 1
+                else:
+                    grade_rounds += 1
+                binding_review_retries = 0
                 if candidate.grade_trustworthy is True and not evolve.repaired_witness(context, candidate):
                     self._reject(candidate, "evolution_witness_drift", "The repaired bindings no longer preserve the parent's W2 witness.")
                     previous_rejection = deepcopy(candidate.construction["rejection"])
+                    evidence_parent = candidate
                     continue
-                task = turn.best_task = candidate
+                task = turn.best_task = evidence_parent = candidate
+                accepted_best_error = task.grade_error
                 previous_rejection = None
             except Exception as exc:
                 candidate.construction["contract_repair"]["error"] = f"{type(exc).__name__}: {exc}"
@@ -683,16 +846,32 @@ class QueryGen(Gen):
                     }
                 self.logger.logger.warning("⚠️ Contract binding repair failed: %s", exc)
                 break
+        rejected = next((candidate for candidate in reversed(context.current_turn.tasks)
+                         if candidate is not task and candidate.construction.get("contract_repair")
+                         and (candidate.construction.get("rejection") or candidate.construction["contract_repair"].get("error"))), None)
+        if stop_reason or rejected is not None or grade_rounds or label_rounds:
+            task.construction["grade_repair_stop"] = {
+                "accepted_best_candidate_index": task.candidate_index,
+                "accepted_best_error": accepted_best_error,
+                "disposition": stop_reason or ("qualified" if task.grade_trustworthy else "rejected_repair"),
+                "binding_rounds": grade_rounds, "label_rounds": label_rounds,
+                "last_rejected_repair": ({
+                    "candidate_index": rejected.candidate_index,
+                    "rejection": deepcopy(rejected.construction.get("rejection")),
+                    "error": rejected.construction["contract_repair"].get("error", rejected.grade_error),
+                } if rejected is not None else None),
+            }
         return task
 
-    async def _qualify_grade(self, context: QueryGenContext, task: Task) -> None:
-        """Build fresh Contrast evidence and qualify the judged reference."""
+    async def _qualify_grade(self, context: QueryGenContext, task: Task, *, reuse_contrast: bool = False) -> None:
+        """Qualify the judged reference, retaining captures after immutable same-request repair."""
         task.grade_status = "failed"
         task.grade_error = ""
         task.grade_trustworthy = False
-        stage = "contrast"
+        stage = "grade" if reuse_contrast else "contrast"
         try:
-            await contrast.build_contrast_cases(self, context, task)
+            if not reuse_contrast:
+                await contrast.build_contrast_cases(self, context, task)
             stage = "grade"
             await evidence.generate_grader(self, context, task)
         except Exception as e:
@@ -766,34 +945,53 @@ class QueryGen(Gen):
                 existing_state=base,
                 sub_id=f"SeedAgent:{next_phase.id}:{attempt}",
             )
+            witness = seed_receipt.get("problem_witness")
+            if isinstance(witness, dict):
+                # This receipt concerns the newly seeded boundary, before Advance may edit
+                # existing environments. Retain it privately, never as a later task's proof.
+                current = getattr(context, "current_turn", None)
+                selected = getattr(current, "best_task", None)
+                if selected is not None:
+                    selected.construction.setdefault("boundary_quality", {})[next_phase.id] = {
+                        "validation_stage": "before_existing_environment_advance",
+                        "seed_problem_witness": deepcopy(witness),
+                        "seeded_state_sha256": {env: sha256_json(state) for env, state in seeded_states.items()},
+                    }
+                if witness.get("status") == "failed":
+                    # _commit_turn preserves the valid parent and stops the future ladder.
+                    # Do not retry/reseed or merge a known-invalid later opening.
+                    raise WorldBlocked("New-environment problem witness failed before phase-boundary merge.")
             base.update(deepcopy(seeded_states))
 
-        agent = self.advance_agent
-        prompt = ADVANCE_AGENT_USER_PROMPT.format(
-            event_description=next_phase.event.description,
-            situation=next_phase.event.situation,
-            effective_at=effective_at,
-            scenario=context.current_scenario.narrative,
-            persona=context.persona,
-            history=render_turns(context.turns + [context.current_turn]),
-            existing_envs=json.dumps(existing_envs, ensure_ascii=False),
-            seeded_envs=json.dumps(new_envs, ensure_ascii=False),
-            schema=(
-                self.tool_manager.get_config_schema(existing_envs)
-                if existing_envs else "(none)"
-            ),
-        )
-        # An env whose only Advance writes are clocks advance_clocks already moved needs no agent
         advance_manifest: list = []
-        if existing_envs and not all(self._clock_only(env) for env in existing_envs):
+        if getattr(next_phase.event, "public_input", ""):
+            summary = ("Public input will be delivered verbatim in the next task request. "
+                       "Only lifecycle clocks and any new-environment baselines were materialized; "
+                       "no solver work or existing-world author edits were performed.")
+            next_state, calls = base, []
+        elif existing_envs and not all(self._clock_only(env) for env in existing_envs):
+            agent = self.advance_agent
+            prompt = ADVANCE_AGENT_USER_PROMPT.format(
+                event_description=next_phase.event.description,
+                situation=next_phase.event.situation,
+                effective_at=effective_at,
+                scenario=context.current_scenario.narrative,
+                persona=context.persona,
+                history=render_turns(context.turns + [context.current_turn]),
+                existing_envs=json.dumps(existing_envs, ensure_ascii=False),
+                seeded_envs=json.dumps(new_envs, ensure_ascii=False),
+                schema=self.tool_manager.get_config_schema(existing_envs),
+            )
             summary, next_state, calls = await self._advance_world(
                 agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
                 context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
                 state=base,
-                envs=existing_envs, max_steps=self.config.max_interaction_steps,
+                envs=existing_envs,
+                max_steps=min(self.config.max_interaction_steps, getattr(self.config, "max_advance_steps", 16)),
                 manifest_out=advance_manifest,
             )
         else:
+            # Clocks already advanced; no other writable business paths need materialization.
             summary, next_state, calls = "", base, []
         # The record must rebuild the same world from the checkpoint without the agent
         from src.gen.lifecycle.runtime import replay_author_calls
@@ -1111,6 +1309,55 @@ class QueryGen(Gen):
             sample["plan"] = deepcopy(context.plan)
         from src.data.task_bundle import save_task
         save_path = save_task(sample, self.task_folder(context), self.tool_manager)
+        coverage = {}
+        unassessed = 0
+        examples = []
+        check_dimensions = Counter()
+        check_assessed = check_partial = 0
+        for task in committed_tasks:
+            review = ((task.construction.get("judges") or {}).get("review") or {}).get("items") or {}
+            quality_metrics = review_quality_metrics(review)
+            # One selected task contributes at most once per semantic dimension.
+            # This is Review-reported coverage, not independent semantic novelty.
+            check_dimensions.update(set(quality_metrics.get("check_dimensions") or []))
+            check_assessed += quality_metrics.get("check_semantics_status") == "reported"
+            check_partial += quality_metrics.get("check_semantics_status") == "partial"
+            quality = review.get("quality")
+            if not quality:
+                unassessed += 1
+                continue
+            key = (quality["family"], quality["presentation"])
+            entry = coverage.setdefault(key, {
+                "family": key[0], "presentation": key[1], "count": 0, "qualified": 0,
+            })
+            entry["count"] += 1
+            entry["qualified"] += task.grade_trustworthy is True
+            examples.append({
+                "family": key[0], "presentation": key[1],
+                "goal": truncate(task.spec.goal, 240) if task.spec else "",
+                "decisions": [{"decision": truncate(item["decision"], 300),
+                               "evidence": truncate(item["evidence"], 300)}
+                              for item in quality_metrics.get("valid_choices") or []
+                              if item["kind"] == "consumer_selected"][:2],
+                "choice_counts": ({kind: sum(item["kind"] == kind for item in quality_metrics["valid_choices"])
+                                   for kind in ("consumer_selected", "tool_computed", "public_given")}
+                                  if quality_metrics.get("valid_choices") is not None else None),
+                "choice_attribution_status": quality_metrics["choices_status"],
+                "goal_narrowing": (truncate(quality["goal_narrowing"], 300)
+                                   if "goal_narrowing" in quality else None),
+                "qualified": task.grade_trustworthy is True,
+                "check_semantics_dimensions": quality_metrics.get("check_dimensions"),
+            })
+        merge_run_metadata(self.task_folder(context), quality={
+            "target": context.plan.get("quality_target", {}),
+            "actual": list(coverage.values()), "unassessed": unassessed, "examples": examples[-8:],
+            "check_semantics": {
+                "source": "review_reported", "dimensions": dict(sorted(check_dimensions.items())),
+                "assessed_tasks": check_assessed,
+                "unassessed_tasks": len(committed_tasks) - check_assessed,
+                "partial_tasks": check_partial,
+            },
+        })
         self.logger.logger.info("✅ Task saved to %s", save_path)
         self.logger.logger.info(
             "📊 Turns %d | Phases done %d, skipped %d | Qualified %d, diagnostic %d",
@@ -1171,6 +1418,7 @@ class QueryGen(Gen):
         if not finalize:
             context.error = None
         interrupted: Optional[BaseException] = None
+        primary_error: Optional[BaseException] = None
 
         # Run standalone: restore a checkpoint or take an already-planned context, then finalize
         try:
@@ -1235,15 +1483,24 @@ class QueryGen(Gen):
             context.error = f"CancelledError: {exc}".rstrip(": ")
             self.logger.logger.warning("⏹️ Pipeline cancelled, saving artifacts and logs.")
             interrupted = exc
-        except (Exception, KeyboardInterrupt) as exc:
+            primary_error = exc
+        except (Exception, KeyboardInterrupt, SystemExit) as exc:
             context.error = traceback.format_exc()
             self.logger.logger.exception("❌ Pipeline aborted by %s, saving artifacts and logs.", type(exc).__name__)
             interrupted = None if isinstance(exc, Exception) else exc
+            primary_error = exc
 
-        await self.terminate(
-            context,
-            error=context.error,
-        )
+        try:
+            await self.terminate(context, error=context.error)
+        except BaseException:
+            try:
+                self.context_manager.close_session(context.id)
+            except Exception:
+                self.logger.logger.exception("Could not close the failed finalization session.")
+            if primary_error is None:
+                raise
+            self.logger.logger.exception("Finalization failed; preserving the pipeline's primary exception.")
+            raise primary_error
         if interrupted is not None:
             raise interrupted
         return context

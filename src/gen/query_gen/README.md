@@ -1,19 +1,19 @@
 # QueryGen
 
-QueryGen constructs one task for each lifecycle phase. Design owns difficulty: it authors one record-independent `TaskSpec` built on the phase's private situation, choosing difficulty levers from a fixed rubric (request levers such as implicit reference or an implied constraint; world levers such as an affected set needing different treatment, derivation or reconciliation) and giving every check a plausible mistake. It sees the situation, the claims of Seed's host-checked manifest of planted complications (not their record paths) (or, after a boundary, Advance's own summary of what it materialized), and bounded collection counts and outcome flags from the opening state, but must leave record identities and values for Propose, which owns solvability, to discover through public tools. Propose explores those tools on a disposable copy of the opening state and returns `task`, `tool_calls`, and `evidence`. Each evidence entry grounds a Design check in a verbatim phrase of the request (`task_description`), in the public `basis` that determines it when the request leaves it implied (a policy, tool document or discoverable record), or in both. The request states the goal and what only the user decides; rules, thresholds, classifications and prohibitions the world determines stay implied so the solver must find them. Propose sees only the goal, levers and check intents, never the `mistake`s. The host executes the calls afresh to produce the reference trajectory.
+QueryGen constructs one task for each lifecycle phase. Design authors a record-independent `TaskSpec` from the phase situation, opening inventory and host-checked complications. ScenGen's `plan.quality_target` supplies an advisory task family and presentation; it is not evidence that the resulting task realizes either. Propose discovers records through public tools, builds a replayable reference, and grounds each check in the request or an applicable public basis. Requests state meaningful outcomes, user-known facts and authorization without prescribing discoverable answers. Short requests, problem reports, briefs, forwarded messages, structured data, follow-ups and genuine checklists are supported. Routine work needs no artificial reasoning levers. The final reply remains ungraded: metadata notes, asserted physical observations and unsupported communication outcomes cannot substitute for actual supported work.
 
-Review checks request/check coverage, public authority, supported alternatives and difficulty leaks.
+Review checks request/check coverage, public authority, supported alternatives, intent drift, naturalness and realized reasoning.
 Backward Judge labels the executed outcomes; Forward Judge checks that material calls and arguments
 follow from public evidence, including selection among discovered records.
 Review and Forward run together first. Backward verifies the reference only if Forward passes
-and Review accepts or reports only lever leaks. A skipped Backward is recorded as `status: skipped`
-with no verdict or check labels, never as a proposal defect; accepted and leaks-only candidates
-still receive full reference and no-op judging. Provider failure kinds and cancellation propagate
+and Review accepts or reports only naturalness/lever-leak findings. A skipped Backward is recorded
+as `status: skipped` with no verdict or check labels, never as a proposal defect; quality-only
+candidates still receive full reference and no-op judging. Provider failure kinds and cancellation propagate
 without being recast as backward findings.
 Cancellation and programming errors cancel and join the other staged judge immediately;
 an unrelated pending provider call cannot delay propagation.
 
-Once these leave only lever leaks or no findings, Backward also labels a do-nothing attempt.
+Once these leave only presentation/lever diagnostics or no findings, Backward also labels a do-nothing attempt.
 Already-satisfied subgoals become preservation constraints when other work remains; if every
 subgoal already holds, the task returns to Design. A preservation constraint labelled false on
 the untouched opening returns to Propose for contract/label reconciliation. GradeGen reuses the labels.
@@ -24,6 +24,12 @@ counts even when the futility fuse forced it, because the host re-executes `tool
 Exhausted verifier output leaves the candidate unverified and routes as infrastructure;
 it does not establish a proposal defect.
 
+Propose passes `max_propose_steps` explicitly before the SDK agent is cloned and its tools
+are bound. The effective limit is the smaller of that cap and `max_interaction_steps`;
+the default Propose cap is 24 tool-loop rounds. Exhaustion may add one tool-free final
+response, not another tool round. Saved `execution` metadata separates tool rounds,
+interaction rounds, usage-bearing SDK requests, the limit and immutable capture identity.
+
 Before judging, the host checks discoverability of keyed record identifiers. An identifier must
 appear in the request, conversation, public tool documentation or an earlier plan result.
 The host can insert an already-explored public read; otherwise, repair feedback names the missing
@@ -31,13 +37,88 @@ discovery. The three verdicts and replayable reference supply GradeGen's constru
 
 The construction contracts share the same Design check IDs:
 
-- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1-6 checks of kind `state` or `preservation` (the final reply is not graded; stored `report` checks load but are not gradable), at least one state check and at most two preservation checks (an evolved child may keep a parent's noop-relabeled ones), and 2-4 distinct levers (stored specs are not re-bounded). `kind` is derived: a preservation check is a constraint, every other check a subgoal; stored specs keep their `kind`, and a stored `depends_on` is dropped on load; a stored `required_evidence` loads but is never authored or read. This is the sole design artifact; Propose cannot edit it, but must realize every lever or reject naming it.
-- **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze the scope, sources, fields, comparison and supported variation before Review. Stored packets with `tool_calls_proof` still load for regrading. Tool arguments may refer to earlier results with `$from`.
-- **Review:** `{checks: [{check_id, verdict: ok|propose|design, problem}], levers: [{lever, leak}], clauses: [{sentence, kind, assertions, mandatory_fields, why, problem, violation}]}`, one entry per check, lever and numbered request sentence. `assertions` maps check IDs to `{frozen_assertion_id: [compared_fields]}`; `mandatory_fields` maps material `Env.collection.field` paths to `[check_id, assertion_id, compared_field]`, or `[]` for an uncovered requirement. The host validates projections and blocks declared mandatory/unbound conflicts across checks, including nested paths. It checks declared consistency, not natural-language entailment. The redundant clause check list is removed; old authored Review shapes are rejected. Material gaps block without a supplied wrong attempt. Leak quotes remain exact request spans. Once repairs run out, a candidate whose only findings are leaks is accepted with `construction.lever_leaks`.
-- **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean for every Design check ID, and `<request_satisfied>` (with `<request_gap>` when every check passes but the request does not). A rejected reference goes back to Propose; a check-passing unknown whole-request verdict is unverified infrastructure, not success or an added retry. The Judge sees frozen bindings but separately checks the entire request.
+- **Design:** `{goal, rationale, levers: [{lever, realization}], checks: [{id, intent, evidence_kind, mistake}]}` with 1–5 initial checks, up to 7 after evolution, and 0–4 distinct levers. Checks use `state` or `preservation`; at least one state outcome is required, with at most two authored preservation checks (a child may retain a parent's no-op-relabeled ones). The final reply is not graded. `kind` is derived, while historical kinds and legacy evidence load without becoming new authoring obligations. This is the sole design artifact; Propose cannot edit it. A claimed lever must leave a public-evidence-grounded decision for the agent rather than merely supply more work or copy a tool's answer.
+- **Propose:** `{task: {request, reference_reply}, tool_calls: [{id, tool, arguments}], evidence: {check_id: {task_description?, basis?, binding: {assertions, mutations, allowed_variation}}}}`. Each entry needs a request quote, a public basis, or both, plus a binding. `task_description` quotes `request` (whitespace and case ignored; `...` may join ordered spans); `basis` identifies public authority. Bindings freeze scope, sources, comparison, supported variation and field/lifecycle permissions before Review. `mutations: []` grants no write permission; each mutation declares environment, collection, JSON field paths, explicit create/delete permissions and public justification. Tool arguments may refer to earlier results with `$from`.
+- **Review:** `{checks, levers, clauses, quality}`. Each lever contains only `lever`, `choice_id` and `leak`; `quality.choices` is the single decision/evidence record and classifies results as `consumer_selected`, `tool_computed` or `public_given`. A realized lever references one consumer choice; one choice cannot inflate several levers. No duplicate decision prose, copied-span partition or waiver list is authored. Quality also records actual family/presentation, naturalness, intent drift, decision delta and goal narrowing. These remain model assessments, not calibrated measurements. Clauses link exact frozen assertions and mandatory fields to `[check_id, assertion_id, compared_field]`, or `[]` for a gap.
+  Each clause has required `coverage: covered | missing | unsupported`, independent of its kind and
+  schema fields. `missing` routes to Propose; `unsupported` routes to Design even with `ok` checks,
+  empty problem text, or some correctly bound fields. Unsupported routing no longer depends on a
+  prose prefix. A schema-absent obligation is described in `why`/`problem`, not an invented field path.
+  Each numbered clause assesses its complete host-supplied sentence, including every conjunct.
+  `evidence_modes` is a nonempty unique subset of `state`, `event`, `reply`, `context`;
+  `context` must appear alone. Mixed framing/outcome modes are a Review-format correction,
+  not evidence that the Design is impossible. `satisfiable` records joint public feasibility as
+  `yes`, `no` or `unknown`. Required reply/context-only meaning and unsatisfiable/unknown outcomes
+  still route to Design; events require trajectory comparisons and state duties retain their ledger.
+  Exceptions quote literal authority from the frozen original public request, never a private
+  feasibility argument. Semantic classification and entailment remain Review responsibilities.
+  A leak-citation-only retry retains compact choice classifications and lever mappings, including
+  family/presentation; it cannot silently promote public-given or tool-computed answers to consumer
+  choices. The temporary guard stores no duplicate decision prose and clears on accepted output.
+- **Backward Judge:** `<decision>`, `<evidence>`, `<check_results>` containing one Boolean per Design check ID, and mandatory `<request_satisfied>true|false|unknown</request_satisfied>` (with `<request_gap>` when every check passes but the request does not). Missing/malformed semantic tags retry the existing Judge on the same execution; explicit unknown remains unresolved without a format retry. No business rollout is repeated. The Judge receives request-grounded intents, authoritative opening state and executed evidence—not frozen bindings, expected rows or a preferred reference path.
 - **Forward Judge:** `<decision>` and `<evidence>` for whether material calls and arguments are derivable from public information.
 
 The host requires every Design check to appear in Propose evidence and Backward Judge results, with the Backward decision equal to the conjunction of those results. Review and both Judges must accept before GradeGen begins. The task request remains authoritative: neither Design nor evidence mapping can add a hidden requirement, and a successful final state does not erase an explicit ordering violation.
+
+Design's existing intents carry material scope boundaries: the protected subject is not the
+subject being repaired, a beneficiary is not necessarily the executor, and a final outcome is
+not one preferred workflow. `mistake` gives one negative example, not another requirement.
+Propose discovers concrete fields and joins; API-derived views are not assumed to be stored fields.
+Review explains why every preservation predicate holds on the opening independently of repairs,
+why an exact set excludes recovery history, and which event evidence proves a temporal clause.
+Equivalent public reads and permitted corrections remain valid. These explanations use the
+existing mandatory-clause ledger, not a second review stage or field-waiver catalogue.
+
+Review receives bounded opening/changed records and dialogue, plus every captured call's success/position.
+Dialogue shares its text budget across messages, retaining actual positions and marking omitted content
+unverified; oversized metadata is explicitly omitted, never reported as no communication. Plan call IDs
+are attached only when the full captured tool sequence aligns; extra executed events are never zip-dropped.
+Backward receives original scope and current wording without bindings; original-only request gaps remain valid.
+Tool previews do not prove user-facing explanations; an ungraded final reply cannot satisfy requested
+readback, checklists or pending explanations. Such response-only obligations reject/redesign through
+the existing Design boundary, not extra tool calls or state-as-communication substitutions. Explicit
+conditional drafts/holds remain supported when their conditions and outcome are bound. Detected gaps
+and missing required comparisons block through existing routing. Semantic identification of the gap remains model
+Review's responsibility: a falsely declared `covered` clause is not automatically refuted by the parser.
+Truncated facts and missing raw dialogue remain unverified; this is not arbitrary-language proof.
+For required sequences, compare actual relevant successful-event positions using existing row operators,
+which otherwise ignore row order. Normalize representation only under public equivalence rules; scope
+necessary comment/draft/correction side effects without authorizing unrelated records.
+
+Repairs retain the first authored request within a Design, including proposals whose bindings or
+format failed validation, across saved repairs and no-op relabeling. A genuine Design restart
+starts a new intent comparison. Review receives the persona and scenario to assess naturalness and
+compares material scope, preferences, authorization and alternatives against that request. Binding
+repair must fix the verifier rather than invent a user preference. Intent drift is always material.
+Review also receives deduplicated findings from earlier candidates within that same Design.
+The existing construction metadata records `design_origin`, the first candidate index for that
+Design within its turn. Ordinary Propose retries, no-op spec replacement and binding repairs retain
+it across save/load; actual Design restarts and evolution get a fresh origin even for equal specs.
+Original-request lookup uses the same identity. No object-identity or parent-chain inference is needed;
+unmarked historical candidates do not establish earlier lineage. A repair must preserve required
+meaning while removing unsupported exact wording. History remains advisory evidence for fresh Review,
+not an automatic verdict.
+Literal phase `public_input` is host-owned: an exact copy anywhere in the authored request is kept
+without another appendix; otherwise the complete original is appended before citation validation.
+No normalization or paraphrase can replace that literal source. A Review-declared reply duty quoted
+from immutable input stops with `unsupported_public_input`, retaining the rejected candidate and
+original duty rather than repeating Designs that cannot remove it. A reply invented only by Propose
+still permits ordinary redesign. An evolved child stops without discarding its accepted parent.
+
+Naturalness/leak-only findings use the existing construction or binding-repair allowance and may
+remain diagnostic afterward, with the original Review retained under
+`construction.judges.review.items`; they are not duplicated into a second quality store. Evolution
+Review also receives the explicit parent's request, checks, executed calls and Review for comparison.
+Design's earlier-task context includes only nonblank, non-leaked reviewed decisions and preserves
+`grade_trustworthy: null` as unknown rather than failed qualification; absent Review is unassessed.
+
+`run.json.quality` separates the requested target from compact actual Review counts for committed
+phases, qualified counts and unassessed historical phases. Rejected candidates do not count as
+realized coverage. Up to eight recent selected-task examples retain a bounded goal and at most two
+non-leaked decisions with public-evidence explanations, together with qualification status. Planning
+can compare supported work rather than just family names; these remain Review assessments, not
+independent semantic certification. RL export carries Review quality under `metadata.metrics.quality`,
+with `source: review`, `calibration: unmeasured` and non-leaked, evidenced `realized_levers`.
 
 Propose validates opening source/preservation paths before executing and replaying the reference
 for field disposition, retaining a successful attempt for construction. Path failures report all
@@ -48,12 +129,71 @@ coverage in the host's closed-world protection and it reports no gap or passing 
 Requested outcomes still need assertions; host exemptions and undone intermediate actions are not such protection.
 Field-disposition checks cannot establish semantic entailment. Review must identify actual fields
 or independently derived event/join facts for mandatory meaning, source restrictions, order and
-complete relationships; `unbound_fields` cannot waive them. Exact signatures and copied payloads
+complete relationships. Generated metadata does not create a new obligation. Exact signatures and copied payloads
 stay exact. Supported splits, fresh drafts, current-version recovery and declared unordered
 stable-ID collections remain valid without reference-layout or allocated-ordinal pins.
+Propose no longer authors `unbound_fields` or passes a heuristic name/value disposition test.
+Review sees a bounded sample of actual caller-controlled values with omitted counts, not an
+assertion that every written value matters. It must cover every genuine public obligation with
+the mandatory-field ledger. Existing inert metadata is readable but cannot waive meaning or
+permissions. Bad paths, undeclared mutations and failed native executions still reject.
+Exact copying of authoritative title/scope/body text is a legitimate deterministic comparison,
+not interpretation of newly authored prose. A caller-supplied writer argument is not proof that
+the tool enforces its source equality. Required evidence relevance and factual note content must
+have independent observable support or block qualification; broad categories and nonempty text
+do not discharge them. Split consumption is checked by authentic source/remedy/quantity/money,
+not an incidental one-adjustment count. Recovery permissions remain subject- and lifecycle-scoped.
+Source mirrors bind actual source identity, instant and complete material payload, not arbitrary
+in-window timestamps. Canonical JSON clock comparisons author expected strings in the same `instant()`
+UTC ISO representation as observations (`+00:00`, retaining fractional seconds); signed/opaque payloads
+stay exact. This is authoring guidance, not automatic global normalization. A missing schema field cannot
+waive a supplied threshold or explanation from a verbatim import. Caller-authored filenames cannot
+establish requested media backing. Request, allowed variation and assertions must agree about allowed
+corrections versus forbidden earlier commitments; a correct endpoint cannot erase a forbidden event.
+
+Review's citation inventory includes which assertions read trajectory events. A reviewer that names
+valid assertions but omits an otherwise complete stored-outcome field ledger corrects its own output;
+it does not send the valid candidate back to Propose. Generated spelling is reserved for required
+identity relationships. Unconstrained tool-generated event IDs, counters, timestamps and statistics
+are optional metadata, not reasons to invent mandatory joins. This is an obligation-specific judgment,
+never a blanket bookkeeping exemption. Clause explanations cite decisive facts concisely instead of
+reciting inapplicable dimensions or copying supplied records.
+Optional phrasing does not make required business content optional. Review must cover the actual
+defect/observation and may waive a derived summary only when its material source meaning is covered.
+Each check's comparisons must match its own full intent, not rely on another check passing. Review
+addresses original/current request drift before accepting lever cleanup; it must not defer a missing
+obligation until frozen binding repair. These are semantic Review responsibilities, not new NLP heuristics.
+The check-local ownership guidance is shared by Design, Propose, Review and Backward: a true mirror
+of a wrong source can earn credit only if its own intent requires copying rather than independently
+correct source values. Release status and preservation likewise belong only to their actual owning
+intents. This settles credit before labels without turning every whole-request failure into zero local credit.
+Mutation guidance uses the existing `claim_records` interface as well as observed `@record` identities.
+Authorized unfinished drafts and verified inactive recovery history need no successful fact or dummy row
+to retain scoped ownership. Compare the effective outcome separately; unrelated records/fields and
+forbidden intermediate actions remain protected. Captured reference changes identify permissions to
+review, never automatically grant them. Existing claim/permission and event-order regressions remain controls.
+These instructions and decision-provenance rationale remain model-dependent; they do not establish
+historical-case repair, independently useful coverage, or a semantic guarantee for falsely covered clauses.
+
+Check-passing whole-request rejection requires a concrete nonempty problem and a quote from the
+unchanged request. Missing/malformed/foreign-quote gaps retry adjudication on the same execution;
+genuine unknown evidence stays unresolved. Backward publishes valid labels only after the complete
+verdict and read-only verification both succeed. Exhaustion retains the verification transcript and
+evidence with unverified status, empty check labels and unknown whole-request completion.
+
+When native reference execution fails during disposition checking, Propose hands the existing Attempt
+and exact execution error to construction. The normal repair route consumes that capture without
+executing the identical failing plan again merely to recover diagnostics.
+
+Repair feedback includes complete captured reference facts with capture/input provenance,
+within an 8,000-character fact-record budget. Oversized results are omitted with their event
+addresses, not clipped into apparent evidence. Observed non-mutating prefix results are marked
+`opening_read`; this is not proof of tool purity. Results after writes or unknown effects remain
+`captured_execution` and do not establish the reset world's state. Refresh missing, disputed or
+write-dependent facts rather than rediscovering the entire immutable opening.
 
 For an evolving child, Review sees which parent bindings the host preserves. A repair requiring
-changes to their scopes, comparisons, authority or waivers is a Design rejection and retains
+changes to their scopes, comparisons or authority is a Design rejection and retains
 the parent. Request wording and stale request quotes may still be repaired; mixed clauses may
 gain missing coverage through the operator's changed checks. Review owns this semantic routing;
 the host does not infer it from error text or weaken inherited bindings.
@@ -63,18 +203,49 @@ An output that breaks its contract is retried by `@retry`. Producers (Design, Pr
 
 After acceptance, GradeGen constructs executed near-misses and permitted variations, then audits a grader.
 Grade's `unsupported_contract` and Audit's `contract_finding` both use a validated request quote and
-concrete problem, preserving QueryGen-owned `contract_defect` feedback for at most `max_repairs`
-binding repairs. The host keeps the request, reference reply and reference calls exactly fixed.
-Binding-only repair also preserves the complete Design spec and unnamed inherited bindings.
-It reuses the accepted execution while rerunning field disposition and candidate judges;
-earlier exploratory writes are not carried into a reset world.
-Each changed binding must pass Review, both Judges and the no-op gate again before fresh Contrast
-and GradeGen qualification. The original candidate and audit findings remain in construction
-diagnostics. A rejected rebinding passes its latest judge findings to the next attempt within
-the same budget; saved rejections also inform a later resume. Infrastructure failures and
-implementation defects do not trigger binding repairs.
+concrete problem, preserving QueryGen-owned `contract_defect` feedback. The same `max_repairs`
+allowance also consumes QueryGen-owned `label_dispute` findings. Label-only repair leaves the accepted
+bindings, reference and no-op labels unchanged, and uses the existing Backward Judge only on disputed
+saved captures (including retained Audit aliases). The same call focuses on the disputed check IDs and
+every clause of their unchanged intents; ordinary relabeling receives no prior labels, grader
+answers or binding authority. Explicit ownership adjudication may receive immutable prior
+semantic/check reviews and public facts, but never grader or binding answers. It neither
+proposes bindings nor rebuilds Contrast. Unresolved partial-credit attribution stays blocking.
+The current final-source Audit gate still applies. The host keeps the request, reference reply and reference calls exactly fixed.
+Binding-only Propose returns only `{"evidence": ...}` or an explicit rejection; full task/call packets
+are invalid in that mode. It preserves the complete Design spec and unnamed inherited bindings,
+and requires the retained reference for mutation-permission validation rather than executing it again.
+Earlier exploratory writes are not carried into a reset world. Executable `$from` objects belong in
+tool-call arguments, never literal binding comparisons; generated identities use relationship assertions.
+Each changed binding passes Review and the applicable reference/no-op validity gates. Binding-only
+and label-only repairs reuse authenticated native Contrast captures when request, check intents,
+world, tools, history and reference plan are unchanged. Every retained valid/failed witness is
+evaluated on the new source; a fresh final-source Audit remains mandatory. Repair feedback includes
+actual disputed/recovery captures and bounded reference-to-witness differences, not just a preferred
+reference plus prose. A changed binding alone does not justify regenerating the entire Contrast bank.
+Undisputed labels are reused only when request, check intents, world, public tools and execution
+remain unchanged. Every semantic review and its supporting evidence stays in history. A bounded
+correction names the erroneous review hashes, correcting verdict, immutable attempt/scope and
+authenticated request/public-fact quotes. Unexplained true/false conflicts and unknown authority
+remain disputed; there is no majority vote or newest-verdict rule. Old snapshots cannot roll
+back a resolution, and corrected labels still require a current final-source Audit disposition.
+Passing abstract checks on an independently invalid attempt never instruct Python to accept it.
+Disputes, stale scopes and reopened witnesses block qualification. Fresh Contrast cannot replace
+the bank; rejected repairs retain their judgments, and implementation/provider errors are not bindings.
+Bound ambiguous grader/label disagreements first receive one bounded ownership diagnosis through
+GradeGen's existing Audit agent. Original discrepancies and their resolutions stay in the same
+repair bank as separate diagnostics, never as invented executed negatives. A changed binding
+requires a current final-source Audit disposition; fitting the old labels does not resolve it.
+An unsupported Design restriction cannot be silently weakened by late binding-only repair.
 Infrastructure failures during a binding repair stop that repair attempt; provider failure kinds
 remain attached to the selected task rather than spending another proposal or triggering evolution fallback.
+`construction.grade_repair_stop` records the accepted-best error separately from the last
+rejected repair, including its candidate identity and rejection. A later rejected repair is
+never relabeled as the saved best task.
+Typed contract findings identifying an inherited frozen check bypass child rebinding and invalidate
+that child's witness. Fallback qualifies and repairs the parent against its own request and retained
+cases under the existing allowance; a child cannot silently loosen inherited predicates. Unscoped
+semantic findings are not attributed to a parent by matching free-form error text.
 Explicit before/after and no-touch requirements can bind actual violation rows from ordered
 tool events, including relevant failed calls; equal final state or restoration does not prove
 compliance. Dynamic source/recipient joins likewise expose actual mismatches, rather than
@@ -87,10 +258,10 @@ external event; when every existing environment's Advance policy covers only clo
 already moves, no Advance agent runs. The reference is also the gold tool trajectory used by data
 export; there is no separate Solve stage.
 
-Design, Propose and Backward share the boundary's target phase, effective time and materialization
-summary. This is private provenance, not solver evidence or permission: materialized records and
-public readback resolve differences from the planned event. Empty author edits remain valid when
-the boundary needs no additional event writes; there is no blanket no-op Advance rejection.
+Design and Propose share the boundary's target phase, effective time and private materialization
+summary. Backward uses the request, clock, dialogue and actual world evidence instead. Private
+provenance is never solver evidence or permission; public readback settles actual outcomes.
+Empty author edits remain valid when no additional boundary event writes are needed.
 
 ## Saved tasks
 
@@ -162,18 +333,22 @@ Once the three judges pass, GradeGen grades the solvable task. QueryGen commits 
 advances the lifecycle even if grading fails; only qualified graders are eligible for trusted export.
 An interrupted Advance keeps the completed task and skips the remaining phases. No solver runs during generation.
 
-**Difficulty.** `complexity.reference_profile` measures the judged reference's work (calls, write
-calls, substantive write-argument values). `difficulty_level` scores that work 0 (≤5 calls or ≤6
-write values), 2 (≥21 write values) or 1, adds a point for 3 or more checks, and maps a score of at
-most 1 to `easy`, 3 to `hard` and 2 to `medium`, fitted on the Oct 15 ToolAgent evaluation outcomes.
-Declared levers are recorded but not scored: adding them made the order less stable. Export writes
-this level for every folder (`source: "structure"`).
+**Structural workload.** `complexity.reference_profile` uses only host-observed per-call `state_changed`,
+never tool-name prefixes. It distinguishes observed writes, observed no-ops and unknown effects;
+a no-op does not prove a call was a pure read. State changes include bookkeeping and do not
+establish agent reasoning. Calls and capped argument-value
+counts remain workload diagnostics. `workload_level` retains easy/medium/hard structural buckets;
+missing effects produce `unassessed`. Profiles declare `source: structure` and
+`calibration: unmeasured`. Export retains these under `metadata.difficulty`; the field is not an
+empirical difficulty claim. Historical trajectories are not rewritten or silently classified by name.
 
-**Evolution** (`max_task_evolve`, default 1, 0 disables; `task_evolve_levels`, default `[easy, medium]`)
+**Evolution** (`max_task_evolve`, default 2, 0 disables; `task_evolve_levels`, default `[easy, medium, unassessed]`)
 runs between the judges and GradeGen (`evolve.py`). Each round evolves the last accepted child; a
-round that keeps its parent ends evolution:
+round that keeps its parent ends evolution. Medium-workload parents are capped at one round.
 
-1. A parent outside `task_evolve_levels`, or with no call headroom, is kept without a model call.
+1. Intentionally routine parents are preserved. A workload outside `task_evolve_levels` is
+   kept without a model call, including unassessed tasks when explicitly excluded. Unknown effects
+   are eligible by default. Call/check caps still apply, but adding reasoning at the same call count is allowed.
 2. Design (`design.evolve_design`) sees the parent spec, request, executed calls, headroom and the
    planted complications marked used/unused, and answers one operator or `<no_change>`:
    `depth` adds a check whose write needs a value the parent's work produced; `breadth` widens a
@@ -187,20 +362,26 @@ round that keeps its parent ends evolution:
    child request spans, preserving assertion IDs and request-source order; Review still vets their
    authority. Named changes receive ordinary validation and judging. Reauthored unnamed prose or
    semantics cannot override the parent, and no late `unchanged_binding_drift` prose gate remains.
-4. Witness, cheapest first: W3 more capped write work, more state checks, or at least two
-   extra calls plus a material change in resolved write arguments. Merely spelling a
-   literal as `$from`, or padding JSON above a per-write cap, earns no witness. W2 executes
-   the parent's calls once under the child request: every unnamed check passes and a named
-   check fails, using one Backward Judge call without a disagreement rerun.
-5. The child is selected only if every witness holds; otherwise, or on any error, the parent is
-   graded. A selected child GradeGen cannot qualify (other than a provider failure) falls back to grading
-   the parent (`child_not_qualified`). Past the batch's soft deadline evolution is skipped and the parent
-   records `skipped_soft_deadline`. `construction.evolution` records role, profile and level; a parent its outcome,
-   headroom and `child_operator`; a child its parent, round, operator and witness. Every child
-   candidate is tagged, so EnvGen's evidence skips them.
-A qualified binding repair of an evolved child regrades the saved parent attempt against
-the exact final child grader. Missing, incomplete or contradictory labels retain the prior
-selection; the witness records that grader's hash without another model call or public replay.
+4. Require Review's supported `decision_delta` plus at least one non-leaked, evidenced child decision.
+   More writes, duplicated rows or altered prose alone are not a hardening witness; the former W3
+   workload-growth gate is removed. W2 executes the parent's calls once under the child request:
+   replay finishes, every unnamed check passes, a named check fails and the independent whole-request
+   verdict is explicitly false. A correct or unknown parent is not a harder-child witness. This
+   uses the existing Backward adjudication budget without a disagreement rerun.
+5. Task-level acceptance records `witness_passed`; only final qualification records `qualified_child`.
+   If a child cannot qualify, fallback walks its actual ancestry until a parent qualifies or the
+   original task is reached (`child_not_qualified`). An unqualified intermediate child cannot hide
+   an earlier usable parent. Provider failures stop fallback without redundant grading. A workload
+   exclusion records `ineligible_workload`; a soft-deadline bypass records `skipped_soft_deadline`.
+   `construction.evolution` retains purpose, role, workload profile/level, headroom, operator,
+   parent, round and witnesses. Every child candidate is tagged, so EnvGen skips child-only evidence.
+   No empirical difficulty gain is claimed without independent solver calibration.
+The independently judged parent execution remains a retained-only child-request regression witness;
+it consumes neither fresh Contrast nor Audit slots and must gate the exact final child grader.
+A qualified binding repair requires the current Review to retain the evidenced decision delta,
+then regrades that saved attempt and preserves its explicit semantic-false verdict. Missing,
+withdrawn, unfinished or contradictory witness evidence retains the prior selection; the witness
+records the grader's hash without another public replay.
 
 **Older folders.** Batches from Oct 12–16 may hold `construction.json` `assessments` (solver
 trial runs) and `assessment_review` (`{verdict: keep|drop, note, at, grade_fcn_sha256?}`; with the hash, a
@@ -220,5 +401,19 @@ query_gen/
 ├── query.py         # Task, Attempt, Turn, Scenario, and strict checkpoint loaders
 ├── prompts.py       # QueryGen prompt contracts
 ├── instructions.py  # Agent instruction builders
-└── complexity.py    # Argument canonicalization, tool-call counts and the difficulty profile
+└── complexity.py    # Argument canonicalization, tool-call counts and effect-aware workload profiling
 ```
+
+## Public-input events
+
+`Event.public_input` optionally holds the exact incoming user text. The host appends it to the
+public task request before proposal/source-quote validation and original-request freezing; an
+exact echoed appendix is not duplicated and its bytes survive parser whitespace trimming.
+The input is visible to the solver and Judges, unlike private event narration or situation prose.
+
+For this explicit event mode, Advance changes clocks and may seed a genuinely entering environment's
+baseline, but makes no author writes or business decisions. It retains normal replay/receipt checks,
+an empty call list and an honest handoff summary. It is not a fallback from a blocked persisted-state
+event and never enlarges write permissions. The next solver must discover the actual prior outcome
+and perform the new requested work through public tools.
+

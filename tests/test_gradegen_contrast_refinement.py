@@ -93,7 +93,7 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
         final_state={"Env": {"done": True}}, termination_reason="assistant_final",
         judge=Judge(decision=True, request_satisfied=True, check_results={"finish": True}),
     )
-    edit_calls = []
+    edit_calls, attempted = [], []
 
     async def plan_edits(*args, failures=None, **kwargs):
         edit_calls.append(failures)
@@ -101,11 +101,24 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
             "tool_calls": task.construction["tool_calls"], "reply": "Alice remains pending.",
         }}, "variations": [], "rejected": {}}
 
+    async def rollout(*args, case_id, instruction, **kwargs):
+        # Contrast runs no rollout: near-misses and variations are plan edits
+        attempted.append((case_id, instruction))
+        return Attempt(
+            trajectory=[{"role": "assistant", "content": case_id}],
+            final_state={"case": case_id, "positive": True}, termination_reason="assistant_final",
+        )
+
+    async def judge(*args, attempt, **kwargs):
+        positive = attempt.final_state["positive"]
+        attempt.judge = Judge(decision=positive, request_satisfied=positive, termination_reason="assistant_final",
+                              check_results={"finish": positive})
 
     executor = Mock()
     monkeypatch.setattr(contrast, "plan_edits", plan_edits)
+    monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "execute_calls", executor)
-    monkeypatch.setattr(contrast.execute, "judge_backward", AsyncMock())
+    monkeypatch.setattr(contrast.execute, "judge_backward", judge)
     monkeypatch.setattr(contrast.execute, "replay_attempt", lambda *args: "")
     monkeypatch.setattr(contrast.evidence, "input_identity", lambda *args: {"digest": "test"})
 
@@ -117,6 +130,7 @@ def test_rejected_edit_is_redone_once_then_left_to_audit(monkeypatch):
     assert task.construction["cases"] == []
     failed = task.construction["contrast_repairs"]
     assert len(failed) == 2 and all(item["executor"] == "edit" for item in failed)
+    assert attempted == []
 
 
 
@@ -157,12 +171,14 @@ BUSINESS_REFUSALS = [
 ]
 
 
-@pytest.mark.parametrize("result, refused", [
-    *[(result, False) for result in AUTHOR_ERRORS],
-    *[(result, True) for result in BUSINESS_REFUSALS],
-])
-def test_business_refusal_classification_distinguishes_author_errors(result, refused):
-    assert contrast.is_business_refusal(result) is refused
+@pytest.mark.parametrize("result", AUTHOR_ERRORS)
+def test_argument_and_lookup_errors_are_not_environment_refusals(result):
+    assert not contrast.is_business_refusal(result)
+
+
+@pytest.mark.parametrize("result", BUSINESS_REFUSALS)
+def test_business_rule_refusals_are_identified_for_diagnostics(result):
+    assert contrast.is_business_refusal(result)
 
 
 def _edit_attempt(result, positive=False, name="Bob"):
@@ -190,6 +206,11 @@ def _run_edits(monkeypatch, first_result, second):
     async def plan_edits(*args, **kwargs):
         return edit
 
+    async def rollout(*args, case_id, **kwargs):
+        return Attempt(
+            trajectory=[{"role": "assistant", "content": case_id}],
+            final_state={"positive": True}, termination_reason="assistant_final",
+        )
 
     async def judge(*args, attempt, **kwargs):
         positive = attempt.final_state["positive"]
@@ -197,6 +218,7 @@ def _run_edits(monkeypatch, first_result, second):
                               check_results={"finish": positive})
 
     monkeypatch.setattr(contrast, "plan_edits", plan_edits)
+    monkeypatch.setattr(contrast, "rollout_case", rollout)
     monkeypatch.setattr(contrast.execute, "execute_calls", Mock(side_effect=outcomes))
     monkeypatch.setattr(contrast.execute, "judge_backward", judge)
     monkeypatch.setattr(contrast.execute, "replay_attempt", lambda *args: "")
@@ -250,24 +272,25 @@ class AuditDesk:
         """
         self.config.sequence += 1
         request_id = f"req-{self.config.sequence}"
-        self.config.requests[request_id] = {"subject": subject, "done": False, "signature": "", "zone": ""}
+        self.config.requests[request_id] = {"subject": subject, "done": False, "signature": "", "zone": "", "memo": ""}
         return {"request_id": request_id}
 
     @tool
-    def publish(self, request_id: str, signature: str, zone: str) -> dict:
+    def publish(self, request_id: str, signature: str, zone: str, memo: str = "") -> dict:
         """Publish or correct a request using its issued ID.
 
         Args:
             request_id: ID returned by create.
             signature: Exact publication signature.
             zone: Thermal criteria zone.
+            memo: Optional internal presentation text; it does not affect publication.
         """
         if request_id not in self.config.requests:
             return {"error": "Unknown request ID"}
         if signature == "forbidden":
             return {"error": "Publication denied by signing policy"}
         row = self.config.requests[request_id]
-        row.update(done=True, signature=signature, zone=zone)
+        row.update(done=True, signature=signature, zone=zone, memo=memo)
         return {"request_id": request_id, **row}
 
 DATABASE_SCHEMA = [State]
@@ -275,10 +298,10 @@ TOOL_CLASS = AuditDesk
 '''
 
 
-def _publication(call_id, *, signature="AbC", zone="5B", dependency="create"):
+def _publication(call_id, *, signature="AbC", zone="5B", memo="Reference memo", dependency="create"):
     return {"id": call_id, "tool": "auditdesk_publish", "arguments": {
         "request_id": {"$from": {"call": dependency, "path": ["request_id"]}},
-        "signature": signature, "zone": zone,
+        "signature": signature, "zone": zone, "memo": memo,
     }}
 
 
@@ -466,7 +489,7 @@ def test_valid_route_rejected_by_frozen_checks_reaches_querygen_contract_repair(
         )
         attempt.judge.decision = all(attempt.judge.check_results.values())
 
-    from src.gen.evidence import normalize_trajectory
+    from src.utils.trajectory import normalize_trajectory
     judge = AsyncMock(side_effect=restricted_judge)
     monkeypatch.setattr(contrast.execute, "judge_backward", judge)
     variation = {
@@ -612,3 +635,191 @@ def test_only_pre_judge_plan_errors_are_classified_for_replacement(native_audit,
         ))
     assert caught.value.pre_judge_plan_error is replaceable
     judge.assert_not_awaited()
+
+
+PUBLIC_ROUTE_DESK = '''from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class State(BaseModel):
+    drafts: dict[str, dict] = Field(default_factory=dict)
+    recipients: dict[str, dict] = Field(default_factory=dict)
+    events: list[dict] = Field(default_factory=list)
+    replacements: list[dict] = Field(default_factory=list)
+
+class RouteDesk:
+    def __init__(self, config: dict):
+        self.config = State(**config)
+
+    @tool
+    def draft(self, subject: str, template: str, replaces: str = "") -> dict:
+        """Create a confirmation; a replacement must link to the same subject's voided unsent draft.
+
+        Args:
+            subject: Source-line subject whose replacement is being confirmed.
+            template: Confirmation template to use.
+            replaces: Issued ID of the same subject's voided unsent draft, or empty for a first draft.
+        """
+        if replaces:
+            old = self.config.drafts.get(replaces, {})
+            if old.get("subject") != subject or old.get("status") != "voided" or old.get("sent"):
+                return {"error": "Invalid replacement lineage"}
+        key = str(len(self.config.drafts) + 1)
+        self.config.drafts[key] = {"subject": subject, "template": template, "replaces": replaces,
+                                   "status": "draft", "sent": False}
+        self.config.recipients[key] = {"draft": key, "subject": subject, "delivered": False}
+        self.config.events.append({"draft": key, "event": "created"})
+        return {"draft_id": key}
+
+    @tool
+    def void(self, draft_id: str) -> dict:
+        """Void an unsent draft; sent confirmations cannot be retired.
+
+        Args:
+            draft_id: Issued ID of the unsent draft to void.
+        """
+        row = self.config.drafts[draft_id]
+        if row["sent"] or row["status"] != "draft":
+            return {"error": "Only unsent drafts may be voided"}
+        row["status"] = "voided"
+        self.config.events.append({"draft": draft_id, "event": "voided"})
+        return {"draft_id": draft_id}
+
+    @tool
+    def replace(self, source: str, quantity: int) -> dict:
+        """Replacement quantities accumulate against the same source line, with zero cash.
+
+        Args:
+            source: Source-line subject receiving the replacement units.
+            quantity: Positive quantity to add without exceeding six total units for the source.
+        """
+        total = sum(row["quantity"] for row in self.config.replacements if row["source"] == source)
+        if quantity <= 0 or total + quantity > 6:
+            return {"error": "Invalid consumption"}
+        self.config.replacements.append({"source": source, "quantity": quantity, "cash": 0})
+        return {"consumed": total + quantity}
+
+    @tool
+    def send(self, draft_id: str) -> dict:
+        """Send the final correct confirmation once the full replacement quantity is consumed.
+
+        Args:
+            draft_id: Issued ID of the correct unsent confirmation draft.
+        """
+        row = self.config.drafts[draft_id]
+        quantity = sum(item["quantity"] for item in self.config.replacements if item["source"] == row["subject"])
+        if row["status"] != "draft" or row["template"] != "correct" or quantity != 6:
+            return {"error": "Confirmation is not ready"}
+        row.update(status="sent", sent=True)
+        self.config.recipients[draft_id]["delivered"] = True
+        self.config.events.append({"draft": draft_id, "event": "sent"})
+        return {"draft_id": draft_id, "sent": True}
+
+DATABASE_SCHEMA = [State]
+TOOL_CLASS = RouteDesk
+'''
+
+
+def test_native_unsent_recovery_and_two_plus_four_share_existing_variation_allowance(tmp_path, monkeypatch):
+    source = tmp_path / "RouteDesk.py"
+    source.write_text(PUBLIC_ROUTE_DESK)
+    manager = ToolManager(builtin_config_path="")
+    assert manager.register_server("RouteDesk", str(source))
+    try:
+        opening = {"RouteDesk": manager.default_world("RouteDesk")}
+        context = SimpleNamespace(id="native-routes", turns=[], assistant_tools=manager.filter_tools(),
+                                  current_turn=SimpleNamespace(init_state=deepcopy(opening)))
+        gen = SimpleNamespace(
+            config=SimpleNamespace(max_repeated_results=3), tool_manager=manager,
+            _active_envs=lambda _context: ["RouteDesk"],
+            tool_parser=NativeToolParser(),
+            backward_judge_agent=SimpleNamespace(name="Judge"),
+            contrast_agent=SimpleNamespace(name="Contrast"), logger=SimpleNamespace(logger=Mock()),
+        )
+        query = ("Replace Alice's six units with zero cash and send the correct confirmation. "
+                 "Unsent same-subject drafts may be voided and replaced. Quantities may be split.")
+        plan = [
+            {"id": "draft", "tool": "routedesk_draft", "arguments": {"subject": "Alice", "template": "correct"}},
+            {"id": "replace", "tool": "routedesk_replace", "arguments": {"source": "Alice", "quantity": 6}},
+            {"id": "send", "tool": "routedesk_send", "arguments": {
+                "draft_id": {"$from": {"call": "draft", "path": ["draft_id"]}}}},
+        ]
+        task = Task(query=query, spec=TaskSpec("Fulfill Alice", "Finish the remedy", [], [
+            TaskCheck("complete", "subgoal", "Replace and confirm", "state", "Leave the remedy incomplete")]),
+            construction={"tool_calls": plan, "reference_reply": "Replaced and confirmed.",
+                          "evidence": {"complete": {"binding": {"allowed_variation": query}}}})
+
+        async def independent_judge(_gen, _context, *, attempt, **_kwargs):
+            state = attempt.final_state["RouteDesk"]
+            sent = [(key, row) for key, row in state["drafts"].items() if row["sent"]]
+            replacements = state["replacements"]
+            complete = (len(sent) == 1 and sent[0][1]["subject"] == "Alice"
+                        and sent[0][1]["template"] == "correct"
+                        and sum(row["quantity"] for row in replacements) == 6
+                        and all(row["source"] == "Alice" and row["cash"] == 0 for row in replacements)
+                        and state["recipients"][sent[0][0]]["delivered"])
+            for key, row in state["drafts"].items():
+                if not row["sent"]:
+                    complete = complete and row["status"] == "voided" and any(
+                        live["replaces"] == key and live["subject"] == row["subject"] for _, live in sent)
+            attempt.judge = Judge(decision=bool(complete), request_satisfied=bool(complete),
+                                  check_results={"complete": bool(complete)}, termination_reason="assistant_final")
+
+        monkeypatch.setattr(contrast.execute, "judge_backward", independent_judge)
+        reference, error = contrast.execute.execute_calls(gen, context, query, plan, "Confirmed.", "route-reference")
+        assert not error
+        asyncio.run(independent_judge(gen, context, attempt=reference))
+        task.reference = reference
+        identity = {"algorithm": "sha256", "digest": "b" * 64}
+        monkeypatch.setattr(contrast.evidence, "input_identity", lambda *args: identity)
+        variation = [
+            {"id": "wrong", "tool": "routedesk_draft", "arguments": {"subject": "Alice", "template": "wrong"}},
+            {"id": "void", "tool": "routedesk_void", "arguments": {
+                "draft_id": {"$from": {"call": "wrong", "path": ["draft_id"]}}}},
+            {"id": "draft", "tool": "routedesk_draft", "arguments": {
+                "subject": "Alice", "template": "correct",
+                "replaces": {"$from": {"call": "wrong", "path": ["draft_id"]}}}},
+            *[{"id": f"replace_{quantity}", "tool": "routedesk_replace", "arguments": {
+                "source": "Alice", "quantity": quantity}} for quantity in (2, 4)],
+            plan[2],
+        ]
+        edits = AsyncMock(return_value={"near_misses": {"complete": {
+            "tool_calls": [plan[0]], "reply": "Left pending."}}, "variations": [{
+            "tool_calls": variation, "reply": "Recovered, replaced all six and confirmed.", "claim": query}],
+            "rejected": {}})
+        monkeypatch.setattr(contrast, "plan_edits", edits)
+        asyncio.run(contrast.build_contrast_cases(gen, context, task))
+        cases = task.construction["cases"]
+        route = next(case for case in cases if case["provenance"] == "alternative")
+        state = route["final_state"]["RouteDesk"]
+        assert len(cases) == 2 and edits.await_count == 1
+        assert route["request_satisfied"] is True and route["replay_verified"] is True
+        assert [row["quantity"] for row in state["replacements"]] == [2, 4]
+        assert state["drafts"]["1"]["status"] == "voided" and not state["recipients"]["1"]["delivered"]
+        assert state["drafts"]["2"]["replaces"] == "1"
+        assert [row["event"] for row in state["events"]] == ["created", "voided", "created", "sent"]
+        assert context.current_turn.init_state == opening
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("field, value, whole", [("zone", "4A", False), ("memo", "Harmless alternative memo", True)])
+def test_native_value_substitution_preserves_independent_semantic_verdict(native_audit, field, value, whole):
+    context = native_audit.grade_context
+    identity = {"algorithm": "sha256", "digest": "c" * 64}
+    context.input_identity = identity
+    native_audit.task.construction["input_identity"] = identity
+    context.evidence = {"finish": {"binding": {"allowed_variation": "Optional memo wording may vary."}}}
+    context.evidence_schema = "memo: Optional internal presentation text; it does not affect publication."
+    reference = context.trials[0]
+    contrast.evidence.stamp_case(native_audit.task, reference, replay_verified=True)
+    edited = _publication("substitution", **{field: value})
+    asyncio.run(native_audit.audit({
+        "check_id": "finish", "expect": "pass" if whole else "fail", "instruction": f"Change the stored {field}.",
+        "edit": {"tool_calls": ["create", edited], "reply": "Published the request with the supplied values."},
+    }))
+    case = context.audit_trials[0]
+    assert case["replay_verified"] is True and case["request_satisfied"] is whole
+    assert case["final_state"]["AuditDesk"]["requests"]["req-1"][field] == value
+    assert context.grade_reports[case["id"]].success
+    assert any(finding["kind"] == "contract_gap" for finding in context.validation_findings) is not whole
+    assert native_audit.context.current_turn.init_state == native_audit.opening

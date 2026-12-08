@@ -1494,8 +1494,11 @@ class CiteWatch:
                 watched version number.
 
         Returns the updated draft with the fields actually changed. Refuses a published notice
-        (notice_already_published), a withdrawn or discarded one, an empty change, and an effective
-        date before the version effective date. Kind, source identifier and version are immutable.
+        (notice_already_published), a withdrawn or discarded one, an empty change, an effective date
+        before the version effective date and an invalid successor version. Kind, source identifier
+        and version are immutable. Editing a draft never creates or publishes a notice, so an
+        already existing draft or published notice of the same notice_kind on the same source
+        version does not block the edit; duplicate_active_notice is re-checked at publish_notice.
         """
         notice = self._notice_by_draft(draft_id)
         if notice is None:
@@ -1566,9 +1569,40 @@ class CiteWatch:
             updated = CurrencyNotice(**row)
         except ValueError as exc:
             return _refusal("invalid_argument", str(exc))
-        refusal = self._check_publishable(updated)
-        if refusal is not None:
-            return refusal
+        # A draft edit never creates or publishes a notice, so only the draft's own field
+        # invariants are enforced here. Publication-time eligibility (tracked/retired version,
+        # duplicate_active_notice) is re-run by publish_notice.
+        entry = self._version(updated.source_identifier, updated.version_number)
+        if entry is not None and updated.effective_date < entry.version_effective_date:
+            return _refusal(
+                "effective_date_before_version",
+                (
+                    f"effective_date {updated.effective_date} precedes the watched version's own "
+                    f"effective date {entry.version_effective_date}; such a change targets a "
+                    "different version."
+                ),
+                "effective_date",
+            )
+        if updated.notice_kind == "receding" and not (
+            updated.limitation_statement or ""
+        ).strip():
+            return _refusal(
+                "limitation_required",
+                "A receding notice must state the limited proposition reliance is confined to.",
+                "limitation_statement",
+            )
+        if (
+            updated.successor_version_number is not None
+            and updated.successor_version_number <= updated.version_number
+        ):
+            return _refusal(
+                "successor_version_invalid",
+                (
+                    f"successor_version_number must exceed version_number "
+                    f"{updated.version_number}; CiteWatch never mints version numbers."
+                ),
+                "successor_version_number",
+            )
         try:
             self.config = MainModel(**candidate)
         except ValueError as exc:

@@ -356,28 +356,37 @@ async def test_failed_recovery_blocks_generation_and_critique(runner, monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_cancellation_lets_running_batches_finish_and_starts_no_other(runner, monkeypatch):
+async def test_cancellation_cancels_pending_stage_calls_and_starts_no_other(runner, monkeypatch):
     runner.configure(runner={"num_batches": 4, "concurrency": 2})
-    original = runner.fake_scengen.gen
+    sibling_started = asyncio.Event()
+    closed = []
+    primary = asyncio.CancelledError("operator stopped")
 
     async def cancel_first(self):
         if self is runner.created[0]:
-            await asyncio.sleep(0.01) # The pool's second batch is still running
-            raise asyncio.CancelledError()
-        await asyncio.sleep(0.05)
-        await original(self)
+            await sibling_started.wait()
+            raise primary
+        sibling_started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)
+            closed.append(self.folder)
 
     monkeypatch.setattr(runner.fake_scengen, "gen", cancel_first)
-    with pytest.raises(asyncio.CancelledError):
-        await run_gen.run_scengen(runner.args)
+    with pytest.raises(asyncio.CancelledError) as caught:
+        async with asyncio.timeout(1):
+            await run_gen.run_scengen(runner.args)
+    assert caught.value is primary
     assert len(runner.created) == len(list((runner.root / "task").iterdir())) == 2
     first, second = (gen.folder for gen in runner.created)
-    assert read(first / "run.json")["outcome"] == "interrupted"
-    assert (read(first / "status.json")["outcome"], read(first / "status.json")["reason_code"]) == (
-        "interrupted", "batch_interrupted")
-    assert read(second / "run.json")["outcome"] == "completed"
-    # A finished lifecycle is evolved even when another in its round was interrupted
-    assert read(second / "run.json")["evolution"]["outcome"] == "disabled"
+    assert closed == [second]
+    for folder in (first, second):
+        record, status = read(folder / "run.json"), read(folder / "status.json")
+        assert record["outcome"] == record["generation_outcome"] == status["outcome"] == "interrupted"
+        assert record["reason_code"] == status["reason_code"] == "batch_interrupted"
+        assert record["finished_at"] == status["finished_at"]
+        assert "evolution" not in record
 
 
 @pytest.mark.asyncio
@@ -476,6 +485,34 @@ async def test_unwritable_batch_folder_is_a_batch_failure_not_an_interrupt(runne
 
 
 @pytest.mark.asyncio
+async def test_resume_folder_failure_does_not_abandon_later_checkpoints(runner, monkeypatch):
+    allocate = run_gen._new_batch_folder
+
+    def first_unwritable(index, *args):
+        if index == 0:
+            raise OSError("disk full")
+        return allocate(index, *args)
+
+    generation = AsyncMock(return_value=SimpleNamespace(
+        outcome="succeeded", error=None,
+        turns=[SimpleNamespace(best_task=SimpleNamespace(validity_status="valid"))],
+    ))
+    monkeypatch.setattr(run_gen, "_new_batch_folder", first_unwritable)
+    monkeypatch.setattr(run_gen, "QueryGen", lambda *_args, **_kwargs: SimpleNamespace(gen=generation))
+    monkeypatch.setattr(run_gen, "load_query_sample", lambda _path: {
+        "environment_config_path": str(runner.root / "registry.json"),
+    })
+    runner.args.resume = [runner.root / "first.json", runner.root / "second.json"]
+    with pytest.raises(RuntimeError, match="1/2 QueryGen run"):
+        await run_gen.run_querygen(runner.args)
+    generation.assert_awaited_once_with(ckpt_path=runner.args.resume[1])
+    records = list((runner.root / "task").glob("*/run.json"))
+    assert len(records) == 1
+    assert read(records[0])["valid_tasks"] == 1
+    assert read(records[0])["outcome"] == "completed"
+
+
+@pytest.mark.asyncio
 async def test_each_lifecycle_is_evolved_as_soon_as_it_finishes(runner, monkeypatch):
     runner.configure(runner={"num_batches": 2, "concurrency": 2}, env_gen={"evolve": True})
     original = runner.fake_scengen.gen
@@ -516,6 +553,7 @@ async def test_a_timed_out_batch_keeps_its_committed_phases_and_the_run_continue
     await run_gen.run_scengen(runner.args)
     first, second = (gen.folder for gen in runner.created)
     assert read(first / "run.json")["generation_outcome"] == "timeout"
+    assert read(first / "run.json")["outcome"] == "partial"
     assert (read(first / "status.json")["outcome"], read(first / "status.json")["reason_code"]) == (
         "partial", "batch_timeout")
     assert read(second / "run.json")["generation_outcome"] == "completed"
@@ -534,6 +572,40 @@ async def test_a_batch_without_valid_tasks_fails_the_run_only_when_no_batch_yiel
     monkeypatch.setattr(runner.fake_scengen, "__init__", init)
     await run_gen.run_scengen(runner.args)
     assert read(runner.created[0].folder / "status.json")["reason_code"] == "no_valid_tasks"
+
+
+@pytest.mark.asyncio
+async def test_disabled_evolution_does_not_reload_the_mutable_registry(runner, monkeypatch):
+    original = runner.fake_scengen.gen
+
+    async def generate_then_move_registry(self):
+        await original(self)
+        (runner.root / "registry.json").unlink()
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", generate_then_move_registry)
+    await run_gen.run_scengen(runner.args)
+    folder = runner.created[0].folder
+    assert read(folder / "run.json")["outcome"] == "completed"
+    assert read(folder / "run.json")["evolution"]["outcome"] == "disabled"
+    assert (folder / "envs" / "Example.py").read_text() == runner.created[0].source
+
+
+@pytest.mark.asyncio
+async def test_evolution_failure_does_not_hide_zero_task_yield(runner, monkeypatch, caplog):
+    runner.configure(runner={"num_batches": 2}, env_gen={"evolve": True})
+    original = runner.fake_scengen.gen
+
+    async def no_tasks(self):
+        await original(self)
+        self.last_batch_summary = {"valid_tasks": 0, "qualified_graders": 0}
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", no_tasks)
+    evolve = AsyncMock(return_value=Result("failed", [], "Evolution failed"))
+    monkeypatch.setattr(run_gen, "EnvGen", SimpleNamespace(for_evolution=lambda _: SimpleNamespace(evolve=evolve)))
+    with caplog.at_level("INFO"), pytest.raises(RuntimeError, match="2/2"):
+        await run_gen.run_scengen(runner.args)
+    assert "Run ended | 2 batches | 2 without a valid task | 2 failed" in caplog.text
+    assert all(read(gen.folder / "run.json")["valid_tasks"] == 0 for gen in runner.created)
 
 
 @pytest.mark.asyncio
@@ -1114,6 +1186,61 @@ async def test_scenario_batches_use_the_current_workflow_grade(runner, monkeypat
     assert calls == expected_calls
 
 
+def test_verified_index_isolates_missing_relative_source(runner, monkeypatch):
+    from src.gen.eco_gen.registry import save_ecosystems
+
+    monkeypatch.setenv("TOOLAGENT_ROOT", str(runner.root))
+    path = runner.root / "ecosystems.json"
+    save_ecosystems(path, {"Office": {
+        "name": "Office", "description": "A shared office.", "keywords": ["office"],
+        "environments": {"Example": "Issues decisions."}, "workflow": "Example issues decisions.",
+    }})
+    (runner.root / "registry.json").write_text(json.dumps({
+        "Missing": {"path": "envs_new/tools/Missing.py"},
+        "Example": {"path": "envs_new/tools/Example.py"},
+    }))
+    _, admitted, hashes = run_gen._load_verified_ecosystem_index(SimpleNamespace(
+        ecosystem_config_path=path, environment_config_path=runner.root / "registry.json"))
+    assert admitted == ["Example"]
+    assert hashes == {"Example": hashlib.sha256(runner.source.read_bytes()).hexdigest()}
+
+
+@pytest.mark.asyncio
+async def test_read_only_sampling_reloads_registry_between_batches(runner, monkeypatch):
+    from src.gen.eco_gen.registry import save_ecosystems
+
+    monkeypatch.setattr(run_gen, "CONFIG_PATH", runner.root / "configs/gen/run.yaml")
+    path = runner.root / "ecosystems.json"
+    digest = hashlib.sha256(runner.source.read_bytes()).hexdigest()
+    (runner.root / "registry.json").write_text(json.dumps({
+        "Example": {"path": str(runner.source), "code_sha256": digest},
+    }))
+    runner.configure(
+        library={"ecosystem_config_path": str(path)},
+        runner={"num_batches": 2, "concurrency": 1},
+        eco_gen={"enable_envs_extension": False},
+    )
+
+    def publish(name):
+        spec = {"name": name, "description": "A shared office.", "keywords": ["office"],
+                "environments": {"Example": "Issues decisions."}, "workflow": "Example issues decisions."}
+        spec["workflow_grade"] = {"passed": True, "contract_hash": ecosystem_fingerprint(spec),
+                                  "source_hashes": {"Example": digest}}
+        save_ecosystems(path, {name: spec})
+
+    publish("OfficeA")
+    original = runner.fake_scengen.gen
+
+    async def generate(self):
+        await original(self)
+        if len(runner.created) == 1:
+            publish("OfficeB")  # A publication replaces the available setting before the next batch.
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", generate)
+    await run_gen.run_scengen(runner.args)
+    assert [gen.config.ecosystem_name for gen in runner.created] == ["OfficeA", "OfficeB"]
+
+
 @pytest.mark.asyncio
 async def test_legacy_handoff_ecosystem_reuses_without_extension_when_extension_enabled(runner, monkeypatch):
     import hashlib
@@ -1228,3 +1355,275 @@ def test_configured_id_reaches_setup_plan_and_failure_status(runner, monkeypatch
     assert read(folder / "plan.json")["run_id"] == "yaml-batch"
     status = read(folder / "status.json")
     assert status["run_id"] == "yaml-batch" and status["outcome"] == "failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["plan", "committed", "grading"])
+async def test_interruption_preserves_commits_and_releases_quality_reservation(runner, monkeypatch, boundary):
+    from src.data.task_bundle import save_plan
+    from src.gen.eco_gen.registry import read_quality_coverage
+
+    runner.configure(runner={"num_batches": 1})
+    primary = asyncio.CancelledError(f"stopped at {boundary}")
+    # Use a real supported quality cell, not a private reservation implementation.
+    from src.gen.task_contract import TASK_FAMILIES, REQUEST_STYLES
+    target = {"family": next(iter(TASK_FAMILIES)), "presentation": next(iter(REQUEST_STYLES))}
+    committed_bytes = b'{"selected": "retained reference"}'
+    closed = []
+
+    async def interrupt(self):
+        save_plan(self.folder, {"quality_target": target, "phases": [{}, {}]})
+        self.last_batch_summary = {"lifecycles_completed": 0, "valid_tasks": 0, "qualified_graders": 0}
+        assert sum(read_quality_coverage(self.folder.parent)["pending"].values()) == 1
+        if boundary != "plan":
+            phase = self.folder / "phase_0"
+            phase.mkdir()
+            (phase / "task.json").write_bytes(committed_bytes)
+            self.last_batch_summary.update(valid_tasks=1, qualified_graders=1)
+            # QueryGen's finalizer can have saved failed/partial status during cancellation.
+            save_status(self.folder, stage="query", outcome="failed" if boundary == "grading" else "partial",
+                        reason_code="pipeline_error", phases=[{"phase": "first", "status": "done", "qualified": True}])
+        self.tool_manager.shutdown = lambda: closed.append(self.folder)
+        raise primary
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", interrupt)
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await run_gen.run_scengen(runner.args)
+    assert caught.value is primary
+    [gen] = runner.created
+    record, status = read(gen.folder / "run.json"), read(gen.folder / "status.json")
+    assert record["outcome"] == record["generation_outcome"] == status["outcome"] == "interrupted"
+    assert record["reason_code"] == status["reason_code"] == "batch_interrupted"
+    assert record["error_type"] == status["error_type"] == "CancelledError"
+    assert record["finished_at"] == status["finished_at"]
+    assert record["valid_tasks"] == record["qualified_graders"] == int(boundary != "plan")
+    assert closed == [gen.folder]
+    assert not read_quality_coverage(gen.folder.parent)["pending"]
+    assert record["stage_elapsed_seconds"]["generation"] >= 0
+    if boundary != "plan":
+        assert (gen.folder / "phase_0" / "task.json").read_bytes() == committed_bytes
+        assert status["phases"] == [{"phase": "first", "status": "done", "qualified": True}]
+
+
+@pytest.mark.asyncio
+async def test_failure_status_io_does_not_replace_primary_cancellation(runner, monkeypatch):
+    primary = asyncio.CancelledError("operator stopped")
+
+    async def interrupt(self):
+        def broken_status(*_args, **_kwargs):
+            raise OSError("status volume unavailable")
+        monkeypatch.setattr(run_gen, "save_status", broken_status)
+        raise primary
+
+    monkeypatch.setattr(runner.fake_scengen, "gen", interrupt)
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await run_gen.run_scengen(runner.args)
+    assert caught.value is primary
+    record = read(runner.created[0].folder / "run.json")
+    assert record["error_type"] == "CancelledError" and record["finished_at"]
+
+
+@pytest.mark.asyncio
+async def test_boundary_elapsed_fields_survive_generation_and_evolution(runner):
+    await run_gen.run_scengen(runner.args)
+    record = read(runner.created[0].folder / "run.json")
+    timings = record["stage_elapsed_seconds"]
+    assert set(timings) == {"provider_wait", "ecosystem_preparation", "generation", "environment_evolution"}
+    assert all(value >= 0 for value in timings.values())
+
+
+@pytest.mark.asyncio
+async def test_inspection_never_starts_generation_or_rewrites_history(runner, monkeypatch, capsys):
+    folder = runner.root / "stopped"
+    folder.mkdir()
+    merge_run_metadata(folder, run_id="old", started_at="old-start")
+    save_status(folder, stage="query", outcome="running")
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    monkeypatch.setattr(run_gen.Gen, "load_config", lambda *_a, **_k: pytest.fail("inspection loaded generation config"))
+    args = run_gen.parser().parse_args(["--inspect", str(folder)])
+    await run_gen.main(args)
+    result = json.loads(capsys.readouterr().out)
+    assert result["outcome"] == "unreconciled" and result["finished_at"] is None
+    assert not runner.created
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == before
+
+
+@pytest.mark.asyncio
+async def test_resume_interruption_keeps_committed_counts_and_old_unfinished_attempt(runner, monkeypatch):
+    folder = runner.root / "task" / "previous"
+    folder.mkdir(parents=True)
+    (folder / "lifecycle.json").write_text('{}')
+    merge_run_metadata(folder, run_id="old", started_at="old-start", valid_tasks=0)
+    primary = asyncio.CancelledError("during resumed grading")
+
+    async def interrupt(*, ckpt_path):
+        save_status(folder, stage="query", outcome="failed", reason_code="pipeline_error",
+                    phases=[{"phase": "first", "status": "done", "qualified": True}])
+        raise primary
+
+    monkeypatch.setattr(run_gen, "QueryGen", lambda *_a, **_k: SimpleNamespace(gen=interrupt))
+    monkeypatch.setattr(run_gen, "load_query_sample", lambda _path: {
+        "environment_config_path": str(folder / "lifecycle.json"),
+    })
+    runner.args.resume = [folder]
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await run_gen.run_querygen(runner.args)
+    assert caught.value is primary
+    record, status = read(folder / "run.json"), read(folder / "status.json")
+    assert record["outcome"] == status["outcome"] == "interrupted"
+    assert record["reason_code"] == status["reason_code"] == "resume_interrupted"
+    assert record["finished_at"] == status["finished_at"]
+    assert record["valid_tasks"] == record["qualified_graders"] == 1
+    [previous] = record["attempts"]
+    assert previous["run_id"] == "old" and "finished_at" not in previous
+
+
+@pytest.mark.asyncio
+async def test_evolution_cancellation_preserves_completed_generation_and_publication(runner, monkeypatch):
+    runner.configure(runner={"num_batches": 1}, env_gen={"evolve": True})
+    primary = asyncio.CancelledError("evolution stopped")
+    published = {"action": "repair", "outcome": "published", "changed_environments": ["Example"]}
+
+    async def evolve(folder):
+        merge_run_metadata(folder, evolution={"actions": [published], "changed_environments": ["Example"]})
+        raise primary
+
+    monkeypatch.setattr(run_gen.EnvGen, "for_evolution", lambda _config: SimpleNamespace(evolve=evolve))
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await run_gen.run_scengen(runner.args)
+    assert caught.value is primary
+    folder = runner.created[0].folder
+    record, status = read(folder / "run.json"), read(folder / "status.json")
+    assert record["outcome"] == status["outcome"] == "completed"
+    assert record["evolution"]["outcome"] == "interrupted"
+    assert record["evolution"]["actions"] == [published]
+    assert record["stage_elapsed_seconds"]["environment_evolution"] >= 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [asyncio.CancelledError, KeyboardInterrupt, SystemExit])
+async def test_worker_interrupt_before_siblings_start_preserves_primary(error_type):
+    primary = error_type("stopped immediately")
+    started = []
+
+    async def worker(index):
+        started.append(index)
+        if index == 0:
+            raise primary
+        pytest.fail("an unscheduled sibling started after cancellation")
+
+    with pytest.raises(error_type) as caught:
+        await run_gen._run_workers(worker, range(3))
+    assert caught.value is primary
+    assert started == [0]
+
+
+@pytest.mark.asyncio
+async def test_external_worker_cancellation_does_not_cancel_cleanup_twice():
+    ready = asyncio.Event()
+    entered = []
+    closed = []
+
+    async def worker(index):
+        entered.append(index)
+        if len(entered) == 2:
+            ready.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            if index == 1:
+                await asyncio.sleep(0)
+                await asyncio.sleep(0)
+            closed.append(index)
+
+    running = asyncio.create_task(run_gen._run_workers(worker, range(2)))
+    await ready.wait()
+    running.cancel("operator stopped")
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    assert closed == [0, 1]
+
+
+@pytest.mark.parametrize("qualified", [0, 2])
+def test_generation_cost_counts_shared_loggers_once_and_keeps_failed_spend(qualified):
+    def usage(prompt, completion, requests, no_usage):
+        return {"prompt_tokens": prompt, "completion_tokens": completion, "reasoning_tokens": completion // 2,
+                "requests": requests, "no_usage_requests": no_usage}
+
+    query_log = SimpleNamespace(usage_totals=lambda: usage(1200, 120, 12, 2))
+    grade_log = SimpleNamespace(usage_totals=lambda: usage(800, 80, 8, 1))
+    gen = SimpleNamespace(logger=query_log, grade_gen=SimpleNamespace(logger=grade_log))
+    record = {"qualified_graders": qualified}
+    run_gen._record_generation_usage(record, gen)
+    assert record["usage"]["prompt_tokens"] == 2000
+    assert record["usage"]["completion_tokens"] == 200
+    assert record["usage"]["reasoning_tokens"] == 100
+    assert record["usage"]["metered_sdk_requests"] == 20
+    assert record["usage"]["no_usage_requests"] == 3
+    assert record["usage"]["prompt_tokens_per_qualified_phase"] == (1000 if qualified else None)
+    assert record["usage"]["completion_tokens_per_qualified_phase"] == (100 if qualified else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase_branch", [False, True])
+async def test_resume_seeds_a_later_environment_from_the_frozen_checkpoint(runner, monkeypatch, phase_branch):
+    from src.gen.query_gen.query import Attempt, Task, Turn
+    from src.gen.query_gen.run import QueryGenContext
+    from tests.test_lifecycle_events import _edits, _generator, _scenario, _state
+
+    previous = runner.root / "task" / "growing"
+    previous.mkdir(parents=True)
+    registry = previous / "lifecycle.json"
+    registry.write_text(json.dumps({"seed_message": "Frozen document request"}))
+    (runner.root / "registry.json").write_text(json.dumps({"seed_message": "Unrelated live message"}))
+    saved = {"id": "saved-growing", "environment_config_path": str(registry),
+             "scenarios": [{"state": {"Apps": _state()["Apps"]},
+                            "phases": [{"envs": ["Apps"]}, {"envs": ["Apps", "Mail"]}]}]}
+    path = previous
+    if phase_branch:
+        path = previous / "phase_0"
+        path.mkdir()
+        saved["task_selection"] = {"scenario": 0, "turn": 0}
+
+    class SeededResume:
+        def __init__(self, config, *, query_gen_config, grade_gen_config, batch_folder):
+            self.config = config
+            self.query_gen = _generator([[('author_apply_changes', {"edits": _edits()[:2]})], None])
+            self.query_gen.seed_environments = self.seed
+            self.query_gen.gen = self.resume
+            self.tool_manager = self.query_gen.tool_manager
+            self.context_manager = SimpleNamespace(close_session=lambda _id: None)
+
+        async def seed(self, _context, envs, phase, effective_at, existing_state, sub_id):
+            subject = read(self.config.environment_config_path)["seed_message"]
+            return {"Mail": {"current_time": effective_at, "messages": {
+                "MSG-1": {"id": "MSG-1", "subject": subject, "sent_at": effective_at},
+            }}}, {"status": "seeded"}
+
+        async def resume(self, *, ckpt_path):
+            scenario = _scenario({"Apps": _state()["Apps"]})
+            context = QueryGenContext(config=None, id=saved["id"], envs=["Apps", "Mail"],
+                scenarios=[scenario], current_turn=Turn(best_task=Task(query="Submit it.", reference=Attempt(
+                    final_state=scenario.state, trajectory=[{"role": "assistant", "content": "Submitted."}]))))
+            state, record = await self.query_gen._advance_after(context, scenario.phases[1], scenario.state, 0)
+            (self.query_gen.batch_folder / "continued.json").write_text(json.dumps({
+                "state": state, "seeded_envs": record.seeded_envs, "seeded_hashes": record.seeded_state_sha256,
+            }))
+            return SimpleNamespace(turns=[], outcome="succeeded", error=None)
+
+        async def dump_pending_logs(self):
+            pass
+
+    monkeypatch.setattr(run_gen, "ScenGen", SeededResume)
+    monkeypatch.setattr(run_gen, "load_query_sample", lambda _path: saved)
+    runner.args.resume = [path]
+    await run_gen.run_querygen(runner.args)
+    destination = (next(folder for folder in previous.parent.iterdir() if folder != previous)
+                   if phase_branch else previous)
+    continued = read(destination / "continued.json")
+    assert continued["state"]["Apps"]["applications"]["APP-1"]["status"] == "documents_requested"
+    assert continued["state"]["Mail"]["messages"]["MSG-1"]["subject"] == "Frozen document request"
+    assert continued["seeded_envs"] == ["Mail"]
+    assert continued["seeded_hashes"]["Mail"]
+    assert read(destination / "run.json")["outcome"] == "completed"
+    assert read(registry) == {"seed_message": "Frozen document request"}

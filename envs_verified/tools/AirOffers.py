@@ -782,8 +782,32 @@ class AirOffers:
         }
 
     def _flight_public(self, flight: Flight) -> dict:
-        origin = self.config.airports[flight.origin_airport_code]
-        dest = self.config.airports[flight.destination_airport_code]
+        origin = self.config.airports.get(flight.origin_airport_code)
+        dest = self.config.airports.get(flight.destination_airport_code)
+        origin_zone = origin.timezone if origin is not None else "UTC"
+        dest_zone = dest.timezone if dest is not None else "UTC"
+
+        def _instant(local_text: str, tz_name: str) -> str:
+            """Resolve one stored local schedule value to its UTC instant.
+
+            A leg may state a full local datetime (``2026-09-20T09:15:00``) or only
+            the local clock time (``09:15``), whose calendar day comes from the
+            leg's own ``service_date``; both render here instead of raising.
+            """
+            raw = (local_text or "").strip().replace(" ", "T")
+            if not raw:
+                return ""
+            candidate = raw if "T" in raw else f"{(flight.service_date or '').strip()}T{raw}"
+            try:
+                naive = datetime.fromisoformat(candidate).replace(tzinfo=None)
+            except ValueError:
+                return ""
+            try:
+                zone = ZoneInfo(tz_name)
+            except Exception:
+                zone = timezone.utc
+            return _iso_z(naive.replace(tzinfo=zone).astimezone(timezone.utc))
+
         rows = []
         for fare in flight.fares:
             row = self._availability_row(flight.flight_id, fare.cabin)
@@ -796,12 +820,12 @@ class AirOffers:
             "origin_airport_code": flight.origin_airport_code,
             "destination_airport_code": flight.destination_airport_code,
             "service_date": flight.service_date,
-            "departure_local": flight.departure_local,
-            "departure_timezone": origin.timezone,
-            "departure_utc": self._utc_of_flight_departure(flight),
-            "arrival_local": flight.arrival_local,
-            "arrival_timezone": dest.timezone,
-            "arrival_utc": self._utc_of_flight_arrival(flight),
+            "departure_local": (flight.departure_local or "").strip(),
+            "departure_timezone": origin_zone,
+            "departure_utc": _instant(flight.departure_local, origin_zone),
+            "arrival_local": (flight.arrival_local or "").strip(),
+            "arrival_timezone": dest_zone,
+            "arrival_utc": _instant(flight.arrival_local, dest_zone),
             "duration": flight.duration,
             "aircraft_code": flight.aircraft_code,
             "operating_carrier_code": flight.operating_carrier_code,
@@ -1312,13 +1336,14 @@ class AirOffers:
                 continue
             if cabin_filter is not None and self._cabin_fare(flight, cabin_filter) is None:
                 continue
-            rows.append(flight)
-        rows.sort(key=lambda f: (self._utc_of_flight_departure(f), f.flight_id))
+            public = self._flight_public(flight)
+            rows.append(((str(public["departure_utc"]), flight.flight_id), public))
+        rows.sort(key=lambda item: item[0])
         total = len(rows)
-        page = rows[offset_value: offset_value + limit_value]
+        page = [public for _key, public in rows[offset_value: offset_value + limit_value]]
         return {
             "meta": {"total": total, "count": len(page), "offset": offset_value},
-            "data": [self._flight_public(f) for f in page],
+            "data": page,
         }
 
     @tool
@@ -1917,12 +1942,128 @@ class AirOffers:
             max_price_value = Decimal(str(max_price))
 
         party = Party(adults=adults_value, children=children_value, infants=infants_value)
-        outbound = self._route_legs(origin, dest, dep_text)
+
+        def _zone_of(code: str) -> str:
+            airport = self.config.airports.get(code)
+            return airport.timezone if airport is not None else "UTC"
+
+        def _wall(flight: Flight, text: str) -> Optional[datetime]:
+            """Stored local schedule value as naive wall clock, date taken from the leg."""
+            raw = (text or "").strip().replace(" ", "T")
+            if not raw:
+                return None
+            candidate = raw if "T" in raw else f"{(flight.service_date or '').strip()}T{raw}"
+            try:
+                return datetime.fromisoformat(candidate).replace(tzinfo=None)
+            except ValueError:
+                return None
+
+        def _instant(flight: Flight, text: str, zone: str) -> Optional[datetime]:
+            naive = _wall(flight, text)
+            if naive is None:
+                return None
+            try:
+                tzinfo = ZoneInfo(zone)
+            except Exception:
+                tzinfo = timezone.utc
+            return naive.replace(tzinfo=tzinfo).astimezone(timezone.utc)
+
+        def _utc_text(moment: Optional[datetime]) -> str:
+            return _iso_z(moment) if moment is not None else ""
+
+        def _dep_instant(flight: Flight) -> Optional[datetime]:
+            return _instant(flight, flight.departure_local, _zone_of(flight.origin_airport_code))
+
+        def _arr_instant(flight: Flight) -> Optional[datetime]:
+            return _instant(flight, flight.arrival_local, _zone_of(flight.destination_airport_code))
+
+        def _legs_on(service_day: str) -> List[Flight]:
+            legs = [f for f in self.config.flights.values() if f.service_date == service_day]
+            legs.sort(key=lambda f: (_utc_text(_dep_instant(f)), f.flight_id))
+            return legs
+
+        def _route(from_code: str, to_code: str, service_day: str) -> List[List[Flight]]:
+            legs = _legs_on(service_day)
+            found: List[List[Flight]] = []
+            for flight in legs:
+                if flight.origin_airport_code == from_code and flight.destination_airport_code == to_code:
+                    found.append([flight])
+            for first in legs:
+                if first.origin_airport_code != from_code:
+                    continue
+                hub = first.destination_airport_code
+                if hub in (from_code, to_code):
+                    continue
+                first_arrival = _arr_instant(first)
+                if first_arrival is None:
+                    continue
+                for second in legs:
+                    if second.origin_airport_code != hub or second.destination_airport_code != to_code:
+                        continue
+                    second_departure = _dep_instant(second)
+                    if second_departure is None:
+                        continue
+                    if second_departure < first_arrival + timedelta(minutes=45):
+                        continue
+                    if second_departure > first_arrival + timedelta(hours=6):
+                        continue
+                    found.append([first, second])
+            found.sort(key=lambda group: (_utc_text(_arr_instant(group[-1])), [f.flight_id for f in group]))
+            return found
+
+        def _itinerary_for(legs: List[Flight]) -> Itinerary:
+            segments: List[Segment] = []
+            for index, leg in enumerate(legs):
+                origin_zone = _zone_of(leg.origin_airport_code)
+                dest_zone = _zone_of(leg.destination_airport_code)
+                segments.append(Segment(
+                    segment_id=str(index + 1),
+                    carrier_code=leg.carrier_code,
+                    flight_number=leg.flight_number,
+                    operating_carrier_code=leg.operating_carrier_code,
+                    aircraft_code=leg.aircraft_code,
+                    number_of_stops=leg.stops,
+                    duration=leg.duration,
+                    origin=SegmentEnd(
+                        iataCode=leg.origin_airport_code,
+                        at=(leg.departure_local or "").strip(),
+                        timezone=origin_zone,
+                        utc_at=_utc_text(_dep_instant(leg)),
+                    ),
+                    destination=SegmentEnd(
+                        iataCode=leg.destination_airport_code,
+                        at=(leg.arrival_local or "").strip(),
+                        timezone=dest_zone,
+                        utc_at=_utc_text(_arr_instant(leg)),
+                    ),
+                    flight_id=leg.flight_id,
+                ))
+            start = _dep_instant(legs[0])
+            end = _arr_instant(legs[-1])
+            if start is not None and end is not None:
+                duration = self._iso_minutes(int((end - start).total_seconds() // 60))
+            else:
+                duration = legs[0].duration
+            return Itinerary(duration=duration, segments=segments)
+
+        def _priced_legs(legs: List[Flight]) -> List[Flight]:
+            """Copies whose local times are full datetimes, so the pricing helpers resolve them."""
+            copies: List[Flight] = []
+            for leg in legs:
+                departure = _wall(leg, leg.departure_local)
+                arrival = _wall(leg, leg.arrival_local)
+                copies.append(leg.model_copy(update={
+                    "departure_local": departure.isoformat() if departure is not None else leg.departure_local,
+                    "arrival_local": arrival.isoformat() if arrival is not None else leg.arrival_local,
+                }))
+            return copies
+
+        outbound = _route(origin, dest, dep_text)
         if non_stop_value:
             outbound = [legs for legs in outbound if len(legs) == 1]
         returns: List[Optional[List[Flight]]] = [None]
         if ret_date is not None:
-            back = self._route_legs(dest, origin, ret_date)
+            back = _route(dest, origin, ret_date)
             if non_stop_value:
                 back = [legs for legs in back if len(legs) == 1]
             returns = list(back)
@@ -1956,9 +2097,14 @@ class AirOffers:
                 places = min(self._places(leg.flight_id, cabin) for leg in all_legs)
                 if places <= 0:
                     continue
-                itineraries, price, unit_totals, travellers, last_fare = self._offer_objects(
-                    legs_out, legs_back, cabin, party, rule, issued_at, places,
+                _priced_itineraries, price, unit_totals, travellers, last_fare = self._offer_objects(
+                    _priced_legs(legs_out),
+                    _priced_legs(legs_back) if legs_back else None,
+                    cabin, party, rule, issued_at, places,
                 )
+                itineraries = [_itinerary_for(list(legs_out))]
+                if legs_back:
+                    itineraries.append(_itinerary_for(list(legs_back)))
                 if max_price_value is not None and Decimal(price.grand_total) > max_price_value:
                     continue
                 candidates.append((

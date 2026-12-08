@@ -1004,14 +1004,44 @@ class SourceIndex:
                     "page_anchor",
                 )
             lines = passage.text.split("\n")
-            if page_anchor.line_end > len(lines):
+            # A page anchor carries the page-absolute line numbers that open_source_result
+            # publishes for the stored passage, so the passage's own page line span
+            # (line_start..line_end, or line_start plus line_count) is the bound the anchor must
+            # lie inside. The passage text is sliced by offsets measured from the start of that
+            # span rather than by the absolute line numbers, so page 9 lines 3-4 of a two-line
+            # passage resolves to both stored lines instead of being compared with the number of
+            # lines in the text.
+            span_start = passage.line_start if passage.line_start is not None else 1
+            if passage.line_end is not None:
+                span_end = passage.line_end
+            elif passage.line_count is not None:
+                span_end = span_start + passage.line_count - 1
+            else:
+                span_end = span_start + len(lines) - 1
+            span_label = (
+                f"page {page_anchor.page} of {revision.revision_id} covers lines "
+                f"{span_start} to {span_end}"
+            )
+            offset_start = page_anchor.line_start - span_start
+            offset_end = page_anchor.line_end - span_start + 1
+            if (
+                offset_start < 0
+                or offset_end <= offset_start
+                or offset_end > span_end - span_start + 1
+            ):
                 raise _Refusal(
                     "anchor_out_of_range",
-                    f"page {page_anchor.page} of {revision.revision_id} has {len(lines)} lines; "
-                    f"line_end must be between 1 and {len(lines)}",
+                    f"{span_label}; an anchor outside that span cannot be recorded",
                     "page_anchor",
                 )
-            return "\n".join(lines[page_anchor.line_start - 1 : page_anchor.line_end])
+            selected = lines[offset_start:offset_end]
+            if not selected:
+                raise _Refusal(
+                    "anchor_out_of_range",
+                    f"{span_label}; an anchor outside that span cannot be recorded",
+                    "page_anchor",
+                )
+            return "\n".join(selected)
         start_ms = _parse_timecode(timecode_range.start, "timecode_range.start")
         end_ms = _parse_timecode(timecode_range.end, "timecode_range.end")
         for passage in self._revision_passages(revision.revision_id):

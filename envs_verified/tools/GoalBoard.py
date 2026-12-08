@@ -133,14 +133,21 @@ def _parse_finish_time(value, field: str) -> tuple:
         raise _Refusal("invalid_target_finish_time", f"{field} must be HH:MM:SS or MM:SS and greater than zero.", field)
     numbers = [int(part) for part in parts]
     if len(numbers) == 2:
-        hours, minutes, seconds = 0, numbers[0], numbers[1]
+        # MM:SS running notation: the minutes component carries the whole elapsed time, so
+        # 60 or more is a legitimate sub-hour target (62:00 means 1:02:00); only the seconds
+        # component of a two-part value must stay below 60.
+        if numbers[1] > 59:
+            raise _Refusal("invalid_target_finish_time", f"{field} seconds must be below 60.", field)
+        total = numbers[0] * 60 + numbers[1]
     else:
         hours, minutes, seconds = numbers
-    if minutes > 59 or seconds > 59:
-        raise _Refusal("invalid_target_finish_time", f"{field} minutes and seconds must be below 60.", field)
-    total = hours * 3600 + minutes * 60 + seconds
+        if minutes > 59 or seconds > 59:
+            raise _Refusal("invalid_target_finish_time", f"{field} minutes and seconds must be below 60.", field)
+        total = hours * 3600 + minutes * 60 + seconds
     if total <= 0:
         raise _Refusal("invalid_target_finish_time", f"{field} must be greater than zero.", field)
+    hours, remainder = divmod(total, 3600)
+    minutes, seconds = divmod(remainder, 60)
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}", total
 
 

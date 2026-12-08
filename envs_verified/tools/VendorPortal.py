@@ -88,6 +88,7 @@ class CreditNoteLine(BaseModel):
     line_number: int = Field(ge=1)
     description: str
     quantity: float = Field(gt=0)
+    unit_of_measure: Literal["EA", "CS", "PK", "KG", "LB"]
     unit_price: float = Field(ge=0)
     amount: float = Field(ge=0)
     credit_reason_code: Literal[
@@ -609,6 +610,7 @@ class VendorPortal:
                 "line_number": line.line_number,
                 "description": line.description,
                 "quantity": line.quantity,
+                "unit_of_measure": line.unit_of_measure,
                 "unit_price": line.unit_price,
                 "amount": line.amount,
                 "credit_reason_code": line.credit_reason_code,
@@ -965,6 +967,7 @@ class VendorPortal:
                         line_number=number,
                         description=description,
                         quantity=quantity,
+                        unit_of_measure=unit,
                         unit_price=unit_price,
                         amount=amount,
                         credit_reason_code=reason,
@@ -2030,10 +2033,11 @@ class VendorPortal:
             source_channel: portal_upload, email_attachment, supplier_api or
                 paper_scan.
             lines: credit line objects, line_number contiguous from 1, each with
-                description, quantity greater than 0, unit_price at least 0 and at
-                most 4 decimals, credit_reason_code (short_shipment,
-                damaged_in_transit, pricing_error, return, duplicate_charge) and
-                optional related_bill_line_number and note. amount is derived.
+                description, quantity greater than 0, unit_of_measure
+                (EA/CS/PK/KG/LB), unit_price at least 0 and at most 4 decimals,
+                credit_reason_code (short_shipment, damaged_in_transit,
+                pricing_error, return, duplicate_charge) and optional
+                related_bill_line_number and note. amount is derived.
             submission_reference: draft from save_submission_draft to promote.
             supplier_document_number: the printed credit number, defaults to
                 vendor_bill_number.
@@ -3873,6 +3877,7 @@ def _seed_submissions() -> Dict[str, Submission]:
                 line_number=1,
                 description="Short shipment on NW-4471 line 7 (2 of 10 units)",
                 quantity=2.0,
+                unit_of_measure="CS",
                 unit_price=9.60,
                 amount=19.20,
                 credit_reason_code="short_shipment",

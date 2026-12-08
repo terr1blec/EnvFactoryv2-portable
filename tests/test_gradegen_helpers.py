@@ -5,7 +5,7 @@ from copy import deepcopy
 from datetime import date
 import pytest
 
-from src.gen.evidence import normalize_trajectory
+from src.utils.trajectory import normalize_trajectory
 from src.gen.grade_gen.grade import (
     CheckSpec,
     GradeSpec,
@@ -43,7 +43,6 @@ def test_table_delta_and_day_are_total():
     assert changed["status"] == ("open", "closed")
     assert "approved" in changed and "new_field" in changed
     assert set(changes["added"]) == {"T3"} and set(changes["removed"]) == {"T2"}
-    assert table(None, "rows", env="Env") == {}
     assert table(final, "missing") == {} and table({"Env": {"rows": [{"id": "a"}]}}, "rows") == {"a": {"id": "a", "@record": ["Env", "rows", "a"]}}
     assert day("2026-10-03T09:00:00Z") == date(2026, 10, 3) and day("2026-10-03") == date(2026, 10, 3)
     assert day("soon") is None and day(None) is None and day(date(2026, 1, 2)) == date(2026, 1, 2)
@@ -89,34 +88,54 @@ def test_grader_cannot_pattern_match_text(source):
         bind_grade_spec(_spec(), f"{source}\ndef evaluate(t, i, f):\n    pass\n")
 
 
-def test_verdict_accepts_list_pairs():
+def test_helpers_accept_list_pairs_and_missing_state():
+    assert table(None, "rows", env="Env") == {}
     code = bind_grade_spec(_spec(), "def evaluate(t, i, f):\n    return verdict({'finish': [False, {}], 'keep': True})\n")
     report = compile_grade_fcn(code, execution_timeout=5).evaluate([], {}, {})
     assert report.subgoals[0]["passed"] is False and report.constraints[0]["passed"] is True
 
 
 @pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", [], {"truth": True}])
-@pytest.mark.parametrize("result_format", ["verdict", "tuple", "raw"])
-def test_grader_rejects_non_boolean_result_flags(value, result_format):
-    if result_format == "raw":
-        result = {"constraints": [{"id": "keep", "passed": True}],
-                  "subgoals": [{"id": "finish", "passed": value}]}
-        expression = repr(result)
-    else:
-        outcome = (value, {}) if result_format == "tuple" else value
-        expression = f"verdict({{'finish': {outcome!r}, 'keep': True}})"
-    code = bind_grade_spec(_spec(), f"def evaluate(t, i, f):\n    return {expression}\n")
+@pytest.mark.parametrize("paired", [False, True])
+def test_verdict_does_not_coerce_non_boolean_result_flags(value, paired):
+    outcome = (value, {}) if paired else value
+    code = bind_grade_spec(_spec(), f'''
+def evaluate(t, i, f):
+    return verdict({{"finish": {outcome!r}, "keep": True}})
+''')
+    report = compile_grade_fcn(code).evaluate([], {}, {})
+    assert "passed must be boolean" in report.error
+    assert not report.success and report.reward == 0.0
+    assert report.subgoals == [] and not report.timed_out
+
+
+@pytest.mark.parametrize("value", [0, 1, 1.0, None, "true", []])
+def test_runtime_rejects_non_boolean_raw_result_flags(value):
+    code = bind_grade_spec(_spec(), f'''
+def evaluate(t, i, f):
+    return {{"constraints": [{{"id": "keep", "passed": True}}],
+            "subgoals": [{{"id": "finish", "passed": {value!r}}}]}}
+''')
     report = compile_grade_fcn(code).evaluate([], {}, {})
     assert report.error and not report.success and report.reward == 0.0
-    if result_format != "raw":
-        assert "passed must be boolean" in report.error
-        assert report.subgoals == [] and not report.timed_out
 
 
 def test_moment_compares_zulu_offset_and_naive_times():
     from src.gen.grade_gen.helpers import moment
     assert moment("2026-08-05T06:00:00Z") == moment("2026-08-05T08:00:00+02:00") == moment("2026-08-05T06:00:00")
     assert moment(None) is None and moment("soon") is None
+
+
+def test_instant_preserves_fractional_precision_and_normalizes_offsets():
+    from src.gen.grade_gen.helpers import instant, moment
+
+    utc = "2026-08-05T06:00:00.123456Z"
+    offset = "2026-08-05T08:00:00.123456+02:00"
+    assert instant(utc) == instant(offset) == "2026-08-05T06:00:00.123456+00:00"
+    assert instant(moment(utc)) == instant(utc)
+    assert instant("2026-08-05T06:00:00.123457Z") != instant(utc)
+    assert instant("2026-08-05T06:00:00.000000Z") == instant("2026-08-05T06:00:00Z")
+    assert instant(None) is None and instant("soon") is None
 
 
 def _expand(packet):
@@ -169,42 +188,47 @@ def _final(**statuses):
     return final
 
 
-def _claims(*keys):
-    return {("Env", "invoices", key) for key in keys}
+def _claims(*keys, env="Env", fields=(("status",),), create=False, delete=False):
+    return {(env, "invoices", key): {"fields": [list(path) for path in fields],
+                                   "create": create, "delete": delete} for key in keys}
 
 
-def test_every_changed_or_added_record_needs_a_claim():
+def test_every_changed_or_added_record_needs_frozen_permissions():
     assert not _gg_unclaimed(_claims("in_1"), {}, OPENING, _final(in_1="paid"))
     assert _gg_unclaimed(_claims("in_1"), {}, OPENING, _final(in_1="paid", in_2="paid")) == [
         {"env": "Env", "collection": "invoices", "id": "in_2", "fields": ["status"]}]
     added = _final(in_1="paid")
     added["Env"]["invoices"]["in_3"] = {"id": "in_3", "status": "open"}
-    added["Env"]["counters"] = {"seq": 2}
     added["Env"]["events"] = [{"id": "ev_1", "kind": "paid"}]
-    # An extra record in a collection the work also writes fails; counters and logs are not records
     assert _gg_unclaimed(_claims("in_1"), {}, OPENING, added) == [
-        {"env": "Env", "collection": "invoices", "id": "in_3", "added": True}]
-    assert not _gg_unclaimed(_claims("in_1", "in_3"), {}, OPENING, added)
-    # A claim from a payload-level table() names no env and matches any env
-    assert not _gg_unclaimed({(None, "invoices", "in_1"), (None, "invoices", "in_3")}, {}, OPENING, added)
-    # What the env changes merely on opening is exempt
-    assert not _gg_unclaimed(_claims("in_1"), {"Env": {"invoices": {"*new": ["*"]}}}, OPENING, added)
+        {"env": "Env", "collection": "invoices", "id": "in_3", "added": True},
+        {"env": "Env", "collection": "events", "id": "ev_1", "added": True}]
+    allowed = _claims("in_1", "in_3", create=True)
+    allowed[("Env", "events", "ev_1")] = {"fields": [], "create": True, "delete": False}
+    assert not _gg_unclaimed(allowed, {}, OPENING, added)
+    # Opening drift is the sole automatic exemption; returned IDs alone grant nothing.
+    drift = {"Env": {"invoices": {"*new": {"in_3": deepcopy(added["Env"]["invoices"]["in_3"])}},
+                     "events": {"*new": {"ev_1": deepcopy(added["Env"]["events"][0])}}}}
+    assert not _gg_unclaimed(_claims("in_1"), drift, OPENING, added)
 
 
-def test_removed_records_fail_and_volatile_timestamps_do_not():
+def test_removed_records_and_unreviewed_read_side_effects_are_protected():
     removed = _final()
     del removed["Env"]["invoices"]["in_2"]
-    assert _gg_unclaimed(set(), {}, OPENING, removed)
+    assert _gg_unclaimed({}, {}, OPENING, removed)
     touched = _final()
-    touched["Env"]["invoices"]["in_2"] = {**touched["Env"]["invoices"]["in_2"], "updated_at": "2026-08-04", "is_read": True}
-    assert _gg_touched(OPENING, touched) == {}
+    touched["Env"]["invoices"]["in_2"].update(updated_at="2026-08-04", is_read=True)
+    assert _gg_touched(OPENING, touched) == {"Env": {"invoices": {"in_2": ["is_read", "updated_at"]}}}
+    assert _gg_unclaimed(_claims("in_2"), {}, OPENING, touched)
+    allowed = _claims("in_2", fields=(("updated_at",), ("is_read",)))
+    assert not _gg_unclaimed(allowed, {}, OPENING, touched)
 
 
 def test_list_collections_without_unique_ids_are_keyed_by_position():
     opening = {"Env": {"orders": [{"order_id": "o1", "version": 1, "current": True}]}}
     final = {"Env": {"orders": [{"order_id": "o1", "version": 1, "current": False},
                                 {"order_id": "o1", "version": 2, "current": True}]}}
-    assert _gg_unclaimed(set(), {}, opening, final) == [
+    assert _gg_unclaimed({}, {}, opening, final) == [
         {"env": "Env", "collection": "orders", "id": "0", "fields": ["current"]},
         {"env": "Env", "collection": "orders", "id": "1", "added": True}]
     rows = table(final, "orders")
@@ -218,7 +242,10 @@ def _collateral_spec():
     binding = {"assertions": [{
         "id": "paid", "op": "rows_equal", "scope": "invoice in_1", "fields": ["id", "status"],
         "expected": [{"id": "in_1", "status": "paid"}], "sources": [{"kind": "request", "quote": "Pay in_1"}],
-    }], "allowed_variation": "none"}
+    }], "allowed_variation": "none", "mutations": [{
+        "env": "Env", "collection": "invoices", "fields": [["status"], ["*", "status"]],
+        "create": True, "delete": False, "reason": "Pay in_1; verified inactive recovery invoices are allowed."
+    }]}
     return GradeSpec(subgoals=[CheckSpec(id="pay", description="Pay in_1", binding=binding)])
 
 
@@ -239,20 +266,21 @@ def test_a_bound_grader_zeroes_a_change_no_observed_row_claims():
     bare = OBSERVER.replace("return [row for", "return [{key: row[key] for key in ('id', 'status')} for")
     unclaimed = compile_grade_fcn(bind_grade_spec(_collateral_spec(), bare, drift={})).evaluate([], OPENING, _final(in_1="paid"))
     assert not unclaimed.success and not unclaimed.collateral["passed"]
-    legacy = compile_grade_fcn(bind_grade_spec(_collateral_spec(), OBSERVER)).evaluate([], OPENING, _final(in_1="paid", in_2="paid"))
-    assert legacy.success and not legacy.collateral # Without a drift map the host adds no collateral check
 
 
 def test_records_stored_as_version_lists_are_inside_the_closed_world():
     opening = {"Env": {"orders": {"o1": [{"version": 1, "status": "OPEN"}]}}}
     final = {"Env": {"orders": {"o1": [{"version": 1, "status": "SUPERSEDED"}, {"version": 2, "status": "OPEN"}],
                                 "o2": [{"version": 1, "status": "OPEN"}]}}}
-    assert _gg_unclaimed(set(), {}, opening, final) == [
+    assert _gg_unclaimed({}, {}, opening, final) == [
         {"env": "Env", "collection": "orders", "id": "o1", "fields": ["0.status", "1.status", "1.version"]},
         {"env": "Env", "collection": "orders", "id": "o2", "added": True}]
     versions = table(final, "orders")["o1"]
     assert [row["@record"] for row in versions] == [["Env", "orders", "o1"]] * 2
-    assert not _gg_unclaimed(_gg_claims(versions + table(final, "orders")["o2"]), {}, opening, final)
+    permissions = {(env, name, key): {"fields": [["*", "status"], ["*", "version"]],
+                                     "create": True, "delete": False}
+                   for env, name, key in _gg_claims(versions + table(final, "orders")["o2"])}
+    assert not _gg_unclaimed(permissions, {}, opening, final)
 
 
 def _isolated_grader(body: str):
@@ -341,14 +369,21 @@ def test_inactive_claims_claims_only_verified_inactive_records():
         "fields": ["credit_id", "status"],
         "expected": [{"credit_id": "CRD-1", "status": "approved"}],
         "sources": [{"kind": "request", "quote": "Approve CRD-1"}],
-    }], "allowed_variation": "voided self-correction draft"}
+    }], "allowed_variation": "voided self-correction draft", "mutations": [{
+        "env": "Env", "collection": "decisions", "fields": [], "create": True, "delete": False,
+        "reason": "Create the approved decision and verified inactive recovery drafts for CRD-1."
+    }]}
     spec = GradeSpec(subgoals=[CheckSpec(id="approve", description="Approve CRD-1", binding=binding)])
     observer = """
 def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     rows = [r for r in table(final_state, "decisions", env="Env").values() if r.get("credit_id") == "CRD-1"]
     active = [r for r in rows if r.get("status") == "approved"]
-    inactive = inactive_claims(rows, status_field="status", allowed={"voided", "superseded"})
-    return [{**r, "@record": [r["@record"], *inactive]} for r in active]
+    return active
+
+def claim_records(check_id, trajectory, initial_state, final_state):
+    return inactive_claims(table(final_state, "decisions", env="Env"),
+                           status_field="status", allowed={"voided", "superseded"},
+                           check=lambda row: row.get("credit_id") == "CRD-1")
 """
     grader = compile_grade_fcn(bind_grade_spec(spec, observer, drift={}))
     opening = {"Env": {"decisions": {}}}
@@ -418,8 +453,12 @@ def test_inactive_history_does_not_hide_a_new_active_sibling_from_bound_collater
 def observe(check_id, assertion_id, trajectory, initial_state, final_state):
     rows = table(final_state, "invoices", env="Env")
     paid = rows["in_1"][-1]
-    inactive = inactive_claims(rows, status_field="status", allowed={"voided"})
-    return [{**paid, "@record": [paid["@record"], *inactive]}]
+    return [paid]
+
+def claim_records(check_id, trajectory, initial_state, final_state):
+    return inactive_claims(table(final_state, "invoices", env="Env"),
+                           status_field="status", allowed={"voided"},
+                           check=lambda row: row.get("id") == "draft")
 '''
     grader = compile_grade_fcn(bind_grade_spec(_collateral_spec(), observer, drift={}))
     opening = {"Env": {"invoices": {}}}
@@ -465,3 +504,87 @@ def evaluate(trajectory, initial_state, final_state):
         inventory = json.loads(result.stdout)
         assert inventory == expected
         assert list(inventory["changed"]) == ["a", "m", "z"]
+
+
+def test_mutation_selector_runs_once_per_check_not_once_per_assertion(monkeypatch):
+    from src.gen.grade_gen import helpers
+
+    monkeypatch.setattr(helpers, "CONSTRAINTS", [], raising=False)
+    monkeypatch.setattr(helpers, "SUBGOALS", [{"id": "finish"}], raising=False)
+    bindings = {"finish": {"assertions": [
+        {"id": name, "op": "rows_equal", "fields": ["value"], "expected": [{"value": 1}]}
+        for name in ("first", "second")], "mutations": []}}
+    selected = []
+
+    def claim_records(check_id, trajectory, initial, final):
+        selected.append(check_id)
+        return []
+
+    report = helpers._gg_evaluate(bindings, lambda *args: [], [], {}, {}, {}, claim_records)
+    assert selected == ["finish"]
+    assert not report["subgoals"][0]["passed"] and report["collateral"]["passed"]
+
+
+def test_same_records_requires_explicit_normalization_for_clock_instants():
+    from src.gen.grade_gen.helpers import _gg_same, instant, same_records
+
+    # Raw strings remain exact even when they happen to spell equivalent clock instants.
+    actual = [{"receipt_at": "2026-11-17T14:05:00Z", "items": [{"at": "2026-11-17T16:20:00.250000+00:00"}]}]
+    expected = [{"receipt_at": "2026-11-17T09:05:00-05:00", "items": [{"at": "2026-11-17T11:20:00.250000-05:00"}]}]
+    assert same_records(actual, expected, ["receipt_at", "items"]) is False
+
+    # Publicly authorized clock fields can be normalized explicitly, including nested clocks.
+    def clock_rows(rows):
+        return [{"receipt_at": instant(row["receipt_at"]),
+                 "items": [{"at": instant(item["at"])} for item in row["items"]]} for row in rows]
+
+    assert same_records(clock_rows(actual), clock_rows(expected), ["receipt_at", "items"]) is True
+    assert same_records(clock_rows(actual), clock_rows(expected), ["receipt_at", "items"],
+                        unordered_fields=["items"]) is True
+    drifted = [{"receipt_at": "2026-11-17T14:05:00.000001Z", "items": [{"at": "2026-11-17T16:20:00.250000+00:00"}]}]
+    naive = [{"receipt_at": "2026-11-17T14:05:00", "items": [{"at": "2026-11-17T16:20:00.250000+00:00"}]}]
+    assert same_records(clock_rows(drifted), clock_rows(expected), ["receipt_at", "items"]) is False
+    assert same_records(naive, expected, ["receipt_at", "items"]) is False
+    # Preservation, collateral and contrast uniqueness also retain raw string equality.
+    assert _gg_same("2026-11-17T14:05:00Z", "2026-11-17T09:05:00-05:00") is False
+
+
+@pytest.fixture(scope="module")
+def calendar_relation_grader():
+    request = "Issue today locally; finish by October 30 at least three feet below the opening level."
+    value = {"assertions": [{"id": "relations", "op": "rows_equal", "scope": "Requested issue and clearance",
+                            "fields": ["local_day", "by_deadline", "below_limit"],
+                            "expected": [{"local_day": "2026-10-15", "by_deadline": True, "below_limit": True}],
+                            "sources": [{"kind": "request", "quote": request}]}],
+             "allowed_variation": "Any instant in the requested local day and any value inside the inclusive bounds."}
+    return compile_grade_fcn(bind_grade_spec(GradeSpec(subgoals=[CheckSpec("issue", request, value)]), '''
+import datetime
+
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    row = final_state["issue"]
+    issued = moment(row["issued_at"])
+    local = datetime.timezone(datetime.timedelta(hours=-5))
+    local_day = day(issued.astimezone(local)) if issued is not None else None
+    completed = day(row["completed_on"])
+    level = row["level"]
+    return [{"local_day": local_day.isoformat() if local_day is not None else None,
+             "by_deadline": completed is not None and completed <= day("2026-10-30"),
+             "below_limit": type(level) in (int, float) and level <= initial_state["opening_level"] - 3}]
+'''))
+
+
+@pytest.mark.parametrize("issued,completed,level,passed", [
+    ("2026-10-15T05:00:00Z", "2026-10-30", 6111.0, True),
+    ("2026-10-16T04:59:59.999999Z", "2026-10-15", 6110.0, True),
+    ("2026-10-15T20:30:00-05:00", "2026-10-20", 6109.0, True),
+    ("2026-10-15T04:59:59.999999Z", "2026-10-30", 6111.0, False),
+    ("2026-10-16T05:00:00Z", "2026-10-30", 6111.0, False),
+    ("2026-10-15T17:00:00Z", "2026-10-31", 6111.0, False),
+    ("2026-10-15T17:00:00Z", "2026-10-30", 6111.0001, False),
+    ("2026-10-15T17:00:00Z", "2026-10-30", True, False),
+    ("invalid", "2026-10-30", 6111.0, False),
+])
+def test_generated_calendar_relations_accept_interiors_not_reference_instant(calendar_relation_grader, issued, completed, level, passed):
+    report = calendar_relation_grader.evaluate([], {"opening_level": 6114.0}, {
+        "issue": {"issued_at": issued, "completed_on": completed, "level": level}})
+    assert not report.error and report.success is passed

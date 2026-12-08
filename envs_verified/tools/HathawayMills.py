@@ -623,6 +623,27 @@ class HathawayMills:
                                    rec.inspection_id, rec.version))
         return rows[-1]
 
+    def _resolve_versioned(self, store: Dict[str, dict], id_field: str,
+                           business_id: str, version: int) -> Optional[dict]:
+        """Resolve a stored versioned record by business ID and version.
+
+        The state key a record was loaded under is incidental; every prerequisite lookup
+        matches on the record's own business ID field and version so records authored as
+        fixtures resolve exactly like records this console wrote itself.
+        """
+        if not isinstance(store, dict):
+            return None
+        direct = store.get(_vkey(business_id, version))
+        if (isinstance(direct, dict) and direct.get(id_field) == business_id
+                and direct.get("version") == version):
+            return direct
+        for row in store.values():
+            if not isinstance(row, dict):
+                continue
+            if row.get(id_field) == business_id and row.get("version") == version:
+                return row
+        return None
+
     # -- reference read -----------------------------------------------------
 
     @tool
@@ -1024,7 +1045,7 @@ class HathawayMills:
                 raise _Refusal("INVALID_SEQUENCE", "issued_at must not be after current_time.", "issued_at")
 
             state = self.config.model_dump()
-            app_rec = state["applications"].get(_vkey(app_id, app_ver))
+            app_rec = self._resolve_versioned(state["applications"], "application_id", app_id, app_ver)
             if app_rec is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -1320,7 +1341,7 @@ class HathawayMills:
                         "The draft must cite a permit_decision_id and permit_decision_version before export.",
                         "permit_decision_id",
                     )
-                decision = state["decisions"].get(_vkey(did, dver))
+                decision = self._resolve_versioned(state["decisions"], "decision_id", did, dver)
                 if decision is None:
                     raise _Refusal(
                         "UNKNOWN_PREDECESSOR",
@@ -1543,7 +1564,7 @@ class HathawayMills:
                 raise _Refusal("INVALID_SEQUENCE", "completed_at must not be after current_time.", "completed_at")
 
             state = self.config.model_dump()
-            work_order = state["work_orders"].get(_vkey(wid, wver))
+            work_order = self._resolve_versioned(state["work_orders"], "work_order_id", wid, wver)
             if work_order is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -1808,7 +1829,7 @@ class HathawayMills:
 
             did = draft["permit_decision_id"]
             dver = draft["permit_decision_version"]
-            decision = state["decisions"].get(_vkey(did, dver))
+            decision = self._resolve_versioned(state["decisions"], "decision_id", did, dver)
             if decision is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -1831,7 +1852,9 @@ class HathawayMills:
 
             aid = draft["abatement_completion_id"]
             aver = draft["abatement_completion_version"]
-            completion = state["abatement_completions"].get(_vkey(aid, aver))
+            completion = self._resolve_versioned(
+                state["abatement_completions"], "completion_id", aid, aver
+            )
             if completion is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -1866,7 +1889,12 @@ class HathawayMills:
                     "abatement_completion_version",
                 )
 
-            application = state["applications"].get(_vkey(decision["application_id"], decision["application_version"]))
+            application = self._resolve_versioned(
+                state["applications"],
+                "application_id",
+                decision["application_id"],
+                decision["application_version"],
+            )
             if application is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -2068,7 +2096,7 @@ class HathawayMills:
                 raise _Refusal("INVALID_SEQUENCE", "inspected_at must not be after current_time.", "inspected_at")
 
             state = self.config.model_dump()
-            notice = state["notices"].get(_vkey(nid, nver))
+            notice = self._resolve_versioned(state["notices"], "notice_id", nid, nver)
             if notice is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
@@ -2081,7 +2109,7 @@ class HathawayMills:
                     f"Inspection cites permit decision {did} version {dver} but notice {nid} version {nver} cites {notice['permit_decision_id']} version {notice['permit_decision_version']}; the citations must match.",
                     "permit_decision_id",
                 )
-            if state["decisions"].get(_vkey(did, dver)) is None:
+            if self._resolve_versioned(state["decisions"], "decision_id", did, dver) is None:
                 raise _Refusal(
                     "UNKNOWN_PREDECESSOR",
                     f"Permit decision {did} version {dver} has not been imported.",
@@ -2229,7 +2257,7 @@ class HathawayMills:
                 did = work_order["permit_decision_id"]
                 dver = work_order["permit_decision_version"]
                 decision_chain = _chain(state["decisions"], "decision_id", did)
-                cited = state["decisions"].get(_vkey(did, dver))
+                cited = self._resolve_versioned(state["decisions"], "decision_id", did, dver)
                 if cited is None:
                     blocking.append(
                         f"Work order {work_order['work_order_id']} version {work_order['version']} cites permit decision {did} version {dver}, which has not been imported."
@@ -2250,7 +2278,7 @@ class HathawayMills:
                 aid = decision["application_id"]
                 aver = decision["application_version"]
                 application_chain = _chain(state["applications"], "application_id", aid)
-                cited = state["applications"].get(_vkey(aid, aver))
+                cited = self._resolve_versioned(state["applications"], "application_id", aid, aver)
                 if cited is None:
                     blocking.append(
                         f"Decision {decision['decision_id']} cites application {aid} version {aver}, which is not an exported application version."

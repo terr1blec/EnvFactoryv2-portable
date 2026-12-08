@@ -325,6 +325,9 @@ and commits a new environment. Evolution reads one saved task batch, critiques i
 critique's independent actions (at most one per environment) in parallel. Each action revises one
 environment with the same CodeAgent and checks, validates it against the batch, has the edit reviewed,
 and publishes it through its own library transaction.
+The revision baseline must match its published source hash. Shared business briefs are frozen
+for the edit and rechecked under the publication locks (and before a dry-run reports success),
+so an ecosystem change during coding or review rejects the stale candidate.
 
 ```text
 EnvGen.for_evolution(config).evolve(batch_folder)
@@ -392,6 +395,11 @@ There is no separate per-log group cutoff: the critique's shared character budge
 explicit omission markers. Native responses are paired with their call by `call_id`; XML logs are supported too.
 Evidence files up to 256 MiB are read. An unreadable log produces both a warning and a critique-visible
 unavailable-evidence diagnostic; it is not treated as refusal-free.
+
+Block-identified definitions and a correction's exact repair-scope bindings are supplied in full as
+`bindings`, using the current edit baseline; they are not lost inside a general code excerpt.
+An `unchanged` decision needs only `action` and a concrete `reason`, plus the wrapper's block verdicts
+when requested; it does not repeat edit-only evidence, preservation or regression fields.
 
 Every shared environment of the batch is offered, each with its current shared source as the edit
 baseline. One revised by another batch after this batch ran is marked `changed_since_batch`: the
@@ -600,6 +608,13 @@ reference's replay. So were new business rules: they change outcomes of old traj
   prerequisite, and append preserve assertions, while keeping the same action,
   environment, intended behavior, expected JSON values/types and preservation obligations. Answering a review
   rejection, it may also add the sibling definitions a partial finding names to the repair scope.
+  Completeness means the declared rule, not all gaps in the same tool: a merge-reason repair does not
+  also require expanding unchanged ISBN acceptance. Unrelated unchanged gaps are non-blocking notes;
+  another branch violating the declared rule remains blocking even outside the initial edit scope.
+  If resolving a blocking finding would change the frozen behavioral target or expected value, Critique
+  must withdraw with `unchanged`, not repeatedly request a correction the guard forbids. No fresh target
+  is started inside that correction budget. The withdrawal decision and reason are saved in its attempt;
+  the action retains the original validation rejection and diagnostics, and no candidate is published.
   A correction keeps the original diagnosis as the published reason. Correction must not
   weaken assertions to make a bad candidate pass. Exhausted actions retain their failure evidence;
   parallel actions are unaffected. Stale publications and

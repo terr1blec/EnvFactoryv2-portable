@@ -640,3 +640,21 @@ def test_mutable_reader_recovers_the_publishers_registry_not_its_own(tmp_path, m
         assert not library.pending_receipt(source.parent).exists()
     finally:
         manager.shutdown()
+
+
+def test_tool_manager_server_names_loads_only_requested_subset(tmp_path):
+    desk_a = tmp_path / "DeskA.py"
+    desk_b = tmp_path / "DeskB.py"
+    desk_a.write_bytes(SOURCE.replace(b"class Desk", b"class DeskA").replace(b"class DeskDB", b"class DeskADB").replace(b"TOOL_CLASS = Desk", b"TOOL_CLASS = DeskA"))
+    desk_b.write_bytes(SOURCE.replace(b"class Desk", b"class DeskB").replace(b"class DeskDB", b"class DeskBDB").replace(b"TOOL_CLASS = Desk", b"TOOL_CLASS = DeskB"))
+    registry = tmp_path / "registry.json"
+    registry.write_text(json.dumps({
+        "DeskA": {"path": str(desk_a)},
+        "DeskB": {"path": str(desk_b)},
+    }))
+    manager = ToolManager(str(registry), builtin_config_path="", check_determinism=False, server_names={"DeskA"})
+    try:
+        assert manager.servers == ["DeskA"]
+    finally:
+        manager.shutdown()
+

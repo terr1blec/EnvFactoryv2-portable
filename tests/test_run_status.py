@@ -7,7 +7,7 @@ from src.data.task_bundle import (
     _error_parts, save_environment_snapshots,
     save_plan, save_status, save_task, skip_code,
 )
-from src.utils.run_metadata import merge_run_metadata
+from src.utils.run_metadata import inspect_run_metadata, merge_run_metadata
 from src.utils.query_sample import is_query_sample, sample_init_state, sample_narrative, sample_turns
 
 TRACE = 'Traceback (most recent call last):\n  File "x.py", line 1\nKeyError: \'missing_counter\'\n'
@@ -296,3 +296,36 @@ def test_configured_batch_id_survives_status_planning_and_resume(tmp_path):
     save_status(tmp_path, stage="query", outcome="running")
     assert status_of(tmp_path)["run_id"] == "configured-resume"
     assert (tmp_path / "plan.json").read_bytes() == original_plan
+
+
+@pytest.mark.parametrize("status_outcome,expected", [("running", "unreconciled"), ("interrupted", "interrupted")])
+def test_unfinished_metadata_inspection_is_read_only(tmp_path, status_outcome, expected):
+    merge_run_metadata(tmp_path, run_id="stopped", started_at="original-start")
+    save_status(tmp_path, stage="query", outcome=status_outcome, reason_code="batch_interrupted")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    report = inspect_run_metadata(tmp_path)
+    assert report["outcome"] == expected and report["activity"] == "unverified"
+    assert report["reason_code"] == "missing_finalization" and report["finished_at"] is None
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_inspection_exposes_terminal_disagreement_without_changing_it(tmp_path):
+    merge_run_metadata(tmp_path, outcome="interrupted", finished_at="recorded-finish")
+    save_status(tmp_path, stage="query", outcome="running")
+    report = inspect_run_metadata(tmp_path)
+    assert report["outcome"] == "unreconciled" and report["reason_code"] == "terminal_record_mismatch"
+    assert report["finished_at"] == "recorded-finish"
+    assert status_of(tmp_path)["outcome"] == "running"
+
+
+def test_resume_archives_interrupted_attempt_timing_without_inventing_finish(tmp_path, monkeypatch):
+    from src.utils import provenance
+    monkeypatch.setattr(provenance, "_RECORDS", {})
+    merge_run_metadata(tmp_path, run_id="crashed", stage="scengen", started_at="T0",
+                       reason_code="old-reason", stage_elapsed_seconds={"generation": 12.5})
+    with provenance.recorded("querygen", record_path=tmp_path / "run.json", run_identifier="resumed"):
+        current = json.loads((tmp_path / "run.json").read_text())
+        assert "stage_elapsed_seconds" not in current and "reason_code" not in current
+        [previous] = current["attempts"]
+        assert previous["stage_elapsed_seconds"] == {"generation": 12.5}
+        assert previous["reason_code"] == "old-reason" and "finished_at" not in previous

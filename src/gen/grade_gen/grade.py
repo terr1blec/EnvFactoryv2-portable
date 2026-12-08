@@ -72,7 +72,7 @@ def validate_grade_implementation(spec: GradeSpec, grade_fcn: GradeFCN) -> None:
         raise ValueError("SUBGOALS must exactly match the frozen GradeSpec")
 
 
-HELPER_NAMES = ("calls", "table", "same_records", "delta", "day", "moment", "verdict", "inactive_claims")
+HELPER_NAMES = ("calls", "table", "same_records", "delta", "day", "moment", "instant", "verdict", "inactive_claims")
 TEXT_MATCHING_MODULES = {"re", "regex", "fnmatch", "difflib"} # Graders compare structured values, never solver prose
 _HOST_START = "# --- Host-provided helpers and frozen checks (injected; do not edit) ---"
 
@@ -92,14 +92,16 @@ def parse_module(source: str) -> ast.Module:
 def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> str:
     """Prepend the host helpers and canonical frozen-spec definitions to the model's module.
 
-    With `drift`, what the envs change merely on opening {env: {collection: {key: [fields]}}}, a
-    bound grader also fails any other record an attempt changes that no observed row claims.
+    With `drift`, authorize changed fields and lifecycle effects only through frozen
+    mutations on selected records. New bindings always enable this check, even with no drift.
     """
     validate_grade_spec(spec)
     tree = parse_module(implementation_source(code))
     bindings = {check.id: check.binding for check in spec.constraints + spec.subgoals if check.binding}
     if bindings and len(bindings) != len(spec.constraints + spec.subgoals):
         raise ValueError("Every check needs a binding in a bound grader")
+    if bindings and all("mutations" in binding for binding in bindings.values()) and drift is None:
+        drift = {}
     replaced = {"CONSTRAINTS", "SUBGOALS"}
     imported = {
         alias.name.split(".")[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
@@ -109,6 +111,21 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
             f"Do not import {', '.join(sorted(imported & TEXT_MATCHING_MODULES))}: grade structured state values "
             "and tool calls with exact comparisons, never patterns in text"
         )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler):
+            broad = node.type is None
+            if isinstance(node.type, ast.Name) and node.type.id in {"Exception", "BaseException"}:
+                broad = True
+            elif isinstance(node.type, ast.Tuple) and any(
+                isinstance(item, ast.Name) and item.id in {"Exception", "BaseException"}
+                for item in node.type.elts
+            ):
+                broad = True
+            if broad:
+                raise ValueError(
+                    "Do not use bare `except:` or blanket `except Exception:` in grader code: "
+                    "catch only narrow expected parsing exceptions (e.g. `(TypeError, ValueError, KeyError)`)."
+                )
 
     def defined_names(node: ast.stmt) -> set:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -128,10 +145,26 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
     if redefined:
         raise ValueError(f"{', '.join(redefined)} is provided by the host; use it instead of defining it")
     if bindings:
+        claim_selector = next((node for node in tree.body if isinstance(node, ast.FunctionDef)
+                               and node.name == "claim_records"), None)
+        claim_contract = ("Define claim_records(check_id, trajectory, initial_state, final_state) "
+                          "once as a top-level function; do not rebind it")
+        if claim_selector is not None and (
+            claim_selector.decorator_list or len(claim_selector.args.args) != 4
+            or claim_selector.args.posonlyargs or claim_selector.args.vararg
+            or claim_selector.args.kwarg or claim_selector.args.kwonlyargs
+        ):
+            raise ValueError(claim_contract)
         # This is a producer contract, not a hostile-code sandbox. Reject ordinary rebinding
         # anywhere, including aliases/imports and global assignments inside a helper.
         protected = {*HELPER_NAMES, "CONSTRAINTS", "SUBGOALS", "evaluate"}
         for node in ast.walk(tree):
+            if node is not claim_selector and (
+                "claim_records" in defined_names(node)
+                or isinstance(node, ast.Name) and node.id == "claim_records"
+                and isinstance(node.ctx, (ast.Store, ast.Del))
+            ):
+                raise ValueError(claim_contract)
             frozen = sorted(name for name in defined_names(node)
                             if name in protected or name.startswith(("_gg_", "_GG")))
             if frozen:
@@ -180,7 +213,8 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
         *([f"_gg_bindings = {bindings!r}",
            f"_gg_drift = {drift!r}",
            "def evaluate(trajectory, initial_state, final_state):\n"
-           "    return _gg_evaluate(_gg_bindings, observe, trajectory, initial_state, final_state, _gg_drift)"]
+           "    return _gg_evaluate(_gg_bindings, observe, trajectory, initial_state, final_state, _gg_drift, "
+           + ("claim_records" if claim_selector is not None else "None") + ")"]
           if bindings else []),
         _HOST_END,
     ])

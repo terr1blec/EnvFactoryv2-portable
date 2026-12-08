@@ -22,15 +22,14 @@ def count_tool_calls(trajectory: list[dict]) -> int:
     return sum(len(step.get("tools") or []) for step in trajectory if step.get("role") == "assistant")
 
 
-# Composite structural complexity thresholds (v2: eliminates calls<=5 cliff, caps per-write JSON bloat,
-# counts only state checks, and requires multi-write breadth/cross-env depth for hard)
+# Structural workload thresholds only; these buckets do not measure cognitive difficulty.
 MIN_WORK_WRITES = 2
 MIN_WORK_CAPPED_VALUES = 7
 HARD_WRITES = 3
 HARD_CAPPED_VALUES = 14
 PER_WRITE_VALUE_CAP = 6
 MANY_CHECKS = 3
-DIFFICULTY_LEVELS = ("easy", "medium", "hard")
+WORKLOAD_LEVELS = ("easy", "medium", "hard", "unassessed")
 
 
 def leaves(value: Any):
@@ -57,12 +56,24 @@ def state_check_count(checks) -> int:
 
 
 def reference_profile(trajectory: list[dict]) -> dict:
-    """Structural work of a reference: calls, writes, write_values, capped_write_values, unique_write_tools, write_envs."""
-    from src.gen.env_gen.checks import is_read_tool  # env_gen imports query_gen, so import lazily
+    """Profile workload from host-observed state changes, never tool names.
+
+    An unchanged state does not prove a pure read: a writer can legitimately do nothing.
+    Historical calls without observations remain unknown.
+    """
     from src.utils.parser import json_object
 
     calls = [call for step in trajectory or [] if step.get("role") == "assistant" for call in step.get("tools") or []]
-    writes = [call for call in calls if not is_read_tool(str(call.get("name") or "").split("_", 1)[-1])]
+    writes = []
+    unknown = observed_noops = 0
+    for call in calls:
+        changed = call.get("state_changed")
+        if changed is True:
+            writes.append(call)
+        elif changed is False:
+            observed_noops += 1
+        else:
+            unknown += 1
     total_values = 0
     capped_values = 0
     unique_write_tools: set[str] = set()
@@ -82,6 +93,11 @@ def reference_profile(trajectory: list[dict]) -> dict:
     return {
         "calls": len(calls),
         "writes": len(writes),
+        "unknown_effects": unknown,
+        "observed_writes": len(writes),
+        "observed_noops": observed_noops,
+        "source": "structure",
+        "calibration": "unmeasured",
         "write_values": total_values,
         "capped_write_values": capped_values,
         "unique_write_tools": len(unique_write_tools),
@@ -89,8 +105,13 @@ def reference_profile(trajectory: list[dict]) -> dict:
     }
 
 
-def difficulty_level(profile: dict, checks) -> str:
-    """Composite structural difficulty: write work (0-2) plus state-check bonus (0-1); <=1 easy, 2 medium, 3 hard."""
+def workload_level(profile: dict, checks) -> str:
+    """Legacy easy/medium/hard structural workload bucket, not measured difficulty.
+
+    Missing effects leave the workload unassessed rather than inventing easy work.
+    """
+    if profile.get("unknown_effects", 0):
+        return "unassessed"
     writes = profile.get("writes", 0)
     capped = profile.get("capped_write_values", profile.get("write_values", 0))
     unique_tools = profile.get("unique_write_tools", writes)

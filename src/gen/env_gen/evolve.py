@@ -594,13 +594,18 @@ class EnvEvolution:
         # Every env keeps its tool index; cited envs share the source budget for the code they reach.
         found = await asyncio.to_thread(batch_blocks, folder) if mode == "defects" else {}
         text = _citation_text(packet, found)
+        block_text = _citation_text({}, found)
         cited = {env: _cites(env, value["source"], text) for env, value in environments.items()}
         order = sorted(environments, key=lambda name: -cited[name])
         remaining, descriptions = self.config.max_evidence_chars, {}
         for position, env in enumerate(order):
             share = remaining // max(1, sum(cited[name] > 0 for name in order[position:]))
+            sites = failure_sites(env, environments[env]["source"], block_text)
+            bindings = [binding for name in sites for binding in (name, f"{env}.{name}")]
+            if context.previous_decision and context.previous_decision.environment == env:
+                bindings.extend((context.previous_decision.regression or {}).get("scope") or [])
             descriptions[env] = environment_context(env, environments[env]["source"], environments[env]["sketch"],
-                                                    text, share, environments[env].get("research", ""))
+                                                    text, share, environments[env].get("research", ""), bindings=bindings)
             descriptions[env]["actions"] = list(environments[env].get("actions", actions))
             descriptions[env]["guidelines"] = environments[env].get("guidelines") or environments[env]["sketch"].get("guidelines", [])
             descriptions[env]["shared_contracts"] = environments[env].get("shared_contracts", {})
@@ -724,7 +729,7 @@ class EnvEvolution:
 
     def _publish_revision(self, folder: Path, env: str, before: bytes, entry: dict, baseline_files: dict,
                           candidate, report: dict, decision: EvolutionDecision, *,
-                          logs: Path | None = None,
+                          logs: Path | None = None, shared_contracts: dict | None = None,
                           previous: list[dict] = (), attempts: list[dict] = ()) -> EvolutionResult:
         config = self.config
         logs = logs or folder / "logs/EnvEvo"
@@ -763,6 +768,8 @@ class EnvEvolution:
                  report_path: json_bytes(publication_report), run_path: json_bytes(run_record)}
 
         def stale(registry: dict) -> str:
+            if shared_contracts is not None and _shared_contracts(config, env) != shared_contracts:
+                return f"Stale edit: {env}'s shared business contract changed during revision"
             if (registry.get(env) != entry or not source_path.is_file() or source_path.read_bytes() != before
                     or any((path.read_bytes() if path.is_file() else None) != value
                            for path, value in baseline_files.items())):
@@ -810,6 +817,8 @@ class EnvEvolution:
                     or not sketch.is_file()):
                 continue
             current = source.read_bytes()
+            if registry[env].get("code_sha256") and sha256_bytes(current) != registry[env]["code_sha256"]:
+                raise ValueError(f"Registered environment {env} differs from its published source hash")
             sketch_bytes = sketch.read_bytes()
             judge = (self.config.judge_folder / f"{env}.json").resolve()
             history = self._evolution_path(env).resolve()
@@ -990,6 +999,9 @@ class EnvEvolution:
             def current():
                 with _locks(self.config):
                     latest = json.loads(self.config.environment_config_path.read_text())
+                    if (environments[env].get("shared_contracts") is not None
+                            and _shared_contracts(self.config, env) != environments[env]["shared_contracts"]):
+                        return f"Stale edit: {env}'s shared business contract changed during revision"
                     if (latest.get(env) != entries[env] or not source_path.is_file()
                             or source_path.read_bytes() != before
                             or any((path.read_bytes() if path.is_file() else None) != value
@@ -1006,7 +1018,8 @@ class EnvEvolution:
                                    _validation_summary(validation, f"{artifact}/validation.json"), source_hashes)
         current_attempt = {"artifact_path": _artifact_path(folder, logs), "outcome": "published", "reason": decision.reason}
         return self._publish_revision(folder, env, before, entries[env], baseline_files, candidate, validation, decision,
-                                      logs=logs, previous=previous, attempts=[*attempts, current_attempt])
+                                      logs=logs, shared_contracts=environments[env].get("shared_contracts"),
+                                      previous=previous, attempts=[*attempts, current_attempt])
 
     async def _run_actions(self, folder: Path, logs: Path, packet: dict, environments: dict, entries: dict,
                            baseline_metadata: dict, actions: tuple[str, ...], mode: str,
@@ -1064,6 +1077,7 @@ class EnvEvolution:
                     current = replace(current, outcome="incomplete", reason=outcome.reason)
                 else:
                     if corrected.action == "unchanged":
+                        atomic_bytes(attempt_logs / "decision.json", json_bytes(asdict(corrected)))
                         outcome = EvolutionResult("rejected", f"Correction withdrawn: {corrected.reason}", decision.action)
                     else:
                         decision = corrected

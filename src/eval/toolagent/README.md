@@ -13,7 +13,7 @@ Evaluation budgets and settings are independent of Slime training.
 | `runtime/` | Solver backends, isolated tool sessions and rollout |
 | `evaluation/` | Grade functions, LLM judging and metrics |
 | `ui/` | Terminal progress and trajectory display |
-| `configs/eval/` | Two general presets: `rl_api.yaml` and `rl_sglang.yaml` |
+| `configs/eval/` | Runtime defaults and general API, SGLang and QueryGen presets |
 | `src/app/eval_viewer/` | React viewer for saved results |
 | `outputs/eval/runs/` | Generated runs and frozen evidence |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
@@ -38,7 +38,7 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
   --input data/slime_rl/train.jsonl --backend sglang
 
 # Custom configuration.
-python -m src.eval.toolagent --config configs/eval/rl_api.yaml \
+python -m src.eval.toolagent --config /path/to/eval.yaml \
   --input data/slime_rl/train.jsonl --samples 4
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.
@@ -49,13 +49,11 @@ RL presets default to 8 independent samples and both Grade and LLM judging.
 QueryGen checkpoints default to 4 samples and LLM judging; Grade requires a
 qualified `grade_fcn`. Use `--row` for one RL record, `--judge-mode llm|grade|both`
 to select judges, and `--display normal|full|quiet|progress` for terminal output.
-Shared runtime defaults are bundled in
-[core/runtime_defaults.yaml](core/runtime_defaults.yaml); custom YAML can override them.
-The API preset reuses its solver and runtime for QueryGen inputs, with the
-checkpoint-specific sampling and judging settings in `query_defaults`.
-Set `EVAL_DEEPSEEK_MODEL`, `DEEPSEEK_OFFICIAL_BASE_URL` and
-`DEEPSEEK_OFFICIAL_API_KEY` for the API solver and judge. The SGLang preset also
-requires `QWEN_CHECKPOINT` and `QWEN_ENDPOINT` for its existing local service.
+Shared runtime defaults are in
+[runtime_defaults.yaml](../../../configs/eval/runtime_defaults.yaml);
+custom YAML can override them. Set `DEEPSEEK_OFFICIAL_BASE_URL` and
+`DEEPSEEK_OFFICIAL_API_KEY` for API access; choose solver and judge models in the
+selected YAML. SGLang also requires `QWEN_CHECKPOINT` and `QWEN_ENDPOINT`.
 
 The same runner is available to async pipelines without changing their working directory:
 

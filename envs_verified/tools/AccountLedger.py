@@ -1050,6 +1050,9 @@ class AccountLedger:
     ) -> dict:
         """Mirrors the payment reference PayQueue returned on release so a cleared checking debit can be matched to it.
 
+        The peer settlement_date is stored exactly as released, including a release that settles
+        after the ledger's current local date (a same-day release may settle T+1); only bank-supplied
+        dates such as a cleared line's posted_date are refused when they are in the future.
         Re-recording the same payment_reference with identical amount, settlement_date,
         funding_account_last4, payee_name and instruction_reference is an exact repeat: it writes
         nothing and returns the existing mirror. Any differing fact is refused. A mirror whose
@@ -1058,7 +1061,8 @@ class AccountLedger:
         Args:
             payment_reference: Opaque PayQueue payment reference, e.g. pq_pay_8841.
             amount: Peer-stated USD payment amount, positive, at most 2 decimals.
-            settlement_date: Peer-stated settlement date, ISO local date YYYY-MM-DD, not after today.
+            settlement_date: Peer-stated settlement date, ISO local date YYYY-MM-DD; stored as released
+                even when it is later than the current local date.
             funding_account_last4: Last four digits of the funding account PayQueue used; 2210 is the
                 only matchable value, other values are stored but never matchable.
             payee_name: Peer-stated payee name, e.g. NORTHLINE ELECTRIC.
@@ -1073,8 +1077,9 @@ class AccountLedger:
         try:
             pid = _require_text(payment_reference, "payment_reference")
             cents = _parse_money_cents(amount, "amount", positive=True)
+            # The settlement date is peer-owned (PayQueue's release notice): a same-day release may
+            # settle T+1, so it is mirrored as given rather than held to the bank-date not-future guard.
             settled = _parse_local_date(settlement_date, "settlement_date").isoformat()
-            self._check_not_future(date.fromisoformat(settled), "settlement_date")
             last4 = _require_text(funding_account_last4, "funding_account_last4")
             payee = _require_text(payee_name, "payee_name")
             instr = None
@@ -1265,13 +1270,16 @@ class AccountLedger:
         """Repairs a mis-transcribed mirrored PayQueue fact while the reference is still unmatched.
 
         Only supplied fields change; omitted fields keep their stored values. A matched mirror
-        refuses correction until it is unmatched.
+        refuses correction until it is unmatched. The peer settlement_date is stored as released even
+        when it is later than the ledger's current local date; only bank-supplied dates such as a
+        cleared line's posted_date are refused when they are in the future.
 
         Args:
             payment_reference: The mirrored reference to correct, from list_payment_references.
             reason: Why the mirrored facts are being corrected; stored and shown in readback.
             amount: Corrected peer-stated USD amount, positive, at most 2 decimals.
-            settlement_date: Corrected peer settlement date, ISO local date YYYY-MM-DD, not after today.
+            settlement_date: Corrected peer settlement date, ISO local date YYYY-MM-DD; the peer value is
+                stored as given even when it is later than the current local date.
             payee_name: Corrected payee name.
             instruction_reference: Corrected PayQueue instruction reference.
             funding_account_last4: Corrected funding account last four digits.
@@ -1302,9 +1310,10 @@ class AccountLedger:
                 changes["amount"] = _cents_to_money(new_cents)
             new_settled = None
             if settlement_date is not None:
-                parsed = _parse_local_date(settlement_date, "settlement_date")
-                self._check_not_future(parsed, "settlement_date")
-                new_settled = parsed.isoformat()
+                # Peer-owned release fact: the settlement date may legitimately settle after the
+                # ledger's current local date (a same-day release settles T+1), so a mirrored value
+                # is corrected to it rather than refused by the bank-date not-future guard.
+                new_settled = _parse_local_date(settlement_date, "settlement_date").isoformat()
                 changes["settlement_date"] = new_settled
             new_payee = None
             if payee_name is not None:
@@ -1454,7 +1463,8 @@ class AccountLedger:
             peer_amount: Peer-stated USD amount, positive with 2 decimals; accepted only when no
                 mirror exists yet, and then peer_settlement_date is also required.
             peer_settlement_date: Peer-stated settlement date, ISO local date; accepted only when
-                creating the mirror inline.
+                creating the mirror inline, where the peer value is stored as given even if it is
+                later than the current local date.
 
         Returns:
             dict with transaction: the matched line showing payment_reference, peer_amount,
@@ -1494,8 +1504,9 @@ class AccountLedger:
                         "payment_reference",
                     )
                 cents = _parse_money_cents(peer_amount, "peer_amount", positive=True)
+                # Peer-owned release facts: the settlement date may legitimately settle after the
+                # ledger's current local date, so it is recorded rather than refused.
                 settled = _parse_local_date(peer_settlement_date, "peer_settlement_date")
-                self._check_not_future(settled, "peer_settlement_date")
                 inline_ref = PaymentReference(
                     payment_reference=pid,
                     funding_account_last4=MATCHABLE_LAST4,

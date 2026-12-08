@@ -153,6 +153,42 @@ def test_critique_uses_context_and_retries_invalid_output(fixture):
     gen.context_manager.close_session(context.id)
 
 
+@pytest.mark.parametrize("via", ["block", "correction"])
+def test_critique_keeps_exact_diagnostic_bindings_from_the_edit_baseline(fixture, monkeypatch, via):
+    hook = ('def validate_authoring(before, after, mode):\n'
+            + ''.join(f'    field_{index} = after.get("field_{index}")\n' for index in range(30))
+            + '    if after["owner_id"] not in after["owners"]:\n'
+            + '        raise ValueError("Owner id must name an existing directory record")\n')
+    source = SOURCE + '\n' + hook
+    block = {"B1": {"sources": ["lifecycle.json:phase_2"], "reason": "advance_failed",
+                    "detail": "Counter invariant check failed: Owner id must name an existing directory record"}}
+    monkeypatch.setattr(evo_module, "batch_blocks", lambda _folder: block if via == "block" else {})
+    previous = replace(fixture.decision, regression={**fixture.decision.regression,
+                                                    "scope": ["validate_authoring"]}) if via == "correction" else None
+    context = EvolveContext(fixture.folder.name, previous_decision=previous)
+    gen = _bare(replace(fixture.config, max_evidence_chars=2000))
+    gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
+    prompts = []
+
+    async def stage(*_args, **kwargs):
+        prompts.append(json.loads(kwargs["build_prompt"]()))
+        unchanged = {"action": "unchanged", "reason": "The opening violates the directory rule"}
+        return {"decision": {"decisions": [unchanged], "blocks": {"B1": "seed: unknown owner"}}
+                if via == "block" else unchanged}
+
+    gen._run_stage = stage
+    [decision] = asyncio.run(gen._critique(context, fixture.folder, {}, {"Counter": {
+        "source": source, "baseline": source.encode(), "sketch": fixture.sketch,
+        "changed_since_batch": True}}, DEFECT_ACTIONS, "defects"))
+    description = prompts[0]["environments"]["Counter"]
+    assert description["bindings"] == {"validate_authoring": hook}
+    assert description["changed_since_batch"] is True
+    assert hook not in description["code"]  # The full binding appears once, not as a second excerpt.
+    assert decision.action == "unchanged"
+    assert (fixture.folder / "envs/Counter.py").read_text() == SOURCE
+    gen.context_manager.close_session(context.id)
+
+
 def test_real_regression_fails_before_and_passes_after(fixture):
     staging = fixture.tmp / "staging"
     staging.mkdir()
@@ -491,6 +527,48 @@ def test_stale_history_is_not_overwritten(fixture, monkeypatch, existing):
     assert json.loads(history_path.read_text()) == concurrent
     assert fixture.source_path.read_text() == SOURCE
 
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+@pytest.mark.parametrize("change", ["facts", "receipt"])
+def test_revision_rechecks_shared_business_briefs_after_coding(fixture, monkeypatch, mode, change):
+    from src.gen.eco_gen.registry import load_ecosystems, save_ecosystems
+
+    ecosystem = {"name": "Linked", "description": "A counter office.", "keywords": ["counter"],
+                 "facts": "Reject negative increments.", "environments": {"Counter": "Owns increments."}}
+    save_ecosystems(fixture.config.ecosystem_config_path, {"Linked": ecosystem})
+    gen = _generator(fixture, monkeypatch)
+    gen.config = replace(gen.config, evolve_mode=mode)
+    revise = gen.revise
+
+    async def concurrent_change(**kwargs):
+        candidate = await revise(**kwargs)
+        current = load_ecosystems(gen.config.ecosystem_config_path)
+        if change == "facts":
+            current["Linked"]["facts"] = "Only the owner may authorize increments."
+        else:
+            current["Linked"]["handoff_validation"] = {
+                "passed": False, "contract_hash": "0" * 64, "source_hashes": {}}
+        save_ecosystems(gen.config.ecosystem_config_path, current)
+        return candidate
+
+    gen.revise = concurrent_change
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == ("rejected" if change == "facts" else
+                              "published" if mode == "publish" else "would_publish"), result
+    if change == "facts":
+        assert "shared business contract changed" in result.reason
+        assert fixture.source_path.read_text() == SOURCE
+        assert load_ecosystems(gen.config.ecosystem_config_path)["Linked"]["facts"].startswith("Only the owner")
+
+
+def test_revision_refuses_a_source_that_drifted_from_its_registered_hash(fixture, monkeypatch):
+    gen = _generator(fixture, monkeypatch)
+    gen._critique = lambda *_args, **_kwargs: pytest.fail("Drifted sources must not reach a model")
+    fixture.source_path.write_text(SOURCE + "\n# unpublished change\n")
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "failed" and "published source hash" in result.reason
+    assert fixture.source_path.read_text().endswith("# unpublished change\n")
+
+
 def test_withdrawn_correction_ends_the_action(fixture, monkeypatch):
     unchanged = CandidateRevision("Counter", SOURCE.encode(), fixture.sketch, {"admitted": True})
     gen = _generator(fixture, monkeypatch, candidate=unchanged)
@@ -710,7 +788,19 @@ def test_unrelated_registry_change_during_revision_still_publishes(fixture, monk
     assert set(json.loads(fixture.registry.read_text())) >= {"Counter", "Other"}
 
 
-def test_critique_retries_an_invalid_witness_opening_before_code(fixture):
+@pytest.mark.parametrize("invalid", ["schema", "reference"])
+def test_critique_retries_an_invalid_witness_opening_before_code(fixture, invalid):
+    source = SOURCE
+    opening, diagnostic = {"value": "not a number"}, "int_parsing"
+    if invalid == "reference":
+        source = SOURCE.replace("    value: int = 0", '    value: int = 0\n'
+                                '    owner_id: str = "default"\n'
+                                '    owners: dict[str, str] = {"default": "Default owner"}')
+        source += ('\ndef validate_authoring(before, after, mode):\n'
+                   '    if after["owner_id"] not in after["owners"]:\n'
+                   '        raise ValueError("owner_id must name an owners row")\n')
+        opening, diagnostic = {"owner_id": "batch_owner"}, "owner_id must name an owners row"
+        (fixture.folder / "envs/Counter.py").write_text(source)
     gen = _bare(fixture.config)
     gen.critique_agent = SimpleNamespace(name="CritiqueAgent")
     context = EvolveContext(id=fixture.folder.name)
@@ -719,17 +809,17 @@ def test_critique_retries_an_invalid_witness_opening_before_code(fixture):
     async def stage(*args, **kwargs):
         gen.context_manager.remember_prompt_contract(context.id, "CritiqueAgent", "contract")
         prompts.append(gen.context_manager.get_prompt(context.id, "CritiqueAgent") or kwargs["build_prompt"]())
-        regression = {**fixture.decision.regression, "initial_state": {"Counter": {"value": "not a number"}}}
+        regression = {**fixture.decision.regression, "initial_state": {"Counter": opening}}
         if len(prompts) == 1:
             return {"decision": {**fixture.decision.__dict__, "regression": regression}}
         return {"decision": fixture.decision.__dict__}
 
     gen._run_stage = stage
     [result] = asyncio.run(gen._critique(context, fixture.folder, {}, {
-        "Counter": {"source": SOURCE, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
+        "Counter": {"source": source, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert result.action == "repair" and len(prompts) == 2
     assert result.regression["initial_state"] == {}
-    assert "int_parsing" in prompts[1]
+    assert diagnostic in prompts[1] and "Correct the declarative witness" in prompts[1]
     assert fixture.source_path.read_text() == SOURCE
     gen.context_manager.close_session(context.id)
 
@@ -1155,6 +1245,8 @@ TOOL_CLASS = Counter''')
         "Counter": {"source": source, "sketch": fixture.sketch}}, DEFECT_ACTIONS, "defects"))
     assert decision.regression["initial_state"] == world
     assert len(prompts) == 2
+    assert "preserved assertion already fails" in prompts[1] and "<absent>" in prompts[1]
+    assert 'initial_state: "saved"' in prompts[1]
     assert decision.regression["scope"] == ["Counter.add"]
     assert (fixture.folder / "envs/Counter.py").read_text() == source
     assert json.loads((fixture.folder / "lifecycle.json").read_text())["scenarios"][0]["state"] == world
@@ -1268,6 +1360,9 @@ def test_a_critique_without_a_valid_decision_is_incomplete(fixture):
 def test_an_env_published_since_the_batch_ran_is_critiqued_on_its_current_source(fixture):
     # Another batch already published Counter: the frozen copy no longer matches the shared source
     fixture.source_path.write_text(FIXED)
+    registry = json.loads(fixture.registry.read_text())
+    registry["Counter"]["code_sha256"] = hashlib.sha256(FIXED.encode()).hexdigest()
+    fixture.registry.write_text(json.dumps(registry))
     gen = _bare(fixture.config)
     seen = {}
 
@@ -1367,6 +1462,7 @@ def test_critique_returns_at_most_one_bounded_edit_per_environment(fixture, outp
 
     async def stage(_agent, **kwargs):
         gen.context_manager.remember_prompt_contract(kwargs["id"], kwargs["sub_id"], "contract")
+        assert json.loads(kwargs["build_prompt"]())["max_actions"] == 2
         return {"decision": {"decisions": decisions}}
 
     gen._run_stage = stage
@@ -1428,6 +1524,8 @@ def test_final_validation_feedback_corrects_code_with_the_same_witness(fixture):
     result = asyncio.run(gen.evolve(fixture.folder))
     assert result.outcome == "published", result
     assert len(result.actions) == 1 and len(result.actions[0]["attempts"]) == 2
+    assert "validation_feedback" in prompts[1] and "Previous validation failed" in feedbacks[1]
+    assert prompts[1]["max_actions"] == 1
     assert prompts[1]["validation_feedback"]["validation"]["failure_stage"] == "regression"
     artifact = _reports(fixture) / "attempts"
     assert not json.loads((artifact / "000/validation.json").read_text())["passed"]
@@ -1847,6 +1945,55 @@ def test_a_review_rejection_goes_back_for_correction_and_an_approval_publishes(f
     assert revision["review_notes"] == ["get could name its unit"]
     assert evo_module.prior_publications((fixture.shared / "evolution/Counter.json").read_bytes())[0].endswith(
         "Open review notes: get could name its unit")
+
+
+def test_same_rule_review_can_widen_definitions_but_not_the_behavioral_target(fixture):
+    raw = asdict(fixture.decision)
+    raw["regression"]["scope"].append("Counter.get")
+    with pytest.raises(ModelOutputValidationError, match="expand repair scope"):
+        parse_decision(raw, fixture.folder, ["Counter"], DEFECT_ACTIONS, previous=fixture.decision)
+    corrected = parse_decision(raw, fixture.folder, ["Counter"], DEFECT_ACTIONS,
+                               previous=fixture.decision, scope_may_grow=True)
+    assert corrected.regression["scope"] == ["Counter.add", "Counter.get"]
+    assert corrected.required_behavior == fixture.decision.required_behavior
+    assert corrected.preserve == fixture.decision.preserve
+    assert corrected.regression["assertions"] == fixture.decision.regression["assertions"]
+    raw["required_behavior"].append("Also return units")
+    with pytest.raises(ModelOutputValidationError, match="choose unchanged to withdraw"):
+        parse_decision(raw, fixture.folder, ["Counter"], DEFECT_ACTIONS,
+                       previous=fixture.decision, scope_may_grow=True)
+
+
+def test_changed_target_review_withdrawal_keeps_initial_failure_and_never_publishes(fixture):
+    rejection = {"owner": "critique", "reason": "The declared expected value conflicts with the contract",
+                 "findings": [{"claim": "Withdraw: changing the expected value changes the frozen target",
+                               "cite": "decision.required_behavior", "blocking": True}]}
+    gen, prompts = _reviewed_generator(fixture, [rejection], [fixture.candidate])
+    gen.config = replace(gen.config, max_evolve_repairs=3)
+    stage = gen._run_stage
+    withdrawal = {"action": "unchanged", "reason": "The target requires a fresh decision, not correction"}
+
+    async def withdraw(agent, **kwargs):
+        if agent is gen.critique_agent and prompts["critique"]:
+            return {"decision": withdrawal}
+        return await stage(agent, **kwargs)
+
+    gen._run_stage = withdraw
+    result = asyncio.run(gen.evolve(fixture.folder))
+    assert result.outcome == "rejected" and not result.changed_environments
+    assert rejection["reason"] in result.reason
+    assert result.validation["passed"] is False and result.validation["failure_stage"] == "review"
+    [action] = result.actions
+    assert len(action["attempts"]) == 2
+    assert action["attempts"][1]["reason"] == "Correction withdrawn: " + withdrawal["reason"]
+    logs = _reports(fixture)
+    saved = json.loads((logs / "attempts/001/decision.json").read_text())
+    assert saved["action"] == "unchanged" and saved["reason"] == withdrawal["reason"]
+    initial = json.loads((logs / "attempts/000/validation.json").read_text())
+    assert initial["review"]["findings"] == rejection["findings"] and not initial["passed"]
+    assert fixture.source_path.read_text() == SOURCE
+    assert not (fixture.shared / "evolution/Counter.json").exists()
+    assert not fixture.receipt.exists()
 
 
 def test_a_review_rejection_that_survives_correction_never_publishes(fixture):

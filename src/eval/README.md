@@ -155,12 +155,16 @@ selected domains are interleaved. The default evaluates all 600 public tasks.
 
 `eval_dataset: bfcl_v3` evaluates the four BFCL v3 multi-turn categories (base,
 miss_func, miss_param, long_context; 200 tasks each). Questions, ground truth,
-and function docs are bundled in `src/eval/bfcl_v3/assets/` beside the adapter,
-copied from upstream Gorilla `6ea5797`, which now publishes these categories under
-`BFCL_v4_*` file names. The function backends and state/response checker match that
-revision. Data and backend must move together: upstream changes both in the same
-commits, and an older ground truth replayed on a newer backend records failure states
-as the reference. `eval_data_dir` or `BFCL_EVAL_DATA_DIR` can select an external copy.
+and function docs are copied from upstream Gorilla `6ea5797`, which now publishes
+these categories under `BFCL_v4_*` file names; the function backends and the
+state/response checker match that revision. Data and backend must move together: upstream changes
+both in the same commits, and an older ground truth replayed on a newer backend
+records failure states as the reference.
+
+Place that pinned dataset under `data/bfcl_v3/`, including the category JSON,
+`possible_answer/`, and `multi_turn_func_doc/` files. The dataset is external to
+the source package; configure `eval_data_dir` or `BFCL_EVAL_DATA_DIR` to select
+another local copy. Runtime does not download benchmark data automatically.
 
 The prompt follows upstream's Qwen FC handler: no added system prompt, the
 Python 3 hint on the initially available function docs, and held-out functions

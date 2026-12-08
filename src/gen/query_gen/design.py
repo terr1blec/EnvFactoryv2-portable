@@ -12,12 +12,15 @@ from src.gen.task_contract import (
     TaskSpec,
     json_payload,
     parse_task_spec,
+    phase_quality_target,
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_documentation import render_tools
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
+from src.utils.hashing import sha256_text
 from src.gen.query_gen.complexity import leaves
+from src.gen.query_gen.difficulty import pool_guidance, public_witness_summary
 from src.gen.query_gen.query import Task, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
@@ -29,16 +32,23 @@ if TYPE_CHECKING:
 
 
 _INVENTORY_MAX_COLLECTIONS_PER_ENV = 20
-_INVENTORY_MAX_FACETS = 5
+_INVENTORY_MAX_FACETS = 6
+_INVENTORY_MAX_NUMERIC = 3
 _OUTCOME_FIELDS = ("status", "state", "stage", "decision", "outcome")
+_CATEGORY_SUFFIXES = ("_type", "_kind", "_tier", "_class", "_priority", "_category", "_mode", "_level", "_role")
+_ID_SUFFIXES = ("_id", "_key", "_code", "_ref", "_hash", "_sha256", "_version")
 
 
 def _is_outcome(field: str) -> bool:
     return field in _OUTCOME_FIELDS or field.endswith(tuple(f"_{name}" for name in _OUTCOME_FIELDS))
 
 
+def _is_category(field: str) -> bool:
+    return field in {"type", "kind", "tier", "priority", "category", "role"} or field.endswith(_CATEGORY_SUFFIXES)
+
+
 def render_opening_inventory(state: dict) -> str:
-    """Show Design bounded collection counts and outcome flags, without record identities."""
+    """Show Design bounded collection counts, outcome/category facets, and numeric ranges without record IDs."""
     inventory = {}
     for env, world in state.items():
         if not isinstance(world, dict):
@@ -57,24 +67,35 @@ def render_opening_inventory(state: dict) -> str:
                 continue
             entry = {"rows": len(rows)}
             facets = {}
-            fields = sorted({field for row in rows for field in row}, key=lambda field: (not _is_outcome(field), field))
+            ranges = {}
+            fields = sorted(
+                {field for row in rows for field in row},
+                key=lambda field: (0 if _is_outcome(field) else 1 if _is_category(field) else 2, field),
+            )
             for field in fields:
-                if len(facets) >= _INVENTORY_MAX_FACETS:
-                    break
                 values = [row.get(field) for row in rows if row.get(field) is not None]
                 if not values:
                     continue
-                if all(type(item) is bool for item in values):
-                    if field.startswith(("is_", "has_")) or field in {"active", "enabled"}:
-                        facets[field] = {"true": sum(values), "observed": len(values)}
-                elif _is_outcome(field):
-                    if all(isinstance(item, str) and len(item) <= 40 for item in values):
-                        counts = Counter(values)
-                        # Two-letter upper-case values are region codes (e.g. a `state` field), not outcomes
-                        if len(counts) <= 4 and not all(len(item) == 2 and item.isupper() for item in counts):
-                            facets[field] = dict(sorted(counts.items()))
+                if len(facets) < _INVENTORY_MAX_FACETS:
+                    if all(type(item) is bool for item in values):
+                        if field.startswith(("is_", "has_")) or field in {"active", "enabled"}:
+                            facets[field] = {"true": sum(values), "observed": len(values)}
+                    elif _is_outcome(field) or _is_category(field):
+                        if all(isinstance(item, str) and len(item) <= 40 for item in values):
+                            counts = Counter(values)
+                            # Two-letter upper-case values are region codes (e.g. a `state` field), not outcomes
+                            if len(counts) <= 6 and not all(len(item) == 2 and item.isupper() for item in counts):
+                                facets[field] = dict(sorted(counts.items()))
+                if (len(ranges) < _INVENTORY_MAX_NUMERIC and len(values) >= 2
+                        and field != "id" and not field.endswith(_ID_SUFFIXES)
+                        and all(type(item) in (int, float) for item in values)):
+                    lo, hi = min(values), max(values)
+                    if lo != hi:
+                        ranges[field] = {"min": lo, "max": hi, "distinct": len(set(values))}
             if facets:
                 entry["facets"] = facets
+            if ranges:
+                entry["ranges"] = ranges
             collections[name] = entry
         inventory[env] = {
             "collections": collections,
@@ -84,7 +105,7 @@ def render_opening_inventory(state: dict) -> str:
 
 
 def _phase_manifest(context: QueryGenContext) -> list:
-    """Complications Seed or Advance planted and the host checked for this phase's environments."""
+    """Private phase claims and citations; saved readback is refreshed before Design uses it."""
     if not context.turns:
         return list(context.current_scenario.seed_receipt.get("manifest") or [])
     advance = context.turns[-1].advance
@@ -93,9 +114,41 @@ def _phase_manifest(context: QueryGenContext) -> list:
     return list(getattr(advance, "seed_manifest", None) or ()) + list(getattr(advance, "advance_manifest", None) or ())
 
 
-def _manifest_line(item: dict) -> str:
-    """One planted complication as `claim - path = resolved value`, so Design reads the seeded truth."""
-    return f"- {item['claim']}" + (" - " + "; ".join(item["resolved"][:4]) if item.get("resolved") else "")
+def _manifest_line(item: dict, state: dict) -> str:
+    """Read the current opening, never promote a saved author claim/readback to public authority."""
+    from src.gen.scen_gen import _seed_manifest
+
+    checked, dropped = _seed_manifest([item], state)
+    label = f"- Author claim (meaning unverified): {item['claim']}"
+    if checked:
+        return label + " - " + "; ".join(checked[0]["resolved"][:4])
+    problems = "; ".join(dropped[0]["problems"][:3]) if dropped else "no current path evidence"
+    return label + f" - Unsupported in this opening: {problems}"
+
+
+def _recent_cross_batch_tasks(gen, context: QueryGenContext, active: list[str]) -> str:
+    """Compact digest of recent sibling-batch goals/families so Design varies task structures."""
+    from pathlib import Path
+    from src.gen.eco_gen.registry import read_prior_storylines
+
+    folders = getattr(gen, "_task_folders", None) or {}
+    folder = folders.get(getattr(context, "id", None)) or getattr(gen, "batch_folder", None)
+    if folder is None:
+        return "None."
+    folder = Path(folder)
+    task_root = folder.parent
+    if not task_root.is_dir():
+        return "None."
+    target = active[0] if active else ""
+    try:
+        lines = read_prior_storylines(
+            task_root, target, folder, limit=5, include_recent=True, related_envs=active,
+        )
+    except Exception:
+        return "None."
+    if not lines:
+        return "None."
+    return "\n".join(f"- {truncate(line, 420)}" for line in lines)
 
 
 def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
@@ -105,25 +158,76 @@ def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
     active = gen._active_envs(context)
     opening_state = {env: turn.init_state[env] for env in active if env in turn.init_state}
     situation = pending[0].event.situation
+    past_work = []
+    for index, past in enumerate(context.turns):
+        task = past.best_task
+        if past is turn or not task or not task.spec:
+            continue
+        reviewed = task.construction.get("judges", {}).get("review", {}).get("items", {})
+        past_work.append({
+            "turn": index + 1, "goal": task.spec.goal, "reviewed": bool(reviewed),
+            "family": reviewed.get("quality", {}).get("family"),
+            "grader_qualified": task.grade_trustworthy,
+            "choices": reviewed.get("quality", {}).get("choices", []),
+            "goal_narrowing": reviewed.get("quality", {}).get("goal_narrowing", ""),
+            "decisions": [{"decision": item["decision"], "evidence": item["evidence"]}
+                          for item in reviewed.get("quality", {}).get("choices", [])
+                          if item.get("kind") == "consumer_selected"],
+        })
+    # context.turns contains committed turns only, not the current draft.
+    turn_index = len(context.turns)
+    target = phase_quality_target(context.plan, turn_index)
+    target_pool = target.get("target_pool", getattr(gen.config, "target_pool", "standard_rl"))
+    # Keep the reserved target as recorded; the private guidance is not a success condition.
+    difficulty_guidance = pool_guidance(target_pool)
+    witness = public_witness_summary(context.current_scenario.seed_receipt if not context.turns else None)
+    difficulty_guidance += "\nSeed preflight (not proof of semantic topology): " + json.dumps(witness, ensure_ascii=False)
     return dict(
         scenario=context.current_scenario.narrative,
+        quality_target=json.dumps(target, ensure_ascii=False),
         persona=context.persona,
         ladder=render_ladder(context.current_scenario),
         clock=context.current_time or "unspecified",
         event=pending[0].event.description,
+        public_input=pending[0].event.public_input or "None: use public world evidence.",
         situation=situation + "\n\n" + render_materialized_boundary(context, pending[0].id),
         tools=render_tools(context.assistant_tools, mode="md"),
         history=render_turns(context.turns),
-        difficulty="\n".join(
-            f"- Turn {index + 1}: levers: "
-            f"{', '.join(item['lever'] for item in past.best_task.spec.levers)}"
-            for index, past in enumerate(context.turns)
-            if past.best_task and past.best_task.spec
-        ) or "No earlier task.",
+        difficulty=json.dumps(past_work, ensure_ascii=False) if past_work else "No earlier task.",
+        recent_tasks=_recent_cross_batch_tasks(gen, context, active),
         inventory=render_opening_inventory(opening_state),
-        manifest=manifest,
+        manifest=manifest + "\n\n# Private Generation Objective (advisory, not public evidence)\n" + difficulty_guidance,
         max_plan_calls=gen.config.max_plan_calls,
     )
+
+
+def _design_disposition(value: object, public_input: str, tools: list) -> TaskSpec | dict:
+    """Authenticate a terminal contradiction's sources, not its semantic entailment.
+
+    Only immutable input and the active public contract can support this early exit.
+    Private inventories and rejected exploration opinions are deliberately not sources.
+    """
+    raw = json_payload(value)
+    if not isinstance(raw, dict) or "rejection" not in raw:
+        return parse_task_spec(raw, authoring=True, max_checks=MAX_INITIAL_CHECKS)
+    rejection = raw["rejection"]
+    fields = {"reason", "evidence", "duty_quote", "tool", "tool_quote"}
+    if (set(raw) != {"rejection"} or not isinstance(rejection, dict) or set(rejection) != fields
+            or not all(isinstance(rejection[key], str) and rejection[key].strip() for key in fields)):
+        raise ModelOutputValidationError(
+            "Design rejection needs exactly reason, evidence, duty_quote, tool and tool_quote strings."
+        )
+    if rejection["reason"] not in {"scope_contradiction", "unsupported_transition", "inaccessible_evidence"}:
+        raise ModelOutputValidationError("Terminal Design rejection needs an immutable public contradiction, not difficulty.")
+    if not public_input or rejection["duty_quote"] not in public_input:
+        raise ModelOutputValidationError("Design duty_quote must occur exactly in immutable public input.")
+    tool = next((item for item in tools if item["function"]["name"] == rejection["tool"]), None)
+    document = render_tools([tool], mode="md") if tool else ""
+    if not document or rejection["tool_quote"] not in document:
+        raise ModelOutputValidationError("Design tool_quote must occur exactly in the named active public tool contract.")
+    return {"rejection": dict(rejection), "source_sha256": {
+        "public_input": sha256_text(public_input), "tool_contract": sha256_text(document),
+    }}
 
 
 @retry("design_agent")
@@ -133,8 +237,8 @@ async def design(
     rejected: Sequence[Tuple[TaskSpec, str]] = (),
     *,
     sub_id: str,
-) -> TaskSpec:
-    """Create the record-independent TaskSpec for the current phase."""
+) -> TaskSpec | dict:
+    """Create a TaskSpec or a source-authenticated immutable-input rejection."""
     context.start_turn()
     assert context.current_scenario.pending_phases, "Design requires a pending phase."
     # A new turn may unlock the next phase's environments
@@ -143,13 +247,16 @@ async def design(
     def build_prompt() -> str:
         return DESIGN_USER_PROMPT.format(
             **_context_fields(
-                gen, context, "\n".join(_manifest_line(item) for item in _phase_manifest(context)) or "None",
+                gen, context, "\n".join(
+                    _manifest_line(item, context.current_turn.init_state) for item in _phase_manifest(context)
+                ) or "None",
             ),
             # Goal and checks only: the full spec invites copying the rejected design back
             rejected="\n".join(
                 f"- {reason}\n" + json.dumps({
                     "goal": item.goal,
                     "checks": [{"id": check.id, "intent": check.intent} for check in item.checks],
+                    "rationale": item.rationale,
                 }, ensure_ascii=False)
                 for item, reason in rejected
             ) or "None",
@@ -164,9 +271,13 @@ async def design(
         bare_json_tag="spec",
         build_prompt=build_prompt,
     )
-    spec = parse_task_spec(last_payload(output_json["spec"]), authoring=True, max_checks=MAX_INITIAL_CHECKS)
-    gen.logger.logger.info("✏️ Design | %s", spec.goal)
-    return spec
+    disposition = _design_disposition(
+        last_payload(output_json["spec"]), context.current_scenario.pending_phases[0].event.public_input,
+        context.assistant_tools,
+    )
+    if isinstance(disposition, TaskSpec):
+        gen.logger.logger.info("✏️ Design | %s", disposition.goal)
+    return disposition
 
 
 EVOLVE_OPERATORS = ("depth", "breadth")
@@ -204,17 +315,19 @@ def _touched_ids(parent: Task) -> set:
 
 
 def _marked_manifest(context: QueryGenContext, parent: Task) -> str:
-    """Planted complications, each marked by whether the parent's solution addressed its record."""
+    """Current path evidence with argument-mention hints, never proof the parent resolved a claim."""
     touched = _touched_ids(parent)
     lines = []
     for item in _phase_manifest(context):
         records = {pointer.strip("/").split("/")[2] for pointer in item.get("paths") or [] if pointer.count("/") >= 3}
-        lines.append(_manifest_line(item) + (" (used by the parent)" if records & touched else " (unused)"))
+        lines.append(_manifest_line(item, context.current_turn.init_state)
+                     + (" (record mentioned in parent arguments)" if records & touched
+                        else " (no record match in parent arguments)"))
     return "\n".join(lines) or "None"
 
 
 def _parent_locked_summary(parent: Task) -> str:
-    """Compact summary of each parent check's host-preserved scopes, unchanged paths, and unbound_fields."""
+    """Compact summary of each parent check's host-preserved scopes and unchanged paths."""
     evidence = (parent.construction or {}).get("evidence") or {}
     if not evidence:
         return "None"
@@ -240,8 +353,6 @@ def _parent_locked_summary(parent: Task) -> str:
             "evidence_kind": check.evidence_kind,
             **({"unchanged_targets": unchanged} if unchanged else {}),
             **({"scopes": scopes[:3]} if scopes else {}),
-            **({"unbound_fields": sorted((binding.get("unbound_fields") or {}).keys())}
-               if binding.get("unbound_fields") else {}),
         }
         rows.append(row)
     return json.dumps(rows, ensure_ascii=False, indent=2) if rows else "None"

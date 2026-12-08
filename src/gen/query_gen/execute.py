@@ -19,13 +19,15 @@ from src.gen.task_contract import (
     resolve_path,
     validate_check_results,
 )
-from src.gen.evidence import FINAL_REPLY, final_reply_text, last_payload, normalize_trajectory, render_state_diff
+from src.gen.evidence import last_payload, render_state_diff
+from src.utils.trajectory import FINAL_REPLY, final_reply_text, normalize_trajectory
 from src.utils.tool_result import is_tool_crash, is_tool_error
 from src.tools.tool_manager import ToolManager
 from src.tools.tool_documentation import render_tools
 from src.tools.native_tools import parse_tool_arguments
 from src.utils.decorator import ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.parser import strip_code_fences, truncate
+from src.utils.hashing import sha256_json
 from src.gen.query_gen.complexity import canonical_arguments, count_tool_calls
 from src.gen.query_gen.query import Task, Attempt, render_turns
 from src.gen.query_gen.prompts import (
@@ -66,32 +68,44 @@ def _parse_judge_verdict(output: dict) -> Tuple[bool, str]:
     return decision, evidence.strip()
 
 
-def _parse_request_verdict(output: dict, request: str, checks_pass: bool) -> Tuple[Optional[bool], Dict[str, str]]:
-    """Keep whole-request completion independent; unknown evidence never triggers another retry."""
+def _parse_request_verdict(
+    output: dict, request: str, checks_pass: bool, *, original_request: str = "",
+) -> Tuple[Optional[bool], Dict[str, str]]:
+    """Require an explicit independent verdict; genuine uncertainty is not an output error."""
     raw = last_payload(output.get("request_satisfied"))
-    satisfied = raw if isinstance(raw, bool) else (
-        {"true": True, "false": False}.get(raw.strip().lower()) if isinstance(raw, str) else None
-    )
+    if isinstance(raw, bool):
+        satisfied = raw
+    else:
+        assert isinstance(raw, str) and raw.strip().lower() in {"true", "false", "unknown"}, (
+            "<request_satisfied> is required and must be exactly true, false, or unknown. "
+            "Use unknown only when decisive whole-request evidence is unavailable."
+        )
+        satisfied = {"true": True, "false": False, "unknown": None}[raw.strip().lower()]
     gap: Dict[str, str] = {}
     if satisfied is None and checks_pass:
         gap = {
             "quote": "",
-            "problem": "Whole-request completion is unverified: request_satisfied is missing, unknown or malformed.",
+            "problem": "Whole-request completion is unverified: decisive evidence is unavailable.",
         }
     if satisfied is False and checks_pass:
         value = last_payload(output.get("request_gap"))
-        try:
-            value = json.loads(strip_code_fences(str(value))) if not isinstance(value, dict) else value
-        except (TypeError, ValueError):
-            value = {"problem": str(value or "")}
-        if not isinstance(value, dict): # A bare JSON string, number or list is the problem text
-            value = {"problem": "" if value is None else str(value)}
-        quote = str(value.get("quote") or "").strip()
-        gap = {
-            # A gap must point at the request's own words; an unquoted one is kept only as a problem
-            "quote": quote if quote and quotes_request(quote, request) else "",
-            "problem": str(value.get("problem") or "").strip(),
-        }
+        if isinstance(value, str):
+            try:
+                value = json.loads(strip_code_fences(value))
+            except (TypeError, ValueError) as exc:
+                raise ModelOutputValidationError(
+                    "<request_gap> must contain a JSON object with a request quote and concrete problem."
+                ) from exc
+        if (not isinstance(value, dict) or not isinstance(value.get("quote"), str)
+                or not value["quote"].strip()
+                or not any(quotes_request(value["quote"], text) for text in (original_request, request) if text)
+                or not isinstance(value.get("problem"), str) or not value["problem"].strip()):
+            raise ModelOutputValidationError(
+                "A check-passing false <request_satisfied> requires <request_gap> with a nonempty "
+                "quote from the original or current request and a concrete nonempty problem. Correct the verdict, "
+                "not the captured execution; use unknown if decisive evidence is unavailable."
+            )
+        gap = {"quote": value["quote"].strip(), "problem": value["problem"].strip()}
     return satisfied, gap
 
 
@@ -102,7 +116,7 @@ def _tool_call_key(name: str, arguments, result: str) -> Tuple[str, str, str]:
 
 def _call_public_tool(
     tool_manager: ToolManager, clients: Dict[str, str], init_state: Dict[str, dict],
-    active: set, prefix: str, name: str, arguments, on_open=None,
+    active: set, prefix: str, name: str, arguments, on_open=None, *, effect: dict | None = None,
 ) -> str:
     """Execute one ordinary public-tool call on this session's disposable client of the frozen opening.
 
@@ -130,7 +144,12 @@ def _call_public_tool(
         clients[env] = f"{env}-{prefix}"
         if on_open is not None:
             on_open(env, clients[env])
-    return tool_manager.call_tool(clients[env], name, arguments)
+    snapshot = getattr(tool_manager, "get_config", None) if effect is not None else None
+    before = snapshot(clients[env]) if snapshot is not None else None
+    result = tool_manager.call_tool(clients[env], name, arguments)
+    if snapshot is not None:
+        effect["state_changed"] = before != snapshot(clients[env])
+    return result
 
 
 def _fused_result(repeat_counts: Dict[tuple, int], fuse_limit: int, name: str, arguments, result: str) -> str:
@@ -410,6 +429,7 @@ def execute_calls(
     try:
         for step in calls:
             arguments = _resolve_argument(step["arguments"], results, step["id"])
+            effect = {}
 
             raw_result = _call_public_tool(
                 gen.tool_manager,
@@ -419,6 +439,7 @@ def execute_calls(
                 prefix,
                 step["tool"],
                 arguments,
+                effect=effect,
             )
             shown_result = _fused_result(
                 repeat_counts,
@@ -431,7 +452,7 @@ def execute_calls(
                 {
                     "role": "assistant",
                     "content": "",
-                    "tools": [{"name": step["tool"], "arguments": arguments}],
+                    "tools": [{"name": step["tool"], "arguments": arguments, **effect}],
                 },
                 {
                     "role": "tool",
@@ -689,6 +710,7 @@ async def run_public_tool_loop(
     shown: Optional[str] = None,
     use_mailbox: bool = False, raise_on_error: bool = False, budget_hint: bool = False,
     reset_note: str = WORLD_RESET_NOTE,
+    max_steps: Optional[int] = None,
 ) -> Tuple[List[dict], Dict[str, dict], str, dict]:
     """Run an agent on disposable public-tool clients of the frozen opening."""
     if use_mailbox:
@@ -732,8 +754,9 @@ async def run_public_tool_loop(
             gen.logger.logger.info("✂️ %s: shortened %d earlier items to fit the context", sub_id, shrunk)
 
     # Start the tool agentic loop
+    step_limit = min(gen.config.max_interaction_steps, max_steps) if max_steps is not None else gen.config.max_interaction_steps
     try:
-        while interaction_step < gen.config.max_interaction_steps:
+        while interaction_step < step_limit:
             await fit_context(prompt)
             output = await gen._run_agent(
                 agent, input=prompt, session=session, context=context, max_turns=gen.config.max_sdk_turns,
@@ -750,7 +773,7 @@ async def run_public_tool_loop(
             if prompt is None:
                 termination_reason = reason
                 break
-            left = gen.config.max_interaction_steps - interaction_step
+            left = step_limit - interaction_step
             if budget_hint and left <= BUDGET_HINT_ROUNDS:
                 hint = f"[{left} tool rounds remain. When they are used up you must give your final reply, so finish exploring now.]"
                 if isinstance(prompt, str):
@@ -787,92 +810,129 @@ async def run_public_tool_loop(
     finally:
         for env, client_id in clients.items():
             final_state[env] = gen.tool_manager.close_client(client_id)
-        gen.logger.flush_run(context.id, sub_id)
+        from src.gen.grade_gen.evidence import attempt_identity
+        task = getattr(context.current_turn, "current_task", None)
+        metadata = {
+            "role": final_agent.name, "purpose": sub_id,
+            **({"phase_ids": list(task.covered)} if task and task.covered else {}),
+            "tool_rounds": sum(1 for message in trajectory if message.get("role") == "assistant" and message.get("tools")),
+            "interaction_rounds": interaction_step, "step_limit": step_limit,
+            "termination_reason": termination_reason,
+            "attempt_sha256": attempt_identity({"trajectory": trajectory, "final_state": final_state}),
+        }
+        output_json["execution"] = metadata
+        gen.logger.flush_run(context.id, sub_id, metadata=metadata)
 
     return trajectory, final_state, termination_reason, output_json
 
 
+def _render_candidate_dialogue(trajectory: list, *, max_chars: int = 6000) -> str:
+    """Bound duplicated dialogue content while retaining actual message/action positions."""
+    messages = [
+        {"position": index, "role": message["role"], "content": message.get("content") or "",
+         "tools": [tool.get("name", "") for tool in message.get("tools") or [] if isinstance(tool, dict)]}
+        for index, message in enumerate(trajectory)
+        if isinstance(message, dict) and message.get("role") in {"user", "assistant"}
+    ]
+    if not messages:
+        return "Raw dialogue unavailable; intermediate communication is unverified, not proved absent."
+    contents = [message["content"] for message in messages]
+    for message in messages:
+        message["content"] = ""
+    metadata_size = len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")))
+    allowance = (max_chars - metadata_size) // len(messages)
+    marker = "[truncated; omitted communication is unverified]"
+    if allowance < len(marker):
+        return (f"Raw dialogue omitted: {len(messages)} messages at positions "
+                f"{messages[0]['position']} through {messages[-1]['position']} exceed the evidence bound; "
+                "communication and ordering are unverified, not proved absent.")
+    for message, content in zip(messages, contents):
+        if len(content) > allowance or len(json.dumps(content, ensure_ascii=False)) - 2 > allowance:
+            # JSON escapes consume at most six characters per input character. Share space so a
+            # long initial request/final reply cannot consume an intervening explanation's budget.
+            content = content[:(allowance - len(marker)) // 6] + marker
+        message["content"] = content
+    return json.dumps(messages, ensure_ascii=False, separators=(",", ":"))
+
+
 def _render_backward_records(
-    evidence: dict, initial_state: dict, final_state: dict, *, max_chars: int = 6000,
+    initial_state: dict, final_state: dict, *, max_chars: int = 6000,
 ) -> str:
-    """Compact full post-execution records for changed/added entries plus resolved opening sources."""
-    from src.gen.grade_gen.bindings import resolved_binding_sources
+    """Bound authoritative opening and changed records without consulting construction bindings."""
     from src.gen.grade_gen.helpers import _gg_added, _gg_records, _gg_touched
 
-    changed: dict[str, dict[str, dict[str, object]]] = {}
+    changed = {}
     touched = _gg_touched(initial_state, final_state)
     added = _gg_added(initial_state, final_state)
-    all_envs = sorted(set(touched) | set(added))
-    for env in all_envs:
-        records = _gg_records((final_state or {}).get(env))
-        collections = sorted(set(touched.get(env, {})) | set(added.get(env, {})))
-        for coll in collections:
-            keys = sorted(set((touched.get(env, {}).get(coll) or {})) | set(added.get(env, {}).get(coll) or ()))
-            coll_records = records.get(coll, {})
-            for key in keys[:20]:
-                if key in coll_records:
-                    changed.setdefault(env, {}).setdefault(coll, {})[key] = coll_records[key]
-                else:
-                    changed.setdefault(env, {}).setdefault(coll, {})[key] = "<removed>"
-
-    sources = {}
-    if initial_state and any(isinstance(entry, dict) and "binding" in entry for entry in (evidence or {}).values()):
-        try:
-            sources = resolved_binding_sources(evidence, initial_state)
-        except Exception:
-            sources = {}
+    for env in sorted(set(touched) | set(added)):
+        before = _gg_records((initial_state or {}).get(env))
+        after = _gg_records((final_state or {}).get(env))
+        for collection in sorted(set(touched.get(env, {})) | set(added.get(env, {}))):
+            keys = set(touched.get(env, {}).get(collection) or {}) | set(added.get(env, {}).get(collection) or ())
+            changed.setdefault(env, {})[collection] = {
+                key: {"opening": before.get(collection, {}).get(key, "<absent>"),
+                      "final": after.get(collection, {}).get(key, "<absent>")}
+                for key in sorted(keys)
+            }
 
     sections = []
-    if changed:
-        raw_changed = json.dumps(changed, ensure_ascii=False, separators=(",", ":"))
-        if len(raw_changed) > max_chars:
-            raw_changed = raw_changed[:max_chars] + f"...[truncated {len(raw_changed) - max_chars} chars]"
-        sections.append("# Changed & Referenced Full Records (final_state)\n" + raw_changed)
-    if sources:
-        raw_sources = json.dumps(sources, ensure_ascii=False, separators=(",", ":"))
-        source_cap = max(1500, max_chars // 2)
-        if len(raw_sources) > source_cap:
-            raw_sources = raw_sources[:source_cap] + f"...[truncated {len(raw_sources) - source_cap} chars]"
-        sections.append("# Resolved Opening Sources (initial_state)\n" + raw_sources)
+    for heading, state, cap in (
+        ("Authoritative Opening State (initial_state)", initial_state or {}, max_chars // 2),
+        ("Executed Changed Records (opening and final)", changed, max_chars - max_chars // 2),
+    ):
+        raw = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+        if len(raw) > cap:
+            raw = raw[:cap] + f"...[truncated {len(raw) - cap} chars; omitted facts are unverified]"
+        sections.append(f"# {heading}\n{raw}")
     return "\n\n".join(sections)
 
 
 @retry("backward_judge_agent", fresh_session=True)
 async def judge_backward(
     gen, context: QueryGenContext, *, sub_id: str, task: Task, attempt: Attempt,
+    disputed_check_ids: Optional[List[str]] = None,
+    contradicted_all_pass: bool = False,
+    semantic_adjudication: Optional[dict] = None,
 ) -> None:
-    """Judge one explicit attempt against the frozen task contract."""
+    """Judge one executed attempt independently against the request and public world."""
+    from .review import original_request, request_sentences
+
+    authoritative_request = original_request(context, task) or task.query
+    if disputed_check_ids:
+        unknown = set(disputed_check_ids) - {check.id for check in task.spec.checks}
+        if unknown:
+            raise ValueError(f"Unknown re-adjudication checks: {sorted(unknown)}")
     # Prepare
+    if semantic_adjudication is not None:
+        from src.gen.grade_gen.evidence import attempt_identity, input_identity, repair_scope, semantic_public_facts
+        captured = {"trajectory": attempt.trajectory, "final_state": attempt.final_state}
+        assert semantic_adjudication.get("attempt_sha256") == attempt_identity(captured), "Adjudication attempt changed."
+        assert semantic_adjudication.get("scope_sha256") == sha256_json(repair_scope(task, input_identity(gen, context, task))), "Adjudication scope changed."
+        assert semantic_adjudication.get("public_facts") == semantic_public_facts(captured), "Adjudication public facts changed."
+        prior = semantic_adjudication.get("prior_reviews")
+        assert isinstance(prior, dict) and prior and all(sha256_json(value) == key for key, value in prior.items()), "Adjudication must name immutable prior reviews."
     agent = gen.backward_judge_agent
     session = gen.context_manager.get_session(id=context.id, sub_id=sub_id)
     init_state = deepcopy(attempt.final_state)
     prompt = gen.context_manager.get_prompt(id=context.id, sub_id=sub_id)
     if prompt is None:
-        scenario = context.current_scenario
         normalized_trajectory = normalize_trajectory(attempt.trajectory)
         final_reply = final_reply_text(normalized_trajectory)
-        phase_index = next(
-            (
-                index
-                for index, phase in enumerate(scenario.phases)
-                if phase.id in task.covered
-            ),
-            0,
-        )
-        from src.gen.lifecycle.runtime import render_materialized_boundary
         prompt = JUDGE_AGENT_USER_PROMPT.format(
             clock=context.current_time or "unspecified",
             history=render_evidence_history(gen, context.turns),
-            query=task.query,
-            phase_event=scenario.phases[phase_index].event.description,
-            boundary=render_materialized_boundary(context, scenario.phases[phase_index].id),
-            future_events=", ".join(
-                f"{phase.event.scheduled_at}: {phase.event.description}"
-                for phase in scenario.phases[phase_index + 1:]
-            ) or "None",
-            spec=render_checks(task.spec, mistakes=False),
-            evidence=json.dumps(task.construction.get("evidence") or {}, ensure_ascii=False, indent=2),
-            trajectory=json.dumps(normalized_trajectory, ensure_ascii=False, indent=2),
+            query=authoritative_request,
+            current_query=task.query if task.query != authoritative_request else "Identical to Original Request.",
+            request_clauses="\n".join(
+                f"{index}. {sentence}" for index, sentence in enumerate(request_sentences(authoritative_request), 1)
+            ),
+            spec=json.dumps([
+                {"id": check.id, "intent": check.intent} for check in task.spec.checks
+            ], ensure_ascii=False, separators=(",", ":")),
+            trajectory=json.dumps([
+                {"event_index": index, **event} for index, event in enumerate(normalized_trajectory)
+            ], ensure_ascii=False, indent=2),
+            dialogue=_render_candidate_dialogue(attempt.trajectory),
             final_reply=final_reply or "(missing)",
             verification_contract=CHECK_RESULTS_PROMPT
             + f"The check_results keys are exactly: {json.dumps([check.id for check in task.spec.checks])}\n",
@@ -880,13 +940,45 @@ async def judge_backward(
         prompt += (
             "\n# Executed state changes\n" + attempt.state_diff
             + "\nFor state and preservation checks, a claim in the final reply is not proof of a state change. "
-              "Judge each check against its entire frozen scope and relationships, even when another check also fails.\n"
+              "Judge each check's request-grounded intent and the whole request from actual facts and public rules.\n"
         )
         opening_state = getattr(getattr(context, "current_turn", None), "init_state", None) or {}
         if records_block := _render_backward_records(
-            task.construction.get("evidence") or {}, opening_state, attempt.final_state or {},
+            opening_state, attempt.final_state or {},
         ):
             prompt += "\n" + records_block + "\n"
+        if disputed_check_ids or contradicted_all_pass:
+            prompt += (
+                "\n# Partial-credit re-adjudication\n"
+                + (json.dumps(disputed_check_ids, ensure_ascii=False) + "\n" if disputed_check_ids else "")
+                + "Reconsider these checks from every clause of their unchanged intents and the saved public facts. "
+                "Explain each check separately in evidence, including required subject, status, source, "
+                "preservation and prerequisite clauses. A correct amount does not establish corrected input facts; "
+                "a correctly dated draft does not establish a submitted record. Conversely, do not import another "
+                "check's identity or outcome requirement unless this check's own intent requires it. "
+                + ("If the attempt fails the whole request, verify carefully whether the unmet obligation "
+                   "already falls inside one of the named checks' stated intents — if so, mark that check "
+                   "false rather than leaving every check true while request_satisfied is false. "
+                   if contradicted_all_pass else "")
+                + "Whole-request failure does not make every subgoal false. No prior label, grader result or "
+                "binding is supplied as authority; keep a supported label even if the dispute remains unresolved.\n"
+            )
+        if semantic_adjudication is not None:
+            prompt += (
+                "\n# Bounded semantic ownership adjudication\n"
+                + json.dumps(semantic_adjudication, ensure_ascii=False, separators=(",", ":"))
+                + "\nPrior reviews are retained disputed opinions, NEVER authority. Judge independently from the "
+                "unchanged request/check intents and captured public facts. No binding or grader answer is supplied. "
+                "If one prior review is demonstrably erroneous, optionally add <semantic_resolution> JSON with "
+                "attempt_sha256, scope_sha256 (copy supplied identities), resolves (exact prior review hashes), "
+                "request_satisfied (your correcting verdict), request_quote, evidence_quote and explanation. "
+                "Quote the controlling request exactly; evidence_quote must occur verbatim in one decoded "
+                "public_facts string. Identify why the old whole-request or named-check verdict was wrong. "
+                "Preserve wrong source identity, omitted required codes and forbidden order as negative. "
+                "Public permission is not API reachability: unknown authority remains unresolved; omit the "
+                "resolution rather than invent a carve-out. No majority voting, newest-opinion wins or "
+                "repeated attempts to obtain a preferred label. All contradictory history stays retained.\n"
+            )
     gen.context_manager.remember_prompt_contract(context.id, sub_id, prompt)
 
     trajectory = [{"role": "user", "content": prompt}]
@@ -933,26 +1025,35 @@ async def judge_backward(
                     prompt = "Your final output must include the XML tag <decision></decision> and <evidence></evidence>."
                     continue
                 termination_reason = reason
-                decision, evidence = _parse_judge_verdict(output_json)
                 break
         else:
             output_json = await gen._finalize(
                 trajectory, final_agent, prompt, session=session, context=context,
                 sub_id=sub_id, max_turns=gen.config.max_sdk_turns, aggregate=True,
             )
-            if ("decision" in output_json) and ("evidence" in output_json):
-                termination_reason = "max_step"
-                decision, evidence = _parse_judge_verdict(output_json)
-            else:
-                termination_reason = "missing_verdict"
+            termination_reason = "max_step" if "decision" in output_json and "evidence" in output_json else "missing_verdict"
+        if termination_reason != "missing_verdict":
+            decision, evidence = _parse_judge_verdict(output_json)
     finally:
         mutated = [env for env, client_id in client_ids.items() if gen.tool_manager.close_client(client_id) != baselines.get(env)]
-        gen.logger.flush_run(context.id, sub_id)
+        from src.gen.grade_gen.evidence import attempt_identity
+        metadata = {"role": final_agent.name, "purpose": sub_id,
+                    **({"phase_ids": list(task.covered)} if task.covered else {}),
+                    "tool_rounds": sum(1 for message in trajectory if message.get("role") == "assistant" and message.get("tools")),
+                    "interaction_rounds": judge_step, "step_limit": gen.config.max_interaction_steps,
+                    "termination_reason": termination_reason,
+                    "attempt_sha256": attempt_identity({"trajectory": attempt.trajectory, "final_state": attempt.final_state})}
+        gen.logger.flush_run(context.id, sub_id, metadata=metadata)
 
         attempt.judge.trajectory = trajectory
-        attempt.judge.decision = decision if decision is not None else False
+        # Publish no valid labels until the whole output and read-only verification are accepted.
+        attempt.judge.decision = False
         attempt.judge.evidence = evidence
-        attempt.judge.termination_reason = termination_reason
+        attempt.judge.termination_reason = "error" if termination_reason == "error" else "missing_verdict"
+        attempt.judge.check_results = {}
+        attempt.judge.request_satisfied = None
+        attempt.judge.request_gap = {}
+        attempt.judge.semantic_resolution = {}
     if decision is None:
         raise AssertionError(
             "BackwardJudgeAgent did not produce a valid decision and evidence."
@@ -967,12 +1068,28 @@ async def judge_backward(
             f"Your verification changed the state of {', '.join(mutated)}, so the verdict is discarded. "
             "Verify again on the fresh copy using read-only tools only, then give your verdict."
         )
-    attempt.judge.check_results = validate_check_results(
-        last_payload(output_json.get("check_results")), task.spec, decision,
+    check_results = validate_check_results(last_payload(output_json.get("check_results")), task.spec, decision)
+    request_satisfied, request_gap = _parse_request_verdict(
+        output_json, task.query, decision, original_request=authoritative_request,
     )
-    attempt.judge.request_satisfied, attempt.judge.request_gap = _parse_request_verdict(
-        output_json, task.query, decision,
-    )
+    resolution = last_payload(output_json.get("semantic_resolution"))
+    if resolution is not None:
+        assert semantic_adjudication is not None, "A correction requires a supplied immutable adjudication packet."
+        if isinstance(resolution, str):
+            try:
+                resolution = json.loads(resolution)
+            except json.JSONDecodeError as exc:
+                raise AssertionError("semantic_resolution must be a JSON object.") from exc
+        assert isinstance(resolution, dict), "semantic_resolution must be a JSON object."
+        assert resolution.get("request_satisfied") is request_satisfied, "Correction must match the independent verdict."
+        # Persist the opinion even when its attempted correction is invalid. Evidence validation
+        # in the repair bank rejects the correction without another friendly-label retry.
+        attempt.judge.semantic_resolution = deepcopy(resolution)
+    attempt.judge.decision = decision
+    attempt.judge.check_results = check_results
+    attempt.judge.request_satisfied = request_satisfied
+    attempt.judge.request_gap = request_gap
+    attempt.judge.termination_reason = termination_reason
 
 
 @retry("forward_judge_agent", fresh_session=True)
@@ -1030,6 +1147,57 @@ def _raise_unless_unverified(result) -> None:
         raise result
 
 
+def _quality_finding(item: dict) -> bool:
+    """Only explicit nonmaterial Review diagnostics may outlive the repair budget."""
+    return item.get("owner") == "propose" and item.get("reason") in {"naturalness", "lever_leak"}
+
+
+def _reusable_binding_repair_verdicts(
+    context: QueryGenContext, task: Task,
+) -> Optional[Tuple[dict, dict, dict, str, object]]:
+    """Reuse parent's Forward/Backward/Noop verdicts when a binding-only repair changed only evidence."""
+    repair = task.construction.get("contract_repair")
+    if not isinstance(repair, dict) or type(repair.get("parent")) is not int:
+        return None
+    turn = getattr(context, "current_turn", None)
+    candidates = getattr(turn, "tasks", None) or []
+    parent = next(
+        (item for item in candidates if item is not task and item.candidate_index == repair["parent"]),
+        None,
+    )
+    if parent is None or parent.reference is None or task.reference is None:
+        return None
+    if (
+        parent.query != task.query
+        or parent.spec != task.spec
+        or parent.construction.get("tool_calls") != task.construction.get("tool_calls")
+        or parent.construction.get("reference_reply") != task.construction.get("reference_reply")
+        or parent.reference.final_state != task.reference.final_state
+        or parent.reference.trajectory != task.reference.trajectory
+    ):
+        return None
+    judges = parent.construction.get("judges") or {}
+    forward = judges.get("forward")
+    backward = judges.get("backward")
+    noop = parent.construction.get("noop_check_results")
+    check_ids = {check.id for check in task.spec.checks}
+    if (
+        not isinstance(forward, dict) or forward.get("decision") is not True
+        or not isinstance(backward, dict) or backward.get("status") != "judged"
+        or backward.get("decision") is not True or backward.get("request_satisfied") is not True
+        or not isinstance(noop, dict) or set(noop) != check_ids
+        or not all(type(value) is bool for value in noop.values())
+    ):
+        return None
+    return (
+        deepcopy(forward),
+        deepcopy(backward),
+        deepcopy(noop),
+        str(parent.construction.get("noop_evidence", "")),
+        deepcopy(parent.reference.judge),
+    )
+
+
 async def judge_candidate(
     gen,
     context: QueryGenContext,
@@ -1054,18 +1222,14 @@ async def judge_candidate(
         task.construction["review"] = result
         return result
     prefix = f"{len(context.turns)}:{task.candidate_index}"
+    reused = _reusable_binding_repair_verdicts(context, task)
     review_job = review(
         gen,
         context,
         task,
         sub_id=f"{gen.review_agent.name}:{prefix}",
     )
-    forward_job = judge_forward(
-        gen,
-        context,
-        task,
-        sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
-    )
+
     async def verdict(job):
         try:
             return await job
@@ -1073,30 +1237,44 @@ async def judge_candidate(
             _raise_unless_unverified(exc)
             return exc
 
-    jobs = [asyncio.create_task(verdict(job)) for job in (review_job, forward_job)]
-    try:
-        review_result, forward = await asyncio.gather(*jobs)
-    except BaseException:
-        for job in jobs:
-            job.cancel()
-        await asyncio.gather(*jobs, return_exceptions=True)
-        raise
-    backward_error = None
-    backward_ran = (
-        isinstance(review_result, dict)
-        and (review_result["accepted"] or bool(review_result["feedback"])
-             and all("lever" in item for item in review_result["feedback"]))
-        and isinstance(forward, dict) and forward["decision"]
-    )
-    if backward_ran:
+    if reused is not None:
+        reused_forward, reused_backward, reused_noop, reused_noop_evidence, reused_ref_judge = reused
+        review_result = await verdict(review_job)
+        forward = reused_forward
+        backward_error = None
+        backward_ran = True
+        task.reference.judge = reused_ref_judge
+    else:
+        forward_job = judge_forward(
+            gen,
+            context,
+            task,
+            sub_id=f"{gen.forward_judge_agent.name}:{prefix}",
+        )
+        jobs = [asyncio.create_task(verdict(job)) for job in (review_job, forward_job)]
         try:
-            await judge_backward(
-                gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
-                task=task, attempt=task.reference,
-            )
-        except BaseException as exc:
-            _raise_unless_unverified(exc)
-            backward_error = exc
+            review_result, forward = await asyncio.gather(*jobs)
+        except BaseException:
+            for job in jobs:
+                job.cancel()
+            await asyncio.gather(*jobs, return_exceptions=True)
+            raise
+        backward_error = None
+        backward_ran = (
+            isinstance(review_result, dict)
+            and (review_result["accepted"] or bool(review_result["feedback"])
+                 and all(_quality_finding(item) for item in review_result["feedback"]))
+            and isinstance(forward, dict) and forward["decision"]
+        )
+        if backward_ran:
+            try:
+                await judge_backward(
+                    gen, context, sub_id=f"{gen.backward_judge_agent.name}:{prefix}",
+                    task=task, attempt=task.reference,
+                )
+            except BaseException as exc:
+                _raise_unless_unverified(exc)
+                backward_error = exc
 
     review_error = review_result if isinstance(review_result, Exception) else None
     if review_error is not None:
@@ -1108,7 +1286,7 @@ async def judge_candidate(
                 "suggestion": "Review did not finish; no proposal defect was established.",
             }],
         }
-    backward = {
+    backward = reused_backward if reused is not None else {
         "status": "unverified" if backward_error else "judged" if backward_ran else "skipped",
         "decision": task.reference.judge.decision if backward_ran else None,
         "evidence": task.reference.judge.evidence if backward_ran else "",
@@ -1146,6 +1324,7 @@ async def judge_candidate(
             "check_id": item["check_id"],
             "evidence": item["problem"], "suggestion": item["suggestion"],
             **({"lever": item["lever"]} if "lever" in item else {}),
+            **({"reason": item["reason"]} if "reason" in item else {}),
         } for item in review_result["feedback"])
     if isinstance(backward_error, Exception):
         findings.append({
@@ -1190,8 +1369,11 @@ async def judge_candidate(
             "judge": "forward", "owner": "propose", "check_id": "tool_calls",
             "evidence": forward["evidence"],
         })
-    if not all("lever" in item for item in findings):
-        noop = None # A rejected candidate needs no labels; only an accepted or leaks-only one reaches GradeGen
+    if not all(_quality_finding(item) for item in findings):
+        noop = None # Material findings block; accepted and quality-only candidates still need full labels
+    elif reused is not None:
+        noop = reused_noop
+        task.construction["noop_evidence"] = reused_noop_evidence
     else:
         try:
             noop = await judge_noop(gen, context, task, sub_id=f"{gen.backward_judge_agent.name}:{prefix}:noop")
@@ -1242,8 +1424,8 @@ async def judge_candidate(
     )
     result = {
         "accepted": not findings,
-        # A leaked lever makes the task easier but not wrong: run.py accepts it once repairs run out
-        "leaks_only": bool(findings) and all("lever" in item for item in findings),
+        # Nonmaterial quality diagnostics remain in raw Review after the bounded repair budget.
+        "quality_only": bool(findings) and all(_quality_finding(item) for item in findings),
         "route": route,
         "reason": "unverified" if route == "infrastructure" else "defect" if findings else "",
         "feedback": findings,

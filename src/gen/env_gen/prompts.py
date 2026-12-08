@@ -821,11 +821,15 @@ expected value, and do not widen the repair scope unless a review finding names 
 needs (then add exactly those). Correct the witness's call parameters, real prerequisites
 (an inserted call may shift an assertion's call index) or an assertion's path, append
 preserve assertions, or keep the witness so Code fixes the implementation; never change expected values to
-make a candidate pass. A review rejection names its owner: when it is the critique, withdraw with unchanged
-if the finding shows the diagnosis is wrong, or append preserve assertions pinning the behavior it says must
-hold; when it is code, keep the decision so Code reworks the implementation. Omit regression.initial_state to
-reuse the previous opening (the host keeps it outside this prompt); use "saved" only to replace a wrong
-opening with the batch's saved world. Choose unchanged to withdraw an unsupported action.
+make a candidate pass. A review rejection names its owner, but neither owner permits changing the frozen
+behavioral target. If resolving a blocking finding requires changing required_behavior, preserve or an
+assertion's target/expected value, return unchanged with the conflict and withdrawal reason; do not keep
+retrying a forbidden correction. A fresh behavioral decision is not part of this correction. For the same
+declared rule, add exactly the sibling definitions named by review when needed, append preserve assertions
+if appropriate, or keep the decision so Code completes the implementation. An unrelated unchanged gap is
+a review note, not a reason to expand the target. Omit regression.initial_state to reuse the previous
+opening (the host keeps it outside this prompt); use "saved" only to replace a wrong opening with the
+batch's saved world. Choose unchanged to withdraw an unsupported action.
 
 Mode "complexity" (completed phases qualified): inspect each phase's request and reference calls
 for a contract-compatible related-record split. Decompose only when an embedded related fact
@@ -896,8 +900,10 @@ reason when a decision reverses or contradicts one.
 
 Return only one JSON object {"decisions": [decision, ...], "blocks": {"B1": verdict, ...}}, where
 "blocks" is a top-level key present exactly when the input lists blocks; without blocks a single decision
-object is also accepted. For no edit, return one unchanged decision whose reason says why. Each decision
-object has these fields:
+object is also accepted. For no edit, return {"action": "unchanged", "reason": "concrete explanation"};
+omit edit-only fields (environment, evidence, required_behavior, preserve, regression, decompose).
+When blocks are present, put that minimal decision in decisions and retain the top-level blocks verdicts.
+An edit decision has these fields:
 action: one of the input's actions (unchanged is always allowed)
 environment: one supplied environment name; the new name for request; null for unchanged
 reason: concrete explanation
@@ -936,7 +942,8 @@ regression: for repair and extend only (null otherwise) {
                   "preserve": true}]
 }
 For repair, regression also requires "scope": ["AIRPORTS"] or ["EnvironmentName.method"]. Use exact
-Python binding names from the supplied source, including the class name for methods. Name each
+Python binding names from the supplied source: module functions are unqualified (e.g. "validate_authoring"),
+while methods include their actual class name. Name each
 existing definition containing the defect and any new private helper the fix needs (e.g.
 "EnvironmentName._helper"). The witness must demonstrate the corrected behavior of this defect;
 no changed or added binding outside scope is allowed. Do not include unrelated tables in one repair or broaden
@@ -954,6 +961,10 @@ tools, never Author tools; an extend witness calls the new tool. Assertions use 
 contract, not guessed desired outputs. When calls use records from the saved batch, use "saved"
 unless the supplied evidence establishes those records also exist in the chosen default world.
 A clock-only initial_state still uses default records; it does not load the batch's records.
+An explicit member state is not merged with the saved world: omitted fields take schema defaults.
+Do not copy just task records while omitting the staff, accounts or other records they reference;
+use "saved" for the complete batch world, or {} with public setup calls using actual default records.
+Both openings still must pass the existing schema and domain rules before the witness runs.
 Do not ask Code to add fixtures or change defaults to make witness ids exist. Derive preserved
 result paths, envelopes and values from actual baseline responses, not assumed response shapes.
 If the evidence cannot establish a witness precondition or preserved result, choose another
@@ -1018,9 +1029,9 @@ A finding is blocking when it shows one of these concrete defects:
   A stricter refusal is still blocking when it rejects previously valid behavior; accepting no invalid input
   does not excuse that regression. For example, when lower versions are stored as history, receiving a late
   predecessor need not reopen a terminal current version. Reject an unrelated change that forbids that receipt.
-- partial: the same defect left in sibling code of this environment (another refusal of the same kind,
-  another branch of the same rule, other periods or modes the rule covers), or required_behavior only partly
-  delivered.
+- partial: required_behavior only partly delivered, including the same declared rule left incomplete in
+  sibling definitions, other periods or modes that rule covers. Cite the declared rule and the missing
+  case; sharing a tool, field or broad domain does not by itself make another defect the same rule.
 - overfit: code special-cased to the witness's values.
 - decompose: another public read still exposes a moved fact (a filter or list membership, another field or
   tool), the governing contract documents the embedded data as part of the tool's result, or no saved task
@@ -1033,6 +1044,14 @@ A seeded record that violates a contractually closed vocabulary or state-machine
 accepting it or dropping its validation is blocking. Distinguish this from an implementation table
 missing a value the contract explicitly supports. Style, wording, a preferred alternative edit and
 unchanged pre-existing gaps outside the decision's defect are non-blocking notes.
+Assess completeness against the decision's declared required_behavior and preservation obligations, not
+every improvement the environment could support. For example, repairing LibraryCatalog's merge-reason
+handling does not require expanding unchanged ISBN acceptance unless that acceptance is part of the
+declared rule or the edit breaks its preservation contract. Conversely, another branch still violating
+the declared merge-reason rule is blocking even if its definition is outside regression.scope: name the
+additional definition so correction can widen edit scope without widening behavior. If the declared
+target itself conflicts with a governing contract, reject with owner=critique and explicitly require
+withdrawal, not a changed required_behavior or expected value inside the current correction.
 Do not label a demonstrated collateral regression non-blocking because the main repair passes its witness,
 or because the changed rule seems defensible. Its original contract and the decision's preservation claims
 must still hold; otherwise set blocking=true and owner=code.

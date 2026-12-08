@@ -96,26 +96,38 @@ for QueryGen rebinding. By contrast, rows_equal with expected=[] supports dynami
 Select the complete frozen subject/joins from authentic state/events, including adverse, added,
 removed and reparented members; return actual values, never expected literals or only good rows.
 Apply normalization only with allowed_variation/public authority; preserve exact identities,
-wire values, currency/units and time relationships. Observe declared unordered stable-ID children
-as complete business-ID rows; genuinely ordered payloads stay ordered. Missing fields fail;
-malformed output is an error.
+wire values, currency/units and time relationships. Optional unordered_fields on a row assertion
+selects projected list fields whose outer membership is an unordered multiset; return the complete
+actual list, including duplicates. Unlisted lists and nested ordered payloads stay ordered. Missing
+fields fail; malformed output is an error. Never globally sort arrays to fit expected values.
 For joins/derived predicates, apply the frozen basis to independent authoritative inputs in
 ordinary Python. When a frozen expected=[] assertion represents violations, return every actual
 mismatch with decisive stored values and claims, preserving copied fields and source instants.
+For a raw predecessor field, report the stored immediate predecessor, not an earlier effective ancestor
+chosen to fit the expected value. A permitted recovery chain requires reviewed source-relative bindings.
 Do not invent decision Booleans, expected payloads or an empty list because endpoints separately
 look valid: the host cannot fix a wrong selector or predicate. Never override frozen assertions.
-Claims: keep a stored record's "@record" (table() supplies it) when constructing observed rows.
-A multi-record row lists every contributing "@record", including intended recipients for receipt.
-Claim only records selected and substantively checked by that assertion; never attach a whole
-collection or uninspected siblings to silence collateral failures. For verified inactive
-self-correction drafts (e.g. voided/superseded/cancelled), attach inactive_claims(rows,
-status_field=..., allowed=..., check=...) instead of claiming active siblings. Check the current
-version's inactivity and subject, not an old inactive version. Reading a record does not authorize
-changing it.
-The host fails unclaimed added/changed/deleted records. Compare each required value on its
-actual subject, including nulls, supplied identities and complete nested children; declare only
-genuinely arbitrary fields unbound. Correct dynamic mismatch predicates may return no rows.
-Claims never replace substantive compared fields or independent source/relationship predicates.
+Record provenance: keep a stored record's "@record" (table() supplies it) on its observed facts;
+a multi-record fact lists its actual contributing records. Do not attach unrelated ownership claims.
+When authorized mutations have no comparison row (empty mismatch sets, unfinished drafts or recovery
+history), define one top-level claim_records(check_id, trajectory, initial_state, final_state)
+function returning a list of [env, collection, record_id] references from table(); do not rebind it.
+The host calls it once per check, independently
+of assertion success. Select only real records within that binding's request/public subject and
+lifecycle scope, including linked automatic events; never the whole collection or uninspected siblings.
+Do not invent fact rows, claim-only rows or successful outcomes to carry these identities. An unsent
+draft may retain earned partial credit without satisfying delivery; a claim cannot satisfy a check.
+Both channels use ONLY the owning binding's frozen mutations: env, collection, fields (JSON paths),
+create, delete, reason. mutations=[] is read-only; paths permit descendants and "*" matches list
+indices only. Every other field and record remains protected; provenance is not write permission.
+For publicly permitted inactive recovery, inactive_claims checks current status; supply subject and
+lifecycle checks and verify no forbidden real commitment/send occurred. A cancelled/voided label
+alone proves neither ownership nor safe history. No blanket log/read-flag/history exemptions.
+Compare each required value on its actual subject, including nulls, supplied identities and complete
+nested children; historical unbound_fields metadata never waives required meaning or mutation restrictions.
+Use instant() for canonical JSON clock values and moment() for arithmetic; never truncate fractions
+with strftime. Source-linked read times must match the actual producer event, not merely fall in a
+permissible interval. Claims never replace these independent source/relationship comparisons.
 Return the complete module inside <grade>; the same interface applies during repair.
 """
     interface = interface if bound_evidence(ctx.evidence) else GRADE_AGENT_INTERFACE

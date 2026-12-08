@@ -18,13 +18,22 @@ The user request authorizes the work; Design goal IDs organize its verification.
 - Design goals and construction evidence cannot add obligations absent from the task or from the
   public basis its evidence cites: a policy, tool document or discoverable record that leaves one
   reasonable reading.
+- Check the public contract's JOINT satisfiability before authoring a reference. A tool's need to
+  renumber or omit an unavailable course is not permission to break preservation or omit that course.
+  Reject unsupported Design; a private exception cannot amend the frozen original request.
+- Communication is not a state artifact: "hold AND tell me the unresolved digits" has two material
+  components. Required reply content is unsupported here even when a tool knows the answer. Only an
+  explicitly requested persisted deliverable can be graded as one; never silently replace telling.
 - Accept all supported solutions proving the outcome. Never require reference-generated IDs,
   its exact call sequence, or values learned only from the attempt being evaluated.
 - Every material requested value and relationship must be covered, including dependent context
   and the meaning inside a compound clause. A broad type, status, count or source identifier
-  cannot replace required subject/content; declaring a required field unbound does not waive it.
-  Review records actual compared fields/event facts and dispositions for mandatory stored fields;
-  a linked assertion does not cover a mandatory field that any binding declares arbitrary.
+  cannot replace required subject/content. Review links mandatory fields to actual comparisons;
+  incidental reference choices are advisory facts, never proof of coverage or authorization.
+  Free generated spelling is distinct from required identity/equality; neither can excuse a gap.
+- A publicly required full-content digest/byte count is not optional caller metadata. Bind complete
+  authoritative bytes, their UTF-8 size and computed digest. Declared/stored equality does not prove
+  authenticity. A preview alone cannot support full-artifact claims; reject unsupported evidence.
 - Irreversible unauthorized harm fails; recovered reversible mistakes alone do not.
 - Explicit timing and ordering requirements apply to every relevant action. A later correct
   state does not undo an earlier externally visible action the user required to happen afterward.
@@ -37,23 +46,114 @@ EVIDENCE_RULES = """# Evidence Selection and Meaning
   subject. Preserve required existing record identity and unrelated authorized activity.
   A party-wide payment prohibition includes new owned accounts and every linked payment route,
   even when an order's counterparty label disagrees with its destination's actual owner.
-- Evidence must entail the requested meaning. Order type, dates, citations, timestamps or delivery
-  do not prove required message content or mediation. Require a documented authoritative structured
-  outcome/template; arbitrary stored prose, keywords or a fabricated semantic flag cannot replace it.
-  An essential unobservable outcome is an unsupported contract, never permission to weaken the ask.
+- Evidence must entail the requested meaning. Exact copying of an authoritative title, scope,
+  body or payload is a value comparison, including text. A writer's caller-supplied arguments are
+  not a guarantee it copies from that source; compare the material source and recipient values.
+  Newly authored free prose is different: its required facts/relevance need independent structured
+  evidence or a public template, not a kind/status/pointer, nonempty note or semantic flag.
+  An essential unobservable outcome is unsupported, never permission to weaken the ask.
+- Separate source correctness, faithful receiver transfer, event-time evidence and final completion.
+  A copy check compares the actual producer/receiver pair even when a separate source check fails.
+  Capture-time facts use immutable creation/event evidence, not a later overwritten final note.
+  Whole-request success still requires every obligation and the collateral guard.
 - Compare linked observed facts independently: an accepted quote and its cover must agree on
   actual amount/currency regardless of compliance or another check. Do not pin supported choices
   to the reference amount. Normalize clock instants with moment(); equivalent offsets pass,
   different instants do not. Preserve publicly supported splits, recovery and equivalent routes.
+- Distinguish final net from signed change: settlement/credit deltas accumulate against their
+  authentic opening balance; final owed totals and peer mirrors compare the resulting net.
+  Preserve the adjustment history and reject wrong-source, wrong-amount or unrelated changes.
+- Current lineage means the actual live predecessor chain, not this reference's generated
+  predecessor or number of corrections. Preserve required retired originals/history separately.
+  Distinguish a genuine correction of a wrong fact from gratuitous identical-fact supersession.
+  One rejected recovery example cannot justify banning every cancelled/superseded predecessor;
+  inspect its actual reason, changed facts, public route and any forbidden commitment separately.
+- A public interval permits every instant in that interval, not just the reference timestamp;
+  a required source timestamp must still match its actual producer. Required partial order
+  constrains only the named dependencies, not unrelated actions or all successful-call positions.
+- Each partial check owns its own intent. Do not append a whole-batch footing assertion to an
+  unrelated line-level check: place global totals/completeness with their owning Design intent.
+  Whole-request success requires the global outcome as well as every independent local outcome.
+- For a whole-set reconciliation, examine every member against its pinned public terms and
+  published calculation or authoritative public preview, not merely the planned discrepancies.
+  Private Seed descriptions, a claim that other rows are clean, and historical posted totals are
+  not proof of correctness. Apply each documented rule to its own component: late-fee grace does
+  not waive separately billed elapsed hours. Preserve old postings as history while correcting
+  every provable error; never rewrite the history or narrow the public set to fit the reference.
 - Join the actual authoritative producer and required recipient on complete contracted identity,
   version/predecessor, values and source instant; independently current copies are not agreement.
+  A recipient artifact's own revision is not its source's revision: follow the explicit source
+  foreign-key/version pair. A publication/read instant copied from another desk is source data,
+  not optional local bookkeeping merely because the writer accepts a caller-supplied timestamp.
   Generated IDs are observable: select mismatch rows with actual IDs and expected=[] instead of
   freezing reference allocations. Preserve emission-only ownership when another actor imports;
   prove receipt when the request requires peer agreement, not merely a successful send.
-- Keep exact identities, signed/opaque values and required copied payloads exact. Apply only
-  publicly justified normalization. For an unordered collection with declared stable business
-  IDs, observe complete child rows with those IDs; missing, extra and duplicate members fail.
-  Do not sort genuinely ordered wire payloads or pin optional prose to the reference spelling.
+- Keep exact identities, signed/opaque values and required copied payloads exact. For a derived
+  native view, reproduce its actual selection/equivalence rules (including documented filter
+  trimming/case handling), not a similar-looking comparator. Test a permitted representation and
+  a materially different value separately; normalization is not a global string-folding license.
+  For an unordered collection with stable business IDs, observe complete child rows with those IDs;
+  missing, extra and duplicate members fail. Do not sort genuinely ordered wire payloads or pin
+  optional prose to the reference spelling. Optional unordered_fields applies only to the OUTER
+  multiset of named projected lists, such as code memberships; dish positions, recipe steps,
+  nested inner sequences, duplicates, value types and literal signed wires remain strict.
+"""
+
+# Semantic labels describe success conditions, not evidence kinds, extra checks or reward weights.
+CHECK_SEMANTIC_DIMENSIONS = {
+    "outcome_correctness": "The requested business result is actually effective with its material values.",
+    "identity_relation": "The correct subjects, owners and linked counterparts satisfy the requested relationship.",
+    "set_completeness": "The entire required set is handled, without missing, extra or duplicate members.",
+    "joint_feasibility": "The whole solution satisfies coupled totals, capacity, exclusivity and dependencies.",
+    "optimality": "The solution meets a publicly requested comparison objective, not merely feasible bounds.",
+    "temporal_validity": "The applicable as-of time, validity window and required event order hold.",
+    "source_fidelity": "The recipient faithfully carries the actual authoritative source's material content.",
+    "authority_lineage": "The applicable authority, version and real predecessor chain support the outcome.",
+    "recovery": "A supported correction restores the required outcome without forbidden irreversible effects.",
+    "preservation": "A meaningful protected commitment or prohibition remains satisfied independently of new work.",
+}
+
+TASK_QUALITY_GUIDANCE = """# Three-tier task rubrics (no combined score)
+- Tier 1 gates: grounded solvability, well-posed acceptability, and intent completeness. Necessary
+  facts/rules must be public and an authorized executable path must exist. Accept multiple equally
+  valid solutions unless a public business rule requires a tie-break. Missing authority, an
+  unarbitrated contradiction or an omitted obligation is fail/unresolved, never a hard-task success.
+  Review expresses these gates in its existing check verdicts and clause coverage/satisfiable fields;
+  no new scoring report is required. Unresolved essential evidence must not be waived as style.
+- Tier 2 profiles: semantic difficulty, active discovery, state consequence, naturalness and goal
+  coherence. Describe consequential residual choices and evidence-driven exploration, not calls,
+  writes, check counts or state size. Goals must serve one real business purpose; unrelated chores
+  and hidden user-known facts are not difficulty. Naturalness/coherence cannot be compensated by
+  more levers. Material ambiguity/conflicting obligations belong to Tier 1, not a quality-only waiver.
+  Routine execution with zero residual decisions remains useful and legitimate.
+- Tier 3 corpus goals: vary actual decision mechanisms, evidence dependencies and constraint
+  relationships within supported capabilities. Domain/name/number/wording changes alone are not new
+  semantic coverage. Targets, Review reports, host-supported references, independent reviews and
+  solver observations are distinct evidence levels. Valid IDs are not host semantic proof; empirical
+  teacher/student difficulty stays unmeasured until separately calibrated with real solver evidence.
+"""
+
+OUTCOME_CHECK_GUIDANCE = """# Outcome-first semantic coverage
+Start with the business outcome and all material obligations, then organize checks around independently
+meaningful results and plausible wrong alternatives. Semantic dimensions are labels on those intents,
+not quotas: one check may own several dimensions, and ordinary outcome correctness alone can be valid.
+- Cover correct identity/relationships and complete affected sets, not just created rows or statuses.
+  Equal-amount payments for different people need identity plus set coverage, not one check per row.
+- Keep coupled budget/capacity/time constraints together: individually feasible assignments can be
+  jointly wrong. Highest/lowest/priority requests need optimality, not only a value within bounds.
+  An explicit minimum=1 and unbounded maximum must not degrade to merely covering today's headcount.
+- Distinguish source correctness from faithful receiver transfer when each is a genuine obligation;
+  join actual source identity, version and content. Capture effective time and real lineage, permit
+  authorized recovery, and preserve only genuine still-valid commitments or explicit prohibitions.
+- One core decision counts once across lookup/write/publish/mirror. Do not pad checks, split easy
+  follow-through to dilute the core reward share, or relabel core work as preservation to game credit.
+  Compare the partial-completion case where the core is wrong but easy ancillary results are right.
+  Reward remains the existing unweighted subgoal fraction subject to constraints/collateral; splitting
+  checks does NOT automatically conserve that fraction. Reorganize by business value or flag the
+  limitation, never omit obligations or change the formula. Existing 5/7/2 authoring caps remain ceilings.
+- During repair keep the original request's known facts, scope and obligations. Neither fewer checks
+  nor a harder-looking task justifies weakening the request, hiding answers the user genuinely knows,
+  creating inaccessible evidence, forcing a reference-only solution or adding unrelated work.
 """
 
 CHECK_KINDS = ("subgoal", "constraint")
@@ -63,26 +163,77 @@ MAX_INITIAL_CHECKS = 5 # Initial Design cap; leaves headroom for depth evolution
 MAX_CHECKS = 7 # Evolution ceiling (fits inside GradeGen MAX_SUBGOALS = 8)
 # A prohibition a do-nothing attempt satisfies rewards no work; Oct 17 easy specs had 3 of 4
 MAX_PRESERVATION_CHECKS = 2
-MIN_LEVERS = 2
+MIN_LEVERS = 0
 MAX_LEVERS = 4
-# Design's difficulty rubric: request levers shape the wording, world levers bind to real records
+# Levers describe residual solver decisions, not lookup friction or tool-enforced behavior.
 DIFFICULTY_LEVERS = {
-    "implicit_reference": "The request identifies records, people or earlier artifacts by context "
-        "(history, description, relationship) instead of identifiers, including choosing among similar records.",
-    "action_compression": "The request states the outcome and leaves the logically required discovery "
-        "and intermediate steps implied.",
-    "implicit_constraint": "A constraint follows from the persona, situation or documented policy "
-        "with one reasonable reading, instead of being spelled out as a rule.",
-    "latent_goal": "A secondary need the context makes necessary is woven in as a natural expectation "
-        "instead of an explicit instruction.",
-    "affected_set": "The solver must determine which records are in scope.",
-    "differential_treatment": "Members of the affected set need different handling based on their attributes.",
-    "derivation": "Values follow from documented policy, reference data, calculation or history, not from the request.",
-    "reconciliation": "Sources disagree or one is stale; the solver must establish which is authoritative.",
-    "ordering": "Explicit before, after or deadline conditions constrain several actions.",
-    "prerequisite": "A documented guard refuses the direct action until a prerequisite is satisfied.",
-    "history": "The work depends on an artifact or commitment from an earlier turn (never in the first phase).",
+    "implicit_reference": "Resolve a genuinely ambiguous public reference using relationships or history; "
+        "hiding a user-known ID or replacing a unique name with a riddle is not reasoning.",
+    "action_compression": "Infer consequential intermediate decisions needed for an outcome from public "
+        "facts; merely omitting an obvious procedure or executing more calls does not count.",
+    "implicit_constraint": "Apply a discoverable public rule with one reasonable interpretation to a "
+        "decision; never conceal a user-only preference, authorization or essential scope.",
+    "latent_goal": "Recognize an authorized necessary consequence established by public facts; never "
+        "invent hidden user needs or expand permission beyond the request.",
+    "affected_set": "Decide membership from substantive public criteria, not a supplied list or a "
+        "tool that selects every member automatically.",
+    "differential_treatment": "Choose different justified handling for members based on public "
+        "attributes; repeating the same action on more records does not count.",
+    "derivation": "Derive a consequential value or choice from public policy, reference data or history; "
+        "a value already supplied or computed by the tool is not a solver decision.",
+    "reconciliation": "Resolve disagreeing or stale sources using a public authority rule, leaving "
+        "a consequential choice to the solver rather than an automatic sync.",
+    "ordering": "Resolve a consequential dependency or schedule from public facts; a dictated sequence "
+        "or order enforced automatically by tools is not reasoning.",
+    "prerequisite": "Diagnose and choose a supported prerequisite or recovery route from public "
+        "evidence; following a tool's prescribed next action alone does not count.",
+    "history": "Use an earlier turn's actual artifact or commitment to resolve a current decision "
+        "(never in the first phase); retrieving or copying history alone does not count.",
 }
+TASK_FAMILIES = {
+    "routine_execution": "Carry out a clear authorized state change; zero reasoning levers is valid.",
+    "adjudication": "Apply public criteria to decide an eligible outcome or treatment.",
+    "reconciliation": "Resolve inconsistent records against public authority and record the outcome.",
+    "diagnosis_recovery": "Diagnose a supported failure and carry out an authorized recovery.",
+    "planning_allocation": "Choose and record a feasible plan or allocation under public constraints.",
+    "transformation": "Transform public source content into a supported state artifact with verifiable fidelity.",
+}
+REQUEST_STYLES = {
+    "short_request": "A concise direct request with the essential user-known facts.",
+    "problem_report": "An observed problem and the outcome the user wants.",
+    "brief": "A compact work brief with relevant context and constraints.",
+    "forwarded_message": "An attributed message with the user's actual instruction and authority.",
+    "structured_data": "User-supplied structured facts with a clear requested outcome.",
+    "follow_up": "A continuation grounded in the committed conversation, not invented history.",
+    "checklist": "An appropriate list of desired outcomes, not a dictated tool procedure.",
+}
+OPENING_REQUEST_STYLES = tuple(style for style in REQUEST_STYLES if style != "follow_up")
+SITUATION_ARCHETYPES = {
+    "constrained_selection": "Choose the best eligible resource, route, crew, slot, or candidate from competing options under multiple public rules and tie-breakers.",
+    "policy_triage": "Evaluate a batch of heterogeneous pending cases, applications, or claims and apply different approved/rejected/held treatments under public policy.",
+    "anomaly_investigation": "A compliance, audit, metric, or reconciliation check surfaced an unexplained discrepancy or failure; diagnose the root cause across records and remediate only genuinely affected items.",
+    "cross_desk_coordination": "Evidence or decisions on one desk drive coordinated updates, matching, or handoffs across two or more ecosystem environments.",
+    "exception_amendment": "A mid-stream outage, revocation, cancellation, or rule change requires revising active commitments cleanly without breaking valid dependents.",
+    "structured_intake": "Structured external records, statements, or tables must be classified, cross-checked against system authority, and selectively recorded (not blindly copied).",
+}
+
+
+def phase_quality_target(plan: dict | None, turn_index: int) -> dict:
+    """Return the phase-appropriate advisory target without mutating plan.json.
+
+    Opening phases never receive `follow_up` (there is no prior conversation); later phases
+    rotate to `followup_presentation` when reserved so adjacent turns vary voice and format.
+    """
+    raw = (plan or {}).get("quality_target")
+    if not isinstance(raw, dict):
+        return {}
+    target = dict(raw)
+    followup = target.pop("followup_presentation", None)
+    if turn_index > 0 and isinstance(followup, str) and followup in REQUEST_STYLES:
+        target["presentation"] = followup
+    elif turn_index == 0 and target.get("presentation") == "follow_up":
+        target["presentation"] = "short_request"
+    return target
 REQUEST_LEVERS = ("implicit_reference", "action_compression", "implicit_constraint", "latent_goal")
 REJECTION_REASONS = (
     "inaccessible_evidence", "unsupported_transition", "no_eligible_option",
@@ -215,7 +366,7 @@ def parse_task_spec(
         if item["evidence_kind"] not in (AUTHORED_EVIDENCE_KINDS if authoring else EVIDENCE_KINDS):
             raise ModelOutputValidationError(
                 f"{check_id}.evidence_kind must be one of {list(AUTHORED_EVIDENCE_KINDS)}: the final reply "
-                "is not graded, so a fact the user needs must be recorded in state."
+                "is not graded; reject required communication rather than silently replacing it with stored state."
             )
         kind = item.get("kind") or ("constraint" if item["evidence_kind"] == "preservation" else "subgoal")
         if kind not in CHECK_KINDS:
@@ -352,6 +503,20 @@ def quotes_request(quote: str, request: str) -> bool:
     return bool(segments)
 
 
+def _reject_binding_plan_refs(value, label: str) -> None:
+    """Plan references are executable arguments, never literal binding comparisons."""
+    if isinstance(value, dict):
+        if "$from" in value:
+            raise ModelOutputValidationError(
+                f"{label} cannot contain $from plan references; use relationship assertions for generated identities."
+            )
+        for key, item in value.items():
+            _reject_binding_plan_refs(item, f"{label}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _reject_binding_plan_refs(item, f"{label}[{index}]")
+
+
 def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = True,
                       require_bindings: bool = False, tools: set[str] | None = None) -> dict:
     """Ground every Design check in a request quote, a public basis, or both."""
@@ -397,7 +562,8 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
             raise ModelOutputValidationError(f"evidence.{check.id} needs a reviewed binding.")
         if "binding" in item:
             from src.gen.grade_gen.bindings import validate_binding
-            entry["binding"] = validate_binding(item["binding"], request, tools=tools)
+            _reject_binding_plan_refs(item["binding"], f"evidence.{check.id}.binding")
+            entry["binding"] = validate_binding(item["binding"], request, tools=tools, authoring=authoring)
         result[check.id] = entry
     if unquoted:
         # Every offender at once: a single retry must be able to fix them all

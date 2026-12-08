@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 
+from src.gen.task_contract import CHECK_SEMANTIC_DIMENSIONS, REQUEST_STYLES, TASK_FAMILIES
 from src.tools.tool_manager import BUILTIN_ENVS, ENVIRONMENT_NAME
 from src.utils.hashing import sha256_json
 from src.utils.parser import parse_iso_time
@@ -155,16 +156,20 @@ def load_ecosystems(path: str | Path) -> dict:
     return result
 
 
-def save_ecosystems(path: str | Path, registry: dict) -> None:
-    """Publish validated ecosystem definitions with one registry write."""
+def ecosystem_payload(registry: dict) -> dict:
+    """Normalize the registry once for ordinary writes and library transactions."""
     normalized = {}
     for name, value in registry.items():
         if value.get("name", name) != name:
             raise ValueError(f"ecosystem name does not match registry key {name!r}")
         normalized[name] = validate_ecosystem({**value, "name": name})
-    payload = {name: {k: v for k, v in entry.items() if k != "name"}
-               for name, entry in normalized.items()}
-    write_ecosystem_json(path, payload)
+    return {name: {k: v for k, v in entry.items() if k != "name"}
+            for name, entry in normalized.items()}
+
+
+def save_ecosystems(path: str | Path, registry: dict) -> None:
+    """Publish validated ecosystem definitions with one registry write."""
+    write_ecosystem_json(path, ecosystem_payload(registry))
 
 
 def write_ecosystem_json(path: str | Path, payload: dict) -> None:
@@ -230,20 +235,214 @@ def read_target_counts(task_root: str | Path) -> dict[str, int]:
     return counts
 
 
-def read_prior_storylines(task_root: str | Path, target: str, exclude: Path, limit: int = 8) -> list[str]:
-    """The newest other plans opening on `target`: persona and first event, so a new plan can differ."""
-    plans = []
-    for path in Path(task_root).glob("*/plan.json"):
+def _quality_cell(value) -> tuple[str, str] | None:
+    if not isinstance(value, dict):
+        return None
+    family, presentation = value.get("family"), value.get("presentation")
+    if isinstance(family, str) and isinstance(presentation, str) and family in TASK_FAMILIES and presentation in REQUEST_STYLES:
+        return family, presentation
+    return None
+
+
+def _quality_summary(folder: Path) -> dict:
+    """Read one compact summary, never large task or construction artifacts."""
+    try:
+        record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    quality = record.get("quality") if isinstance(record, dict) else None
+    return quality if isinstance(quality, dict) else {}
+
+
+def _reviewed_quality(summary: dict) -> list[dict]:
+    actual = summary.get("actual")
+    if not isinstance(actual, list):
+        return []
+    return [item for item in actual if _quality_cell(item) is not None
+            and type(item.get("count")) is int and item["count"] > 0]
+
+
+def _qualified_count(item: dict) -> int | None:
+    value = item.get("qualified")
+    return value if type(value) is int and 0 <= value <= item["count"] else None
+
+
+def _recent_quality_folders(task_root: str | Path, exclude: Path | None) -> list[Path]:
+    """Bound summary parsing to the newest 32 runs; directory/stat scans remain cheap."""
+    paths = []
+    for path in Path(task_root).glob("*/run.json"):
+        if path.parent == exclude:
+            continue
+        try:
+            paths.append((path.stat().st_mtime, str(path), path.parent))
+        except OSError:
+            continue
+    return [folder for _, _, folder in sorted(paths, reverse=True)[:32]]
+
+
+def _check_semantics_coverage(summary: dict) -> tuple[Counter, Counter]:
+    """Selected-task dimension coverage reported by Review, never an independent proof.
+
+    Missing/legacy metadata is unknown. A target, a family or check count cannot
+    supply observed dimensions, and a partial report does not prove omitted ones absent.
+    """
+    value = summary.get("check_semantics")
+    if not isinstance(value, dict) or value.get("source") != "review_reported":
+        return Counter(), Counter(missing_summaries=1)
+    names = ("assessed_tasks", "unassessed_tasks", "partial_tasks")
+    counts = {name: value.get(name, 0 if name == "partial_tasks" else None) for name in names}
+    if any(type(number) is not int or number < 0 for number in counts.values()):
+        return Counter(), Counter(missing_summaries=1)
+    total = counts["assessed_tasks"] + counts["unassessed_tasks"]
+    if counts["partial_tasks"] > counts["unassessed_tasks"]:
+        return Counter(), Counter(missing_summaries=1)
+    dimensions = value.get("dimensions")
+    if not isinstance(dimensions, dict):
+        return Counter(), Counter(missing_summaries=1)
+    observed = Counter({name: count for name, count in dimensions.items()
+                        if name in CHECK_SEMANTIC_DIMENSIONS and type(count) is int and 0 < count <= total})
+    return observed, Counter(counts)
+
+
+def read_quality_coverage(task_root: str | Path, exclude: Path | None = None) -> dict[str, Counter]:
+    """Keep requested hints, realized Review cells, grader-qualified cells and reservations distinct.
+
+    Actual/qualified cells come only from the newest 32 compact run summaries. Missing legacy
+    qualification remains unknown, never inferred from labels or targets. Qualification is not
+    independent semantic certification. Terminal hints do not reserve a cell; known actuals
+    replace their lifecycle's pending reservation.
+    """
+    counts = {name: Counter() for name in ("planned", "actual", "qualified", "pending",
+                                           "check_semantics", "check_semantics_assessment")}
+    summaries = {folder: _quality_summary(folder) for folder in _recent_quality_folders(task_root, exclude)}
+    reviewed = {folder: _reviewed_quality(summary) for folder, summary in summaries.items()}
+    for summary in summaries.values():
+        dimensions, assessment = _check_semantics_coverage(summary)
+        counts["check_semantics"].update(dimensions)
+        counts["check_semantics_assessment"].update(assessment)
+    for actual in reviewed.values():
+        for item in actual:
+            cell = _quality_cell(item)
+            counts["actual"][cell] += item["count"]
+            if qualified := _qualified_count(item):
+                counts["qualified"][cell] += qualified
+    for path in sorted(Path(task_root).glob("*/plan.json")):
         if path.parent == exclude:
             continue
         try:
             plan = json.loads(path.read_text(encoding="utf-8"))
-            if target in plan["phases"][0]["envs"]:
-                plans.append((path.stat().st_mtime, str(plan["persona"]), str(plan["phases"][0]["event"])))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(plan, dict):
+            continue
+        target = _quality_cell(plan.get("quality_target"))
+        if target is not None:
+            counts["planned"][target] += 1
+        if target is None or reviewed.get(path.parent):
+            continue
+        try:
+            status = json.loads((path.parent / "status.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            status = {}
+        outcome = status.get("outcome") if isinstance(status, dict) else None
+        if outcome in (None, "running"):
+            counts["pending"][target] += 1
+    return counts
+
+
+def read_prior_storylines(task_root: str | Path, target: str, exclude: Path, limit: int = 8,
+                         *, include_recent: bool = False, related_envs: list[str] | None = None) -> list[str]:
+    """Bound planned situations and actual examples; prefer shared capabilities over unrelated recency."""
+    if limit <= 0:
+        return []
+    related = set(related_envs or ())
+    paths = []
+    for path in Path(task_root).glob("*/plan.json"):
+        if path.parent == exclude:
+            continue
+        try:
+            paths.append((path.stat().st_mtime, str(path), path))
+        except OSError:
+            continue
+    plans = []
+    for modified, name, path in sorted(paths, reverse=True)[:32]:
+        try:
+            plan = json.loads(path.read_text(encoding="utf-8"))
+            phases = plan["phases"]
+            if not isinstance(phases, list) or not phases or not all(isinstance(phase, dict) for phase in phases):
+                continue
+            opening = phases[0]
+            if not isinstance(opening.get("envs"), list) or not all(isinstance(env, str) for env in opening["envs"]):
+                continue
+            on_target = target in opening["envs"]
+            if on_target or include_recent:
+                plans.append((modified, name, on_target, plan))
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             continue
-    return [f"{' '.join(persona.split())[:160]} | {' '.join(event.split())[:240]}"
-            for _, persona, event in sorted(plans, reverse=True)[:limit]]
+    if include_recent:
+        selected = ([item for item in plans if item[2]][:(limit + 1) // 2]
+                    + sorted((item for item in plans if not item[2]), key=lambda item: (
+                        bool(related.intersection(item[3]["phases"][0]["envs"])), item[0], item[1],
+                    ), reverse=True)[:limit // 2])
+        for item in plans:
+            if len(selected) >= limit:
+                break
+            if item not in selected:
+                selected.append(item)
+        selected.sort(key=lambda item: item[:2], reverse=True)
+    else:
+        selected = plans[:limit]
+    lines = []
+    for _, path, _, plan in selected:
+        def brief(value, width):
+            return " ".join(str(value).split())[:width]
+
+        phases = plan["phases"]
+        parts = [brief(plan.get("persona", ""), 160), brief(phases[0].get("event", ""), 240)]
+        for phase in phases[:3]:
+            if phase.get("situation"):
+                parts.append("Planned situation: " + brief(phase["situation"], 300))
+        if include_recent:
+            parts.append("Environments: " + ", ".join(phases[0]["envs"]))
+        target_cell = _quality_cell(plan.get("quality_target"))
+        if target_cell is not None:
+            parts.append(f"Requested only: {target_cell[0]}/{target_cell[1]}")
+        summary = _quality_summary(Path(path).parent)
+        for item in _reviewed_quality(summary)[:3]:
+            qualified = _qualified_count(item)
+            qualification = f"{qualified} grader-qualified" if qualified is not None else "qualification unknown"
+            parts.append(f"Review actual: {item['family']}/{item['presentation']} "
+                         f"({item['count']} phases; {qualification})")
+        examples = summary.get("examples")
+        if isinstance(examples, list):
+            examples = [item for item in examples[:8] if _quality_cell(item) is not None
+                        and isinstance(item.get("goal"), str) and item["goal"].strip()]
+            for example in examples[-1:]:
+                qualified = example.get("qualified")
+                qualification = "qualification unknown"
+                if type(qualified) is bool:
+                    qualification = "grader-qualified" if qualified else "not grader-qualified"
+                parts.append(f"Selected goal ({example['family']}/{example['presentation']}; "
+                             f"{qualification}): {brief(example['goal'], 240)}")
+                dimensions = example.get("check_semantics_dimensions")
+                if isinstance(dimensions, list):
+                    observed = sorted({name for name in dimensions if isinstance(name, str)
+                                       and name in CHECK_SEMANTIC_DIMENSIONS})
+                    if observed:
+                        parts.append("Review-reported check dimensions (not independent proof): " + ", ".join(observed))
+                decisions = example.get("decisions")
+                if not isinstance(decisions, list):
+                    decisions = []
+                evidenced = [item for item in decisions[:2] if isinstance(item, dict)
+                             and all(isinstance(item.get(key), str) and item[key].strip()
+                                     for key in ("decision", "evidence")) and not item.get("leak")]
+                if not evidenced:
+                    parts.append("No evidenced residual decision recorded (routine work is allowed)")
+                for decision in evidenced:
+                    parts.append(f"Residual decision: {brief(decision['decision'], 180)}; "
+                                 f"public/reference evidence: {brief(decision['evidence'], 240)}")
+        lines.append(" | ".join(parts))
+    return lines
 
 
 def summarize_ecosystems(registry: dict) -> str:

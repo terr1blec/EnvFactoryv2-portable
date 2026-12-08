@@ -9,7 +9,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
-from src.gen.evidence import FINAL_REPLY, current_time_note, final_reply_text, last_payload, normalize_trajectory
+from src.gen.evidence import current_time_note, last_payload
+from src.utils.trajectory import FINAL_REPLY, final_reply_text, normalize_trajectory
 from src.gen.grade_gen.prompts import (
     CONTRAST_AGENT_PROMPT,
     CONTRAST_EDIT_PROMPT,
@@ -19,7 +20,7 @@ from src.gen.grade_gen.prompts import (
     EDIT_TAG,
 )
 from src.gen.grade_gen.state import (
-    parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
+    parse_edits, priority_hazards, render_exercised_dimensions, validate_contrast_labels, validate_contrast_unique,
 )
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns
@@ -127,6 +128,10 @@ async def plan_edits(gen, context, task: Task, reference_case: dict, *, sub_id: 
                  + json.dumps(task.construction.get("evidence", {}), ensure_ascii=False),
             hazards=priority_hazards(task.spec, task.construction.get("evidence", {}),
                                      reference_case.get("trajectory")),
+            exercised=render_exercised_dimensions(reference_case, [
+                *task.construction.get("cases", []), *task.construction.get("contrast_repairs", []),
+                *task.construction.get("variation_rejections", []),
+            ]),
             plan=json.dumps(executed, ensure_ascii=False, indent=2),
             reply=task.construction["reference_reply"],
             retry=CONTRAST_EDIT_RETRY.format(failures=json.dumps(failures, ensure_ascii=False, indent=2))
@@ -247,7 +252,9 @@ async def execute_contrast_case(
             attempt, case_id, provenance,
             target_check_ids=target_check_ids,
         )
+        unverified.update(judge_decision=None, request_satisfied=None)
         message = f"{type(exc).__name__}: {exc}"
+        evidence.stamp_case(task, unverified, replay_verified=not bool(failure))
         if not isinstance(exc, (ValueError, AssertionError, ModelOutputError)):
             # An unexpected error is a host bug: say where it was raised
             frame = traceback.extract_tb(exc.__traceback__)[-1]
@@ -260,13 +267,17 @@ async def execute_contrast_case(
         attempt, case_id, provenance,
         target_check_ids=target_check_ids,
     )
+    evidence.stamp_case(task, case, replay_verified=True)
     if case["request_satisfied"] is True and case["judge_decision"] is False:
         # A valid route rejected by frozen checks is contract evidence, not a realized mistake.
         # Keep its actual failures as targets so case-local validation cannot hide the conflict.
         case["target_check_ids"] = sorted(
             check_id for check_id, passed in case["check_results"].items() if passed is False
         )
-    validate_contrast_labels(case, {check.id for check in task.spec.checks})
+    try:
+        validate_contrast_labels(case, {check.id for check in task.spec.checks})
+    except ValueError as exc:
+        raise ContrastCaseError(str(exc), case) from exc
     case["executor"] = "edit" if edit is not None else "rollout"
     return case
 
@@ -280,6 +291,8 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
     is recorded, never repaired; a complete route rejected by frozen checks remains contract evidence.
     """
     task.construction["input_identity"] = evidence.input_identity(gen, context, task)
+    inherited = deepcopy(task.construction.get("cases") or [])
+    evidence.retain_repair_bank(task)
     for key in ("cases", "failed_case", "contrast_repairs", "edit_rejections", "env_refused_checks",
                 "variation_rejections"):
         task.construction.pop(key, None)
@@ -368,6 +381,8 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
 
     async def edit_round(sub_id: str, redo: Optional[dict]) -> list:
         try:
+            # Publish already captured cases for planning; final retention below is unchanged.
+            task.construction["cases"] = evidence.merge_repair_cases([*inherited, *cases])
             edits = await plan_edits(gen, context, task, reference_case, sub_id=sub_id, failures=redo)
         except ModelOutputError as exc:
             gen.logger.logger.warning("⚠️ Contrast plan edits unusable: %s", exc)
@@ -410,4 +425,5 @@ async def build_contrast_cases(gen, context: QueryGenContext, task: Task) -> Non
                 cases.remove(case)
     finally:
         # Admitted cases stay visible for diagnosis even when the packet is incomplete
-        task.construction["cases"] = cases
+        task.construction["cases"] = evidence.merge_repair_cases([*inherited, *cases])
+        evidence.retain_repair_bank(task)

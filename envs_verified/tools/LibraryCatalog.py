@@ -3258,6 +3258,14 @@ class LibraryCatalog:
             copy_number = item.get("copy_number", 1)
             copy_note = item.get("copy_note", "")
             lending = item.get("lending_terms", "library_use_only")
+            # The declared holdings schema is List[Dict[str, str]], so a copy number
+            # arrives as text. A positive decimal integer written as a decimal string
+            # is stored as that integer; zero, negative and non-numeric values are
+            # still refused below.
+            if isinstance(copy_number, str):
+                text = copy_number.strip()
+                if re.fullmatch(r"[0-9]+", text):
+                    copy_number = int(text)
             if not isinstance(call_number, str) or not isinstance(copy_note, str):
                 return None, _err(
                     "invalid_parameter_type",
@@ -3400,7 +3408,8 @@ class LibraryCatalog:
             creators_as_printed: Objects {order, name_as_printed, relator_term}.
             held_by_library: Whether the library holds this printing; defaults to true.
             holdings: Objects {call_number, location_code, copy_number, copy_note,
-                lending_terms}.
+                lending_terms}; copy_number is a positive integer, supplied either as
+                a number or as a decimal string such as "1".
 
         Returns:
             The new edition in get_edition shape with status active, revision_number 0
@@ -3604,7 +3613,9 @@ class LibraryCatalog:
                 name_as_printed, relator_term}.
             held_by_library: Replacement held flag.
             holdings: Replacement holdings, each {call_number, location_code,
-                copy_number, copy_note, lending_terms}.
+                copy_number, copy_note, lending_terms}; copy_number is a positive
+                integer, supplied either as a number or as a decimal string such as
+                "1".
             reinstate: True to reinstate a withdrawn edition; defaults to false.
             note: Free-text explanation stored in the revision.
 

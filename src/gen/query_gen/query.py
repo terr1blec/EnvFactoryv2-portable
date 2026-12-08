@@ -17,6 +17,11 @@ class Event:
     description: str = ""
     scheduled_at: str = ""
     situation: str = "" # Private author account of the phase's complications and undone work
+    public_input: str = "" # Literal input delivered in the next user request, not an already-applied state change
+
+    def __post_init__(self):
+        if not isinstance(self.public_input, str) or (self.public_input and not self.public_input.strip()):
+            raise ValueError("Event.public_input must be empty or non-blank public text.")
 
 
 @dataclass
@@ -96,6 +101,7 @@ class Judge:
     # Whole-request verdict beside the per-check labels; None when not asked
     request_satisfied: Optional[bool] = None
     request_gap: Dict[str, str] = field(default_factory=dict) # {quote, problem} when checks all pass but the request does not
+    semantic_resolution: dict = field(default_factory=dict) # Optional named correction; host authenticates immutable evidence
 
     # Agent-as-Judge
     trajectory: List[Message] = field(default_factory=list)
@@ -165,7 +171,7 @@ class Turn:
         return self.tasks[-1] if self.tasks else None
 
 
-ADDED_FIELDS = {"request_satisfied", "request_gap"} # Judge fields older checkpoints lack; defaults apply
+ADDED_FIELDS = {"request_satisfied", "request_gap", "semantic_resolution", "public_input"} # Older checkpoints use defaults
 
 
 def _checkpoint_values(data: dict, model, *, nested: set[str] = frozenset()) -> dict:

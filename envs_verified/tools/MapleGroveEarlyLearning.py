@@ -2012,9 +2012,11 @@ class MapleGroveEarlyLearning:
 
         CREATE_OR_UPDATE creates a DRAFT when application_id is omitted or unknown, edits the
         current draft in place, or opens a new draft version correcting a SUBMITTED current version.
-        provider_legal_name and provider_site_id cannot change on an existing application_id; a new
-        legal applicant needs a new application_id and a WITHDRAWN version of the old one. A
-        WITHDRAWN current version is terminal. DISCARD deletes the current DRAFT only.
+        provider_legal_name and provider_site_id cannot change on an existing application_id: a new
+        legal applicant needs a new application_id, and the old application is retired by DISCARDing
+        its unsent draft when nothing was ever sent, plus exporting a WITHDRAWN version of it when a
+        version was already sent. A WITHDRAWN current version is terminal. DISCARD deletes the
+        current DRAFT only.
 
         Args:
             action: CREATE_OR_UPDATE or DISCARD.
@@ -2110,9 +2112,30 @@ class MapleGroveEarlyLearning:
             and "provider_legal_name" in supplied
             and supplied["provider_legal_name"] != base.provider_legal_name
         ):
+            # The recovery depends on what was already sent, not only on the current version's draft
+            # flag: a correction draft can be current over an application version that was sent.
+            sent_rows = [
+                rec
+                for rec in self.config.license_applications.values()
+                if rec.application_id == app_key and not rec.draft
+            ]
+            sent_open = any(rec.application_status == "SUBMITTED" for rec in sent_rows)
+            if not sent_rows or (base.draft and not sent_open):
+                raise _Refusal(
+                    f"provider_legal_name cannot change on application {app_key}; create a new "
+                    f"application_id under the correct legal name and DISCARD this unsent draft.",
+                    "provider_legal_name",
+                )
+            if base.draft:
+                raise _Refusal(
+                    f"provider_legal_name cannot change on application {app_key}; create a new "
+                    f"application_id under the correct legal name, DISCARD this unsent correction draft "
+                    f"and export a WITHDRAWN version of the already-sent one.",
+                    "provider_legal_name",
+                )
             raise _Refusal(
-                f"provider_legal_name cannot change on application {app_key}; create a new application_id and "
-                f"export a WITHDRAWN version of this one.",
+                f"provider_legal_name cannot change on application {app_key}; create a new application_id "
+                f"under the correct legal name and export a WITHDRAWN version of the already-sent one.",
                 "provider_legal_name",
             )
 

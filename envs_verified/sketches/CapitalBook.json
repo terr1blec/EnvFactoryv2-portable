@@ -1,0 +1,1708 @@
+{
+  "name": "CapitalBook",
+  "description": "CapitalBook is the Tidewater Investment Club treasurer's capital-account desk. It mirrors settled PortfolioBook statements, marks held instruments from MarketFeed closes or FundDesk NAVs, computes dated USD unit value from the club's unit register, and issues numbered member statements that supersede earlier ones.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "MirroredPortfolioStatement",
+      "role": "Local supersedable copy of one PortfolioBook dated statement; supplies the cash, positions and case references a valuation and its member statements must cite.",
+      "visibility": "direct",
+      "lifecycle": "Created by mirror_portfolio_statement from a PortfolioBook statement with a settlement_ref; read through list_mirrored_statements; replaced by supersede_portfolio_statement_mirror when PortfolioBook corrects it. At opening there is no live mirror; the 30 June statements are prior-quarter outputs and are not mirrors. A superseded mirror remains readable.",
+      "fields": [
+        {
+          "name": "mirror_ref",
+          "type": "string",
+          "description": "Simulator-local identifier MIR-YYYY-NNNN."
+        },
+        {
+          "name": "portfolio_statement_ref",
+          "type": "string",
+          "description": "Peer PortfolioBook statement reference cited by member statements."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "Valuation date in ISO YYYY-MM-DD; not later than the date part of current_time."
+        },
+        {
+          "name": "closing_cash_usd",
+          "type": "number",
+          "description": "USD cash copied from PortfolioBook; never recalculated by CapitalBook."
+        },
+        {
+          "name": "positions",
+          "type": "array",
+          "description": "Array of {symbol, quote_currency, asset_class, settled_quantity} copied exactly; symbols are unique and settled_quantity is non-negative."
+        },
+        {
+          "name": "instruction_ref",
+          "type": "string",
+          "description": "Peer instruction reference or null when not supplied."
+        },
+        {
+          "name": "approval_ref",
+          "type": "string",
+          "description": "Peer approval reference or null when not supplied."
+        },
+        {
+          "name": "order_ref",
+          "type": "string",
+          "description": "Peer market order reference or null for a fund case."
+        },
+        {
+          "name": "execution_ref",
+          "type": "string",
+          "description": "Peer execution reference or null for a fund case."
+        },
+        {
+          "name": "fund_transaction_ref",
+          "type": "string",
+          "description": "Peer FundDesk transaction reference or null for a market case."
+        },
+        {
+          "name": "nav_ref",
+          "type": "string",
+          "description": "Peer FundDesk NAV reference or null for a market case."
+        },
+        {
+          "name": "settlement_ref",
+          "type": "string",
+          "description": "Peer settlement reference; required for every mirror."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "live or superseded."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason code when superseded; null while live."
+        },
+        {
+          "name": "supersedes_mirror_ref",
+          "type": "string",
+          "description": "Previous mirror replaced by this one; null for the first mirror."
+        },
+        {
+          "name": "superseded_by_mirror_ref",
+          "type": "string",
+          "description": "Replacement mirror reference; null while live."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "current_time timestamp when the mirror was recorded."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "current_time timestamp when superseded; null while live."
+        }
+      ]
+    },
+    {
+      "name": "ValuationMark",
+      "role": "One dated price observation the treasurer relies on for one held instrument in one mirror; supplies the price and source reference behind a valuation.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_valuation_mark for a live mirror position; read through list_valuation_marks; corrected by correct_mark, which marks the old mark corrected and creates a live replacement, or retracted by retract_mark, which leaves no live mark. A mark is usable only while live and tied to a live mirror; corrected and retracted marks remain readable.",
+      "fields": [
+        {
+          "name": "mark_ref",
+          "type": "string",
+          "description": "Simulator-local identifier MRK-YYYY-NNNN."
+        },
+        {
+          "name": "statement_mirror_ref",
+          "type": "string",
+          "description": "MirroredPortfolioStatement this mark supports."
+        },
+        {
+          "name": "symbol",
+          "type": "string",
+          "description": "Held instrument or fund symbol exactly as mirrored."
+        },
+        {
+          "name": "quote_currency",
+          "type": "string",
+          "description": "ISO currency of the position; USD only in this build."
+        },
+        {
+          "name": "asset_class",
+          "type": "string",
+          "description": "Asset class copied from the mirror position."
+        },
+        {
+          "name": "mark_kind",
+          "type": "string",
+          "description": "MARKET_CLOSE or FUND_NAV."
+        },
+        {
+          "name": "source_ref",
+          "type": "string",
+          "description": "MarketFeed series_ref for MARKET_CLOSE or FundDesk nav_ref for FUND_NAV."
+        },
+        {
+          "name": "price_date",
+          "type": "string",
+          "description": "Bar date or NAV date in ISO YYYY-MM-DD."
+        },
+        {
+          "name": "price",
+          "type": "number",
+          "description": "Close price in the quote currency or NAV per fund unit."
+        },
+        {
+          "name": "price_currency",
+          "type": "string",
+          "description": "Currency of price; USD only in this build."
+        },
+        {
+          "name": "price_in_usd",
+          "type": "number",
+          "description": "USD value used in valuation; equals price because only USD marks are accepted."
+        },
+        {
+          "name": "conversion_rate",
+          "type": "number",
+          "description": "Always null; no documented FX conversion is seeded."
+        },
+        {
+          "name": "conversion_note",
+          "type": "string",
+          "description": "Always null; no documented FX conversion is seeded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "live, corrected or retracted."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Correction or retraction reason code; null while live."
+        },
+        {
+          "name": "replaces_mark_ref",
+          "type": "string",
+          "description": "Old mark replaced by this live mark; null for an original mark."
+        },
+        {
+          "name": "corrected_by_mark_ref",
+          "type": "string",
+          "description": "Replacement mark reference when corrected; null otherwise."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "current_time timestamp when the mark was recorded."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "current_time timestamp of correction or retraction; null while live."
+        }
+      ]
+    },
+    {
+      "name": "CapitalValuation",
+      "role": "Dated valuation build for one live mirror; computes gross club assets and USD unit value from mirrored cash, marked holdings and the unit register, and is the only source for issuing member statements.",
+      "visibility": "direct",
+      "lifecycle": "Created by build_valuation after preview_valuation shows no blockers; read through list_capital_valuations; discarded by discard_capital_valuation before issue; becomes issued by issue_member_statements; superseded by mirror or mark correction or a later restatement path. Superseded and discarded valuations remain readable.",
+      "fields": [
+        {
+          "name": "valuation_ref",
+          "type": "string",
+          "description": "Simulator-local identifier VAL-YYYY-NNNN."
+        },
+        {
+          "name": "statement_mirror_ref",
+          "type": "string",
+          "description": "Live mirror used for cash, positions and case references."
+        },
+        {
+          "name": "valuation_date",
+          "type": "string",
+          "description": "Equal to the mirror statement_date."
+        },
+        {
+          "name": "mark_refs",
+          "type": "array",
+          "description": "Mark references used, one live mark per position."
+        },
+        {
+          "name": "closing_cash_usd",
+          "type": "number",
+          "description": "Cash copied from the live mirror."
+        },
+        {
+          "name": "total_market_value_usd",
+          "type": "number",
+          "description": "Sum of rounded position market values in USD."
+        },
+        {
+          "name": "gross_asset_value_usd",
+          "type": "number",
+          "description": "closing_cash_usd plus total_market_value_usd."
+        },
+        {
+          "name": "club_units_outstanding",
+          "type": "number",
+          "description": "Unit-register total used as the denominator; 6 dp."
+        },
+        {
+          "name": "unit_value_usd",
+          "type": "number",
+          "description": "Displayed gross_asset_value_usd divided by club_units_outstanding, rounded to 4 dp USD; allocation retains full precision."
+        },
+        {
+          "name": "rounding_residual_usd",
+          "type": "number",
+          "description": "gross_asset_value_usd minus the sum of rounded member values; disclosed, never silently absorbed."
+        },
+        {
+          "name": "pricing_remark",
+          "type": "string",
+          "description": "using prices from market close for YYYY-MM-DD when any market mark price_date precedes valuation_date; null when no prior-close remark applies."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "built, issued, superseded or discarded."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason code for supersession or discard; null otherwise."
+        },
+        {
+          "name": "superseded_by_valuation_ref",
+          "type": "string",
+          "description": "Later valuation reference when replaced; null otherwise."
+        },
+        {
+          "name": "built_at",
+          "type": "string",
+          "description": "current_time timestamp when built."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "current_time timestamp when statements were issued; null before issue."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "current_time timestamp when superseded; null otherwise."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "current_time timestamp when discarded; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ClubUnitRegister",
+      "role": "Read-only club-level capital unit total at the 2026-06-30 close; denominator for unit value and reconciliation check for issuance.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the opening 2026-06-30 register; read by get_unit_register; never changed by CapitalBook.",
+      "fields": [
+        {
+          "name": "as_of_date",
+          "type": "string",
+          "description": "2026-06-30."
+        },
+        {
+          "name": "total_units_outstanding",
+          "type": "number",
+          "description": "Sum of member units; 6 dp."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "USD."
+        }
+      ]
+    },
+    {
+      "name": "MemberUnitBalance",
+      "role": "Read-only per-member units and standing at the 2026-06-30 close; determines each member's statement value.",
+      "visibility": "direct",
+      "lifecycle": "Ships with the opening register; read by get_unit_register; never changed by CapitalBook.",
+      "fields": [
+        {
+          "name": "member_ref",
+          "type": "string",
+          "description": "Stable club member reference."
+        },
+        {
+          "name": "member_name",
+          "type": "string",
+          "description": "Member display name."
+        },
+        {
+          "name": "units_held",
+          "type": "number",
+          "description": "Units held at the 2026-06-30 close; 6 dp."
+        },
+        {
+          "name": "units_as_of_date",
+          "type": "string",
+          "description": "2026-06-30."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "current or former."
+        }
+      ]
+    },
+    {
+      "name": "MemberStatement",
+      "role": "Numbered immutable per-member output of a valuation; the member's readable capital-account result and the statement chain that supersedes or withdraws earlier numbers.",
+      "visibility": "direct",
+      "lifecycle": "At opening there is one issued 2026-06-30 statement per register member and no July statement. Created only by issue_member_statements from a built valuation; read by get_member_statement and list_member_statements; earlier statements become superseded when a later issue runs or when their valuation is invalidated; withdraw_member_statement can withdraw an issued statement. Statement content is never edited.",
+      "fields": [
+        {
+          "name": "statement_no",
+          "type": "string",
+          "description": "MS-YYYY-NNNN; globally sequential and never reused."
+        },
+        {
+          "name": "member_ref",
+          "type": "string",
+          "description": "Member entitled to this statement."
+        },
+        {
+          "name": "member_name",
+          "type": "string",
+          "description": "Member display name copied from the register."
+        },
+        {
+          "name": "valuation_ref",
+          "type": "string",
+          "description": "CapitalValuation used to issue the statement."
+        },
+        {
+          "name": "statement_date",
+          "type": "string",
+          "description": "Equal to the valuation date."
+        },
+        {
+          "name": "portfolio_statement_ref",
+          "type": "string",
+          "description": "Mirrored PortfolioBook statement reference."
+        },
+        {
+          "name": "settlement_ref",
+          "type": "string",
+          "description": "Settlement reference copied from the mirror; supports fund-path citation."
+        },
+        {
+          "name": "units_held",
+          "type": "number",
+          "description": "Member units at the valuation date; 6 dp."
+        },
+        {
+          "name": "unit_value_usd",
+          "type": "number",
+          "description": "Displayed club unit value; 4 dp USD, not the intermediate allocation precision."
+        },
+        {
+          "name": "member_value_usd",
+          "type": "number",
+          "description": "Gross assets times member units divided by total units, rounded only to final 2 dp USD."
+        },
+        {
+          "name": "mark_refs",
+          "type": "array",
+          "description": "Mark references cited by the statement."
+        },
+        {
+          "name": "pricing_remark",
+          "type": "string",
+          "description": "Valuation pricing remark copied from the valuation; null when no prior-close remark applies."
+        },
+        {
+          "name": "supersedes_statement_no",
+          "type": "string",
+          "description": "Earlier statement number replaced by this one; null when none."
+        },
+        {
+          "name": "superseded_by_statement_no",
+          "type": "string",
+          "description": "Later statement number that replaced this one; null while current or withdrawn."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "issued, superseded or withdrawn."
+        },
+        {
+          "name": "status_reason",
+          "type": "string",
+          "description": "Reason code for supersession or withdrawal; null while issued."
+        },
+        {
+          "name": "issued_at",
+          "type": "string",
+          "description": "current_time timestamp when issued."
+        },
+        {
+          "name": "issued_by",
+          "type": "string",
+          "description": "Fixed value club_treasurer."
+        },
+        {
+          "name": "superseded_at",
+          "type": "string",
+          "description": "current_time timestamp when superseded; null otherwise."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "current_time timestamp when withdrawn; null otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "build_valuation",
+      "goal": "Commit a dated valuation from a live mirror, one live mark per position and the unit register, producing the record from which member statements are issued.",
+      "behavior": "Runs preview_valuation checks; any blocker makes the call refuse with error code valuation_blocked and stores nothing. Refuses if the same mirror already has a valuation with status built or issued; discard the built one or let a mirror or mark correction supersede it. Creates valuation_ref VAL-YYYY-NNNN, status built, valuation_date equal to mirror.statement_date, the live mark_refs, cash, total market value, gross asset value, units, 4-dp unit value, residual, pricing_remark and built_at=current_time. Returns the full valuation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live mirrored statement to value.",
+          "name": "mirror_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valuation_ref": "VAL-2026-0001",
+            "statement_mirror_ref": "MIR-2026-0001",
+            "valuation_date": "2026-07-20",
+            "mark_refs": [
+              "MRK-2026-0001"
+            ],
+            "closing_cash_usd": 45000.0,
+            "total_market_value_usd": 16250.0,
+            "gross_asset_value_usd": 61250.0,
+            "club_units_outstanding": 5000.0,
+            "unit_value_usd": 12.25,
+            "rounding_residual_usd": 0.0,
+            "pricing_remark": "using prices from market close for 2026-07-17",
+            "status": "built",
+            "status_reason": null,
+            "superseded_by_valuation_ref": null,
+            "built_at": "2026-07-20T14:15:00+00:00",
+            "issued_at": null,
+            "superseded_at": null,
+            "discarded_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_mark",
+      "goal": "Replace a live mark with a corrected live mark and invalidate every valuation and statement that cited the old mark, keeping the old mark readable.",
+      "behavior": "Requires mark_ref to identify a live mark. For MARKET_CLOSE, reason_code is mark_miskeyed, wrong_bar_date or source_corrected; quote_currency must match the position and be USD; price_date must be on or before the mirror statement_date. For FUND_NAV, reason_code is nav_restated or mark_miskeyed; quote_currency must be USD; price_date must equal the mirror statement_date. The replacement keeps the same mirror, symbol and mark_kind; source_ref and price must be positive. Marks the old mark corrected with status_reason=reason_code and corrected_by_mark_ref=new; creates a new live mark with replaces_mark_ref=old. Every valuation citing the old mark with status built or issued becomes superseded with reason mark_corrected for a market mark or nav_restated for a fund mark; its non-withdrawn statements become superseded with the same reason. Returns the new mark, corrected_mark_ref, invalidated_valuation_refs and superseded_statement_nos.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live mark to correct.",
+          "name": "mark_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement MarketFeed series_ref or FundDesk nav_ref.",
+          "name": "source_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement bar date or exact NAV date in YYYY-MM-DD.",
+          "name": "price_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Replacement price or NAV per unit; positive.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Replacement ISO currency; must match the position and be USD.",
+          "name": "quote_currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MARKET_CLOSE: mark_miskeyed, wrong_bar_date or source_corrected.",
+          "enum": [
+            "mark_miskeyed",
+            "wrong_bar_date",
+            "source_corrected",
+            "nav_restated"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mark": {
+              "mark_ref": "MRK-2026-0002",
+              "statement_mirror_ref": "MIR-2026-0001",
+              "symbol": "BTCUSD",
+              "mark_kind": "MARKET_CLOSE",
+              "source_ref": "MF-SERIES-BTCUSD-2026",
+              "price_date": "2026-07-17",
+              "price": 65100.0,
+              "price_in_usd": 65100.0,
+              "status": "live",
+              "replaces_mark_ref": "MRK-2026-0001",
+              "recorded_at": "2026-07-20T14:18:00+00:00"
+            },
+            "corrected_mark_ref": "MRK-2026-0001",
+            "invalidated_valuation_refs": [
+              "VAL-2026-0001"
+            ],
+            "superseded_statement_nos": [
+              "MS-2026-0008",
+              "MS-2026-0009"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_capital_valuation",
+      "goal": "Retire a built but never-issued valuation so a known-wrong total cannot be used to issue statements.",
+      "behavior": "Requires valuation_ref with status built. Refuses if status issued, superseded or discarded. Sets status discarded, status_reason discarded_before_issue and discarded_at=current_time; no effect on mirror, marks or statements. Returns the valuation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Built valuation to discard.",
+          "name": "valuation_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valuation_ref": "VAL-2026-0001",
+            "statement_mirror_ref": "MIR-2026-0001",
+            "valuation_date": "2026-07-20",
+            "status": "discarded",
+            "status_reason": "discarded_before_issue",
+            "discarded_at": "2026-07-20T14:16:00+00:00"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_member_statement",
+      "goal": "Read one numbered member statement, including superseded or withdrawn history, without exposing other members' balances.",
+      "behavior": "Requires statement_no. Returns the full statement for that number, including member_ref, units_held, unit_value_usd, member_value_usd, mark_refs, portfolio_statement_ref, settlement_ref, status chain fields and timestamps. Refuses an unknown statement_no. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Statement number such as MS-2026-0008.",
+          "name": "statement_no",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_no": "MS-2026-0008",
+            "member_ref": "MBR-001",
+            "member_name": "Alice Doe",
+            "valuation_ref": "VAL-2026-0001",
+            "statement_date": "2026-07-20",
+            "portfolio_statement_ref": "PB-STMT-2026-07-20-001",
+            "settlement_ref": "SET-2026-0011",
+            "units_held": 1000.0,
+            "unit_value_usd": 12.25,
+            "member_value_usd": 12250.0,
+            "mark_refs": [
+              "MRK-2026-0001"
+            ],
+            "pricing_remark": "using prices from market close for 2026-07-17",
+            "supersedes_statement_no": "MS-2026-0001",
+            "superseded_by_statement_no": null,
+            "status": "issued",
+            "status_reason": null,
+            "issued_at": "2026-07-20T14:20:00+00:00",
+            "issued_by": "club_treasurer",
+            "superseded_at": null,
+            "withdrawn_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Read CapitalBook's fixed club constants and closed catalogs for statuses, mark kinds, reason codes, precision and rounding tolerance.",
+      "behavior": "Returns the Tidewater club constants and the closed sets used by the tools. Pure read.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "club_name": "Tidewater Investment Club",
+            "valuation_currency": "USD",
+            "timezone": "America/New_York",
+            "initial_unit_value_usd": 10.0,
+            "quarter_ends": [
+              "2026-06-30",
+              "2026-09-30"
+            ],
+            "fund_symbol": "TICBX",
+            "mark_kinds": [
+              "MARKET_CLOSE",
+              "FUND_NAV"
+            ],
+            "mirror_statuses": [
+              "live",
+              "superseded"
+            ],
+            "mark_statuses": [
+              "live",
+              "corrected",
+              "retracted"
+            ],
+            "valuation_statuses": [
+              "built",
+              "issued",
+              "superseded",
+              "discarded"
+            ],
+            "statement_statuses": [
+              "issued",
+              "superseded",
+              "withdrawn"
+            ],
+            "unit_precision": 6,
+            "unit_value_precision": 4,
+            "member_value_precision": 2,
+            "rounding_tolerance_per_statement_usd": 0.01,
+            "reason_codes": [
+              "mirror_superseded",
+              "mark_corrected",
+              "mark_retracted_series",
+              "nav_restated",
+              "nav_withdrawn",
+              "statement_corrected",
+              "wrong_member_units",
+              "wrong_valuation_date",
+              "discarded_before_issue"
+            ],
+            "mark_reason_codes": [
+              "mark_miskeyed",
+              "wrong_bar_date",
+              "source_corrected",
+              "wrong_instrument",
+              "wrong_quote_currency",
+              "mark_retracted_series",
+              "nav_withdrawn",
+              "nav_restated"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_unit_register",
+      "goal": "Read the club's 2026-06-30 capital-unit total and each member's units and standing, the read-only inputs to unit value and statement allocation.",
+      "behavior": "Returns as_of_date, total_units_outstanding and all member balances. Never changes. Pure read.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "as_of_date": "2026-06-30",
+            "total_units_outstanding": 5000.0,
+            "currency": "USD",
+            "members": [
+              {
+                "member_ref": "MBR-001",
+                "member_name": "Alice Doe",
+                "units_held": 1000.0,
+                "units_as_of_date": "2026-06-30",
+                "standing": "current"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "issue_member_statements",
+      "goal": "Issue one numbered immutable statement per register member with positive units from a built valuation, superseding each member's current statement chain tip.",
+      "behavior": "Requires valuation_ref with status built, live mirror, all cited marks live, valuation_date not future, and register total equal to the valuation's club_units_outstanding. Computes member_value_usd as round(gross_asset_value_usd times units_held divided by club_units_outstanding, 2), retaining full precision until the final amount for every register member with units_held greater than zero; refuses if none, if the sum differs from gross by more than 0.01 times member count, or if the register changed. Assigns new global statement_no MS-YYYY-NNNN in ascending member_ref order, citing valuation date, portfolio_statement_ref, settlement_ref, mark_refs and pricing_remark. For each member, the new statement's supersedes_statement_no is the latest issued or superseded chain tip with no superseded_by_statement_no; that tip becomes superseded if issued, with reason statement_corrected and superseded_by_statement_no=new, and its superseded_at=current_time. Withdrawn statements are not revived or relinked. Sets the valuation status issued and issued_at=current_time. Returns the valuation_ref and full issued statements. A built valuation whose stored residual or displayed unit value differs from the current allocation calculation is refused with valuation_math_changed; discard it and rebuild, never overwrite historical amounts.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Built valuation from which to issue all member statements.",
+          "name": "valuation_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "valuation_ref": "VAL-2026-0001",
+            "statements": [
+              {
+                "statement_no": "MS-2026-0008",
+                "member_ref": "MBR-001",
+                "member_name": "Alice Doe",
+                "valuation_ref": "VAL-2026-0001",
+                "statement_date": "2026-07-20",
+                "portfolio_statement_ref": "PB-STMT-2026-07-20-001",
+                "settlement_ref": "SET-2026-0011",
+                "units_held": 1000.0,
+                "unit_value_usd": 12.25,
+                "member_value_usd": 12250.0,
+                "mark_refs": [
+                  "MRK-2026-0001"
+                ],
+                "pricing_remark": "using prices from market close for 2026-07-17",
+                "supersedes_statement_no": "MS-2026-0001",
+                "superseded_by_statement_no": null,
+                "status": "issued",
+                "status_reason": null,
+                "issued_at": "2026-07-20T14:20:00+00:00",
+                "issued_by": "club_treasurer",
+                "superseded_at": null,
+                "withdrawn_at": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_capital_valuations",
+      "goal": "Discover and read valuations by reference, mirror, date or status, including superseded and discarded builds.",
+      "behavior": "Returns full valuation records sorted valuation_date descending then valuation_ref descending. Filters combine with AND; unknown values yield an empty page. limit defaults to 50 and accepts 1-200; offset defaults to 0. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact valuation reference filter.",
+          "nullable": true,
+          "name": "valuation_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mirror reference filter.",
+          "nullable": true,
+          "name": "mirror_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact valuation date filter in YYYY-MM-DD.",
+          "nullable": true,
+          "name": "valuation_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "built, issued, superseded or discarded.",
+          "enum": [
+            "built",
+            "issued",
+            "superseded",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "valuation_ref": "VAL-2026-0001",
+                "statement_mirror_ref": "MIR-2026-0001",
+                "valuation_date": "2026-07-20",
+                "mark_refs": [
+                  "MRK-2026-0001"
+                ],
+                "closing_cash_usd": 45000.0,
+                "total_market_value_usd": 16250.0,
+                "gross_asset_value_usd": 61250.0,
+                "club_units_outstanding": 5000.0,
+                "unit_value_usd": 12.25,
+                "rounding_residual_usd": 0.0,
+                "pricing_remark": "using prices from market close for 2026-07-17",
+                "status": "built",
+                "built_at": "2026-07-20T14:15:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_member_statements",
+      "goal": "Discover and read member statements by member, date, valuation or status to recover a number and show the superseded chain.",
+      "behavior": "Returns full statements sorted statement_no descending. Filters combine with AND; unknown values yield an empty page. limit defaults to 50 and accepts 1-200; offset defaults to 0. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Member reference filter.",
+          "nullable": true,
+          "name": "member_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact statement date filter in YYYY-MM-DD.",
+          "nullable": true,
+          "name": "statement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Valuation reference filter.",
+          "nullable": true,
+          "name": "valuation_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "issued, superseded or withdrawn.",
+          "enum": [
+            "issued",
+            "superseded",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "statement_no": "MS-2026-0008",
+                "member_ref": "MBR-001",
+                "member_name": "Alice Doe",
+                "valuation_ref": "VAL-2026-0001",
+                "statement_date": "2026-07-20",
+                "units_held": 1000.0,
+                "unit_value_usd": 12.25,
+                "member_value_usd": 12250.0,
+                "mark_refs": [
+                  "MRK-2026-0001"
+                ],
+                "status": "issued",
+                "supersedes_statement_no": "MS-2026-0001",
+                "superseded_by_statement_no": null,
+                "issued_at": "2026-07-20T14:20:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_mirrored_statements",
+      "goal": "Discover and read mirrored PortfolioBook statements by reference, peer statement, date or status, including superseded history.",
+      "behavior": "Returns full mirror records sorted statement_date descending then mirror_ref descending. Filters combine with AND; unknown filter values yield an empty page. limit defaults to 50 and accepts 1-200; offset defaults to 0. Pure read; no state is changed.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact mirror reference filter.",
+          "nullable": true,
+          "name": "mirror_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact peer statement reference filter.",
+          "nullable": true,
+          "name": "portfolio_statement_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact statement date filter in YYYY-MM-DD.",
+          "nullable": true,
+          "name": "statement_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "live or superseded.",
+          "enum": [
+            "live",
+            "superseded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "mirror_ref": "MIR-2026-0001",
+                "portfolio_statement_ref": "PB-STMT-2026-07-20-001",
+                "statement_date": "2026-07-20",
+                "closing_cash_usd": 45000.0,
+                "positions": [
+                  {
+                    "symbol": "BTCUSD",
+                    "quote_currency": "USD",
+                    "asset_class": "DIGITAL_ASSET",
+                    "settled_quantity": 0.25
+                  }
+                ],
+                "settlement_ref": "SET-2026-0011",
+                "status": "live",
+                "recorded_at": "2026-07-20T14:05:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_valuation_marks",
+      "goal": "Discover and read marks by reference, mirror, symbol or status, including corrected and retracted history.",
+      "behavior": "Returns full mark records sorted recorded_at descending then mark_ref descending. Filters combine with AND; unknown values yield an empty page. limit defaults to 50 and accepts 1-200; offset defaults to 0. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact mark reference filter.",
+          "nullable": true,
+          "name": "mark_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Mirror reference filter.",
+          "nullable": true,
+          "name": "mirror_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Instrument or fund symbol filter.",
+          "nullable": true,
+          "name": "symbol",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "live, corrected or retracted.",
+          "enum": [
+            "live",
+            "corrected",
+            "retracted",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1-200. Defaults to 50.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Zero-based row offset. Defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "mark_ref": "MRK-2026-0001",
+                "statement_mirror_ref": "MIR-2026-0001",
+                "symbol": "BTCUSD",
+                "mark_kind": "MARKET_CLOSE",
+                "source_ref": "MF-SERIES-BTCUSD-2026",
+                "price_date": "2026-07-17",
+                "price_in_usd": 65000.0,
+                "status": "live",
+                "recorded_at": "2026-07-20T14:10:00+00:00"
+              }
+            ],
+            "total": 1,
+            "limit": 50,
+            "offset": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "mirror_portfolio_statement",
+      "goal": "Record the treasurer's local copy of a PortfolioBook dated statement so marks, valuations and member statements can cite its cash, positions and settlement linkage.",
+      "behavior": "Requires a non-empty portfolio_statement_ref, a statement_date not later than the date part of current_time, a non-negative closing_cash_usd, and a settlement_ref; positions may be empty, but each item needs symbol, quote_currency, asset_class and non-negative settled_quantity, with no duplicate symbols. If execution_ref is present, fund_transaction_ref and nav_ref must be absent; if fund_transaction_ref is present, nav_ref is required and order_ref and execution_ref must be absent. Refuses a second live mirror for the same statement_date or same portfolio_statement_ref; use supersede_portfolio_statement_mirror. Creates a live mirror_ref MIR-YYYY-NNNN with recorded_at=current_time and returns the full mirror; invalid input stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Peer PortfolioBook statement reference the member statements will cite; non-blank.",
+          "name": "portfolio_statement_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Statement/valuation date in YYYY-MM-DD; not after today.",
+          "name": "statement_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Mirrored USD cash; non-negative.",
+          "name": "closing_cash_usd",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "List of {symbol, quote_currency, asset_class, settled_quantity}; symbols unique, settled_quantity non-negative. May be empty.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "positions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer settlement reference; required for every mirror.",
+          "name": "settlement_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer instruction reference, when the statement carries it.",
+          "nullable": true,
+          "name": "instruction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer approval reference, when carried.",
+          "nullable": true,
+          "name": "approval_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer market order reference; absent for a fund case.",
+          "nullable": true,
+          "name": "order_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer execution reference; absent for a fund case.",
+          "nullable": true,
+          "name": "execution_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer FundDesk transaction reference; absent for a market case.",
+          "nullable": true,
+          "name": "fund_transaction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer FundDesk NAV reference; required with fund_transaction_ref.",
+          "nullable": true,
+          "name": "nav_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror_ref": "MIR-2026-0001",
+            "portfolio_statement_ref": "PB-STMT-2026-07-20-001",
+            "statement_date": "2026-07-20",
+            "closing_cash_usd": 45000.0,
+            "positions": [
+              {
+                "symbol": "BTCUSD",
+                "quote_currency": "USD",
+                "asset_class": "DIGITAL_ASSET",
+                "settled_quantity": 0.25
+              }
+            ],
+            "instruction_ref": "INS-2026-0007",
+            "approval_ref": "APR-2026-0007",
+            "order_ref": "ORD-2026-0011",
+            "execution_ref": "EXE-2026-0011",
+            "fund_transaction_ref": null,
+            "nav_ref": null,
+            "settlement_ref": "SET-2026-0011",
+            "status": "live",
+            "status_reason": null,
+            "supersedes_mirror_ref": null,
+            "superseded_by_mirror_ref": null,
+            "recorded_at": "2026-07-20T14:05:00+00:00",
+            "superseded_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "live_mirror_exists",
+              "message": "A live mirror already exists for statement date 2026-07-20; use supersede_portfolio_statement_mirror.",
+              "field": "statement_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "preview_valuation",
+      "goal": "Compute a non-persistent dated valuation from a live mirror, live marks and the unit register, exposing all blockers and the rounding residual before commitment.",
+      "behavior": "Requires mirror_ref to exist. Checks mirror live, statement_date not future, each position USD-quoted, exactly one live mark per position, mark kind matching TICBX or non-TICBX, mark price_date not after valuation_date, fund NAV dated exactly valuation_date, register total positive and equal to the sum of member units. Computes each market value as round(settled_quantity times price_in_usd, 2), total_market_value_usd as their sum, gross_asset_value_usd as cash plus market value, unit_value_usd as round(gross divided by units, 4), member values as round(gross times member units divided by total units, 2), retaining full precision until the final amount, residual as gross minus the sum of member values, and tolerance as 0.01 times member count. pricing_remark joins distinct market mark dates earlier than valuation_date as using prices from market close for YYYY-MM-DD. Returns positions with mark_ref, totals, unit value null if blockers, residual, tolerance, pricing_remark and blockers array of {code, field, message}; stores nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Mirrored statement to value.",
+          "name": "mirror_ref",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_mirror_ref": "MIR-2026-0001",
+            "valuation_date": "2026-07-20",
+            "positions": [
+              {
+                "symbol": "BTCUSD",
+                "quote_currency": "USD",
+                "asset_class": "DIGITAL_ASSET",
+                "settled_quantity": 0.25,
+                "mark_ref": "MRK-2026-0001",
+                "price_date": "2026-07-17",
+                "price_in_usd": 65000.0,
+                "market_value_usd": 16250.0
+              }
+            ],
+            "mark_refs": [
+              "MRK-2026-0001"
+            ],
+            "closing_cash_usd": 45000.0,
+            "total_market_value_usd": 16250.0,
+            "gross_asset_value_usd": 61250.0,
+            "club_units_outstanding": 5000.0,
+            "unit_value_usd": 12.25,
+            "rounding_residual_usd": 0.0,
+            "rounding_tolerance_usd": 0.07,
+            "pricing_remark": "using prices from market close for 2026-07-17",
+            "blockers": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_valuation_mark",
+      "goal": "Record one live dated mark for a held position in a live mirrored statement, using MarketFeed close data or FundDesk NAV and preserving its source reference and price date.",
+      "behavior": "Requires a live mirror and a symbol present in its positions. mark_kind MARKET_CLOSE is for non-TICBX positions; quote_currency must equal the position quote and must be USD because no documented FX conversion is seeded; price_date must be on or before mirror.statement_date. mark_kind FUND_NAV is only for TICBX; quote_currency must be USD and price_date must equal mirror.statement_date. source_ref is the MarketFeed series_ref or FundDesk nav_ref; price must be positive. Refuses if a live mark already exists for the same mirror_ref and symbol. Creates mark_ref MRK-YYYY-NNNN, status live, price_in_usd=price, conversion fields null, recorded_at=current_time, and returns the full mark.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live mirrored statement holding the position.",
+          "name": "mirror_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Position symbol; TICBX requires FUND_NAV, all others MARKET_CLOSE.",
+          "name": "symbol",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MARKET_CLOSE or FUND_NAV.",
+          "enum": [
+            "MARKET_CLOSE",
+            "FUND_NAV"
+          ],
+          "name": "mark_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MarketFeed series_ref for MARKET_CLOSE, FundDesk nav_ref for FUND_NAV.",
+          "name": "source_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Bar date or NAV date in YYYY-MM-DD.",
+          "name": "price_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Close price or NAV per fund unit; positive.",
+          "name": "price",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO quote currency; must match the position and be USD.",
+          "name": "quote_currency",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mark_ref": "MRK-2026-0001",
+            "statement_mirror_ref": "MIR-2026-0001",
+            "symbol": "BTCUSD",
+            "quote_currency": "USD",
+            "asset_class": "DIGITAL_ASSET",
+            "mark_kind": "MARKET_CLOSE",
+            "source_ref": "MF-SERIES-BTCUSD-2026",
+            "price_date": "2026-07-17",
+            "price": 65000.0,
+            "price_currency": "USD",
+            "price_in_usd": 65000.0,
+            "conversion_rate": null,
+            "conversion_note": null,
+            "status": "live",
+            "status_reason": null,
+            "replaces_mark_ref": null,
+            "corrected_by_mark_ref": null,
+            "recorded_at": "2026-07-20T14:10:00+00:00",
+            "status_changed_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "retract_mark",
+      "goal": "Retract a live mark when its MarketFeed series or FundDesk NAV no longer supports it, or when it cited the wrong instrument or currency, invalidating dependent valuations and statements.",
+      "behavior": "Requires a live mark. reason_code is mark_retracted_series, nav_withdrawn, wrong_instrument or wrong_quote_currency; nav_withdrawn is only for FUND_NAV and mark_retracted_series only for MARKET_CLOSE. Sets the mark retracted with status_reason=reason_code and status_changed_at=current_time; no replacement mark is created. Every valuation citing the old mark with status built or issued becomes superseded, with reason mark_retracted_series or nav_withdrawn for those upstream reasons, or mark_corrected for wrong instrument or currency; its non-withdrawn statements become superseded with the same reason. Returns the retracted mark, invalidated_valuation_refs and superseded_statement_nos.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live mark to retract.",
+          "name": "mark_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "mark_retracted_series, nav_withdrawn, wrong_instrument or wrong_quote_currency. nav_withdrawn is FUND_NAV only; mark_retracted_series is MARKET_CLOSE only.",
+          "enum": [
+            "mark_retracted_series",
+            "nav_withdrawn",
+            "wrong_instrument",
+            "wrong_quote_currency"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mark": {
+              "mark_ref": "MRK-2026-0002",
+              "statement_mirror_ref": "MIR-2026-0001",
+              "symbol": "BTCUSD",
+              "mark_kind": "MARKET_CLOSE",
+              "source_ref": "MF-SERIES-BTCUSD-2026",
+              "price_date": "2026-07-17",
+              "price": 65100.0,
+              "price_in_usd": 65100.0,
+              "status": "retracted",
+              "status_reason": "mark_retracted_series",
+              "status_changed_at": "2026-07-20T14:22:00+00:00"
+            },
+            "invalidated_valuation_refs": [
+              "VAL-2026-0001"
+            ],
+            "superseded_statement_nos": [
+              "MS-2026-0008",
+              "MS-2026-0009"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "supersede_portfolio_statement_mirror",
+      "goal": "Replace the live mirror when PortfolioBook corrects the dated statement, preserving the old mirror and invalidating valuations and statements built on it.",
+      "behavior": "Requires mirror_ref to identify a live mirror. Validates the replacement fields exactly as mirror_portfolio_statement, including settlement_ref, non-future statement_date, positions, mutually exclusive execution and fund links, and no conflicting other live mirror for the new statement_date or portfolio_statement_ref. Marks the old mirror superseded with status_reason mirror_superseded and superseded_by_mirror_ref pointing to the new live mirror; the new mirror carries supersedes_mirror_ref. Every CapitalValuation built on the old mirror with status built or issued becomes superseded with reason mirror_superseded, and its non-withdrawn MemberStatements become superseded with the same reason and superseded_at=current_time. Old records stay readable. Returns the new mirror plus invalidated_valuation_refs and superseded_statement_nos.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Live mirror to replace.",
+          "name": "mirror_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected peer PortfolioBook statement reference.",
+          "name": "portfolio_statement_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected valuation date in YYYY-MM-DD; not after today.",
+          "name": "statement_date",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected USD cash; non-negative.",
+          "name": "closing_cash_usd",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Corrected list of {symbol, quote_currency, asset_class, settled_quantity}; symbols unique, quantities non-negative.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "integer",
+                "number",
+                "string"
+              ]
+            }
+          },
+          "name": "positions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Peer settlement reference; required.",
+          "name": "settlement_ref",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer instruction reference, when carried.",
+          "nullable": true,
+          "name": "instruction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer approval reference, when carried.",
+          "nullable": true,
+          "name": "approval_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer market order reference; absent for a fund case.",
+          "nullable": true,
+          "name": "order_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer execution reference; absent for a fund case.",
+          "nullable": true,
+          "name": "execution_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer FundDesk transaction reference; absent for a market case.",
+          "nullable": true,
+          "name": "fund_transaction_ref",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Peer FundDesk NAV reference; required with fund_transaction_ref.",
+          "nullable": true,
+          "name": "nav_ref",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "mirror": {
+              "mirror_ref": "MIR-2026-0002",
+              "portfolio_statement_ref": "PB-STMT-2026-07-20-001-R1",
+              "statement_date": "2026-07-20",
+              "closing_cash_usd": 45000.0,
+              "positions": [
+                {
+                  "symbol": "BTCUSD",
+                  "quote_currency": "USD",
+                  "asset_class": "DIGITAL_ASSET",
+                  "settled_quantity": 0.25
+                }
+              ],
+              "settlement_ref": "SET-2026-0011",
+              "status": "live",
+              "supersedes_mirror_ref": "MIR-2026-0001",
+              "recorded_at": "2026-07-20T14:12:00+00:00"
+            },
+            "superseded_mirror_ref": "MIR-2026-0001",
+            "invalidated_valuation_refs": [
+              "VAL-2026-0001"
+            ],
+            "superseded_statement_nos": [
+              "MS-2026-0008",
+              "MS-2026-0009"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_member_statement",
+      "goal": "Withdraw an issued statement that must not stand, keeping it readable and leaving the valuation and other members' statements untouched.",
+      "behavior": "Requires statement_no with status issued; refuses superseded or withdrawn statements. reason_code is wrong_member_units or wrong_valuation_date. Sets status withdrawn, status_reason=reason_code and withdrawn_at=current_time. Does not delete, renumber, revive an earlier statement or change the valuation status. Returns the withdrawn statement.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Issued statement to withdraw.",
+          "name": "statement_no",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "wrong_member_units or wrong_valuation_date.",
+          "enum": [
+            "wrong_member_units",
+            "wrong_valuation_date"
+          ],
+          "name": "reason_code",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "statement_no": "MS-2026-0008",
+            "member_ref": "MBR-001",
+            "member_name": "Alice Doe",
+            "valuation_ref": "VAL-2026-0001",
+            "statement_date": "2026-07-20",
+            "portfolio_statement_ref": "PB-STMT-2026-07-20-001",
+            "settlement_ref": "SET-2026-0011",
+            "units_held": 1000.0,
+            "unit_value_usd": 12.25,
+            "member_value_usd": 12250.0,
+            "mark_refs": [
+              "MRK-2026-0001"
+            ],
+            "status": "withdrawn",
+            "status_reason": "wrong_member_units",
+            "supersedes_statement_no": "MS-2026-0001",
+            "superseded_by_statement_no": null,
+            "issued_at": "2026-07-20T14:20:00+00:00",
+            "withdrawn_at": "2026-07-20T14:25:00+00:00"
+          }
+        }
+      ]
+    }
+  ]
+}

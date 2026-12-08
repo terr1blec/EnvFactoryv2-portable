@@ -102,6 +102,12 @@ async def test_discarded_responses_are_logged_and_priced(tmp_path):
         MODEL, usage["prompt_tokens"], usage["cache_hit_tokens"], usage["completion_tokens"]
     )
     assert logger.aborted_requests() == 1
+    saved = json.loads((tmp_path / "run1.json").read_text())
+    assert saved["_unmetered"][0]["no_usage_requests"] == 1
+    assert saved["_unmetered"][0]["scope"] == "generator_total_delta"
+    totals = logger.usage_totals()
+    assert totals["requests"] == 5 and totals["no_usage_requests"] == 1
+    assert totals["prompt_tokens"] == 8000 and totals["completion_tokens"] == 6100
 
 
 @pytest.mark.asyncio

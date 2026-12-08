@@ -56,6 +56,40 @@ def test_exactness_duplicates_numeric_representation_and_same_artifact_binding()
     assert not include.evaluate([], {}, {"Env": {"payments": []}}).success
 
 
+@pytest.mark.parametrize("op", ["rows_equal", "rows_include"])
+@pytest.mark.parametrize("shape", ["literal", "nested", "unordered_members"])
+@pytest.mark.parametrize("actual", ["2026-11-17T09:05:00-05:00", " 2026-11-17T14:05:00Z "])
+def test_bound_exact_wire_values_are_not_implicitly_normalized_as_clocks(op, shape, actual):
+    request = "Copy the signed wire payload exactly."
+
+    def payload(value):
+        if shape == "nested":
+            return {"wire": [value]}
+        if shape == "unordered_members":
+            return [{"wire": value}]
+        return value
+
+    expected = payload("2026-11-17T14:05:00Z")
+    assertion = {"id": "wire", "op": op, "scope": "Required signed payload",
+                 "fields": ["payload"], "expected": [{"payload": expected}],
+                 "sources": [{"kind": "request", "quote": request}]}
+    if op == "rows_include":
+        assertion["extras"] = "Other documents are permitted; this exact payload is required."
+    if shape == "unordered_members":
+        assertion["unordered_fields"] = ["payload"]
+    value = validate_binding({"assertions": [assertion], "mutations": [],
+                              "allowed_variation": "Only outer member order varies, never copied strings."}, request)
+    grade_spec = GradeSpec(subgoals=[CheckSpec("copy", request, value)])
+    source = '''def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return list(table(final_state, "documents", env="Env").values())
+'''
+    grader = compile_grade_fcn(bind_grade_spec(grade_spec, source))
+    for received, passed in ((expected, True), (payload(actual), False)):
+        state = {"Env": {"documents": {"D1": {"payload": received}}}}
+        report = grader.evaluate([], state, state)
+        assert not report.error and report.success is passed
+
+
 def preservation():
     return {"id": "held", "op": "unchanged", "scope": "Held manifest children",
             "env": "Env", "path": ["children"], "shape": "collection", "where": {"parent": "held"},
@@ -192,7 +226,7 @@ def test_authoring_sources_and_embedded_preservation_share_list_path_semantics(i
     source = {"kind": "initial", "env": "Env", "path": [*path, "price"], "tool": "env_get"}
     assertion = {**preservation(), "path": path, "shape": "object", "where": {},
                  "ignore_fields": [], "sources": [source]}
-    value = {"assertions": [assertion], "allowed_variation": "Unrelated orders may vary."}
+    value = {"assertions": [assertion], "allowed_variation": "Unrelated orders may vary.", "mutations": []}
     original = deepcopy(value)
     validate_binding(value, "Pay Alice", tools={"env_get"})
     validate_binding_paths({"pay": {"binding": value}}, initial)
@@ -238,6 +272,7 @@ def test_observer_cannot_mutate_expected_facts_or_other_assertion_inputs():
                               '    rows.clear()\n    return result')
     grader = compile_grade_fcn(bind_grade_spec(spec(value), source))
     assert grader.evaluate([], {}, {"Env": {"payments": binding()["assertions"][0]["expected"]}}).success
+    assert bind_grade_spec(spec(value), grader.source) == grader.source
 
 
 @pytest.mark.parametrize("mutation", ["op", "options", "duplicate", "source", "fields", "nan", "empty_include"])
@@ -285,6 +320,38 @@ def test_opening_preflight_reports_all_bad_paths_without_changing_evidence():
     assert "['permit', 'is_expired']" in message
     assert "'env'" in message and "keep/" in message
     assert evidence == original_evidence and initial == original_initial
+
+
+@pytest.mark.parametrize("path", [["status"], ["0", "status"]])
+def test_version_collection_mutations_require_explicit_list_paths(path):
+    value = binding()
+    value["mutations"] = [{"env": "Env", "collection": "orders", "fields": [path],
+                           "create": True, "delete": False, "reason": "Advance the order status."}]
+    evidence = {"pay": {"binding": value}}
+    initial = {"Env": {"orders": {"O": [{"status": "OPEN"}]}}}
+    before = deepcopy((evidence, initial))
+    with pytest.raises(ModelOutputValidationError, match="integer version-list index") as raised:
+        validate_binding_paths(evidence, initial)
+    assert "pay/mutations" in str(raised.value) and "Env.orders" in str(raised.value)
+    assert (evidence, initial) == before
+
+
+@pytest.mark.parametrize("path", [[0, "status"], ["*", "status"], [1, "new_optional_field"], ["*"]])
+def test_version_mutation_preflight_allows_explicit_future_fields_and_versions(path):
+    value = binding()
+    value["mutations"] = [{"env": "Env", "collection": "orders", "fields": [path],
+                           "create": True, "delete": False, "reason": "Advance the order status."}]
+    validate_binding_paths({"pay": {"binding": value}}, {"Env": {"orders": {"O": [{"status": "OPEN"}]}}})
+
+
+@pytest.mark.parametrize("collections", [{}, {"orders": {}}, {"orders": {"O": []}},
+                                         {"orders": {"O": {"status": "OPEN"}}},
+                                         {"orders": {"O": [{"status": "OPEN"}], "new": {}}}])
+def test_mutation_preflight_does_not_guess_unobserved_or_mixed_record_shapes(collections):
+    value = binding()
+    value["mutations"] = [{"env": "Env", "collection": "orders", "fields": [["new_optional_field"]],
+                           "create": True, "delete": False, "reason": "Add an optional order field."}]
+    validate_binding_paths({"pay": {"binding": value}}, {"Env": collections})
 
 
 @pytest.mark.parametrize("statement", [
@@ -368,8 +435,8 @@ def _unbound_binding(unbound):
             "allowed_variation": "any route", "unbound_fields": unbound}
 
 
-def test_reference_choices_must_be_compared_or_declared_unbound():
-    from src.gen.grade_gen.bindings import undisposed_choices
+def test_reference_choices_are_advisory_facts_without_disposition_filters():
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"orders": {"o1": {"id": "o1", "status": "open", "ship_to": "HQ"}}}}
     final = {"Env": {
         "orders": {"o1": {"id": "o1", "status": "closed", "ship_to": "HQ"},
@@ -381,46 +448,44 @@ def test_reference_choices_must_be_compared_or_declared_unbound():
         {"name": "Env_close", "arguments": {"id": "o1", "status": "closed"}},
         {"name": "Env_create", "arguments": {"destination": "Will-call counter", "qty": 3}},
     ]}]
-    evidence = {"close": {"binding": _unbound_binding({})}}
-    # The status is compared; generated ids, unchosen values, timestamps and logs are not choices
-    assert undisposed_choices(evidence, opening, final, trajectory) == [
+    facts = reference_choices(opening, final, trajectory)
+    assert facts == {"choices": [
+        {"field": "Env.audit.message", "record": "0", "value": "Will-call counter"},
+        {"field": "Env.orders.status", "record": "o1", "value": "closed"},
         {"field": "Env.orders.qty", "record": "o2", "value": 3},
         {"field": "Env.orders.ship_to", "record": "o2", "value": "Will-call counter"},
-    ]
-    evidence["close"]["binding"]["unbound_fields"] = {"Env.orders.ship_to": "any pickup point", "Env.orders.qty": "x"}
-    assert undisposed_choices(evidence, opening, final, trajectory) == []
+    ], "omitted": 0}
+    bounded = reference_choices(opening, final, trajectory, limit=2)
+    assert bounded == {"choices": facts["choices"][:2], "omitted": 2}
 
 
 def test_a_removed_record_or_collection_holds_no_choice():
-    from src.gen.grade_gen.bindings import undisposed_choices
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"drafts": {"d1": {"id": "d1", "note": "Will-call counter"}}, "orders": {}}}
     trajectory = [{"role": "assistant", "tools": [{"name": "Env_discard", "arguments": {"note": "Will-call counter"}}]}]
-    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, {"Env": {"orders": {}}}, trajectory) == []
-    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, {"Env": {"drafts": {}}}, trajectory) == []
+    assert reference_choices(opening, {"Env": {"orders": {}}}, trajectory) == {"choices": [], "omitted": 0}
+    assert reference_choices(opening, {"Env": {"drafts": {}}}, trajectory) == {"choices": [], "omitted": 0}
 
 
 def test_choices_on_version_lists_name_the_stored_field():
-    from src.gen.grade_gen.bindings import undisposed_choices
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"orders": {"o1": [{"version": 1, "ship_to": "HQ"}]}}}
     final = {"Env": {"orders": {"o1": [{"version": 1, "ship_to": "HQ"}, {"version": 2, "ship_to": "Will-call counter"}]}}}
     trajectory = [{"role": "assistant", "tools": [{"name": "Env_revise", "arguments": {"ship_to": "Will-call counter"}}]}]
-    assert undisposed_choices({"c": {"binding": _unbound_binding({})}}, opening, final, trajectory) == [
+    assert reference_choices(opening, final, trajectory)["choices"] == [
         {"field": "Env.orders.ship_to", "record": "o1", "value": "Will-call counter"}]
 
 
-@pytest.mark.parametrize("chosen,expected,disposed", [
+@pytest.mark.parametrize("stored,supplied,matched", [
     (True, 1, False), (False, 0, False), (1, True, False), (0, False, False), (1, 1.0, True),
     ("SIGNED-A", "signed-a", False), ("SIGNED-A", "SIGNED A", False), ("SIGNED-A", "SIGNED-A", True),
 ])
-def test_a_frozen_alias_value_does_not_dispose_a_different_json_type(chosen, expected, disposed):
-    from src.gen.grade_gen.bindings import undisposed_choices
-    binding = _unbound_binding({})
-    binding["assertions"][0]["expected"] = [{"status": expected}]
-    evidence = {"finish": {"binding": binding}}
-    trajectory = [{"role": "assistant", "tools": [{"arguments": {"value": chosen}}]}]
-    choices = undisposed_choices(evidence, {"Env": {"orders": {}}},
-                                 {"Env": {"orders": {"o1": {"value": chosen}}}}, trajectory)
-    assert choices == ([] if disposed else [{"field": "Env.orders.value", "record": "o1", "value": chosen}])
+def test_reference_choice_correlation_preserves_exact_json_values(stored, supplied, matched):
+    from src.gen.grade_gen.bindings import reference_choices
+    trajectory = [{"role": "assistant", "tools": [{"arguments": {"value": supplied}}]}]
+    facts = reference_choices({"Env": {"orders": {}}},
+                              {"Env": {"orders": {"o1": {"value": stored}}}}, trajectory)
+    assert facts["choices"] == ([{"field": "Env.orders.value", "record": "o1", "value": stored}] if matched else [])
 
 
 @pytest.fixture(scope="module")
@@ -430,7 +495,8 @@ def record_grader():
 def evaluate(trajectory, initial_state, final_state):
     actual = final_state.get("beneficiaries")
     expected = initial_state["expected"]
-    passed = same_records(actual, expected, initial_state["fields"])
+    passed = same_records(actual, expected, initial_state["fields"],
+                          unordered_fields=initial_state.get("unordered_fields", []))
     return verdict({"schedule": (passed, {"expected": expected, "observed": actual})})
 ''')
     return compile_grade_fcn(source, execution_timeout=5)
@@ -558,26 +624,36 @@ def test_child_lines_reject_incomplete_or_altered_signed_content(child_line_grad
 
 
 @pytest.mark.parametrize("waived", ["Env.orders.authority", "Env.orders.authority.unit"])
-def test_mandatory_field_disposition_same_check_and_empty_conflict_but_sibling_check_allowed(waived):
-    # Same-check contradiction: finish compares authority while also waiving it in finish.unbound_fields.
+def test_historical_waivers_are_inert_and_cannot_remove_mandatory_coverage(waived):
+    # Loading old metadata never relaxes or contradicts actual required comparisons.
     same_check_ev = {"finish": {"binding": _unbound_binding({waived: "Any authority is acceptable"})}}
     same_check_ev["finish"]["binding"]["assertions"][0].update(
         fields=["status", "authority"], expected=[{"status": "closed", "authority": "Alice"}])
     linked = {"finish": {"facts": ["status", "authority"]}}
     required = {"Env.orders.authority": ["finish", "facts", "authority"]}
-    assert "unbound_fields" in clause_binding_problems(linked, required, same_check_ev)[0]
+    assert clause_binding_problems(linked, required, same_check_ev) == []
 
-    # Empty disposition with another check's waiver still flags both gap and unbound_fields conflict.
+    # A missing mandatory comparison still fails regardless of historical metadata.
     sibling_ev = {"finish": {"binding": _unbound_binding({})},
                   "other": {"binding": _unbound_binding({waived: "Any authority is acceptable"})}}
     sibling_ev["finish"]["binding"]["assertions"][0].update(
         fields=["status", "authority"], expected=[{"status": "closed", "authority": "Alice"}])
     empty_probs = clause_binding_problems(linked, {"Env.orders.authority": []}, sibling_ev)
     assert any("no compared-field disposition" in p for p in empty_probs)
-    assert any("unbound_fields" in p for p in empty_probs)
+    assert not any("unbound_fields" in p for p in empty_probs)
 
-    # Different check waiving the field for its own row/producer does NOT poison finish's frozen assertion.
+    # A sibling waiver does not cancel the required comparison, even on the same subject.
     assert clause_binding_problems(linked, required, sibling_ev) == []
+    grader = compile_grade_fcn(bind_grade_spec(GradeSpec(subgoals=[
+        CheckSpec(check_id, "Close Alice's order", entry["binding"])
+        for check_id, entry in sibling_ev.items()
+    ]), '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return final_state["Env"]["orders"]
+'''))
+    for authority, passed in (("Alice", True), ("Bob", False)):
+        state = {"Env": {"orders": [{"status": "closed", "authority": authority}]}}
+        assert grader.evaluate([], state, state).success is passed
 
 
 def test_mandatory_preserved_field_cannot_be_disposed_through_an_ignored_field_or_other_scope():
@@ -604,29 +680,23 @@ def test_review_field_ledger_preserves_coverage_without_formatting_abort():
 
 
 @pytest.mark.parametrize("value", [None, "source-B", {"lines": [{"quantity": 1, "unit": "P"}]}])
-def test_null_identity_and_nested_business_choices_need_disposition(value):
-    from src.gen.grade_gen.bindings import undisposed_choices
+def test_null_identity_and_nested_business_choices_remain_visible(value):
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"orders": {"o1": {"authority_id": "source-A", "details": "old"}}}}
     field = "details" if isinstance(value, dict) else "authority_id"
     final = deepcopy(opening)
     final["Env"]["orders"]["o1"][field] = value
     trajectory = [{"role": "assistant", "tools": [{"arguments": {field: value}}]}]
-    evidence = {"finish": {"binding": _unbound_binding({})}}
-    assert undisposed_choices(evidence, opening, final, trajectory)
-    evidence["finish"]["binding"]["unbound_fields"] = {f"Env.orders.{field}": "Optional in this request"}
-    assert undisposed_choices(evidence, opening, final, trajectory) == []
+    assert reference_choices(opening, final, trajectory)["choices"]
 
 
 def test_numeric_stored_field_name_is_not_a_version_index():
-    from src.gen.grade_gen.bindings import undisposed_choices
-    evidence = {"finish": {"binding": _unbound_binding({})}}
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"rows": {"r1": {"1": 2}}}}
     final = {"Env": {"rows": {"r1": {"1": 3}}}}
     events = [{"call_id": 0, "name": "Env_set", "arguments": {"1": 3}, "result": {}, "ok": True}]
-    assert undisposed_choices(evidence, opening, final, events) == [
+    assert reference_choices(opening, final, events)["choices"] == [
         {"field": "Env.rows.1", "record": "r1", "value": 3}]
-    evidence["finish"]["binding"]["unbound_fields"] = {"Env.rows.1": "Optional numeric-key payload"}
-    assert undisposed_choices(evidence, opening, final, events) == []
 
 
 @pytest.fixture(scope="module")
@@ -644,7 +714,9 @@ def joined_release_grader():
         {"id": "source", "op": "unchanged", "scope": "Authoritative release remains intact",
          "env": "Env", "path": ["sources"], "shape": "collection", "where": {},
          "ignore_fields": [], "sources": source},
-    ], "allowed_variation": "Generated IDs and source versions are not pinned; equivalent source instants may vary."}
+    ], "allowed_variation": "Generated IDs and source versions are not pinned; equivalent source instants may vary.",
+        "mutations": [{"env": "Env", "collection": "receipts", "fields": [], "create": True, "delete": False,
+                       "reason": "Deliver source-faithful receipts for Alice; preserve their authoritative source."}]}
     validate_binding(value, request)
     grader = compile_grade_fcn(bind_grade_spec(GradeSpec(subgoals=[CheckSpec("deliver", request, value)]), '''
 def observe(check_id, assertion_id, trajectory, initial_state, final_state):
@@ -704,10 +776,11 @@ def test_source_relative_join_reports_actual_mismatches_instead_of_pinning_ids(j
     assert mismatch["source_version"] == source["version"] and mismatch["received_version"] == receipt["version"]
 
 
-def test_trajectory_flag_rejects_invalid_values_and_state_only_observers():
+def test_trajectory_flag_validated_and_ast_enforced_in_bind_grade_spec():
     value = binding()
     value["assertions"][0]["trajectory"] = True
     validated = validate_binding(value, "Pay Alice")
+    assert validated["assertions"][0]["trajectory"] is True
 
     # Non-boolean or trajectory on unchanged rejected
     bad_bool = deepcopy(value)
@@ -722,6 +795,13 @@ def test_trajectory_flag_rejects_invalid_values_and_state_only_observers():
     with pytest.raises(ValueError, match="trajectory=true"):
         bind_grade_spec(spec(validated), PRODUCER)
 
+    # Observe calling calls(trajectory, ...) passes AST gate
+    traj_producer = """def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    _ = calls(trajectory, "Env_pay")
+    return final_state["Env"]["payments"]
+"""
+    grader = compile_grade_fcn(bind_grade_spec(spec(validated), traj_producer))
+    assert grader.evaluate([], {}, {"Env": {"payments": binding()["assertions"][0]["expected"]}}).success
 
 
 def test_cross_check_unchanged_preservation_does_not_collide_with_new_record_unbound_waiver():
@@ -738,8 +818,8 @@ def test_cross_check_unchanged_preservation_does_not_collide_with_new_record_unb
     assert clause_binding_problems(linked, required, evidence) == []
 
 
-def test_undisposed_choices_recognizes_derived_joins_and_list_wildcards():
-    from src.gen.grade_gen.bindings import undisposed_choices
+def test_reference_choices_do_not_infer_coverage_from_join_field_names():
+    from src.gen.grade_gen.bindings import reference_choices
 
     opening = {"Env": {"configs": {}, "checks": {"C1": {"history": []}}}}
     final = {
@@ -751,20 +831,23 @@ def test_undisposed_choices_recognizes_derived_joins_and_list_wildcards():
     events = [
         {"call_id": 0, "name": "Env_pub", "arguments": {"config_digest": "sha256:abc", "status": "published", "assessment_version": 1}, "result": {}, "ok": True}
     ]
-    # Derived join field `same_config_digest` disposes `config_digest`, while non-join `approval_status` does NOT dispose `status`
-    ev = {"pub": {"binding": {
+    assert [c["field"] for c in reference_choices(opening, final, events)["choices"]] == [
+        "Env.checks.history.0.assessment_version", "Env.configs.config_digest", "Env.configs.status"]
+
+
+def test_path_hint_suggests_nearest_keys():
+    initial = {"Env": {"permit": {"valid_until": "2026-08-01", "approved_at": "2026-07-01"}}}
+    ev = {"pay": {"binding": {
         "assertions": [{
-            "id": "a", "op": "rows_equal", "scope": "s",
-            "fields": ["same_config_digest", "approval_status"],
-            "expected": [{"same_config_digest": True, "approval_status": "ok"}],
-            "sources": [{"kind": "request", "quote": "q"}],
+            "id": "f", "op": "rows_equal", "scope": "s", "fields": ["x"], "expected": [{"x": 1}],
+            "sources": [{"kind": "initial", "env": "Env", "path": ["permit", "approved_date"], "tool": "env_get"}],
         }],
         "allowed_variation": "none",
-        "unbound_fields": {"Env.checks.history.*.assessment_version": "Minted version counter"},
     }}}
-    remaining = undisposed_choices(ev, opening, final, events)
-    assert [c["field"] for c in remaining] == ["Env.configs.status"]
-
+    with pytest.raises(ModelOutputValidationError) as exc:
+        validate_binding_paths(ev, initial)
+    assert "Nearest keys for 'approved_date'" in str(exc.value)
+    assert "approved_at" in str(exc.value)
 
 
 
@@ -793,7 +876,7 @@ def test_clause_binding_allows_empty_unchanged_fields_and_autolinks_frozen_proje
             "assertions": [{"id": "wire", "op": "rows_equal", "scope": "wire mismatch",
                             "fields": ["same_clearance_id"], "expected": [], "sources": []}],
             "allowed_variation": "none",
-            "unbound_fields": {"Env.clearances.clearance_id": "minted ID matched by wire"},
+            "unbound_fields": {},
         }},
     }
     linked2 = {"finish": {"facts": ["status"]}}
@@ -801,6 +884,10 @@ def test_clause_binding_allows_empty_unchanged_fields_and_autolinks_frozen_proje
         linked2, {"Env.clearances.clearance_id": ["join_chk", "wire", "same_clearance_id"]}, two_ev,
     ) == []
     assert linked2["join_chk"] == {"wire": ["same_clearance_id"]}
+    two_ev["join_chk"]["binding"]["unbound_fields"] = {"Env.clearances.clearance_id": "Any ID is acceptable"}
+    assert clause_binding_problems(
+        linked2, {"Env.clearances.clearance_id": ["join_chk", "wire", "same_clearance_id"]}, two_ev,
+    ) == []
 
     # Preservation scope mismatch includes the actual Env.collection scope in the error hint.
     wrong_scope = clause_binding_problems(
@@ -809,8 +896,8 @@ def test_clause_binding_allows_empty_unchanged_fields_and_autolinks_frozen_proje
     assert wrong_scope and "Env.children" in wrong_scope[0]
 
 
-def test_undisposed_choices_ignores_minted_wire_ids_and_unrelated_iso_timestamps():
-    from src.gen.grade_gen.bindings import undisposed_choices
+def test_reference_choices_omit_minted_wire_ids_and_unrelated_iso_timestamps():
+    from src.gen.grade_gen.bindings import reference_choices
     opening = {"Env": {"snapshots": {}, "receipts": {}, "sources": {"s1": {"id": "SRC-1"}}}}
     final = {"Env": {
         "snapshots": {"AVL-1": {"snapshot_id": "AVL-1", "sent_at": "2026-05-04T07:00:00+00:00", "status": "closed"}},
@@ -832,11 +919,9 @@ def test_undisposed_choices_ignores_minted_wire_ids_and_unrelated_iso_timestamps
          "arguments": {"snapshot_id": "AVL-1", "source_ref": "SRC-1", "effective_at": "2026-05-04T07:00:00+00:00"},
          "result": {"id": "R-1"}, "ok": True},
     ]
-    ev = {"finish": {"binding": _unbound_binding({})}}
-    remaining = undisposed_choices(ev, opening, final, events)
-    fields = [c["field"] for c in remaining]
-    # Minted wire token AVL-1 and unrelated clock stamps sent_at/received_at are NOT flagged;
-    # opening-state choice SRC-1 and directly passed effective_at ARE still flagged!
+    fields = [c["field"] for c in reference_choices(opening, final, events)["choices"]]
+    # Minted wire token and unrelated clocks are not correlated caller choices.
+    # This advisory sample does not discharge their required relationships.
     assert "Env.snapshots.snapshot_id" not in fields
     assert "Env.receipts.snapshot_id" not in fields
     assert "Env.snapshots.sent_at" not in fields
@@ -847,27 +932,383 @@ def test_undisposed_choices_ignores_minted_wire_ids_and_unrelated_iso_timestamps
 
 
 
-@pytest.mark.parametrize("waived", ["Env.orders.payload.*.*.quantity", "Env.orders.payload.quantity"])
-def test_consecutive_nested_list_choices_respect_explicit_unbound_disposition(waived):
-    from src.gen.grade_gen.bindings import undisposed_choices
+def test_consecutive_nested_list_choices_retain_their_actual_paths():
+    from src.gen.grade_gen.bindings import reference_choices
 
     opening = {"Env": {"orders": {"o1": {"payload": []}}}}
     final = {"Env": {"orders": {"o1": {"payload": [[{"quantity": 3}]]}}}}
     events = [{"call_id": 0, "name": "Env_write", "arguments": {"payload": [[{"quantity": 3}]]}, "result": {}, "ok": True}]
-    evidence = {"finish": {"binding": _unbound_binding({waived: "Optional quantities"})}}
-    assert undisposed_choices(evidence, opening, final, events) == []
-    evidence["finish"]["binding"]["unbound_fields"] = {}
-    assert undisposed_choices(evidence, opening, final, events) == [
+    assert reference_choices(opening, final, events)["choices"] == [
         {"field": "Env.orders.payload.0.0.quantity", "record": "o1", "value": 3}]
 
 
-def test_mandatory_nested_list_field_conflicts_with_its_own_wildcard_waiver():
+def test_mandatory_nested_list_field_ignores_historical_wildcard_metadata():
     entry = _unbound_binding({"Env.orders.payload.*.*.quantity": "Optional quantities"})
     entry["assertions"][0].update(fields=["payload"], expected=[{"payload": [[{"quantity": {"0": 3, "1": 4}}]]}])
     required = {"Env.orders.payload.0.0.quantity": ["finish", "facts", "payload"]}
     linked = {"finish": {"facts": ["payload"]}}
     problems = clause_binding_problems(linked, required, {"finish": {"binding": entry}})
-    assert len(problems) == 1 and "unbound_fields" in problems[0]
+    assert problems == []
     entry["unbound_fields"] = {"Env.orders.payload.*.*.quantity.0": "A different nested numeric key"}
     required = {"Env.orders.payload.0.0.quantity.1": ["finish", "facts", "payload"]}
     assert clause_binding_problems(linked, required, {"finish": {"binding": entry}}) == []
+
+
+def test_generated_reference_does_not_conflict_with_wrong_subject_empty_set():
+    request = "Create Alice's loan and no loan for Bob."
+    source = [{"kind": "request", "quote": request}]
+    value = {"assertions": [
+        {"id": "alice", "op": "rows_equal", "scope": "All Alice loans",
+         "fields": ["subject"], "expected": [{"subject": "Alice"}], "sources": source},
+        {"id": "no_bob", "op": "rows_equal", "scope": "All Bob loans",
+         "fields": ["reference"], "expected": [], "sources": source},
+    ], "unbound_fields": {"Env.loans.reference": "Fresh allocated spelling varies"},
+        "allowed_variation": "Fresh references vary, but Bob must have no loan."}
+    evidence = {"pay": {"binding": value}}
+    assert clause_binding_problems(
+        {"pay": {"alice": ["subject"], "no_bob": ["reference"]}},
+        {"Env.loans.reference": ["pay", "no_bob", "reference"]}, evidence,
+    ) == []
+    grader = compile_grade_fcn(bind_grade_spec(spec(value), '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    subject = "Alice" if assertion_id == "alice" else "Bob"
+    return [row for row in table(final_state, "loans", env="Env").values() if row["subject"] == subject]
+'''))
+    for reference in ("allocated-1", "different-spelling"):
+        final = {"Env": {"loans": {"a": {"subject": "Alice", "reference": reference}}}}
+        assert grader.evaluate([], {}, final).success
+        final["Env"]["loans"]["b"] = {"subject": "Bob", "reference": "wrong-subject"}
+        assert not grader.evaluate([], {}, final).success
+
+
+def test_same_check_preservation_keeps_existing_identity_with_generated_new_identity():
+    assertion = {**preservation(), "path": ["children", "held"], "shape": "object", "where": {},
+                 "ignore_fields": []}
+    value = {"assertions": [assertion], "allowed_variation": "New child IDs may vary",
+             "unbound_fields": {"Env.children.reference": "Only newly allocated references vary"}}
+    assert clause_binding_problems(
+        {"pay": {"held": ["reference"]}},
+        {"Env.children.reference": ["pay", "held", "reference"]}, {"pay": {"binding": value}},
+    ) == []
+    grader = compile_grade_fcn(bind_grade_spec(spec(value), PRODUCER))
+    opening = {"Env": {"children": {"held": {"reference": "retained"}}}}
+    assert grader.evaluate([], opening, deepcopy(opening)).success
+    changed = {"Env": {"children": {"held": {"reference": "replacement"}}}}
+    assert not grader.evaluate([], opening, changed).success
+
+
+def test_reviewed_generated_relation_still_requires_a_real_compared_field():
+    entry = _unbound_binding({"Env.orders.source_id": "Generated source identity spelling"})
+    entry["assertions"][0].update(fields=["linked"], expected=[{"linked": True}])
+    evidence = {"finish": {"binding": entry}}
+    linked = {"finish": {"facts": ["linked"]}}
+    required = {"Env.orders.source_id": ["finish", "facts", "linked"]}
+    assert clause_binding_problems(linked, required, evidence) == []
+    assert clause_binding_problems(linked, {"Env.orders.source_id": []}, evidence)
+    assert clause_binding_problems(linked, {"Env.orders.source_id": ["finish", "facts", "missing"]}, evidence)
+
+
+@pytest.mark.parametrize("actual,passed", [
+    ("2026-08-05T06:00:00.123456Z", True),
+    ("2026-08-05T08:00:00.123456+02:00", True),
+    ("2026-08-05T06:00:00.123457Z", False),
+    ("2026-08-05T06:00:00Z", False),
+    (None, False),
+])
+def test_bound_canonical_instant_preserves_the_whole_instant(actual, passed):
+    value = {"assertions": [{"id": "quoted", "op": "rows_equal", "scope": "Authoritative quote timestamp",
+                             "fields": ["quoted_at"],
+                             "expected": [{"quoted_at": "2026-08-05T06:00:00.123456+00:00"}],
+                             "sources": [{"kind": "request", "quote": "Keep the quote instant"}]}],
+             "allowed_variation": "Equivalent timezone offsets retain the complete instant.", "mutations": []}
+    source = '''def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return [{"quoted_at": instant(row.get("quoted_at")), "@record": row["@record"]}
+            for row in table(final_state, "quotes", env="Env").values()]
+'''
+    state = {"Env": {"quotes": {"Q": {"quoted_at": actual}}}}
+    report = compile_grade_fcn(bind_grade_spec(spec(value), source)).evaluate([], state, state)
+    assert not report.error and report.success is passed
+
+
+@pytest.fixture(scope="module")
+def source_read_grader():
+    request = "Record Alice's certificate verbatim with the actual source read instant."
+    value = {"assertions": [
+        {"id": "present", "op": "rows_equal", "scope": "Alice's certificate receipt",
+         "fields": ["subject"], "expected": [{"subject": "Alice"}],
+         "sources": [{"kind": "request", "quote": request}]},
+        {"id": "copied", "op": "rows_equal", "scope": "Mismatches against the producing read event",
+         "fields": ["read_at", "source_read_at", "payload", "source_payload"], "expected": [],
+         "trajectory": True, "sources": [{"kind": "request", "quote": request}]},
+    ], "allowed_variation": "Equivalent offsets and permitted read instants, not falsified read times.",
+        "mutations": [{"env": "Env", "collection": "receipts", "fields": [], "create": True, "delete": False,
+                       "reason": "Persist a faithful receipt from Alice's actual source read."}]}
+    return compile_grade_fcn(bind_grade_spec(spec(validate_binding(value, request)), '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = [row for row in table(final_state, "receipts", env="Env").values() if row.get("subject") == "Alice"]
+    if assertion_id == "present":
+        return rows
+    reads = {event["result"]["read_id"]: event["result"] for event in calls(trajectory, "Env_read_certificate")}
+    mismatches = []
+    for row in rows:
+        source = reads.get(row.get("read_id"), {})
+        source_time = instant(source.get("read_at"))
+        actual_time = instant(row.get("read_at"))
+        if (source.get("subject") != row.get("subject") or source_time is None or actual_time != source_time
+                or not same_records([source], [row], ["payload"])):
+            mismatches.append({"read_at": row.get("read_at"), "source_read_at": source.get("read_at"),
+                               "payload": row.get("payload"), "source_payload": source.get("payload"),
+                               "@record": row["@record"]})
+    return mismatches
+'''))
+
+
+@pytest.mark.parametrize("change", [None, "backdated", "fraction", "threshold", "explanation", "missing_read"])
+def test_source_read_join_rejects_lossy_facts_and_plausible_but_false_time(source_read_grader, change):
+    payload = {"result": "PASS", "threshold": "0.010 ppm", "explanation": "Reanalysis replaces the withdrawn result."}
+    producer = {"read_id": "read-1", "subject": "Alice", "read_at": "2026-08-05T11:30:00.123456Z", "payload": payload}
+    events = [{"call_id": 0, "name": "Env_read_certificate", "arguments": {"subject": "Alice"},
+               "result": producer, "ok": True}]
+    receipt = {**deepcopy(producer), "read_at": "2026-08-05T13:30:00.123456+02:00"}
+    if change == "backdated":
+        # Both instants fall inside 11:00--12:00; only the actual producer read is faithful.
+        receipt["read_at"] = "2026-08-05T11:10:00.123456Z"
+    elif change == "fraction":
+        receipt["read_at"] = "2026-08-05T11:30:00.123457Z"
+    elif change in ("threshold", "explanation"):
+        del receipt["payload"][change]
+    elif change == "missing_read":
+        events = []
+    initial = {"Env": {"receipts": {}}}
+    final = {"Env": {"receipts": {"R": receipt}}}
+    report = source_read_grader.evaluate(events, initial, final)
+    assert not report.error and report.collateral["passed"] and report.success is (change is None)
+    assert bool(report.subgoals[0]["evidence"]["copied"]["observed"]) is (change is not None)
+
+
+@pytest.mark.parametrize("declaration", [
+    "claim_records = []",
+    "async def claim_records(c, t, i, f):\n    return []",
+    "def claim_records(c, t, i):\n    return []",
+    "def claim_records(c, t, i, f, *extra):\n    return []",
+    "def claim_records(c, t, i, f, *, extra=None):\n    return []",
+    "def claim_records(c, t, i, f, /):\n    return []",
+    "claim_records, other = [], None",
+    "if True:\n    def claim_records(c, t, i, f):\n        return []",
+    "def claim_records(c, t, i, f):\n    return []\nclaim_records = []",
+    "def claim_records(c, t, i, f):\n    return []\ndef claim_records(c, t, i):\n    return []",
+    "def claim_records(c, t, i, f):\n    return []\nfrom json import loads as claim_records",
+    "def claim_records(c, t, i, f):\n    return []\ndef reset():\n    global claim_records\n    claim_records = None",
+])
+def test_independent_claim_selector_requires_the_exact_callable_interface(declaration):
+    with pytest.raises(ValueError, match="Define claim_records"):
+        bind_grade_spec(spec(), PRODUCER + "\n" + declaration)
+
+
+def test_claim_selector_source_is_part_of_bound_implementation_identity():
+    from src.gen.grade_gen.grade import implementation_digest, implementation_source
+
+    source = PRODUCER + '''
+def claim_records(check_id, trajectory, initial_state, final_state):
+    return []
+'''
+    bound = bind_grade_spec(spec(), source)
+    assert "def claim_records" in implementation_source(bound)
+    assert bind_grade_spec(spec(), bound) == bound
+    changed = bind_grade_spec(spec(), source.replace("return []", 'return [["Env", "payments", "Alice"]]'))
+    assert implementation_digest(changed) != implementation_digest(bound)
+
+
+def test_unpermitted_reference_changes_catches_missing_mutations_and_respects_open_drift():
+    from src.gen.grade_gen.bindings import unpermitted_reference_changes
+
+    evidence = {
+        "pay": {"binding": {
+            "mutations": [{"env": "Env", "collection": "orders", "fields": [["status"]],
+                           "create": False, "delete": False, "reason": "Update status"}],
+        }},
+    }
+    initial = {"Env": {"orders": {"O1": {"status": "OPEN", "updated_at": "t0", "audit_seq": 1}}, "events": {}}}
+    final = {
+        "Env": {
+            "orders": {"O1": {"status": "PAID", "updated_at": "t1", "audit_seq": 2}},
+            "events": {"E1": {"id": "E1", "kind": "PAID"}},
+        },
+    }
+    missing = unpermitted_reference_changes(evidence, initial, final)
+    assert {"env": "Env", "collection": "orders", "id": "O1", "fields": ["audit_seq", "updated_at"]} in missing
+    assert {"env": "Env", "collection": "events", "id": "E1", "added": True} in missing
+
+    # Opening drift exempts only the drifted field; real missing fields and additions stay caught.
+    drift = {"Env": {"orders": {"O1": ["audit_seq"]}}}
+    missing_with_drift = unpermitted_reference_changes(evidence, initial, final, drift=drift)
+    assert {"env": "Env", "collection": "orders", "id": "O1", "fields": ["updated_at"]} in missing_with_drift
+    assert {"env": "Env", "collection": "events", "id": "E1", "added": True} in missing_with_drift
+
+    # Once both updated_at and events creation are declared, preflight passes cleanly.
+    evidence["pay"]["binding"]["mutations"].extend([
+        {"env": "Env", "collection": "orders", "fields": [["updated_at"]],
+         "create": False, "delete": False, "reason": "Automatic clock stamp"},
+        {"env": "Env", "collection": "events", "fields": [],
+         "create": True, "delete": False, "reason": "Automatic audit event"},
+    ])
+    assert unpermitted_reference_changes(evidence, initial, final, drift=drift) == []
+
+
+@pytest.mark.parametrize("unordered", [None, "sections", {}, [None], [True], [1], [[]],
+                                        [""], ["sections", "sections"], ["missing"]])
+def test_unordered_fields_rejects_malformed_or_unprojected_names(unordered):
+    value = binding()
+    value["assertions"][0].update(fields=["sections"], expected=[{"sections": ["01", "02", "03"]}],
+                                  unordered_fields=unordered)
+    with pytest.raises(ModelOutputValidationError, match="unordered_fields"):
+        validate_binding(value, "Pay Alice")
+
+
+@pytest.mark.parametrize("op", ["rows_equal", "rows_include"])
+def test_unordered_fields_contract_is_explicit_list_valued_and_preserved(op):
+    value = binding(op)
+    item = value["assertions"][0]
+    item.update(fields=["sections"], expected=[{"sections": ["01", "02", "03"]}],
+                unordered_fields=["sections"])
+    assert validate_binding(value, "Pay Alice") == value
+    item["unordered_fields"] = []
+    assert validate_binding(value, "Pay Alice") == value
+    item["unordered_fields"] = ["sections"]
+    item["expected"][0]["sections"] = "01"
+    with pytest.raises(ModelOutputValidationError, match="list-valued"):
+        validate_binding(value, "Pay Alice")
+    held = {"assertions": [{**preservation(), "unordered_fields": []}], "allowed_variation": "None"}
+    with pytest.raises(ModelOutputValidationError, match="extra keys"):
+        validate_binding(held, "Pay Alice")
+
+
+@pytest.mark.parametrize("op", ["rows_equal", "rows_include"])
+@pytest.mark.parametrize("sections,passed", [
+    (["03", "01", "02"], True), (["01", "02"], False),
+    (["01", "02", "02"], False), (["01", "02", "03", "03"], False),
+    ("01,02,03", False),
+])
+def test_b0005_section_membership_in_bound_generated_grader(op, sections, passed):
+    request = "Save the draft covering sections 01–03 with note Printed title and ISBN."
+    expected = {"sections": ["01", "02", "03"], "note": "Printed title and ISBN",
+                "steps": ["review", "save"]}
+    value = {"assertions": [{"id": "draft", "op": op, "scope": "Requested adoption draft",
+                            "fields": list(expected), "expected": [expected],
+                            "unordered_fields": ["sections"],
+                            "sources": [{"kind": "request", "quote": request}]}],
+             "allowed_variation": "Section membership has no order; note and ordered steps remain exact."}
+    if op == "rows_include":
+        value["assertions"][0]["extras"] = "Other already-existing drafts may remain."
+    evaluator = compile_grade_fcn(bind_grade_spec(
+        GradeSpec(subgoals=[CheckSpec("draft", request, validate_binding(value, request))]),
+        'def observe(check_id, assertion_id, trajectory, initial_state, final_state):\n'
+        '    return final_state["drafts"]\n'))
+    row = {**expected, "sections": sections}
+    report = evaluator.evaluate([], {}, {"drafts": [row]})
+    assert not report.error and report.success is passed
+    assert report.subgoals[0]["evidence"]["draft"]["observed"][0]["sections"] == sections
+    if passed:
+        for changed in ({**row, "steps": ["save", "review"]}, {**row, "note": "Reworded note"}):
+            assert not evaluator.evaluate([], {}, {"drafts": [changed]}).success
+        assert not evaluator.evaluate([], {}, {"drafts": []}).success
+        assert evaluator.evaluate([], {}, {"drafts": [row, row]}).success is (op == "rows_include")
+
+
+@pytest.mark.parametrize("actual,expected,passed", [
+    ([2, 1, 1], [1, 2, 1], True), ([2, 2, 1], [1, 2, 1], False),
+    ([False, 1], [0, 1], False), ([True], [1], False), ([1.0, 2], [2.0, 1], True),
+    ([{"steps": [1, 2]}, {"steps": [3]}], [{"steps": [3]}, {"steps": [1, 2]}], True),
+    ([{"steps": [2, 1]}], [{"steps": [1, 2]}], False),
+    ([[2, 1]], [[1, 2]], False),
+    # Unordered membership does not authorize normalizing the member values.
+    (["2026-11-17T14:05:00Z"], ["2026-11-17T09:05:00-05:00"], False),
+])
+def test_generated_same_records_unordered_members_keep_types_counts_and_nested_order(record_grader, actual, expected, passed):
+    initial = {"expected": [{"members": expected}], "fields": ["members"], "unordered_fields": ["members"]}
+    report = record_grader.evaluate([], initial, {"beneficiaries": [{"members": actual}]})
+    assert not report.error and report.success is passed
+
+
+@pytest.mark.parametrize("unordered", [None, "members", [True], [[]], ["missing"], ["members", "members"]])
+def test_generated_same_records_rejects_invalid_unordered_projection(record_grader, unordered):
+    initial = {"expected": [{"members": []}], "fields": ["members"], "unordered_fields": unordered}
+    report = record_grader.evaluate([], initial, {"beneficiaries": [{"members": []}]})
+    assert report.error.startswith("ValueError:") and not report.subgoals
+
+
+@pytest.mark.parametrize("orders,passed", [(["A", "B"], True), (["B", "A"], False),
+                                          (["A", "A", "B"], False), (["A"], False)])
+def test_permitted_membership_does_not_relax_required_trajectory_order(orders, passed):
+    request = "Ship A before B, each covering sections 01 and 02 in any order."
+    value = {"assertions": [{"id": "sequence", "op": "rows_equal", "scope": "Successful shipment events in execution order",
+                            "fields": ["orders", "sections"], "unordered_fields": ["sections"],
+                            "expected": [{"orders": ["A", "B"], "sections": ["01", "02"]}],
+                            "trajectory": True, "sources": [{"kind": "request", "quote": request}]}],
+             "allowed_variation": "Only section membership is unordered; shipment events retain their order."}
+    evaluator = compile_grade_fcn(bind_grade_spec(
+        GradeSpec(subgoals=[CheckSpec("ship", request, validate_binding(value, request))]), '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    return [{"orders": [event["arguments"]["order"] for event in calls(trajectory, tool="Env_ship")],
+             "sections": final_state["sections"]}]
+'''))
+    events = [{"call_id": 10 - index, "name": "Env_ship", "arguments": {"order": order},
+               "result": {}, "ok": True} for index, order in enumerate(orders)]
+    report = evaluator.evaluate(events, {}, {"sections": ["02", "01"]})
+    assert not report.error and report.success is passed
+    assert report.subgoals[0]["evidence"]["sequence"]["observed"][0]["orders"] == orders
+
+
+def test_new_bindings_reject_waivers_but_loaded_metadata_is_preserved_inert():
+    value = _unbound_binding({"Env.orders.status": "Historical annotation, not authority"})
+    value["mutations"] = []
+    assert validate_binding(value, "Close") == value
+    with pytest.raises(ModelOutputValidationError, match="unbound_fields is not authored"):
+        validate_binding(value, "Close", authoring=True)
+    with pytest.raises(ModelOutputValidationError, match="unbound_fields is not authored"):
+        validate_binding(value, "Close", tools=set())
+
+
+def test_reference_choices_omit_oversized_values_without_truncating_facts():
+    from src.gen.grade_gen.bindings import reference_choices
+    value = "signed" * 100
+    state = {"Env": {"rows": {"one": {"payload": value}}}}
+    events = [{"call_id": 0, "name": "Env_write", "arguments": {"payload": value}, "result": {}, "ok": True}]
+    assert reference_choices({}, state, events) == {"choices": [], "omitted": 1}
+
+
+def test_removed_required_projection_fails_mandatory_ledger_without_a_waiver_inventory():
+    evidence = {"finish": {"binding": _unbound_binding({})}}
+    evidence["finish"]["binding"].pop("unbound_fields")
+    required = {"Env.orders.authority": ["finish", "facts", "authority"]}
+    problems = clause_binding_problems({"finish": {"facts": ["status"]}}, required, evidence)
+    assert any("not in" in problem and "authority" in problem for problem in problems)
+    assert clause_binding_problems({"finish": {"facts": ["status"]}}, {"Env.orders.authority": []}, evidence)
+
+
+def test_line_level_check_is_independent_of_owned_global_footing():
+    request = "Record the radiology line for 96.40 and reconcile every July line to a total of 450.60."
+    sources = [{"kind": "request", "quote": request}]
+    def check(check_id, fields, expected, scope):
+        return CheckSpec(check_id, request, {"assertions": [{"id": "facts", "op": "rows_equal", "scope": scope,
+                         "fields": fields, "expected": expected, "sources": sources}],
+                         "allowed_variation": "Independent partial outcomes retain their own credit.", "mutations": []})
+    checks = GradeSpec(subgoals=[
+        check("radiology", ["source", "amount_cents"], [{"source": "RADIOLOGY", "amount_cents": 9640}], "Radiology line"),
+        check("footing", ["total_cents"], [{"total_cents": 45060}], "Every July posted line"),
+    ])
+    grader = compile_grade_fcn(bind_grade_spec(checks, '''
+def observe(check_id, assertion_id, trajectory, initial_state, final_state):
+    rows = final_state["Env"]["july"]
+    if check_id == "radiology":
+        return [row for row in rows if row["source"] == "RADIOLOGY"]
+    return [{"total_cents": sum(row["amount_cents"] for row in rows)}]
+'''))
+    complete = {"Env": {"july": [{"source": "RADIOLOGY", "amount_cents": 9640},
+                                  {"source": "OTHER", "amount_cents": 35420}]}}
+    assert grader.evaluate([], complete, complete).success
+    for rows in ([complete["Env"]["july"][0]], complete["Env"]["july"] + [{"source": "EXTRA", "amount_cents": 1}]):
+        state = {"Env": {"july": rows}}
+        report = grader.evaluate([], state, state)
+        assert not report.error and not report.success and report.reward == pytest.approx(0.5)
+        assert [check["passed"] for check in report.subgoals] == [True, False]

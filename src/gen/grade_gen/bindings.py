@@ -7,7 +7,9 @@ import re
 
 from src.gen.task_contract import quotes_request
 from src.utils.decorator import ModelOutputValidationError
-from src.gen.grade_gen.helpers import _gg_added, _gg_decode, _gg_records, _gg_same, _gg_stable, _gg_touched
+from src.gen.grade_gen.helpers import (
+    _GG_NEW, _gg_added, _gg_allowed_path, _gg_changed_paths, _gg_decode, _gg_records, _gg_same, _gg_stable, _gg_touched,
+)
 
 
 OPS = {"rows_equal", "rows_include", "unchanged"}
@@ -31,19 +33,36 @@ def _fields(value, label, *, empty=False):
              and len(value) == len(set(value)), f"{label} needs unique field names.")
 
 
-def validate_binding(value, request: str, *, tools: set[str] | None = None) -> dict:
-    """Validate authored parameters; Review still owns authority and semantic completeness."""
-    _require(isinstance(value, dict) and {"assertions", "allowed_variation"} <= set(value)
-             <= {"assertions", "allowed_variation", "unbound_fields"},
-             "binding needs exactly assertions and allowed_variation, and optionally unbound_fields.")
-    unbound = value.get("unbound_fields", {})
-    _require(isinstance(unbound, dict) and all(
-        isinstance(key, str) and len(key.split(".")) >= 3 and all(key.split("."))
-        and isinstance(reason, str) and reason.strip() for key, reason in unbound.items()),
-        'binding.unbound_fields maps "Env.collection.field" to why any value of that field is acceptable.')
+def validate_binding(value, request: str, *, tools: set[str] | None = None, authoring: bool = False) -> dict:
+    """Validate authored parameters; historical metadata is retained but never authorizes work."""
+    required = {"assertions", "allowed_variation"} | ({"mutations"} if tools is not None else set())
+    allowed = {"assertions", "allowed_variation", "mutations"}
+    if not authoring and tools is None:
+        allowed.add("unbound_fields")  # Inert persisted metadata, not an authoring option.
+    _require(isinstance(value, dict) and required <= set(value) <= allowed,
+             "binding needs assertions, allowed_variation and explicit mutations (empty for read-only checks); "
+             "unbound_fields is not authored. Review verifies mandatory coverage against public evidence.")
     variation = value["allowed_variation"]
     _require(isinstance(variation, str) and bool(variation.strip()),
              "binding.allowed_variation must explain supported alternatives.")
+    mutations = value.get("mutations", [])
+    _require(isinstance(mutations, list), "binding.mutations must be an explicit list.")
+    for mutation in mutations:
+        _require(isinstance(mutation, dict) and set(mutation) == {
+            "env", "collection", "fields", "create", "delete", "reason"
+        }, "Each mutation needs env, collection, fields, create, delete and reason.")
+        _require(all(isinstance(mutation[key], str) and mutation[key].strip()
+                     for key in ("env", "collection", "reason")),
+                 "Mutation scope and its request/public-rule justification must be nonempty.")
+        _require(type(mutation["create"]) is bool and type(mutation["delete"]) is bool,
+                 "Mutation create/delete permissions must be explicit booleans.")
+        paths = mutation["fields"]
+        _require(isinstance(paths, list), "Mutation fields must be JSON path arrays.")
+        for path in paths:
+            _path(path, "mutation.fields")
+        _require(len(paths) == len({tuple(path) for path in paths}), "Mutation fields must be unique.")
+        _require(bool(paths) or mutation["create"] or mutation["delete"],
+                 "Omit a mutation that authorizes no field, creation or deletion.")
     assertions = value["assertions"]
     _require(isinstance(assertions, list) and bool(assertions),
              "binding needs a non-empty list of assertions.")
@@ -57,7 +76,7 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
         # Inclusion lets stale and extra rows pass, so new bindings justify it; stored ones may omit it
         if op == "rows_include" and (tools is not None or "extras" in item):
             required |= {"extras"}
-        optional = {"trajectory"} if op != "unchanged" else set()
+        optional = {"trajectory", "unordered_fields"} if op != "unchanged" else set()
         _require(required <= set(item) <= (required | optional),
                  f"{op} assertion has extra keys {sorted(set(item) - (required | optional), key=str)} "
                  f"and missing keys {sorted(required - set(item))}."
@@ -111,11 +130,17 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
                      "Preservation cannot ignore relationship selector fields.")
         else:
             _fields(item["fields"], f"{aid}.fields")
+            unordered_fields = item.get("unordered_fields", [])
+            _fields(unordered_fields, f"{aid}.unordered_fields", empty=True)
+            _require(set(unordered_fields) <= set(item["fields"]),
+                     f"{aid}.unordered_fields must be a subset of projected fields.")
             rows = item["expected"]
             _require(isinstance(rows, list) and (op != "rows_include" or bool(rows)),
                      f"{aid}.expected must be rows; inclusion cannot be vacuous.")
             _require(all(isinstance(row, dict) and set(row) == set(item["fields"]) for row in rows),
                      f"{aid}.expected rows must contain exactly the frozen fields.")
+            _require(all(isinstance(row[field], list) for row in rows for field in unordered_fields),
+                     f"{aid}.unordered_fields must name list-valued expected fields.")
     # No Python objects, NaN/Infinity, or non-string mapping keys in authored facts.
     import json
     def json_value(value):
@@ -133,11 +158,11 @@ def validate_binding(value, request: str, *, tools: set[str] | None = None) -> d
 
 
 def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: dict) -> list[str]:
-    """Validate Review's compact field ledger, not natural-language entailment.
+    """Validate Review's citations and mandatory-field ledger, not natural-language entailment.
 
     A clause names existing assertion projections (including derived event facts). Mandatory
     stored fields point to those projections; an empty disposition explicitly leaves a gap.
-    Declaring a field arbitrary anywhere cannot discharge its mandatory clause elsewhere.
+    Historical waiver metadata has no effect on required comparisons or mutation permissions.
     """
     _require(isinstance(assertions, dict), "Review clause assertions must map checks to assertions.")
     problems = []
@@ -172,10 +197,6 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
                     f"(available: {assertion['fields']})."
                 )
     _require(isinstance(mandatory_fields, dict), "Review.mandatory_fields must be a field-disposition object.")
-    unbound = [
-        (field, check_id) for check_id, entry in evidence.items()
-        for field in entry.get("binding", {}).get("unbound_fields", {})
-    ]
     environments = {source["env"] for entry in evidence.values()
                     for assertion in entry.get("binding", {}).get("assertions", [])
                     for source in [assertion, *assertion.get("sources", [])] if "env" in source}
@@ -189,12 +210,10 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
             problems.append(f"Review mandatory field {path} needs an Env.collection.field path.")
             continue
         parts[1] = parts[1].split("[", 1)[0]
-        canonical_path = ".".join(parts)
         _require(isinstance(disposition, list) and (not disposition or len(disposition) == 3)
                  and all(isinstance(part, str) and part for part in disposition),
                  f"Review mandatory field {path} needs [check_id, assertion_id, compared_field] or [].")
         disp_valid = False
-        disp_is_join = False
         disp_check_id = None
         if disposition:
             disp_check_id, assertion_id, field = disposition
@@ -212,9 +231,6 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
                 elif parts[2] in assertion["ignore_fields"] or field in assertion["ignore_fields"]:
                     problems.append(f"Mandatory field {path} is ignored by {disp_check_id}/{assertion_id}.")
                 else:
-                    linked_fields = assertions.setdefault(disp_check_id, {}).setdefault(assertion_id, [])
-                    if field not in linked_fields:
-                        linked_fields.append(field)
                     disp_valid = True
             elif field not in assertion["fields"]:
                 problems.append(
@@ -222,26 +238,20 @@ def clause_binding_problems(assertions: dict, mandatory_fields: dict, evidence: 
                     f"{disp_check_id}/{assertion_id}'s frozen fields ({assertion['fields']})."
                 )
             else:
+                disp_valid = True
+            if disp_valid:
                 linked_fields = assertions.setdefault(disp_check_id, {}).setdefault(assertion_id, [])
                 if field not in linked_fields:
                     linked_fields.append(field)
-                disp_valid = True
-                disp_is_join = assertion.get("expected") == [] or _compared_via_join(parts[-1], {field})
         else:
             problems.append(f"Mandatory field {path} has no compared-field disposition.")
-        for waived, waived_check_id in unbound:
-            # Another check's waiver (sibling row/producer) or a dynamic-join comparison
-            # (expected=[] mismatch predicate / derived join field) does not weaken this assertion.
-            if disp_valid and (waived_check_id != disp_check_id or disp_is_join):
-                continue
-            if _waived_matches(canonical_path, waived) or _waived_matches(waived, canonical_path):
-                problems.append(f"Mandatory field {path} conflicts with {waived_check_id}.unbound_fields[{waived!r}].")
     return problems
 
 
 def validate_binding_paths(evidence: dict, initial: dict) -> None:
-    """Resolve all opening paths and report the complete packet's defects before paid review."""
+    """Resolve opening paths and version-list mutation shape before paid review; never rewrite them."""
     errors = []
+    records_by_env = {}
     for check_id, entry in evidence.items():
         for assertion in entry.get("binding", {}).get("assertions", []):
             references = [source for source in assertion["sources"] if source["kind"] == "initial"]
@@ -270,6 +280,22 @@ def validate_binding_paths(evidence: dict, initial: dict) -> None:
                     error = f"{check_id}/{assertion['id']}: {exc}"
                     if error not in errors:
                         errors.append(error)
+        for mutation in entry.get("binding", {}).get("mutations", []):
+            env = mutation["env"]
+            if env not in records_by_env:
+                records_by_env[env] = _gg_records(initial.get(env, {}))
+            records = records_by_env[env].get(mutation["collection"], {})
+            if not records or not all(isinstance(record, list) for record in records.values()):
+                continue  # Absent, empty or mixed collections do not establish a version-list shape.
+            for path in mutation["fields"]:
+                if type(path[0]) is int or path[0] == "*":
+                    continue
+                errors.append(
+                    f"{check_id}/mutations: {mutation['env']}.{mutation['collection']} stores each record "
+                    f"as a list of versions, so {path!r} cannot address its fields. Start the record-relative "
+                    "path with an integer version-list index or '*' (for example ['*', 'status']); "
+                    "the wildcard matches list positions only. Use the actual stored shape, not API field names."
+                )
     if errors:
         raise ModelOutputValidationError(
             "Invalid opening bindings; correct every listed source or preservation scope:\n"
@@ -397,79 +423,93 @@ def _gg_choices(initial, final, trajectory):
                             yield env, name, key, path, value
 
 
-_JOIN_FIELD_TOKENS = frozenset({
-    "same", "match", "matches", "matched", "equal", "equals", "eq", "aligned", "align",
-    "parity", "mirrors", "mirror", "agrees", "agree", "agreement", "consistent", "join", "joined",
-})
-_INTERIOR_INDEX_RE = re.compile(r"\.\d+(?=\.)")
+def reference_choices(initial: dict, final: dict, trajectory: list, *, limit: int = 24) -> dict:
+    """Bounded call-correlated stored facts for Review, never proof of coverage or permission.
 
-
-def _waived_matches(qualified: str, waived: str) -> bool:
-    """Match exact, prefix, or list-wildcard/index-elided paths without conflating trailing numeric keys."""
-    if qualified == waived or qualified.startswith(waived + "."):
-        return True
-    norm_q = _INTERIOR_INDEX_RE.sub(".*", qualified)
-    norm_w = _INTERIOR_INDEX_RE.sub(".*", waived)
-    if norm_q == norm_w or norm_q.startswith(norm_w + "."):
-        return True
-    stripped_q = _INTERIOR_INDEX_RE.sub("", qualified)
-    return stripped_q == waived or stripped_q.startswith(waived + ".")
-
-
-def _compared_via_join(leaf: str, compared: set[str]) -> bool:
-    """Whether `compared` contains a derived join field (e.g. `same_config_digest`, `plan_version_matches`)."""
-    if len(leaf) < 4:
-        return False
-    pattern = re.compile(rf"(?:^|_){re.escape(leaf)}(?:_|$)")
-    for comp in compared:
-        if comp == leaf or not pattern.search(comp):
-            continue
-        remainder = pattern.sub("_", comp).strip("_")
-        tokens = {tok for tok in remainder.split("_") if tok}
-        if tokens & _JOIN_FIELD_TOKENS:
-            return True
-    return False
-
-
-def undisposed_choices(evidence: dict, initial: dict, final: dict, trajectory: list) -> list[dict]:
-    """Values the reference chose that no assertion compares and no binding declares unbound.
-
-    Chosen identities, nulls and nested business values need disposition too. Generated values
-    not supplied by a call, bookkeeping and append-only additions are not choices. This is
-    an authoring lint, not runtime proof of observer coverage. Review and executable Audit
-    cases own source authority and semantic completeness.
+    No comparison-name, equal-value or historical waiver can hide a candidate fact. Large
+    values are omitted rather than replaced by a plausible but inexact grading expectation.
+    Review must still inspect required public fields absent from this advisory sample.
     """
-    from src.gen.evidence import normalize_trajectory
-    compared, expected, unbound = set(), [], set()
-    for entry in evidence.values():
-        binding = entry.get("binding") or {}
-        unbound.update(binding.get("unbound_fields") or {})
-        for assertion in binding.get("assertions", []):
-            compared.update(assertion.get("fields") or ())
-            expected.extend(value for row in assertion.get("expected") or ()
-                            for _, value in _gg_leaves(row))
-    choices = []
+    from src.utils.trajectory import normalize_trajectory
+
+    choices, omitted = [], 0
     for env, name, key, path, value in sorted(
             _gg_choices(initial, final, normalize_trajectory(trajectory)), key=lambda row: row[:4]):
-        field = path
-        leaf = field.rsplit(".", 1)[-1]
-        qualified = f"{env}.{name}.{field}"
-        if (field.split(".", 1)[0] in compared or leaf in compared
-                or _compared_via_join(leaf, compared)
-                or any(_waived_matches(qualified, waived) for waived in unbound)
-                or any(_gg_same(value, item) for item in expected)):
+        if len(choices) >= limit or isinstance(value, str) and len(value) > 512:
+            omitted += 1
             continue
-        choices.append({"field": qualified, "record": key, "value": value})
-    return choices
+        choices.append({"field": f"{env}.{name}.{path}", "record": key, "value": value})
+    return {"choices": choices, "omitted": omitted}
 
 
-def format_undisposed_choices(choices: list[dict], *, limit: int = 24) -> str:
-    """Group undisposed choices by (Env, collection, record_id) for compact single-pass repair."""
+def unpermitted_reference_changes(
+    evidence: dict, initial: dict, final: dict, drift: dict | None = None,
+) -> list[dict]:
+    """Check whether every field/create/delete changed by the reference is covered by declared mutations.
+
+    Uses the exact same path-matching semantics as runtime collateral checking (`_gg_unclaimed`),
+    aggregated across all checks' declared `binding.mutations` at the (env, collection) level.
+    This catches missing automatic side-effect mutation declarations at Propose time without
+    replacing per-record @record / claim_records scoping at grading time.
+    """
+    drift = drift or {}
+    by_collection: dict[tuple[str, str], dict] = {}
+    for entry in (evidence or {}).values():
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        if not isinstance(binding, dict):
+            continue
+        for mutation in binding.get("mutations") or []:
+            if not isinstance(mutation, dict):
+                continue
+            key = (mutation["env"], mutation["collection"])
+            allowed = by_collection.setdefault(key, {"fields": [], "create": False, "delete": False})
+            for path in mutation.get("fields") or []:
+                if path not in allowed["fields"]:
+                    allowed["fields"].append(path)
+            allowed["create"] |= bool(mutation.get("create"))
+            allowed["delete"] |= bool(mutation.get("delete"))
+
+    unpermitted = []
+    for env, payload in (initial or {}).items():
+        before, after = _gg_records(payload), _gg_records((final or {}).get(env))
+        for name, records in before.items():
+            allowed = by_collection.get((env, name), {})
+            opened = (drift.get(env) or {}).get(name) or {}
+            for rec_id, row in records.items():
+                exempt = opened.get(rec_id) or []
+                if "*" in exempt:
+                    continue
+                if rec_id not in after.get(name, {}):
+                    if not allowed.get("delete"):
+                        unpermitted.append({"env": env, "collection": name, "id": rec_id, "deleted": True})
+                    continue
+                paths = [
+                    path for path in _gg_changed_paths(row, after[name][rec_id])
+                    if not _gg_allowed_path(path, allowed.get("fields", []))
+                    and ".".join(map(str, path)) not in exempt
+                ]
+                if paths:
+                    unpermitted.append({
+                        "env": env, "collection": name, "id": rec_id,
+                        "fields": sorted({".".join(map(str, path)) for path in paths}),
+                    })
+    for env, collections in _gg_added(initial, final).items():
+        final_env = _gg_records((final or {}).get(env))
+        for name, keys in collections.items():
+            allowed = by_collection.get((env, name), {})
+            opened_rows = ((drift.get(env) or {}).get(name) or {}).get(_GG_NEW) or {}
+            final_rows = final_env.get(name, {})
+            for rec_id in keys:
+                if not allowed.get("create") and not (
+                    isinstance(opened_rows, dict) and rec_id in opened_rows
+                    and _gg_same(opened_rows[rec_id], final_rows.get(rec_id))
+                ):
+                    unpermitted.append({"env": env, "collection": name, "id": rec_id, "added": True})
+    return unpermitted
+
+
+def format_unpermitted_changes(changes: list[dict], *, limit: int = 16) -> str:
+    """Compact summary of reference state deltas omitted from binding.mutations."""
     import json
-    grouped: dict[str, dict[str, object]] = {}
-    for item in choices[:limit]:
-        parts = item["field"].split(".", 2)
-        group_key = f"{parts[0]}.{parts[1]}[{item['record']}]" if len(parts) == 3 else f"[{item['record']}]"
-        grouped.setdefault(group_key, {})[item["field"]] = item["value"]
-    suffix = f" (+{len(choices) - limit} more)" if len(choices) > limit else ""
-    return json.dumps(grouped, ensure_ascii=False) + suffix
+    suffix = f" (+{len(changes) - limit} more)" if len(changes) > limit else ""
+    return json.dumps(changes[:limit], ensure_ascii=False) + suffix

@@ -104,8 +104,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
             return original_read(path, *args, **kwargs)
 
         with patch.dict('os.environ', {'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
-                                    'DEEPSEEK_OFFICIAL_API_KEY': 'test',
-                                    'EVAL_DEEPSEEK_MODEL': 'test-model'}):
+                                    'DEEPSEEK_OFFICIAL_API_KEY': 'test'}):
             with patch.object(Path, 'read_text', read_without_training):
                 load(CONFIG_DIR / 'rl_api.yaml', input_path='/tmp/example.jsonl')
 
@@ -249,12 +248,8 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('current answer', json.dumps(selected[1]['messages']))
         self.assertEqual(selected[1]['private']['construction_difficulty']['level'], 'high')
         self.assertNotIn('grade_fcn', selected[1]['private'])
-        config = CONFIG_DIR / 'rl_api.yaml'
-        with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
-                                     'EVAL_DEEPSEEK_MODEL': 'test-model'}):
-            defaults = load(config, query_json_path=source)
-            self.assertEqual(defaults['solvers'][0]['n_samples'], 4)
-            self.assertEqual(defaults['metrics']['pass_k'], [1, 4])
+        config = CONFIG_DIR / 'query_json.yaml'
+        with patch.dict('os.environ', {'EVAL_QUERY_JSON': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid'}):
             cfg = load(config, query_json_path=source, samples=1)
             self.assertEqual(cfg['judge_modes'], ['llm'])
             self.assertEqual(cfg['tasks'], [{'checkpoint': str(source), 'committed_only': True}])
@@ -1075,8 +1070,7 @@ def evaluate(trajectory, initial_state, final_state):
 
     def test_short_cli_input_overrides_placeholder_before_expansion(self):
         config = CONFIG_DIR / 'rl_api.yaml'
-        with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
-                                     'EVAL_DEEPSEEK_MODEL': 'test-model'}):
+        with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid'}):
             cfg = load(config, input_path='/tmp/example.jsonl', row=2, samples=4)
         self.assertEqual(cfg['tasks'], [{'rl_jsonl': '/tmp/example.jsonl', 'row': 2}])
         self.assertEqual(cfg['solvers'][0]['n_samples'], 4)
@@ -1108,7 +1102,6 @@ def evaluate(trajectory, initial_state, final_state):
             selected = []
             with self.subTest(backend=backend_name), patch.dict('os.environ', {
                 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
-                'EVAL_DEEPSEEK_MODEL': 'test-model',
                 'QWEN_CHECKPOINT': '/existing/model', 'QWEN_ENDPOINT': 'http://localhost:30000'
             }), patch('src.eval.toolagent.run.freeze_tasks', side_effect=freeze), \
                  patch('src.eval.toolagent.run.make_manager', return_value=Manager()), \

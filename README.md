@@ -65,9 +65,94 @@ verification. Stage behavior is documented beside the implementation:
 - [GradeGen](src/gen/grade_gen/README.md): Contrast, executable Audit, and qualification.
 
 A valid task can have a failed grader; a completed lifecycle can have no qualified
-grader. Read those outcomes separately. A qualified grader advances the lifecycle; no
-solver runs during generation. Graders read tool use and
-final state only, never the final reply.
+grader. Lifecycle advancement follows accepted reference outcomes, not grader
+qualification. No independent solver runs during generation. Graders read tool use
+and final state only, never the final reply.
+
+## Grade existing tasks
+
+Filter existing bundles without running a generation agent or solver:
+
+```bash
+python -m src.grade tasks_usable \
+  --provider deepseek --max-output-tokens 32768 --output-dir outputs/grade/tasks
+```
+
+The standalone package judges solvability, task authenticity, grader precision,
+grader recall, and reasoning challenge. It accepts task roots, cohort symlinks,
+batches, or individual committed phases, including minimal bundles without
+`construction.json`. Environment/ecosystem quality remains a separate assessment.
+
+`_cohorts/*` are optional task-batch views grouped by environment provenance and
+bundle type. They are not environment sources; pass task paths, not `envs_*` libraries.
+
+Each phase gets one JSON completion, with at most one repair of malformed rubric
+rows. Unassessed rubrics escalate once against unabridged `initial_state`,
+frozen environment implementations, and full reference trajectory; candidate
+correctness failures get a separate confirmation pass over the same full evidence.
+Only model-confirmed material defects and audited `src/data/grade_quarantine.json`
+hashes are automatic quality exclusions; invented fixture variants and unsupported
+counterexamples are dismissed or retained for review.
+`.env` provider settings are reused; `--model`, `--endpoint`, and `--api-key-env`
+override them. `--max-output-tokens` (default 16384) includes model reasoning tokens.
+Requests negotiate uncompressed responses to avoid gateway decompression failures.
+Truncation, refusal, missing evidence and API errors keep runnable tasks for review.
+A retained-for-review task is not an assessed quality pass. Reasoning-model output
+budgets can be exhausted before any rubric JSON appears; many `finish_reason=length`
+reviews mean incomplete assessment. Raise a suitable model's budget or use a judge
+that completes the JSON, rather than loosening correctness criteria to hide truncation.
+
+`--precheck-only` checks frozen files, saved reference/noop rewards, repeat-call
+grader determinism, prose-only final replies, failed tool-call reward hacking, and
+partial-prefix crash safety without an API key, retaining mechanically valid inputs
+without claiming assessed quality. Prechecks execute saved grader Python under the
+existing timeout, not a sandbox.
+
+Reports include per-phase `grade.json`, `retained_tasks.json`, `rl_training_tasks.json`,
+`excluded_tasks.json`, `summary.json`, and `source_exclusions.json`. `rl_training_tasks.json`
+selects clean `passed` tasks with `rl_tier` in `{"S", "A"}` (filtering out `sft_only`,
+`review`, export-blocked `disputed`/stale-receipt phases, near-duplicate queries within an
+environment group, and over-concentrated `(env_group, workflow, task_family)` templates above
+`--max-per-template`). Complete judgments are reused when their inputs, rubric prompts and
+model settings match; `--force` rejudges all phases and `--retry-review` rejudges only
+phases whose saved `self_decision` is `review`.
+Missing current runnable artifacts or failed runtime prechecks are separately
+classified as invalid inputs, not proven low-quality tasks. A missing prior reward
+(including draft-only `reward_draft.py` ancestors) does not block or taint the current task.
+Prior task/reference uncertainty or defects flag later phases for review instead of
+automatically excluding them.
+Grader-only review does not flag descendants when solvability and reference
+authenticity are already assessed and provider output is complete.
+
+Use the exclusions with the same input scope when exporting, or pass exact curated
+phase paths from `rl_training_tasks.json`:
+
+```bash
+python -m src.data.process_data \
+  --raw_data_folder tasks_usable \
+  --source_exclusions_path outputs/grade/tasks/source_exclusions.json \
+  --slime_output_train_path data/slime_rl/train.jsonl --bundle_envs
+```
+
+The exporter still enforces its own qualification receipts. Standalone exclusions
+match `(lifecycle_id, phase, input_sha256, grade_fcn_sha256)`, so an exclusion cannot
+follow a corrected request, fixture or public history merely because its reward
+bytes stayed the same. Regenerate task-scoped reports that lack `input_sha256`.
+The existing `sources[]` format remains available for
+intentional source-wide quarantine. Difficulty tiers are diagnostic in `retained_tasks.json`,
+while `rl_training_tasks.json` applies challenge and corpus-diversity filtering for RL curation.
+Version-1 exclusion reports were over-strict; use newly generated version-4 reports,
+not their old exclusion lists.
+
+Model confirmation is static review, not execution proof. Accepted source/execution
+audits are stored as `adjudication`, bound to the complete input and grader hashes.
+They survive cached reuse and forced rejudging while those inputs match; changed
+inputs invalidate them, and invalid runtime prechecks cannot be overridden. Raw
+LLM judgments remain available separately from audited and lifecycle decisions.
+Only quality defects enter the persistent exclusion manifest. Missing or invalid
+runnable artifacts remain in `excluded_tasks.json` as diagnostics, not unbound
+quarantines that could block a later repaired task; exporter qualification still applies.
+
 
 ## Environment visualization
 

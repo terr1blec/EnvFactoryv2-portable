@@ -1722,7 +1722,7 @@ class KeystoneMachineWorks:
             quantity_shipped: Positive decimal quantity in this shipment.
 
         Returns:
-            The local shipment draft with draft_id, business_id, base_version, payload, and timestamps; invalid input returns an error envelope.
+            The local draft with draft_id, business_id (null when no shipment id is reserved yet; export then assigns the next SHIP-KEY id), base_version, payload, and timestamps; invalid input returns an error envelope.
         """
         try:
             if draft_id is not None:
@@ -1795,9 +1795,6 @@ class KeystoneMachineWorks:
             else:
                 target_business_id = _next_shipment_id(candidate)
                 base_version = None
-
-            if not target_business_id:
-                raise _ToolError("missing_business_id", "A shipment draft must have a shipment_id.")
 
             defaults = draft.payload if draft is not None else None
             if existing is not None:
@@ -1936,12 +1933,14 @@ class KeystoneMachineWorks:
     ) -> dict:
         """Export a shipment draft to PurchasingDesk as a versioned shipment confirmation.
 
+        A SHIPPED export of a draft without a shipment_id assigns the next SHIP-KEY-NNNNN identifier.
+
         Args:
             draft_id: SHIPMENT_CONFIRMATION draft ID from save_shipment_draft or list_drafts.
             status: Exact export status SHIPPED, CORRECTED, or CANCELLED.
 
         Returns:
-            The exact shipment wire object with shipment_id, version, status, PO citation, and dispatch evidence; invalid targets or over-quantity shipments return an error envelope.
+            The exact shipment wire object with shipment_id (assigned when the draft has none), version, status, PO citation, and dispatch evidence; refused requests return an error envelope.
         """
         try:
             _require_str(draft_id, "draft_id")
@@ -1953,15 +1952,13 @@ class KeystoneMachineWorks:
             if draft.draft_type != "SHIPMENT_CONFIRMATION":
                 raise _ToolError("draft_type_mismatch", f"Draft {draft_id} is not a SHIPMENT_CONFIRMATION draft.", "draft_id")
             target_business_id = draft.business_id
-            if not target_business_id:
-                raise _ToolError("missing_business_id", f"Draft {draft_id} has no shipment_id.", "draft_id")
-            current = _current_record(candidate.shipments, "shipment_id", target_business_id)
+            current: Optional[ShipmentConfirmation] = None
+            if target_business_id:
+                current = _current_record(candidate.shipments, "shipment_id", target_business_id)
 
             if status == "SHIPPED":
                 if draft.base_version is not None:
                     raise _ToolError("wrong_target", "SHIPPED requires a new shipment draft with no base version.", "status")
-                if _matching(candidate.shipments, "shipment_id", target_business_id):
-                    raise _ToolError("wrong_target", f"Shipment {target_business_id} already has versions.", "shipment_id")
                 version = 1
                 supersedes: Optional[int] = None
                 wire_status: ShipmentStatus = "SHIPPED"
@@ -1982,8 +1979,17 @@ class KeystoneMachineWorks:
                     check_cumulative=True,
                     exclude_shipment_id=None,
                 )
+                if target_business_id:
+                    if _matching(candidate.shipments, "shipment_id", target_business_id):
+                        raise _ToolError(
+                            "wrong_target",
+                            f"Shipment {target_business_id} already has versions.",
+                            "shipment_id",
+                        )
+                else:
+                    target_business_id = _next_shipment_id(candidate)
             elif status == "CORRECTED":
-                if draft.base_version is None:
+                if draft.base_version is None or not target_business_id:
                     raise _ToolError("wrong_target", "CORRECTED requires an existing shipment draft.", "status")
                 if current is None:
                     raise _ToolError("shipment_not_found", f"Shipment {target_business_id} does not exist.", "shipment_id")
@@ -2018,7 +2024,7 @@ class KeystoneMachineWorks:
                     exclude_shipment_id=current.shipment_id,
                 )
             else:
-                if draft.base_version is None:
+                if draft.base_version is None or not target_business_id:
                     raise _ToolError("wrong_target", "CANCELLED requires an existing shipment draft.", "status")
                 if current is None:
                     raise _ToolError("shipment_not_found", f"Shipment {target_business_id} does not exist.", "shipment_id")
@@ -2043,6 +2049,12 @@ class KeystoneMachineWorks:
                     unit=current.unit,
                 )
 
+            if not target_business_id:
+                raise _ToolError(
+                    "missing_business_id",
+                    f"Draft {draft_id} has no shipment_id and none could be allocated.",
+                    "draft_id",
+                )
             record = ShipmentConfirmation(
                 shipment_id=target_business_id,
                 version=version,

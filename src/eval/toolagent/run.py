@@ -296,7 +296,7 @@ async def evaluate(input_path=None, *, query_json=None, backend='api', config=No
     load_dotenv(ROOT / '.env')
     run_dir = Path(run_dir).resolve() if run_dir else OUTPUT_DIR / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     if input_path is not None or query_json is not None or config is not None:
-        selected_config = Path(config).resolve() if config else preset(backend)
+        selected_config = Path(config).resolve() if config else (CONFIG_DIR / 'query_json.yaml' if query_json is not None else preset(backend))
         prepare(selected_config, run_dir,
                 input_path=Path(input_path).resolve() if input_path is not None else None,
                 query_json_path=Path(query_json).resolve() if query_json is not None else None,
@@ -346,7 +346,7 @@ async def main(argv=None):
             run_dir = OUTPUT_DIR / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         else:
             parser.error('请提供 --input、--query-json 新建评测，或 --run-dir 续跑 / 查看')
-    config_path = args.config.resolve() if args.config else preset(args.backend or 'api') if args.input or args.query_json else None
+    config_path = args.config.resolve() if args.config else (CONFIG_DIR / 'query_json.yaml' if args.query_json else preset(args.backend or 'api') if args.input else None)
     input_path = args.input.resolve() if args.input else None
     query_json_path = args.query_json.resolve() if args.query_json else None
     judge_path = args.judge_config.resolve() if args.judge_config else None

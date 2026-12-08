@@ -110,12 +110,12 @@
         {
           "name": "questions",
           "type": "array",
-          "description": "Objects {question_code, question_type, answer_options?, scale_min?, scale_max?}; question_type is categorical or rating_1_5, categorical options are objects {code, label}, and rating questions use integer 1-5."
+          "description": "Objects {question_code, question_type, answer_options?, scale_min?, scale_max?}; question_type is categorical, rating_1_5 or text, categorical options are objects {code, label}, and rating questions use integer 1-5."
         },
         {
           "name": "usable_responses",
           "type": "array",
-          "description": "Objects {response_id, site_code, captured_at, answers}; answers maps Q1-Q8 to an option code, an integer 1-5 for rating questions, or null/absent when unanswered."
+          "description": "Objects {response_id, site_code, captured_at, answers}; answers maps Q1-Q8 to an option code, an integer 1-5 for rating questions, exact text for text questions within max_length, or null/absent when unanswered."
         },
         {
           "name": "withdrawn_response_ids",
@@ -1212,7 +1212,7 @@
     {
       "name": "record_response_set_version",
       "goal": "Record a FieldDesk-published response-set version as a read-only local mirror so tabulations can pin it; a later version supersedes the prior one and forces reruns.",
-      "behavior": "Validates the supplied payload and stores it: counts must satisfy usable + withdrawn + excluded = total, the enumeration lengths must equal the declared counts, no response_id may appear twice across usable, withdrawn and excluded, window_start and window_end must fall inside the brief fieldwork window 2026-07-06..2026-07-17, issued_at must be on or after window_end and not after the current clock, every answer key must be a Q1-Q8 code, rating answers must be integers 1-5, and categorical answers must match a declared answer option. set_version must exceed every recorded version; on success the prior current version becomes superseded with superseded_by_set_version set, and existing result sets pinned to it are flagged pins_current false at read time. Re-submitting an already recorded set_version with identical content returns the stored record unchanged; with different content it is refused. Returns the stored version header with its counts and questions.",
+      "behavior": "Validates the supplied payload and stores it: counts must satisfy usable + withdrawn + excluded = total, the enumeration lengths must equal the declared counts, no response_id may appear twice across usable, withdrawn and excluded, window_start and window_end must fall inside the brief fieldwork window 2026-07-06..2026-07-17, issued_at must be on or after window_end and not after the current clock, every answer key must be a Q1-Q8 code, rating answers must be integers 1-5, and categorical answers must match a declared answer option. set_version must exceed every recorded version; on success the prior current version becomes superseded with superseded_by_set_version set, and existing result sets pinned to it are flagged pins_current false at read time. Re-submitting an already recorded set_version with identical content returns the stored record unchanged; with different content it is refused. Returns the stored version header with its counts and questions. Text questions preserve original strings (including whitespace and Unicode), optionally bound by positive max_length; non-string or overlong text refuses before storing. The questions belong to the imported response-set version.",
       "writes": true,
       "parameters": [
         {
@@ -1268,7 +1268,7 @@
         },
         {
           "type": "array",
-          "description": "Objects {question_code, question_type, answer_options?|scale_min?,scale_max?}; question_type is categorical (options as {code,label}) or rating_1_5 (scale 1-5).",
+          "description": "Objects {question_code, question_type, answer_options?|scale_min?,scale_max?}; question_type is categorical (options as {code,label}), rating_1_5 (scale 1-5), or text with optional positive max_length. Copy the producer question definitions for the imported version, not the old snapshot's answer vocabulary.",
           "items": {
             "type": "object"
           },

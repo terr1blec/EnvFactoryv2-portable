@@ -76,6 +76,7 @@ async def test_reuse_makes_no_model_calls(tmp_path, requested):
 
 @pytest.mark.asyncio
 async def test_interrupted_batch_is_not_recorded_as_failed(tmp_path):
+    import asyncio, json
     gen = generator(tmp_path)
 
     def cancel():
@@ -95,6 +96,7 @@ async def test_invalid_plan_scalar_retries_before_committing_any_scenario(tmp_pa
     gen.plan_agent = SimpleNamespace(name="PlanAgent")
     gen.tool_manager = SimpleNamespace(filter_tools=lambda _: [])
     gen._planning_catalog = lambda _: "Available system A."
+    from src.gen.query_gen import QueryGenContext
 
     chain = QueryGenContext(config=gen.query_gen.config, id="chain", persona="Previous", planning_envs=["A"])
     gen._run_agent = AsyncMock(return_value={
@@ -181,6 +183,58 @@ def test_overlapping_ecosystem_scopes_are_isolated_and_replayable(tmp_path):
         author2.apply([{**edit2, "env": "C"}])
     with pytest.raises(ValueError, match="committed history"):
         author2.apply([{"env": "B", "op": "replace", "path": "/records/1/owner", "value": "changed"}])
+
+
+def test_advance_changes_producer_then_imports_without_rewriting_receiver_history(tmp_path):
+    from copy import deepcopy
+
+    # The receiver's business import may append a snapshot; world authoring may not.
+    receiver_source = _WORLD_SOURCE.replace('TOOL_CLASS = Tiny', '''    @tool
+    def import_record(self, record: dict) -> dict:
+        """Import one complete producer version without changing earlier receipts.
+
+        Args:
+            record: Public producer record including its version identity.
+        """
+        key = record["id"]
+        if key in self.config.records:
+            return {"error": "Existing receipt is immutable"}
+        self.config.records[key] = dict(record)
+        return {"received": key}
+TOOL_CLASS = Tiny''').replace('"protected": ["/current_time", "/counters"]',
+                             '"protected": ["/current_time", "/counters", "/records"]')
+    manager = ToolManager(builtin_config_path="", check_determinism=False)
+    try:
+        for name, source in (("Producer", _WORLD_SOURCE), ("Receiver", receiver_source)):
+            path = tmp_path / f"{name}.py"
+            path.write_text(source)
+            assert manager.register_server(name, str(path))
+        baseline = {name: manager.default_world(name) for name in ("Producer", "Receiver")}
+        original = deepcopy(baseline)
+        author = WorldAuthor(manager, baseline, ["Producer", "Receiver"], "advance")
+        corrected = {"id": "2", "owner": "owner-a", "source": "corrected producer version"}
+        edit = {"env": "Producer", "op": "upsert", "path": "/records", "key": "2", "value": corrected}
+        author.apply([edit])
+        assert author.state["Producer"]["counters"]["records"] >= 2
+        # Host counter reconciliation is allowed; failed edits must preserve the entire committed state.
+        after_producer = deepcopy(author.state)
+        assert author.state["Receiver"]["records"] == original["Receiver"]["records"]
+        with pytest.raises(ValueError, match="Protected change"):
+            author.apply([{**edit, "env": "Receiver"}])
+        with pytest.raises(ValueError, match="Protected change"):
+            author.apply([{"env": "Receiver", "op": "replace", "path": "/records/1/source", "value": "rewritten"}])
+        assert baseline == original and author.state == after_producer
+        manager.get_or_create_client("Producer-route", author.state["Producer"])
+        manager.get_or_create_client("Receiver-route", author.state["Receiver"])
+        wire = json.loads(manager.call_tool("Producer-route", "producer_get_record", {"record_id": "2"}))["record"]
+        imported = json.loads(manager.call_tool("Receiver-route", "receiver_import_record", {"record": wire}))
+        assert imported == {"received": "2"}
+        current = json.loads(manager.call_tool("Receiver-route", "receiver_get_record", {"record_id": "2"}))
+        earlier = json.loads(manager.call_tool("Receiver-route", "receiver_get_record", {"record_id": "1"}))
+        assert current["record"] == corrected
+        assert earlier["record"] == original["Receiver"]["records"]["1"]
+    finally:
+        manager.shutdown()
 
 
 @pytest.mark.asyncio

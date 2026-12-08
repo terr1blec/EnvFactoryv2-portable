@@ -274,14 +274,15 @@ async def _exercise_workflow(agent, context, case, objectives):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case,expected", [
     ("complete", "passed"), ("wrong_result", "failed"), ("malformed_verdict", "failed"),
-    ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"), ("optional_failed", "passed"),
+    ("missing_tag_recovered", "passed"), ("missing_tag_failed", "failed"), ("unrelated_assertion", "incomplete"),
+    ("missing_reason_recovered", "passed"), ("optional_unassessed", "passed"), ("optional_failed", "failed"),
     ("all_optional", "incomplete"), ("unassessed", "incomplete"), ("invented_id", "incomplete"),
     ("single_member", "incomplete"), ("separate_worlds", "incomplete"), ("readonly_only", "incomplete"),
     ("missing_source", "incomplete"), ("edited_interface", "incomplete"), ("wrong_clock", "incomplete"),
 ])
 async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
     gen, spec, entries = _workflow_library(
-        tmp_path, source=_inspection_source(case in {"wrong_result", "malformed_verdict"}))
+        tmp_path, source=_inspection_source(case in {"wrong_result", "malformed_verdict", "missing_tag_failed"}))
     objectives = [
         "Use Producer's inspection decision to record the correct approval in Recipient, then look it up.",
         "Withdraw that case and confirm it is absent from Recipient.",
@@ -304,7 +305,7 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
     async def grade_reply(agent, *, build_prompt, context, tags, **kwargs):
         stages.append(agent.name)
         if completed:
-            assert case in {"malformed_verdict", "missing_reason_recovered"} and not agent.tools
+            assert case in {"malformed_verdict", "missing_reason_recovered", "missing_tag_recovered", "missing_tag_failed"} and not agent.tools
             assert kwargs["id"] == completed["session"]
             return completed["reply"]
         packet = json.loads(build_prompt())
@@ -315,6 +316,11 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
         if case == "malformed_verdict":
             completed.update(session=kwargs["id"], reply=reply)
             raise AssertionError("Malformed grade") from json.JSONDecodeError("Extra data", "{}", 2)
+        if case in {"missing_tag_recovered", "missing_tag_failed"}:
+            completed.update(session=kwargs["id"], reply=reply)
+            raise AssertionError("Your final output must include the XML tag <grade></grade>.")
+        if case == "unrelated_assertion":
+            raise AssertionError("Business execution invariant was violated.")
         if case == "missing_reason_recovered":
             completed.update(session=kwargs["id"], reply=reply)
             return {"grade": {"requirements": [{k: v for k, v in row.items() if k != "reason"}
@@ -334,7 +340,7 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
     assert report["assessment"] == "workflow_execution"
     assert "grade_version" not in report and "handoff_validation_version" not in report
     stage_count = (0 if case in {"missing_source", "edited_interface", "wrong_clock"}
-                   else 2 if case in {"malformed_verdict", "missing_reason_recovered"} else 1)
+                   else 2 if case in {"malformed_verdict", "missing_reason_recovered", "missing_tag_recovered", "missing_tag_failed"} else 1)
     assert stages == ["WorkflowExecutionAgent"] * stage_count
     if stages:
         assert (Path(report["artifact"]).parent / "interface.md").read_text().strip() == workflow
@@ -344,11 +350,13 @@ async def test_workflow_grade_runs_the_document_once(tmp_path, case, expected):
         assert any(f["code"] == "grade_error" for f in report["findings"])
     if case == "unassessed":
         assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
-    if case in {"optional_unassessed", "optional_failed"}:
-        expected_opt = "unassessed" if case == "optional_unassessed" else "failed"
-        assert [r["status"] for r in report["requirements"]] == ["passed", expected_opt]
-        assert len(report["warnings"]) == 1 and report["warnings"][0]["status"] == expected_opt
+    if case == "optional_unassessed":
+        assert [r["status"] for r in report["requirements"]] == ["passed", "unassessed"]
+        assert len(report["warnings"]) == 1 and report["warnings"][0]["status"] == "unassessed"
         assert not report["findings"]
+    if case == "optional_failed":
+        assert [r["status"] for r in report["requirements"]] == ["passed", "failed"]
+        assert report["findings"][0]["requirement"] == "R2" and not report["warnings"]
     if expected in {"passed", "failed"} and case not in {"optional_unassessed", "optional_failed"}:
         assert [r["status"] for r in report["requirements"]] == [expected, "passed"]
         assert report["tool_ledger"][2]["arguments"]["approval"] == "no"
@@ -463,3 +471,127 @@ def test_workflow_verdict_rejects_nonboolean_optional_requirement(optional):
                                  "reason": "No readback ran.", "optional": optional}]}
     with pytest.raises(ValueError, match="optional must be a boolean"):
         _finish(report, verdict, 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_input", [True, False])
+async def test_required_handoff_needs_source_input_and_receiving_readback(tmp_path, has_input):
+    source = (NATIVE_SOURCE
+        .replace('wire = {"record_id": record_id, "value": quantity * 2}',
+                 'wire = {"record_id": record_id, "value": quantity * 2, "source_version": 2, "units": "lb"}')
+        .replace('def receive(self, record_id: str, value: int)',
+                 'def receive(self, record_id: str, value: int, source_version: int, units: str)')
+        .replace('value: Calculated source value.',
+                 'value: Calculated source value.\n            source_version: Released source version.\n            units: Public source units.')
+        .replace('{"record_id": record_id, "value": value}',
+                 '{"record_id": record_id, "value": value, "source_version": source_version, "units": units}'))
+    if not has_input:
+        source = source.replace('record_id = f"R{self.config.next_id}"',
+                                'return {"error": "No authorized opening release input"}')
+    gen, spec, _ = _workflow_library(tmp_path, source=source)
+    spec["workflow"] = "Producer releases pounds with a source ID/version; Recipient must store and read back that release."
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+
+    async def assess(agent, *, context, **_kwargs):
+        tools = {tool.name: tool for tool in agent.tools}
+
+        async def call(name, **arguments):
+            data = json.dumps(arguments)
+            ctx = ToolContext(context=context, tool_call_id="handoff", tool_name=name, tool_arguments=data)
+            return json.loads(await tools[name].on_invoke_tool(ctx, data))
+
+        issued = await call("producer_emit", quantity=210)
+        calls = [issued]
+        if has_input:
+            wire = issued["result"]
+            calls.append(await call("recipient_prepare", record_id=wire["record_id"]))
+            calls.append(await call("recipient_receive", **wire))
+            readback = await call("recipient_lookup", business_id=wire["record_id"])
+            calls.append(readback)
+            assert readback["result"]["record"] == {
+                "record_id": "R1", "value": 420, "source_version": 2, "units": "lb",
+            }
+        else:
+            assert issued["outcome"] == "refused"
+        return {"grade": {"requirements": [{
+            "requirement": spec["workflow"], "status": "passed" if has_input else "unassessed",
+            "reason": ("Recipient readback retains the actual released ID, version, pounds and units."
+                       if has_input else "Producer lacks the authorized opening release input; its owner must supply it before assessment."),
+            "evidence": [call["id"] for call in calls],
+        }]}}
+
+    gen._load_model = lambda *_args, **_kwargs: "offline-grade-model"
+    gen._run_stage = assess
+    report = await gen.grade(name="Linked")
+    assert report["status"] == ("passed" if has_input else "incomplete")
+    assert not report["findings"] and not report["warnings"] and not report.get("errors")
+    assert len(report["tool_ledger"]) == (4 if has_input else 1)
+    saved = load_ecosystems(gen.config.ecosystem_config_path)["Linked"]
+    assert ("workflow_grade" in saved) == has_input
+
+
+@pytest.mark.asyncio
+async def test_empty_workflow_output_retains_native_ledger_and_last_response(tmp_path):
+    from src.gen import GenContextManager, GenLogger
+
+    gen, _, _ = _workflow_library(tmp_path)
+    gen.context_manager = GenContextManager()
+    gen.logger = GenLogger(gen.config.log_folder)
+    gen.logger.log_token_usage = AsyncMock(return_value={"requests": 1})
+    gen._parse_run_result = lambda _output: [{"role": "assistant", "reasoning_content": "Unfinished assessment"}]
+    gen._load_model = lambda *_args, **_kwargs: "offline-grade-model"
+    del gen.dump_log  # Exercise the normal stage log, not a synthesized final verdict.
+
+    async def execute(agent, *, context, input, **_kwargs):
+        tool = next(tool for tool in agent.tools if tool.name == "producer_emit")
+        data = json.dumps({"quantity": 3})
+        ctx = ToolContext(context=context, tool_call_id="empty-output", tool_name=tool.name, tool_arguments=data)
+        assert json.loads(await tool.on_invoke_tool(ctx, data))["outcome"] == "ok"
+        return SimpleNamespace(final_output="", input=input)
+
+    gen._run_agent = AsyncMock(side_effect=execute)
+    report = await gen.grade(name="Linked")
+    assert report["status"] == "incomplete"
+    assert report["requirements"] == report["findings"] == []
+    assert "AssertionError" in report["errors"]["collaboration"]
+    assert len(report["tool_ledger"]) == 1 and report["tool_ledger"][0]["state_changed"]
+    assert json.loads(Path(report["artifact"]).read_text())["tool_ledger"] == report["tool_ledger"]
+    gen._run_agent.assert_awaited_once()
+    logs = list(gen.config.log_folder.glob("*.json"))
+    assert len(logs) == 1
+    response = json.loads(logs[0].read_text())["WorkflowExecutionAgent"][-1]
+    assert response["output"] == "" and response["messages"][-1]["reasoning_content"] == "Unfinished assessment"
+    assert "finish_reason" not in response
+    assert "workflow_grade" not in load_ecosystems(gen.config.ecosystem_config_path)["Linked"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["member", "workflow", "source"])
+async def test_old_receipt_cannot_certify_changed_workflow_or_member(tmp_path, changed):
+    from src.gen.eco_gen import _require_workflow_grade
+    from src.gen.eco_gen.registry import ecosystem_fingerprint
+
+    gen, spec, entries = _workflow_library(tmp_path)
+    hashes = {name: entry["code_sha256"] for name, entry in entries.items()}
+    spec["workflow_grade"] = {"passed": True, "contract_hash": ecosystem_fingerprint(spec), "source_hashes": hashes}
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    gen.grade = AsyncMock(return_value={"status": "incomplete"})
+    await _require_workflow_grade(gen, spec, gen.config.ecosystem_config_path)
+    gen.grade.assert_not_awaited()
+
+    if changed == "member":
+        spec["environments"]["BankDesk"] = "Reconciles legitimate bank statements."
+        spec["workflow"] += "\nBankDesk must reconcile the payment against its statement."
+        # A passing old registry contract cannot stand in for the requested extension.
+        with pytest.raises(RuntimeError, match="changed before workflow admission"):
+            await _require_workflow_grade(gen, spec, gen.config.ecosystem_config_path)
+        gen.grade.assert_not_awaited()
+    elif changed == "workflow":
+        spec["workflow"] += "\nRecipient must publish a versioned receipt."
+    else:
+        path = Path(entries["Producer"]["path"])
+        path.write_text(path.read_text() + "\n# Changed implementation identity\n")
+    save_ecosystems(gen.config.ecosystem_config_path, {"Linked": spec})
+    with pytest.raises(RuntimeError, match="Workflow Grade incomplete"):
+        await _require_workflow_grade(gen, spec, gen.config.ecosystem_config_path)
+    gen.grade.assert_awaited_once_with(name="Linked")

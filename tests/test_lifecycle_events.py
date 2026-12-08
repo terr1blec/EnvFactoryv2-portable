@@ -163,7 +163,7 @@ def _generator(script):
     )
     generator.logger = SimpleNamespace(
         reset_run=lambda *_args: None,
-        flush_run=lambda *_args: None,
+        flush_run=lambda *_args, **_kwargs: None,
         logger=SimpleNamespace(warning=lambda *_a, **_k: None, info=lambda *_a, **_k: None),
     )
     generator.prompts = []
@@ -622,7 +622,7 @@ def test_scenario_rejects_unknown_phase_status():
 @pytest.mark.asyncio
 async def test_judge_that_writes_to_the_state_must_verify_again():
     # Apps is the only environment unlocked in phase one; the judge shares the solver's tool boundary
-    generator = _generator([[("apps_request_documents", {"application_id": "APP-1"})], None])
+    generator = _generator([[("apps_request_documents", {"application_id": "APP-1"})], None, None])
     generator.context_manager.get_prompt = lambda **_kwargs: None
     generator.context_manager.remember_prompt_contract = lambda *_args: None
     generator.backward_judge_agent = SimpleNamespace(name="BackwardJudgeAgent")
@@ -633,11 +633,12 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
     task = Task(query="Submit it.", covered=["submit"], spec=spec)
     context = QueryGenContext(
         config=SimpleNamespace(), id="chain", envs=["Apps", "Mail"], scenarios=[scenario],
-        current_turn=Turn(tasks=[task]),
+        current_turn=Turn(tasks=[task], init_state=deepcopy(attempt.final_state)),
     )
 
     async def fake_log(self, **_kwargs):
-        return {"decision": "true", "evidence": "looked fine", "check_results": '{"done": true}', "reasoning_content": ""}
+        return {"decision": "true", "evidence": "The application is submitted.",
+                "check_results": {"done": True}, "request_satisfied": True, "reasoning_content": ""}
 
     generator.log = MethodType(fake_log, generator)
     generator.config.max_sdk_turns = 15
@@ -645,8 +646,15 @@ async def test_judge_that_writes_to_the_state_must_verify_again():
     with pytest.raises(AssertionError, match="changed the state of Apps"):
         await execute.judge_backward.__wrapped__(generator, context, sub_id="Judge:0:0:0", task=task, attempt=attempt)
 
-    assert attempt.judge.decision is True # The verdict was formed; the retry decides whether it stands
+    assert attempt.judge.decision is False
+    assert attempt.judge.check_results == {} and attempt.judge.request_satisfied is None
+    assert attempt.judge.termination_reason == "missing_verdict"
     assert attempt.final_state["Apps"]["applications"]["APP-1"]["status"] == "submitted" # It wrote to a disposable copy
+    assert generator.tool_manager.clients == {}
+    await execute.judge_backward.__wrapped__(generator, context, sub_id="Judge:0:0:0", task=task, attempt=attempt)
+    assert attempt.judge.decision is True and attempt.judge.check_results == {"done": True}
+    assert attempt.judge.request_satisfied is True and attempt.judge.termination_reason == "assistant_final"
+    assert attempt.final_state["Apps"]["applications"]["APP-1"]["status"] == "submitted"
     assert generator.tool_manager.clients == {}
 
 
@@ -759,6 +767,8 @@ async def test_boundary_truth_reaches_design_propose_and_backward_without_solver
     scenario.turns[0].best_task.spec = TaskSpec("Prior work", "History", [], [])
     scenario.phases[1].event.description = "Nadia's correction arrives."
     scenario.turns[0].advance.summary = "No name-correction edits: the materialized correction is Sofia's, not Nadia's."
+    # The author summary is private provenance; only the actual public world supplies name truth to Backward.
+    scenario.turns[0].next_state["Apps"]["applications"]["APP-1"]["applicant_name"] = "Sofia"
     context = QueryGenContext(config=SimpleNamespace(), id="boundary", envs=["Apps", "Mail"], scenarios=[scenario])
     context.start_turn()
     boundary = render_materialized_boundary(context, "respond")
@@ -776,7 +786,11 @@ async def test_boundary_truth_reaches_design_propose_and_backward_without_solver
 
     generator.log = MethodType(verdict, generator)
     await execute.judge_backward.__wrapped__(generator, context, sub_id="backward", task=task, attempt=attempt)
-    assert boundary in generator.prompts[0]
+    backward_prompt = generator.prompts[0]
+    assert scenario.turns[0].advance.summary not in backward_prompt
+    assert scenario.phases[1].event.description not in backward_prompt
+    assert "Sofia" in backward_prompt and "Nadia" not in backward_prompt
+    assert task.query in backward_prompt
     assert attempt.judge.decision is True and attempt.judge.check_results == {"done": True}
     assert "Sofia" not in render_materialized_boundary(context, "submit")
     other = QueryGenContext(config=None, id="other", scenarios=[Scenario(phases=[Phase(id="respond")])])
@@ -849,3 +863,132 @@ async def test_advance_world_checks_manifest_and_exposes_it_to_later_phase_desig
     context.scenarios[0].turns = [Turn(advance=loaded)]
     assert [m["claim"] for m in _phase_manifest(context)] == ["seeded", "application is submitted"]
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [asyncio.CancelledError, KeyboardInterrupt, SystemExit, ValueError])
+async def test_query_finalization_failure_preserves_primary_error_and_committed_turn(error_type):
+    import logging
+    from unittest.mock import AsyncMock
+
+    generator = _generator([])
+    generator.batch_folder = None
+    generator.config.model_alias = lambda _name: "offline"
+    generator.logger.logger = logging.getLogger(__name__)
+    generator.dump_log = AsyncMock()
+    scenario = _committed_scenario(generator.lifecycle_runtime)
+    task = scenario.turns[0].best_task
+    context = QueryGenContext(config=generator.config, id="interrupted", scenarios=[scenario])
+    primary = error_type("construction stopped")
+    generator.construct = AsyncMock(side_effect=primary)
+    saved = []
+    closed = []
+    generator.context_manager.close_session = closed.append
+
+    def fail_save(ctx, **fields):
+        saved.append((list(ctx.turns), fields))
+        raise OSError("checkpoint unavailable")
+
+    generator._save_sample = fail_save
+    with pytest.raises(error_type) as caught:
+        await generator.gen(context=context)
+    assert caught.value is primary
+    generator.construct.assert_awaited_once()
+    assert saved[0][0][0].best_task is task and context.turns[0].best_task is task
+    assert type(primary).__name__ in saved[0][1]["error"]
+    assert closed == [context.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cleanup", ["status", "logs", "summary", "session"])
+async def test_scenario_cleanup_failure_never_replaces_primary_cancellation(tmp_path, monkeypatch, cleanup):
+    import logging
+    from unittest.mock import AsyncMock
+    from src.gen import scen_gen
+
+    generator = scen_gen.ScenGen.__new__(scen_gen.ScenGen)
+    generator.batch_folder = tmp_path
+    generator.config = SimpleNamespace(ecosystem_config_path=tmp_path / "ecosystems.json")
+    generator.logger = SimpleNamespace(task_logs={}, logger=logging.getLogger(__name__))
+    generator.query_gen = SimpleNamespace(
+        dump_pending_logs=AsyncMock(), grade_gen=SimpleNamespace(dump_pending_logs=AsyncMock()))
+    closed = []
+
+    def close(identifier):
+        closed.append(identifier)
+        if cleanup == "session":
+            raise OSError("close failed")
+
+    generator.context_manager = SimpleNamespace(close_session=close)
+    generator._validate_setup = lambda: None
+    monkeypatch.setattr(scen_gen, "load_ecosystems", lambda _path: {})
+    primary = asyncio.CancelledError("before Plan")
+    generator._prepare_ecosystem = AsyncMock(side_effect=primary)
+    generator.dump_pending_logs = AsyncMock(side_effect=OSError("dump failed") if cleanup == "logs" else None)
+    if cleanup == "status":
+        save = scen_gen.save_status
+
+        def fail_terminal(*args, **fields):
+            if fields["outcome"] == "interrupted":
+                raise OSError("status failed")
+            save(*args, **fields)
+
+        monkeypatch.setattr(scen_gen, "save_status", fail_terminal)
+    if cleanup == "summary":
+        def fail_summary(*_args, **_kwargs):
+            raise OSError("summary failed")
+        generator._write_batch_summary = fail_summary
+    with pytest.raises(asyncio.CancelledError) as caught:
+        await generator.gen()
+    assert caught.value is primary
+    assert closed == [tmp_path.name]
+
+
+@pytest.mark.asyncio
+async def test_public_input_boundary_leaves_solver_work_and_business_state_untouched():
+    from unittest.mock import AsyncMock
+    from dataclasses import asdict
+    from src.gen.query_gen.query import load_event
+
+    generator = _generator([])
+    scenario = _scenario()
+    next_phase = scenario.phases[1]
+    message = "The organizer now requests nine places, not six. Contact DeeAnne Avery; keep 20:45."
+    next_phase.event.public_input = message
+    next_phase.event.situation = "The new contact/headcount must be handled against actual current records."
+    context = QueryGenContext(config=None, id="public-input", scenarios=[scenario])
+    context.start_turn()
+    untouched = deepcopy(scenario.state)
+    generator._advance_world = AsyncMock(side_effect=AssertionError("A public request is not completed business work"))
+    state, record = await generator._advance_after(context, next_phase, scenario.state, 0)
+    assert state == generator.lifecycle_runtime.advance_clocks(untouched, record.effective_at)
+    assert state["Apps"]["applications"] == untouched["Apps"]["applications"]
+    assert state["Mail"]["messages"] == {}
+    assert scenario.state == untouched and record.calls == []
+    generator._advance_world.assert_not_called()
+    assert load_event(asdict(next_phase.event)).public_input == message
+    legacy = asdict(next_phase.event)
+    legacy.pop("public_input")
+    assert load_event(legacy).public_input == ""
+
+
+@pytest.mark.asyncio
+async def test_public_input_boundary_still_initializes_a_new_readable_environment():
+    from unittest.mock import AsyncMock
+
+    generator = _generator([])
+    scenario = _scenario({"Apps": deepcopy(_state()["Apps"])})
+    phase = scenario.phases[1]
+    phase.event.public_input = "Please review the delivered source; no decision has been taken."
+    context = QueryGenContext(config=None, id="public-input-seed", scenarios=[scenario])
+    context.start_turn()
+    async def seed(_context, envs, _phase, effective_at, **kwargs):
+        assert envs == ["Mail"] and set(kwargs["existing_state"]) == {"Apps"}
+        return {"Mail": {"current_time": effective_at, "messages": {}}}, {"manifest": []}
+    generator.seed_environments = seed
+    generator._advance_world = AsyncMock(side_effect=AssertionError("No author writes for public input"))
+    state, record = await generator._advance_after(context, phase, scenario.state, 0)
+    assert state["Apps"]["applications"]["APP-1"]["status"] == "submitted"
+    assert state["Mail"]["messages"] == {} and record.seeded_envs == ["Mail"]
+    assert record.seeded_state_sha256["Mail"] == _sha256_json(state["Mail"])
+    generator._advance_world.assert_not_called()

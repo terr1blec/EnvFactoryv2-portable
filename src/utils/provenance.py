@@ -29,7 +29,8 @@ _ENV_PREFIXES = (
 )
 _SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE)
 _RECORDS: dict[tuple[str, str, str], dict] = {} # Isolate stages, destinations and configured runs within this process
-_INVOCATION = ("stage", "configs", "models", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
+_INVOCATION = ("stage", "configs", "models", "outcome", "generation_outcome", "error_type", "error_message",
+               "finished_at", "reason_code", "stage_elapsed_seconds")
 
 
 def _git(*args: str) -> str | None:

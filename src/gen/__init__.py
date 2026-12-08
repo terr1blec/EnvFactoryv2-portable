@@ -205,6 +205,26 @@ class GenLogger:
         """Requests killed by the wall-clock guard, whose usage never came back."""
         return sum(model.aborted_requests for model in self._models)
 
+    def usage_totals(self) -> dict:
+        """Generator-wide metered spend, including discarded responses; unknown usage stays separate."""
+        accounted = {}
+        for source in (self._logged_totals, self._discarded_reported):
+            for model, values in source.items():
+                total = accounted.setdefault(model, self._empty_totals())
+                for key in total:
+                    total[key] += values.get(key, 0)
+        billed = {}
+        for model in self._models:
+            total = billed.setdefault(model.model, self._empty_totals())
+            for key in total:
+                total[key] += model.billed.get(key, 0)
+        result = self._empty_totals()
+        for name in accounted.keys() | billed.keys():
+            for key in result:
+                result[key] += max(accounted.get(name, {}).get(key, 0), billed.get(name, {}).get(key, 0))
+        result["no_usage_requests"] = self.aborted_requests()
+        return result
+
     def add_log(self, id: str, sub_id: str, log: dict) -> None:
         if id not in self.logs:
             self.logs[id] = {}
@@ -288,6 +308,12 @@ class GenLogger:
         aborted = self.aborted_requests() - self._aborted_reported
         if aborted:
             self._aborted_reported += aborted
+            self.add_log(id, "_unmetered", {
+                "agent": "Unmetered", "scope": "generator_total_delta",
+                "no_usage_requests": aborted,
+                "input": "Requests aborted without usage; not attributable to the phase receiving this log delta.",
+                "messages": [], "output": "",
+            })
             self.logger.warning(
                 "⏱️ %d request(s) timed out before returning usage; their tokens are billed but unmeasurable.",
                 aborted,
@@ -372,10 +398,19 @@ class GenLogger:
             pending["cache_miss_tokens"] = (pending["cache_miss_tokens"] or 0) + usage_summary["cache_miss_tokens"]
         return usage_summary
 
-    def flush_run(self, id: str, sub_id: str) -> None:
-        """Finalize an aggregated run: seal its merged log entry and print one usage line."""
-        self._log_pending.pop((id, sub_id), None)
+    def flush_run(self, id: str, sub_id: str, *, metadata: dict | None = None) -> None:
+        """Seal a run with actual loop units and usage-bearing SDK requests, then print its usage."""
+        entry = self._log_pending.pop((id, sub_id), None)
         pending = self._usage_pending.pop((id, sub_id), None)
+        if metadata is not None:
+            metadata["sdk_requests"] = pending["requests"] if pending else 0
+            if entry is not None:
+                entry["execution"] = dict(metadata)
+            else:
+                self.add_log(id, sub_id, {
+                    "agent": metadata.get("role", ""), "messages": [], "output": "",
+                    "execution": dict(metadata),
+                })
         if pending is None or not pending["requests"]:
             return
         self._print_usage(f"{pending['agent']} [{id[:8]}]", pending)

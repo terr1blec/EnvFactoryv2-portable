@@ -123,6 +123,7 @@ class ToolManager:
         check_determinism: bool = True,
         builtin_config_path: str = "configs/environment_builtin_config.json",
         require_snapshot_hashes: bool = False,
+        server_names: Optional[set[str] | list[str]] = None,
     ) -> None:
         """Initialize tool manager from config file."""
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema, module}
@@ -132,7 +133,7 @@ class ToolManager:
         self._check_determinism = check_determinism
         self._require_snapshot_hashes = require_snapshot_hashes
 
-        bundled = self._load_config(server_config_path) if server_config_path else False
+        bundled = self._load_config(server_config_path, server_names=server_names) if server_config_path else False
 
         # Registered last so the always-on tools render after the task's own environments
         if builtin_config_path and not bundled:
@@ -142,11 +143,19 @@ class ToolManager:
     # Construction & registration
     # ------------------------------------------------------------------
 
-    def _load_config(self, config_path: str, *, hidden: bool = False) -> bool:
+    def _load_config(
+        self,
+        config_path: str,
+        *,
+        hidden: bool = False,
+        server_names: Optional[set[str] | list[str]] = None,
+    ) -> bool:
         """Load tool servers from an environment registry file.
 
         `hidden` marks every server this call registers as builtin: provisioned for every
         task like any other server, but left out of `servers` so planners never see or bind to it.
+        When `server_names` is given for a non-bundled, non-hidden registry, load only those
+        environments instead of importing the full library.
         """
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -167,6 +176,9 @@ class ToolManager:
                                            require_hash=self._require_snapshot_hashes)}
         elif not hidden:
             servers, sources = capture_sources(config_path, servers)
+            if server_names is not None:
+                allowed = set(server_names)
+                servers = {name: info for name, info in servers.items() if name in allowed}
             frozen = {name: (entry["path"], sources[name]) for name, entry in servers.items()}
         # Imports execute only after every mutable source has been captured and unlocked.
         for server_name, server_info in servers.items():

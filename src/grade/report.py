@@ -1,0 +1,578 @@
+"""Run bounded LLM judgments; keep cache evidence separate from lifecycle admission."""
+import asyncio
+from collections import Counter
+from hashlib import sha256
+import json
+import math
+import os
+from pathlib import Path
+from urllib.parse import quote
+
+from . import TASK_GRADE_VERSION
+from .judge import (
+    CONFIRM_PROMPT,
+    EVIDENCE_PROMPT,
+    PROMPT,
+    TASK_FAMILIES,
+    default_semantic_profile,
+    judge_task,
+    parse_task_grade,
+)
+from .scanner import build_judge_packet, scan_task_phases
+from src.utils.hashing import sha256_json
+from src.utils.mapping import PROVIDER_MAPPING
+from src.utils.run_metadata import atomic_write
+
+
+def _model_settings(provider, model, endpoint, api_key_env):
+    from dotenv import load_dotenv
+
+    load_dotenv()
+    model_var, key_var, endpoint_var = PROVIDER_MAPPING[provider]
+    if model is None:
+        model = os.environ.get(model_var, "")
+        # Provider prefixes in generation configs belong to LiteLLM, not the HTTP model ID.
+        prefix, separator, name = model.partition("/")
+        if separator and prefix in PROVIDER_MAPPING:
+            model = name
+    config = {"model": model, "endpoint": endpoint or os.environ.get(endpoint_var),
+              "api_key_env": api_key_env or key_var}
+    if not config["model"] or not config["endpoint"]:
+        raise ValueError(f"Configure {model_var}/{endpoint_var}, or supply --model and --endpoint")
+    if not os.environ.get(config["api_key_env"]):
+        raise ValueError(f"Missing API credential variable: {config['api_key_env']}")
+    return config
+
+
+def _report_path(output, lifecycle_id, phase):
+    identity = quote(lifecycle_id, safe="")
+    if identity in {".", ".."}:
+        identity = identity.replace(".", "%2E")
+    return output / "tasks" / identity / phase / "grade.json"
+
+
+def _challenge_tier(rubrics):
+    return next((row.get("tier") for row in (rubrics or []) if row.get("id") == "rl_challenge"), None)
+
+
+def _rl_tier_for(challenge, subgoal_count):
+    return ("S" if challenge == "high" and subgoal_count >= 2 else
+            "A" if challenge in {"high", "medium"} else
+            "sft_only" if challenge == "low" else None)
+
+
+def _decision(rubrics, errors, subgoal_count, confirmation=None):
+    statuses = {row["id"]: row["status"] for row in rubrics}
+    candidates = [key for key, status in statuses.items()
+                  if status == "failed" and key != "rl_challenge"]
+    confirmed = []
+    if confirmation and not confirmation.get("errors"):
+        confirmed = [row["id"] for row in confirmation.get("rubrics", [])
+                     if row["status"] == "failed" and row["id"] in candidates]
+    base = {"status": "passed", "verdict": "retain", "rl_tier": None,
+            "owner": "none", "failed_rubrics": confirmed}
+    if confirmed:
+        task_defect = any(key in {"solvability", "task_authenticity"} for key in confirmed)
+        return {**base, "status": "failed", "verdict": "exclude_low_quality",
+                "owner": "task" if task_defect else "grader"}
+    unresolved = errors or any(statuses.get(key) == "unassessed" or key not in statuses
+                               for key in ("solvability", "task_authenticity", "grader_precision", "grader_recall"))
+    if candidates:
+        reviewed = {row["id"]: row["status"] for row in (confirmation or {}).get("rubrics", [])}
+        unresolved = unresolved or bool((confirmation or {}).get("errors")) or any(
+            reviewed.get(key) != "passed" for key in candidates)
+    if unresolved:
+        return {**base, "status": "review", "verdict": "retain_for_review", "owner": "quality_review"}
+    base["rl_tier"] = _rl_tier_for(_challenge_tier(rubrics), subgoal_count)
+    return base
+
+
+def _adjudicated_decision(record):
+    """Apply an accepted source/execution review only to its exact frozen input."""
+    review = record.get("adjudication")
+    if not isinstance(review, dict) or not record.get("input_sha256"):
+        return None
+    if any(review.get(key) != record.get(key) for key in ("input_sha256", "grade_fcn_sha256")):
+        return None
+    if any(not isinstance(review.get(key), str) or not review[key].strip() for key in ("reason", "reviewer")):
+        return None
+    verdict = review.get("verdict")
+    if verdict == "retain":
+        subgoals = int((record.get("static_signals") or {}).get("subgoal_count") or 0)
+        challenge = _challenge_tier(record.get("rubrics"))
+        rl_tier = review.get("rl_tier")
+        if rl_tier not in {"S", "A", "sft_only"}:
+            rl_tier = _rl_tier_for(challenge, subgoals) or "A"
+        return {"status": "passed", "verdict": "retain", "rl_tier": rl_tier,
+                "owner": "none", "failed_rubrics": []}
+    base = {"status": "review", "verdict": "retain_for_review", "rl_tier": None,
+            "owner": "quality_review", "failed_rubrics": []}
+    if verdict == "retain_for_review":
+        if (record.get("self_decision") or {}).get("status") == "passed":
+            return dict(record["self_decision"])
+        return base
+    failures = review.get("failed_rubrics")
+    correctness = {"solvability", "task_authenticity", "grader_precision", "grader_recall"}
+    if (verdict != "exclude_low_quality" or not isinstance(failures, list)
+            or not failures or any(not isinstance(key, str) or key not in correctness for key in failures)
+            or len(set(failures)) != len(failures)):
+        return None
+    return {**base, "status": "failed", "verdict": "exclude_low_quality",
+            "owner": "task" if any(key in {"solvability", "task_authenticity"} for key in failures) else "grader",
+            "failed_rubrics": failures}
+
+
+def _apply_history(records):
+    """Annotate prior uncertainty without discarding or overwriting current evidence."""
+    by_phase = {(row["lifecycle_id"], row["phase"]): row for row in records}
+    for row in records:
+        row["decision"] = dict(row["self_decision"])
+        notes = []
+        for name in row["prior_phases"]:
+            prior = by_phase.get((row["lifecycle_id"], name))
+            task_review = False
+            if prior and prior["self_decision"]["status"] == "review":
+                statuses = {item["id"]: item["status"] for item in prior.get("rubrics", [])}
+                task_review = bool(prior.get("errors")) or any(
+                    statuses.get(key) != "passed" for key in ("solvability", "task_authenticity"))
+            prior_invalid = bool(
+                prior
+                and prior["self_decision"]["status"] == "invalid"
+                and not prior.get("missing_qualified_reward")
+            )
+            if not prior or prior_invalid or task_review:
+                notes.append({"phase": name, "reason": "Prior quality is unassessed"})
+            elif prior["self_decision"]["status"] == "failed" and prior["self_decision"]["owner"] == "task":
+                notes.append({"phase": name, "reason": "Prior task has a confirmed defect; check current dependency"})
+        row["history_review"] = notes
+        if notes and row["decision"]["status"] == "passed":
+            row["decision"].update(status="review", verdict="retain_for_review", owner="quality_review")
+
+
+def _normalized_entropy(counts: Counter, vocab_size: int) -> float:
+    total = sum(counts.values())
+    if total <= 0 or vocab_size <= 1:
+        return 0.0
+    entropy = -sum((cnt / total) * math.log(cnt / total) for cnt in counts.values() if cnt > 0)
+    return round(entropy / math.log(vocab_size), 4)
+
+
+def _shingle_jaccard(shingles_a: set[str], shingles_b: set[str]) -> float:
+    if not shingles_a or not shingles_b:
+        return 0.0
+    union = len(shingles_a | shingles_b)
+    return len(shingles_a & shingles_b) / union if union else 0.0
+
+
+def select_rl_training_tasks(selected_records: list[dict], *, max_per_template: int = 10) -> tuple[list[dict], dict]:
+    """Filter retained tasks down to clean, semantically challenging, and diverse RL tasks."""
+    dropped = Counter()
+    eligible = []
+    for row in selected_records:
+        decision = row.get("decision") or {}
+        if decision.get("status") != "passed" or decision.get("verdict") != "retain":
+            dropped["not_clean_pass"] += 1
+            continue
+        rl_tier = decision.get("rl_tier")
+        if rl_tier == "sft_only":
+            dropped["low_challenge_sft_only"] += 1
+            continue
+        if rl_tier not in {"S", "A"}:
+            dropped["unassessed_challenge"] += 1
+            continue
+        if (row.get("diversity_signature") or {}).get("rl_export_blocker"):
+            dropped["rl_export_blocked"] += 1
+            continue
+        eligible.append(row)
+
+    def _quality_rank(row: dict) -> tuple:
+        decision = row.get("decision") or {}
+        signals = row.get("static_signals") or {}
+        div = row.get("diversity_signature") or {}
+        challenge = _challenge_tier(row.get("rubrics"))
+        profile = row.get("semantic_profile") or default_semantic_profile(signals, challenge_tier=challenge)
+        tier_score = 2 if decision.get("rl_tier") == "S" else (1 if challenge == "high" else 0)
+        non_prescribed = int(profile.get("reasoning_pattern") != "prescribed_execution")
+        dictation_penalty = int(signals.get("procedural_step_markers") or 0) + len(signals.get("literal_tool_mentions") or [])
+        has_diag = int(bool(div.get("has_construction")))
+        richness = (
+            int(signals.get("active_env_count") or 0)
+            + min(4, int(signals.get("subgoal_count") or 0))
+            + min(3, int(signals.get("constraint_count") or 0))
+        )
+        return (
+            -tier_score,
+            -non_prescribed,
+            dictation_penalty,
+            -has_diag,
+            -richness,
+            row["lifecycle_id"],
+            row["phase"],
+        )
+
+    ranked = sorted(eligible, key=_quality_rank)
+    kept_by_env_group: dict[str, list[tuple[dict, set[str], str, str, str]]] = {}
+    template_counts: Counter = Counter()
+    selected_rl: list[dict] = []
+    duplicate_examples: list[dict] = []
+
+    for row in ranked:
+        signals = row.get("static_signals") or {}
+        div = row.get("diversity_signature") or {}
+        challenge = _challenge_tier(row.get("rubrics"))
+        profile = row.get("semantic_profile") or default_semantic_profile(signals, challenge_tier=challenge)
+        env_group = str(div.get("env_group") or signals.get("env_group") or "")
+        workflow = str(div.get("workflow_signature") or signals.get("workflow_signature") or "")
+        query_fp = str(div.get("query_fingerprint") or "")
+        shingles = set(div.get("query_shingles") or ())
+        family = str(profile.get("task_family") or "policy_eligibility_adjudication")
+
+        duplicate_of = None
+        if env_group:
+            for prev_row, prev_shingles, prev_fp, prev_workflow, prev_family in kept_by_env_group.get(env_group, ()):
+                if query_fp and prev_fp and query_fp == prev_fp:
+                    duplicate_of = f"{prev_row['lifecycle_id']}/{prev_row['phase']}"
+                    break
+                if len(shingles) >= 4 and len(prev_shingles) >= 4:
+                    sim = _shingle_jaccard(shingles, prev_shingles)
+                    if sim >= 0.65 or (sim >= 0.48 and workflow and workflow == prev_workflow and family == prev_family):
+                        duplicate_of = f"{prev_row['lifecycle_id']}/{prev_row['phase']}"
+                        break
+
+        if duplicate_of is not None:
+            dropped["near_duplicate"] += 1
+            if len(duplicate_examples) < 25:
+                duplicate_examples.append({
+                    "dropped": f"{row['lifecycle_id']}/{row['phase']}",
+                    "kept": duplicate_of,
+                    "env_group": env_group,
+                })
+            continue
+
+        if env_group and workflow:
+            template_key = (env_group, workflow, family)
+            if template_counts[template_key] >= max_per_template:
+                dropped["template_overconcentration"] += 1
+                continue
+            template_counts[template_key] += 1
+
+        if env_group:
+            kept_by_env_group.setdefault(env_group, []).append((row, shingles, query_fp, workflow, family))
+        selected_rl.append(row)
+
+    selected_rl.sort(key=lambda item: (item["lifecycle_id"], len(item.get("prior_phases") or ()), item["phase"]))
+    rl_families = Counter(
+        (row.get("semantic_profile") or default_semantic_profile(
+            row.get("static_signals"), challenge_tier=_challenge_tier(row.get("rubrics"))
+        ))["task_family"]
+        for row in selected_rl
+    )
+    rl_patterns = Counter(
+        (row.get("semantic_profile") or default_semantic_profile(
+            row.get("static_signals"), challenge_tier=_challenge_tier(row.get("rubrics"))
+        ))["reasoning_pattern"]
+        for row in selected_rl
+    )
+    rl_env_groups = {
+        (row.get("diversity_signature") or {}).get("env_group")
+        or (row.get("static_signals") or {}).get("env_group")
+        for row in selected_rl
+    } - {None, ""}
+    rl_workflows = {
+        (row.get("diversity_signature") or {}).get("workflow_signature")
+        or (row.get("static_signals") or {}).get("workflow_signature")
+        for row in selected_rl
+    } - {None, ""}
+
+    stats = {
+        "selected_count": len(selected_rl),
+        "eligible_clean_count": len(eligible),
+        "max_per_template": max_per_template,
+        "tier_counts": dict(Counter(row["decision"]["rl_tier"] for row in selected_rl)),
+        "challenge_counts": dict(Counter(_challenge_tier(row.get("rubrics")) for row in selected_rl)),
+        "task_family_counts": dict(rl_families),
+        "reasoning_pattern_counts": dict(rl_patterns),
+        "task_family_entropy_norm": _normalized_entropy(rl_families, len(TASK_FAMILIES)),
+        "unique_env_groups": len(rl_env_groups),
+        "unique_workflows": len(rl_workflows),
+        "dropped_counts": dict(dropped),
+        "near_duplicate_examples": duplicate_examples,
+    }
+    return selected_rl, stats
+
+
+def _corpus_diversity_summary(rows: list[dict]) -> dict:
+    families = Counter()
+    patterns = Counter()
+    styles = Counter()
+    env_groups = set()
+    workflows = set()
+    for row in rows:
+        signals = row.get("static_signals") or {}
+        div = row.get("diversity_signature") or {}
+        challenge = _challenge_tier(row.get("rubrics"))
+        profile = row.get("semantic_profile") or default_semantic_profile(signals, challenge_tier=challenge)
+        families[profile["task_family"]] += 1
+        patterns[profile["reasoning_pattern"]] += 1
+        styles[profile["interaction_style"]] += 1
+        if eg := (div.get("env_group") or signals.get("env_group")):
+            env_groups.add(eg)
+        if wf := (div.get("workflow_signature") or signals.get("workflow_signature")):
+            workflows.add(wf)
+    return {
+        "unique_env_groups": len(env_groups),
+        "unique_workflows": len(workflows),
+        "task_family_counts": dict(families),
+        "reasoning_pattern_counts": dict(patterns),
+        "interaction_style_counts": dict(styles),
+        "task_family_entropy_norm": _normalized_entropy(families, len(TASK_FAMILIES)),
+    }
+
+
+def _write_reports(output, records, precheck_only, *, max_per_template=10):
+    selected = [row for row in records if row["selected"]]
+    retained = [row for row in selected if row["decision"]["status"] in {"passed", "review", "prechecked"}]
+    excluded = [row for row in selected if row["decision"]["status"] in {"failed", "invalid"}]
+    quality_excluded = [row for row in excluded if row["decision"]["status"] == "failed"]
+    rl_selected, rl_stats = ([], {"selected_count": 0, "precheck_only": True}) if precheck_only else (
+        select_rl_training_tasks(selected, max_per_template=max_per_template)
+    )
+    usage = Counter()
+    for row in records:
+        if not row["cached"]:
+            usage.update(row.get("usage", {}))
+    summary = {
+        "grade_version": TASK_GRADE_VERSION,
+        "output_dir": str(output),
+        "selected": len(selected),
+        "dependency_phases": len(records) - len(selected),
+        "retained": len(retained),
+        "excluded_low_quality": len(quality_excluded),
+        "invalid_inputs": sum(row["decision"]["status"] == "invalid" for row in selected),
+        "corrupt_inputs": sum(
+            row["decision"]["status"] == "invalid" and not row.get("missing_qualified_reward")
+            for row in selected
+        ),
+        "draft_only_inputs": sum(
+            row["decision"]["status"] == "invalid" and bool(row.get("missing_qualified_reward"))
+            for row in selected
+        ),
+        "review_needed": sum(row["decision"]["status"] == "review" for row in selected),
+        "status_counts": dict(Counter(row["decision"]["status"] for row in selected)),
+        "verdict_counts": dict(Counter(row["decision"]["verdict"] for row in selected)),
+        "rubric_failures": dict(Counter(key for row in quality_excluded for key in row["decision"]["failed_rubrics"])),
+        "tier_counts": dict(Counter(row["decision"]["rl_tier"] for row in retained)),
+        "diversity": _corpus_diversity_summary(retained),
+        "rl_training": rl_stats,
+        "cached": sum(row["cached"] for row in records),
+        "usage": dict(usage),
+        "precheck_only": precheck_only,
+        "issues": [
+            {"lifecycle_id": row["lifecycle_id"], "phase": row["phase"], "path": row["path"],
+             "error": row.get("error"), **row["decision"]}
+            for row in selected if row["decision"]["status"] != "passed"
+        ],
+    }
+    entries = lambda rows: [
+        {"lifecycle_id": row["lifecycle_id"], "phase": row["phase"], "path": row["path"],
+         "input_sha256": row.get("input_sha256"),
+         "grade_fcn_sha256": row.get("grade_fcn_sha256"), **row["decision"]}
+        for row in rows
+    ]
+    rl_entries = [
+        {
+            "lifecycle_id": row["lifecycle_id"],
+            "phase": row["phase"],
+            "path": row["path"],
+            "input_sha256": row.get("input_sha256"),
+            "grade_fcn_sha256": row.get("grade_fcn_sha256"),
+            **row["decision"],
+            "challenge_tier": _challenge_tier(row.get("rubrics")),
+            "semantic_profile": row.get("semantic_profile") or default_semantic_profile(
+                row.get("static_signals"), challenge_tier=_challenge_tier(row.get("rubrics"))
+            ),
+            "env_group": (row.get("diversity_signature") or {}).get("env_group")
+            or (row.get("static_signals") or {}).get("env_group"),
+            "workflow_signature": (row.get("diversity_signature") or {}).get("workflow_signature")
+            or (row.get("static_signals") or {}).get("workflow_signature"),
+        }
+        for row in rl_selected
+    ]
+    atomic_write(output / "summary.json", summary)
+    atomic_write(output / "retained_tasks.json", {"tasks": entries(retained)})
+    atomic_write(output / "rl_training_tasks.json", {"grade_version": TASK_GRADE_VERSION, "tasks": rl_entries})
+    atomic_write(output / "excluded_tasks.json", {"tasks": entries(excluded)})
+    atomic_write(output / "source_exclusions.json", {"grade_version": TASK_GRADE_VERSION, "sources": [],
+                                                     "tasks": entries(quality_excluded)})
+    return summary
+
+
+async def grade_paths(paths, *, output_dir, provider="deepseek", model=None, endpoint=None,
+                      api_key_env=None, reasoning_effort=None, concurrency=8,
+                      precheck_only=False, force=False, retry_review=False,
+                      max_input_chars=400_000, max_output_tokens=16384,
+                      max_per_template=10, timeout=300):
+    """Exclude only demonstrated defects; retain unproven quality for review; curate RL set."""
+    if (concurrency < 1 or max_input_chars < 1 or max_output_tokens < 1
+            or max_per_template < 1 or timeout <= 0):
+        raise ValueError("Invalid concurrency, input/output/template budget, or timeout")
+    phases = scan_task_phases(paths)
+    output = Path(output_dir).resolve()
+    if any(output.is_relative_to(phase.folder.parent) for phase in phases):
+        raise ValueError("Reports must be outside the input task bundles")
+    config = {} if precheck_only else _model_settings(provider, model, endpoint, api_key_env)
+    client = None
+    if not precheck_only:
+        from openai import AsyncOpenAI
+
+        client = AsyncOpenAI(base_url=config["endpoint"], api_key=os.environ[config["api_key_env"]],
+                             timeout=timeout, max_retries=0,
+                             default_headers={"Accept-Encoding": "identity"})
+    semaphore = asyncio.Semaphore(concurrency)
+
+    async def one(phase):
+        destination = _report_path(output, phase.lifecycle_id, phase.phase)
+        record = {"grade_version": TASK_GRADE_VERSION, "lifecycle_id": phase.lifecycle_id,
+                  "phase": phase.phase, "path": str(phase.folder), "prior_phases": list(phase.prior_phases),
+                  "selected": phase.selected, "cached": False, "rubrics": [], "errors": {}, "usage": {},
+                  "confirmation": None, "model": config.get("model"), "grade_fcn_sha256": None,
+                  "self_decision": {"status": "review", "verdict": "retain_for_review", "rl_tier": None,
+                                    "owner": "quality_review", "failed_rubrics": []}}
+        async with semaphore:
+            try:
+                packet = build_judge_packet(phase)
+                record.update({key: packet[key] for key in (
+                    "input_sha256", "grade_fcn_sha256", "precheck", "static_signals",
+                )})
+                record["diversity_signature"] = (packet.get("validation_evidence") or {}).get("diversity_signature") or {}
+                payload = json.dumps({key: value for key, value in packet.items()
+                                      if key != "validation_evidence"}, ensure_ascii=False)
+                record["input_chars"] = len(payload) + len(PROMPT)
+                record["cache_key"] = sha256_json({
+                    "version": TASK_GRADE_VERSION,
+                    "prompt": PROMPT,
+                    "evidence_prompt": EVIDENCE_PROMPT,
+                    "confirmation_prompt": CONFIRM_PROMPT,
+                    "input": packet["input_sha256"],
+                    "model": config.get("model"),
+                    "endpoint": config.get("endpoint"),
+                    "reasoning_effort": reasoning_effort,
+                    "max_output_tokens": max_output_tokens,
+                })
+                saved = None
+                if not precheck_only and packet["precheck"]["passed"] and destination.is_file():
+                    try:
+                        saved = json.loads(destination.read_text(encoding="utf-8"))
+                        if isinstance(saved, dict):
+                            record["adjudication"] = saved.get("adjudication")
+                        else:
+                            saved = None
+                    except (OSError, ValueError):
+                        pass
+                quarantine = packet["precheck"].get("quarantine")
+                if not packet["precheck"]["passed"]:
+                    record["error"] = packet["precheck"]["error"]
+                    record["self_decision"].update(status="invalid", verdict="exclude_invalid_input",
+                                                   owner=packet["precheck"]["owner"], rl_tier=None)
+                elif quarantine is not None:
+                    record["error"] = quarantine["reason"]
+                    record["self_decision"].update(
+                        status="failed",
+                        verdict="exclude_low_quality",
+                        owner=quarantine["owner"],
+                        rl_tier=None,
+                        failed_rubrics=list(quarantine["failed_rubrics"]),
+                    )
+                elif precheck_only:
+                    record["self_decision"].update(status="prechecked", verdict="retain_prechecked")
+                elif record["input_chars"] > max_input_chars:
+                    record["error"] = f"Evidence and rubric prompt have {record['input_chars']} characters; limit is {max_input_chars}. Increase --max-input-chars with sufficient model context."
+                else:
+                    cached = None
+                    if not force and saved is not None:
+                        try:
+                            parsed = parse_task_grade({"rubrics": saved.get("rubrics")})
+                            candidates = [row["id"] for row in parsed["rubrics"]
+                                          if row["status"] == "failed" and row["id"] != "rl_challenge"]
+                            confirmation = saved.get("confirmation")
+                            checked = (parse_task_grade({"rubrics": confirmation.get("rubrics")}, requested=candidates)
+                                       if candidates and isinstance(confirmation, dict) else None)
+                            confirmation_ok = not candidates or (
+                                checked is not None and not checked["errors"] and not confirmation.get("errors"))
+                            llm_status = (saved.get("llm_self_decision") or saved.get("self_decision") or {}).get("status")
+                            review_reusable = not (retry_review and llm_status == "review")
+                            if (saved.get("cache_key") == record["cache_key"] and not saved.get("errors")
+                                    and not parsed["errors"] and confirmation_ok and review_reusable):
+                                cached = saved
+                        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+                            pass
+                    if cached is not None:
+                        record.update(
+                            rubrics=cached["rubrics"],
+                            errors={},
+                            usage=cached.get("usage", {}),
+                            confirmation=cached["confirmation"],
+                            raw_responses=cached.get("raw_responses", []),
+                            semantic_profile=cached.get("semantic_profile"),
+                            cached=True,
+                        )
+                    else:
+                        judged = await judge_task(
+                            client,
+                            packet,
+                            model=config["model"],
+                            reasoning_effort=reasoning_effort,
+                            max_output_tokens=max_output_tokens,
+                            max_input_chars=max_input_chars,
+                            transport_retries=5,
+                        )
+                        record.update(judged)
+                    if not record.get("semantic_profile"):
+                        record["semantic_profile"] = default_semantic_profile(
+                            packet["static_signals"],
+                            challenge_tier=_challenge_tier(record["rubrics"]),
+                        )
+                    record["self_decision"] = _decision(record["rubrics"], record["errors"],
+                                                        packet["static_signals"]["subgoal_count"],
+                                                        record.get("confirmation"))
+            except Exception as exc:
+                record["error"] = f"{type(exc).__name__}: {exc}"
+                own_files = ("task.md", "reward.py", "task.json", "state.json")
+                if (
+                    isinstance(exc, FileNotFoundError)
+                    and not (phase.folder / "reward.py").is_file()
+                    and (phase.folder / "reward_draft.py").is_file()
+                    and all((phase.folder / name).is_file() for name in ("task.md", "task.json", "state.json"))
+                ):
+                    record["missing_qualified_reward"] = True
+                if not record.get("precheck", {}).get("passed") and (
+                        isinstance(exc, ValueError) or any(not (phase.folder / name).is_file() for name in own_files)):
+                    record["self_decision"].update(status="invalid", verdict="exclude_invalid_input", owner="input")
+                if not record.get("grade_fcn_sha256"):
+                    try:
+                        record["grade_fcn_sha256"] = sha256((phase.folder / "reward.py").read_bytes()).hexdigest()
+                    except OSError:
+                        pass  # Absent sources have no fabricated identity.
+            if not precheck_only and record["self_decision"]["status"] != "invalid":
+                if decision := _adjudicated_decision(record):
+                    record["llm_self_decision"] = record["self_decision"]
+                    record["self_decision"] = decision
+                else:
+                    record.pop("adjudication", None)
+            record["decision"] = dict(record["self_decision"])
+            if not precheck_only:
+                atomic_write(destination, record)
+            print(f"{phase.lifecycle_id}/{phase.phase}: self={record['decision']['verdict']}"
+                  f"{' (cached)' if record['cached'] else ''}", flush=True)
+            return record
+
+    try:
+        records = await asyncio.gather(*(one(phase) for phase in phases))
+    finally:
+        if client is not None:
+            await client.close()
+    if not precheck_only:
+        _apply_history(records)
+        for row in records:
+            atomic_write(_report_path(output, row["lifecycle_id"], row["phase"]), row)
+    return _write_reports(output, records, precheck_only, max_per_template=max_per_template)

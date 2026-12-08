@@ -21,7 +21,7 @@ from src.gen.eco_gen.prompts import (
     ECOSYSTEM_BIND_PROMPT, ECOSYSTEM_DESIGN_PROMPT, ECOSYSTEM_MATCH_PROMPT, SETTING_RULES,
 )
 from src.gen.eco_gen.registry import (
-    covered_environments, ecosystem_fingerprint, ecosystem_lock, load_ecosystems,
+    covered_environments, ecosystem_fingerprint, ecosystem_lock, ecosystem_payload, load_ecosystems,
     render_ecosystem, save_ecosystems, summarize_ecosystems, usable_ecosystems,
     validate_ecosystem, write_ecosystem_json,
 )
@@ -144,15 +144,15 @@ class EcoGen(Gen):
             ),
         )
         raw = last_payload(output["ecosystem"])
-        if isinstance(raw, dict):
+        if existing is not None:
+            raw = self._extension_spec(existing, raw)
+        elif isinstance(raw, dict):
             raw = {k: v for k, v in raw.items() if k not in ("handoff_validation", "workflow_grade")}
         spec = self._spec(raw)
         assert spec.get("workflow"), "Include the English Markdown workflow guide"
         missing = [n for n in spec["environments"] if not re.search(rf"\b{re.escape(n)}\b", spec["workflow"])]
         assert not missing, f"Explain each named member's part in the workflow: {', '.join(missing)}"
-        if existing is not None:
-            spec = self._extension_spec(existing, spec)
-        else:
+        if existing is None:
             assert spec["name"] not in registry, "New ecosystem names must be unique"
         assert not name or spec["name"] == name, "Keep the requested ecosystem name"
         if existing is not None and spec == existing:
@@ -180,32 +180,35 @@ class EcoGen(Gen):
 
     @staticmethod
     def _extension_spec(existing, proposed):
-        """An extension can add members and append to the workflow, never rewrite the saved core."""
-        assert proposed["name"] == existing["name"], "Keep the saved ecosystem name"
-        old_research = existing.get("research_guidance", {})
-        research = proposed.get("research_guidance", {})
-        assert all(research.get(name, text) == text for name, text in old_research.items()), (
-            "Keep saved member research_guidance unchanged"
+        """Apply additions only; the host retains the saved core without model re-emission."""
+        assert isinstance(proposed, dict), "Extension must be an object containing only additions"
+        assert set(proposed) <= {"environments", "workflow", "facts", "research_guidance"}, (
+            "Extension accepts only new environments, appended workflow/facts and new-member research_guidance"
         )
-        if old_research:
-            proposed["research_guidance"] = {**old_research, **research}
-        assert all(proposed["environments"].get(n) == role for n, role in existing["environments"].items()), (
-            "Keep every existing member and responsibility unchanged"
-        )
-        old_facts, facts = existing.get("facts"), proposed.get("facts")
-        assert not old_facts or facts == old_facts or (facts and facts.startswith(old_facts + "\n\n")), (
-            "Preserve existing facts verbatim; append additional facts after a blank line"
-        )
-        assert "initial_time" not in existing or proposed.get("initial_time") == existing["initial_time"], (
-            "Keep the saved initial_time unchanged"
-        )
-        added = set(proposed["environments"]) - set(existing["environments"])
+        added = proposed.get("environments")
+        assert isinstance(added, dict), "Extension environments must map only new members to responsibilities"
+        assert not set(added) & set(existing["environments"]), "Do not repeat or rewrite existing members"
         if not added:
+            assert set(proposed) == {"environments"}, "No extension: return only environments: {}"
             return deepcopy(existing)
-        assert proposed.get("workflow", "").startswith(existing["workflow"] + "\n"), (
-            "Preserve the saved guide and append the new member's workflow"
+        assert "workflow" in proposed, "Explain the added members in an appended workflow section"
+        for key in ("workflow", "facts"):
+            if key in proposed:
+                assert isinstance(proposed[key], str) and proposed[key].strip(), f"Appended {key} must be non-empty prose"
+        research = proposed.get("research_guidance", {})
+        assert isinstance(research, dict) and set(research) <= set(added), (
+            "Extension research_guidance may name only added members"
         )
-        return proposed
+        spec = deepcopy(existing)
+        spec.pop("workflow_grade", None)
+        spec.pop("handoff_validation", None)
+        spec["environments"].update(added)
+        for key in ("workflow", "facts"):
+            if key in proposed:
+                spec[key] = (spec[key] + "\n\n" if spec.get(key) else "") + proposed[key].strip()
+        if research:
+            spec["research_guidance"] = {**spec.get("research_guidance", {}), **research}
+        return spec
 
     @staticmethod
     def _extension_context(existing, available):
@@ -311,10 +314,12 @@ class EcoGen(Gen):
 
     async def _save_new(self, specs):
         def persist():
-            with ecosystem_lock(self.config.ecosystem_config_path):
+            base = self._env_config()
+            files = {}
+            documents = [self.config.interface_folder / f"{spec['name']}.md" for spec in specs if spec.get("workflow")]
+
+            def prepare(admitted):
                 latest = load_ecosystems(self.config.ecosystem_config_path)
-                path = self.config.environment_config_path
-                admitted = json.loads(path.read_text()) if path.exists() else {}
                 reserved = {member.casefold() for existing in latest.values()
                             for member in existing["environments"] if member not in admitted}
                 for spec in specs:
@@ -326,22 +331,37 @@ class EcoGen(Gen):
                         raise ModelOutputValidationError(f"Member names reserved by another ecosystem: {sorted(collision)}; choose other names")
                     reserved.update(new_members)
                     latest[spec["name"]] = {k: v for k, v in spec.items() if k not in ("handoff_validation", "workflow_grade")}
-                save_ecosystems(self.config.ecosystem_config_path, latest)
+                # commit runs its guard under both locks before capturing replacement bytes.
+                files[self.config.ecosystem_config_path] = json_bytes(ecosystem_payload(latest))
                 for spec in specs:
                     if spec.get("workflow"):
-                        atomic_bytes(self.config.interface_folder / f"{spec['name']}.md", (spec["workflow"] + "\n").encode())
+                        files[self.config.interface_folder / f"{spec['name']}.md"] = (spec["workflow"] + "\n").encode()
+                return ""
+
+            commit(base.tool_folder, base.environment_config_path, files, lambda registry: registry,
+                   guard=prepare, ecosystem_config_path=self.config.ecosystem_config_path,
+                   interface_doc=documents[0] if len(documents) == 1 else None)
         await settle_commit(persist)
 
     async def _save_extension(self, spec, original):
         def persist():
-            with ecosystem_lock(self.config.ecosystem_config_path):
+            base = self._env_config()
+            files = {}
+            document = self.config.interface_folder / f"{spec['name']}.md" if spec.get("workflow") else None
+
+            def prepare(_registry):
                 latest = load_ecosystems(self.config.ecosystem_config_path)
                 if latest.get(spec["name"]) != original:
                     raise RuntimeError("stale_snapshot: ecosystem changed during extension.")
                 latest[spec["name"]] = {k: v for k, v in spec.items() if k not in ("handoff_validation", "workflow_grade")}
-                save_ecosystems(self.config.ecosystem_config_path, latest)
-                if spec.get("workflow"):
-                    atomic_bytes(self.config.interface_folder / f"{spec['name']}.md", (spec["workflow"] + "\n").encode())
+                files[self.config.ecosystem_config_path] = json_bytes(ecosystem_payload(latest))
+                if document is not None:
+                    files[document] = (spec["workflow"] + "\n").encode()
+                return ""
+
+            commit(base.tool_folder, base.environment_config_path, files, lambda registry: registry,
+                   guard=prepare, ecosystem_config_path=self.config.ecosystem_config_path,
+                   interface_doc=document)
         await settle_commit(persist)
 
     async def _match_environment(self, env, admitted):
@@ -462,8 +482,13 @@ class EcoGen(Gen):
             f"Build ONLY the environment named {name}. Its exact responsibility is: "
             f"{spec['environments'][name]}. Do not implement or rename any other system.",
             ("Implement your steps in the shared workflow through public tools. An operator must be able "
-             "to obtain the upstream business fact, identify the same case downstream and observe the effect. "
-             "Choose local tool and argument names that suit this member; an operator may map public values."
+             "to obtain the upstream business fact, identify the same case downstream and read back its "
+             "source IDs/versions, amounts and units where promised. Use read_sketch on admitted peers "
+             "to preserve their contracts and opening identities. Establish legitimate simulator fixtures "
+             "at their owner before assessment; a payment method must belong to the actual member, and "
+             "bank statement evidence is not derivable from a payment. Missing authority is a contract "
+             "conflict, not permission to fabricate data or change a peer. Choose local tool and argument "
+             "names that suit this member; an operator may map documented public values."
              if spec.get("workflow") else ""),
         )))
         research = research_report
@@ -650,6 +675,8 @@ async def _require_workflow_grade(generator, spec: dict, ecosystem_config_path) 
         return
     # 建好成员只说明可运行；进入任务生成前才需要这份源码对应的协作评分。
     saved = load_ecosystems(ecosystem_config_path)[spec["name"]]
+    if ecosystem_fingerprint(saved) != ecosystem_fingerprint(spec):
+        raise RuntimeError(f"Ecosystem {spec['name']} changed before workflow admission; reselect its current contract.")
     receipt = saved.get("workflow_grade", {})
     if (receipt.get("contract_hash") == ecosystem_fingerprint(saved)
             and set(receipt["source_hashes"]) == set(saved["environments"])

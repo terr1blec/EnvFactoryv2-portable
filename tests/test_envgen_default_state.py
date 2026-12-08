@@ -131,6 +131,9 @@ def test_judge_routes_default_state_failure_to_code_agent():
 
     assert state == EnvGenState.Coding
     assert context.code_prev == "" # An unjudged default-state failure keeps the last judged revision
+    revision_prompt = env.context_manager.prompts[("run-3", "CodeAgent")]
+    assert "default state TOOL_CLASS({}) is not strict JSON" in revision_prompt
+    assert "not strict JSON" in revision_prompt
 
 
 def test_new_judge_round_preserves_prior_verdict_until_replacement_is_valid():
@@ -589,7 +592,7 @@ def test_a_judge_that_overflows_finishes_from_its_ledger_on_a_fresh_session():
     verdict = asyncio.run(env._judge_one(context, state={"count": 0}, sub_id="JudgeAgent:r1", expected_tools=["example_list"]))
 
     assert not verdict.incomplete and verdict.items
-    assert '"tool": "example_list"' in seen["prompt"]
+    assert "# Evidence you gathered" in seen["prompt"] and '"tool": "example_list"' in seen["prompt"]
     assert ("overflow", "JudgeAgent:r1:final") in env.context_manager.closed
 
 

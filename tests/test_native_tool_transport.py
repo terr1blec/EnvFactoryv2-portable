@@ -769,3 +769,66 @@ async def test_repeated_invalid_arguments_preserve_live_replay_warnings(api_mode
         assert not replay_manager._clients
     finally:
         session.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("general_limit,expected_rounds", [(40, 24), (7, 7)])
+async def test_propose_cloned_native_agent_enforces_round_limit_and_finalizes_without_tools(
+        replay_manager, tmp_path, general_limit, expected_rounds):
+    from src.gen import GenContextManager, GenLogger
+    from src.gen.query_gen.propose import propose
+    from src.gen.query_gen.query import Event, Phase, Scenario, Task
+    from src.gen.query_gen.run import QueryGenConfig, QueryGenContext
+    from src.gen.task_contract import TaskCheck, TaskSpec
+
+    class UntilToolFree(ToolThenAnswer):
+        model = "deepseek/offline-round-limit"
+
+        async def get_response(self, system_instructions, input, model_settings, tools, *args, **kwargs):
+            self.inputs.append(input)
+            if tools:
+                assert [tool.name for tool in tools] == ["env_read"]
+                items = [ResponseFunctionToolCall(type="function_call", name="env_read", arguments="{}",
+                                                 call_id=f"read_{len(self.inputs)}")]
+            else:
+                text = '<proposal>{"rejection":{"reason":"inaccessible_evidence","evidence":"The public API cannot complete the requested write."}}</proposal>'
+                items = [ResponseOutputMessage(type="message", id="answer", role="assistant", status="completed",
+                    content=[ResponseOutputText(type="output_text", text=text, annotations=[])])]
+            return ModelResponse(output=items, usage=Usage(requests=1, input_tokens=1, output_tokens=1,
+                                                          total_tokens=2), response_id=None)
+
+    gen = _gen()
+    gen.config = QueryGenConfig(max_propose_steps=24, max_interaction_steps=general_limit,
+                               max_plan_calls=min(28, general_limit), max_history_chars=0, max_tool_result_chars=0)
+    gen.context_manager = GenContextManager()
+    gen.logger = GenLogger(tmp_path)
+    gen.tool_manager = replay_manager
+    gen._active_envs = lambda _context: ["Env"]
+    model = UntilToolFree()
+    gen.propose_agent = Agent(name="ProposeAgent", model=model)
+    context = QueryGenContext(config=gen.config, id=f"cloned-cap-{general_limit}", scenarios=[Scenario(
+        start_time="2026-07-20T22:00:00Z", state={"Env": {"reads": 0}},
+        phases=[Phase(id="phase_1", event=Event(description="Inspect the available record"))],
+    )], assistant_tools=[{"type": "function", "function": {
+        "name": "env_read", "description": "Inspect the record.",
+        "parameters": {"type": "object", "properties": {}},
+    }}])
+    context.start_turn()
+    task = Task(spec=TaskSpec("Complete a public write", "Inspect available capability", [], [
+        TaskCheck("write", "subgoal", "Complete the write", "state", "Write is absent"),
+    ]))
+    try:
+        result = await propose(gen, context, task, sub_id="proposal")
+        assert result["rejection"]["reason"] == "inaccessible_evidence"
+        assert task.construction["exploration"]["tool_calls"] == expected_rounds
+        assert len(model.inputs) == expected_rounds + 1
+        assert gen.propose_agent.tools == []
+        assert context.current_turn.init_state == {"Env": {"reads": 0}}
+        execution = gen.logger.logs[context.id]["proposal"][0]["execution"]
+        assert execution["tool_rounds"] == expected_rounds
+        assert execution["step_limit"] == expected_rounds
+        assert execution["sdk_requests"] == expected_rounds + 1
+        assert execution["termination_reason"] == "assistant_final"
+        assert task.construction["exploration"]["runs"] == [execution]
+    finally:
+        gen.context_manager.close_session(context.id)

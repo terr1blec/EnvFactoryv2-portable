@@ -12,6 +12,7 @@ from .storage import read, write
 from .config import ROOT
 from src.tools.tool_manager import ENVIRONMENT_NAME
 from src.utils.data_root import resolve_data_path
+from src.utils.hashing import sha256_json
 from src.utils.query_sample import load_query_sample, load_environment_registry, query_sample_paths
 
 
@@ -107,7 +108,79 @@ def load_tasks(selections):
     return tasks
 
 
+def _query_quality_metadata(task, *, history_eligible=True, identity_history='', expected_messages=None):
+    """Keep receipt checks provisional until freeze verifies the actual candidate inputs."""
+    from src.data.process_data import _task_and_attempts
+    from src.gen.task_quality import quality_acceptance
+
+    construction = task.get('construction') or {}
+    reasons = []
+    try:
+        admitted = _task_and_attempts({'best_task': task}, require_trust=True, reject=reasons.append)
+    except (KeyError, TypeError, ValueError) as exc:
+        admitted = None
+        reasons.append(f'unverifiable_export_gate:{type(exc).__name__}')
+    acceptance = quality_acceptance(construction)
+    if acceptance['status'] == 'waived':
+        reasons.append('task_quality_waiver')
+    if not history_eligible:
+        reasons.append('unsafe_reference_history')
+    return {
+        'difficulty_profile': copy.deepcopy(construction.get('difficulty_profile')),
+        'quality_acceptance': acceptance,
+        'calibration_admission': {
+            'eligible': False, 'source': 'qualification_receipt_only',
+            'reasons': reasons or ['input_not_verified'],
+            'note': 'Qualification receipts alone do not authenticate the current opening/query/history/tools.',
+        },
+        # Private only. The source registry is not trusted until freeze_tasks loads and hashes its code.
+        'calibration_candidate': {
+            'receipt_eligible': admitted is not None and not reasons,
+            'stored_identity': copy.deepcopy(construction.get('input_identity')),
+            'spec': copy.deepcopy(task.get('spec')),
+            'evidence': copy.deepcopy(construction.get('evidence') or {}),
+            'tool_calls': copy.deepcopy(construction.get('tool_calls') or []),
+            'history': identity_history,
+            # This only detects changes between load and freeze. Persisted qualification
+            # evidence for every preceding reference authenticates the supplied tool history.
+            'loaded_messages_sha256': sha256_json(expected_messages) if expected_messages is not None else None,
+        },
+    }
+
+
+def _verify_calibration_inputs(task, manager):
+    """Recompute the same candidate identity as RL export, using frozen actual inputs."""
+    from src.gen.grade_gen.evidence import candidate_input_identity
+
+    private = task.get('private') or {}
+    candidate = private.pop('calibration_candidate', None)
+    if not isinstance(candidate, dict) or candidate.get('receipt_eligible') is not True:
+        return
+    stored = candidate.get('stored_identity') or {}
+    try:
+        actual = candidate_input_identity(
+            manager, opening=task['initial_state'], query=task['query'], spec=candidate['spec'],
+            evidence=candidate['evidence'], tool_calls=candidate['tool_calls'], history=candidate['history'],
+            opening_time=task.get('opening_time') or '', active_envs=task['envs'], version=stored.get('version', 1),
+        )
+        matches = actual == stored
+        reason = 'stale_input_identity'
+        if matches and sha256_json(task.get('messages')) != candidate.get('loaded_messages_sha256'):
+            matches, reason = False, 'stale_public_messages'
+    except (KeyError, TypeError, ValueError) as exc:
+        matches, actual = False, None
+        reason = f'unverifiable_input_identity:{type(exc).__name__}'
+    private['calibration_admission'] = {
+        'eligible': matches, 'source': 'current_export_gates',
+        'input_status': 'verified' if matches else 'rejected',
+        'input_sha256': actual['digest'] if actual is not None else None,
+        'reasons': [] if matches else [reason],
+        'note': 'Internal qualification plus frozen-input verification, not independent semantic certification.',
+    }
+
+
 def _load_query_tasks(selections):
+    from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
     tasks = []
     seen = set()
     for selection in selections:
@@ -119,6 +192,8 @@ def _load_query_tasks(selections):
             sample = load_query_sample(path)
             scope = {**sample.get('task_selection', {}), **selection}
             history = []
+            identity_history = []
+            history_eligible = True
             for si, scenario in enumerate(sample['scenarios']):
                 turns = list(scenario.get('turns', []))
                 if not selection.get('committed_only') and si == len(sample['scenarios']) - 1 and sample.get('current_turn'):
@@ -139,6 +214,8 @@ def _load_query_tasks(selections):
                             phases = [p for p in scenario['phases'] if p['id'] in task.get('covered', [])]
                             if len(phases) != 1:
                                 raise ValueError(f'Stage must cover exactly one phase: {source}')
+                            source['lifecycle_id'] = sample.get('id') or str(Path(path).resolve())
+                            source['phase_id'] = phases[0]['id']
                             envs = list(phases[0]['envs'])
                             state = turn.get('init_state')
                             if not state or not set(envs).issubset(state):
@@ -147,11 +224,15 @@ def _load_query_tasks(selections):
                             if not registry:
                                 raise ValueError(f'Missing environment registry: {source}')
                             difficulty = (task.get('construction') or {}).get('difficulty') or None
+                            messages = public_messages(SOLVER_INSTRUCTION, history, task['query'])
                             tasks.append({'id': f'task-{len(tasks):04d}', 'source': source,
-                                'query': task['query'], 'messages': public_messages(SOLVER_INSTRUCTION, history, task['query']),
+                                'query': task['query'], 'messages': messages,
                                 'envs': envs, 'initial_state': copy.deepcopy(state),
                                 'opening_time': turn.get('start_time'), 'registry_source': registry,
-                                'private': {**{k: task[k] for k in ('spec', 'design_note', 'reference', 'witness',
+                                'private': {**_query_quality_metadata(task, history_eligible=history_eligible,
+                                                                      identity_history=render_turns(identity_history),
+                                                                      expected_messages=messages),
+                                            **{k: task[k] for k in ('spec', 'design_note', 'reference', 'witness',
                                                                     'grade_status', 'grade_trustworthy',
                                                                     'grade_fcn', 'validity_status') if k in task},
                                             'grade_qualified': (task.get('grade_status') == 'successful'
@@ -161,9 +242,24 @@ def _load_query_tasks(selections):
                                                 **copy.deepcopy(difficulty), 'source': 'QueryGen Forward Judge'
                                             } if isinstance(difficulty, dict) and difficulty.get('level') else None}})
                     best = turn.get('best_task') or {}
+                    # Full reference trajectories become solver input, but render_turns only
+                    # hashes query/final reply. Require their persisted qualification evidence
+                    # as well as the SFT waiver gate; stale or unauthenticated legacy history
+                    # remains diagnostic, including unselected turns and earlier scenarios.
+                    from src.data.process_data import _task_and_attempts
+                    try:
+                        history_eligible = (history_eligible and _task_and_attempts(
+                            {'best_task': best}, require_trust=False) is not None
+                            and _task_and_attempts({'best_task': best}, require_trust=True) is not None)
+                    except (KeyError, TypeError, ValueError):
+                        history_eligible = False
                     # Identical to the current RL exporter: reference public trajectory only.
                     trajectory = (best.get('reference') or {}).get('trajectory') or []
                     history.extend(_trajectory_to_messages(trajectory))
+                    identity_history.append(Turn(best_task=Task(
+                        query=best.get('query', ''),
+                        reference=Attempt(trajectory=trajectory) if isinstance(best.get('reference'), dict) else None,
+                    )))
     if not tasks:
         raise ValueError('No executable tasks selected')
     for selection in selections:
@@ -197,14 +293,19 @@ def freeze_tasks(tasks, run_dir):
             original = Path(resolve_data_path(info['path'])) if direct_paths else ROOT / info['path']
             code = original.read_bytes()
             digest = hashlib.sha256(code).hexdigest()
-            if direct_paths and str(info.get('sha256', '')).lower() != digest:
+            if (direct_paths or 'sha256' in info) and str(info.get('sha256', '')).lower() != digest:
                 raise ValueError(f'Frozen environment hash mismatch: {env}')
+            # Preserve the original provenance across repeated snapshots for v1 input
+            # identities. It is metadata only: code always comes from the checked path.
+            source_path = info.get('source_path', str(original))
+            if not isinstance(source_path, str) or not source_path.strip():
+                raise ValueError(f'Invalid environment source_path: {env}')
             # Different task snapshots can both be named e.g. tools.py. The
             # logical environment name keeps their frozen paths distinct.
             target = Path('environments') / task['id'] / f'{env}.py'
             (run_dir / target).parent.mkdir(parents=True, exist_ok=True)
             (run_dir / target).write_bytes(code)
-            frozen[env] = {'path': str(target), 'source_path': str(original), 'sha256': digest}
+            frozen[env] = {'path': str(target), 'source_path': source_path, 'sha256': digest}
         task['registry'] = frozen
         manager = make_manager(task, run_dir)
         try:
@@ -213,6 +314,7 @@ def freeze_tasks(tasks, run_dir):
                 result = manager.validate_config(env, task['initial_state'][env])
                 if not result.startswith('Successfully'):
                     raise ValueError(result)
+            _verify_calibration_inputs(task, manager)
         finally:
             manager.shutdown()
         task.pop('registry_source')
@@ -228,12 +330,14 @@ def make_manager(task, run_dir):
         source = path.read_bytes()
         if info.get('sha256') and hashlib.sha256(source).hexdigest() != info['sha256'].lower():
             raise ValueError(f'Frozen environment hash mismatch: {env}')
-        sources.append((env, path, source))
+        sources.append((env, path, source, info.get('source_path', str(path))))
     manager = EvaluationToolManager(builtin_config_path='', check_determinism=False)
     try:
-        for env, path, source in sources:
+        for env, path, source, source_path in sources:
             if not manager.register_server(env, str(path), source_code=source):
                 raise ValueError(f'Cannot load environment: {env}')
+            # Never import source_path: it identifies the origin of these verified bytes.
+            manager._servers[env]['source_path'] = source_path
     except BaseException:
         manager.shutdown()
         raise

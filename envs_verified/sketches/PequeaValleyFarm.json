@@ -1,0 +1,1474 @@
+{
+  "name": "PequeaValleyFarm",
+  "description": "Pequea Valley Farm's herd and bulk-tank manager console at FARM-0142/TANK-0142 for the 2026-27 Pennsylvania milk year. The milk-quality manager records tank readings, imports versioned cooperative tenders, state determinations and creamery intake reports, and issues versioned RELEASED, WITHHELD, CORRECTED or VOID farm release records to Lancaster Milk Transit and the cooperative.",
+  "domain": "agriculture",
+  "entities": [
+    {
+      "name": "BulkTank",
+      "role": "The farm's own bulk-tank row for TANK-0142 — the physical tank whose milk the cooperative tenders and whose recorded readings supply every farm release value.",
+      "visibility": "direct",
+      "lifecycle": "Created once at opening for FARM-0142/TANK-0142 and never re-created; record_tank_reading appends a TankReading and repoints current_reading_id; read by get_tank_status and consulted by export_farm_release, which refuses to create a release while no reading has ever been recorded.",
+      "fields": [
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Exact shared reference value TANK-0142."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Exact shared reference value FARM-0142."
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Human label read back by get_tank_status (\"Pequea Valley Farm bulk tank 2\")."
+        },
+        {
+          "name": "current_reading_id",
+          "type": "string",
+          "description": "reading_id of the most recently recorded TankReading; null until the first record_tank_reading call."
+        }
+      ]
+    },
+    {
+      "name": "TankReading",
+      "role": "Append-only farm observation of milk on hand, temperature and outlet seal at a moment before release; the source values the manager copies into a release draft.",
+      "visibility": "direct",
+      "lifecycle": "Created only by record_tank_reading (read_at must not be after the console clock); never updated or deleted, a mistaken reading is superseded by recording another one; the newest reading is shown by get_tank_status and any reading's presence enables export_farm_release.",
+      "fields": [
+        {
+          "name": "reading_id",
+          "type": "string",
+          "description": "Server-assigned identifier TR-0001, TR-0002, ..."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "FARM-0142."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "TANK-0142."
+        },
+        {
+          "name": "tank_pounds",
+          "type": "integer",
+          "description": "Whole pounds of milk in the tank (integer lb, >= 0)."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Milk temperature at the reading, degrees Fahrenheit with one decimal (0.0-120.0)."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Exact string identifying the outlet seal fixed on the tank at the reading."
+        },
+        {
+          "name": "read_by",
+          "type": "string",
+          "description": "Name or initials of the person who took the reading."
+        },
+        {
+          "name": "read_at",
+          "type": "string",
+          "description": "Timezone-aware instant the reading was taken; may be read back with an equivalent offset; never later than the console clock."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Timezone-aware instant the console stored the reading, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedLoadTender",
+      "role": "The farm's received copy of the cooperative's versioned load tender (H9) — the only authority to release a named tank, for a named hauler, inside a stated window.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_load_tender, which stores each version unchanged and refuses stale/duplicate versions; the highest version held for a tender_id is current; a received version with tender_status WITHDRAWN is terminal and blocks any later version; read by list_received_tenders and gated by export_farm_release and by corrections that assert RELEASED.",
+      "fields": [
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Business ID of the tender, e.g. LT-2026-0719; identity for currentness."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Tender version, starting at 1 and increasing with each cooperative correction or withdrawal."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "Issuing cooperative, COOP-PEQ-01."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Must be FARM-0142 or the import is refused."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "Must be TANK-0142 or the import is refused."
+        },
+        {
+          "name": "pickup_date",
+          "type": "string",
+          "description": "Calendar date in America/New_York of the pickup window."
+        },
+        {
+          "name": "pickup_window_start",
+          "type": "string",
+          "description": "Timezone-aware start instant of the authorized pickup window."
+        },
+        {
+          "name": "pickup_window_end",
+          "type": "string",
+          "description": "Timezone-aware end instant of the authorized pickup window."
+        },
+        {
+          "name": "estimated_pounds",
+          "type": "integer",
+          "description": "Cooperative's estimated pounds for the load (integer lb)."
+        },
+        {
+          "name": "milk_class",
+          "type": "string",
+          "description": "GRADE_A or MANUFACTURING_GRADE."
+        },
+        {
+          "name": "hauler_id",
+          "type": "string",
+          "description": "Authorized hauler; a release may assert RELEASED only when this is HAULER-LMT-01."
+        },
+        {
+          "name": "tender_status",
+          "type": "string",
+          "description": "ISSUED or WITHDRAWN; WITHDRAWN is terminal for the tender_id."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Timezone-aware instant the console stored this version, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedComplianceDetermination",
+      "role": "The farm's received copy of the state dairy-sanitation determination (H12) — the only evidence of the farm's shipping standing; the farm never invents a status or threshold from it.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_compliance_determination for FARM-0142 addressees, one row per determination_id+version; a received WITHDRAWN version ends that determination_id; consumed at read time by get_farm_shipping_standing (greatest effective_at, then greatest version, then imported_at, among non-withdrawn determinations already effective at the clock) and by the RELEASED gate of export/correct tools.",
+      "fields": [
+        {
+          "name": "determination_id",
+          "type": "string",
+          "description": "Business ID of the determination; identity for currentness."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Determination version, starting at 1."
+        },
+        {
+          "name": "coop_id",
+          "type": "string",
+          "description": "COOP-PEQ-01, the other addressee of the same determination version."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Must be FARM-0142 or the import is refused."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "PLANT-CON-01, the creamery whose intake report was reviewed."
+        },
+        {
+          "name": "related_intake_report_id",
+          "type": "string",
+          "description": "Intake report business ID the determination responds to."
+        },
+        {
+          "name": "related_intake_report_version",
+          "type": "integer",
+          "description": "Exact intake report version reviewed."
+        },
+        {
+          "name": "regulator_id",
+          "type": "string",
+          "description": "REG-PA-01."
+        },
+        {
+          "name": "determination",
+          "type": "string",
+          "description": "CLEARED, WARNING, SUSPENDED or REINSTATED."
+        },
+        {
+          "name": "effective_at",
+          "type": "string",
+          "description": "Timezone-aware instant the determination takes effect; a determination effective after the clock does not yet count."
+        },
+        {
+          "name": "expires_at",
+          "type": "string",
+          "description": "Timezone-aware instant at which the determination lapses unless a later determination is effective; null means no scheduled expiry."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "ROUTINE_REVIEW, ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER."
+        },
+        {
+          "name": "determination_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or WITHDRAWN; WITHDRAWN is terminal for the determination_id."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Timezone-aware instant the console stored this version, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ReceivedIntakeReport",
+      "role": "The farm's received copy of the creamery's versioned intake report (H13) — closing evidence for the same load, readable here but never editable or appealable from this console.",
+      "visibility": "direct",
+      "lifecycle": "Created only by import_intake_report, one row per intake_report_id+version; a received VOID version is terminal for that report; read by list_received_intake_reports so the manager can see the creamery's acceptance of the load their release preceded.",
+      "fields": [
+        {
+          "name": "intake_report_id",
+          "type": "string",
+          "description": "Business ID of the intake report; identity for currentness."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Report version, starting at 1."
+        },
+        {
+          "name": "creamery_id",
+          "type": "string",
+          "description": "PLANT-CON-01."
+        },
+        {
+          "name": "delivery_receipt_id",
+          "type": "string",
+          "description": "Hauler receipt ID the report responds to; the farm's lookup key for its own load."
+        },
+        {
+          "name": "delivery_receipt_version",
+          "type": "integer",
+          "description": "Exact receipt version the creamery intook against."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "Must be FARM-0142 or the import is refused."
+        },
+        {
+          "name": "lab_result_id",
+          "type": "string",
+          "description": "Laboratory result the creamery used."
+        },
+        {
+          "name": "lab_result_version",
+          "type": "integer",
+          "description": "Exact lab result version used."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "Creamery's intake instant (timezone-aware); distinct from the farm's imported_at."
+        },
+        {
+          "name": "received_pounds",
+          "type": "integer",
+          "description": "Pounds the creamery weighed in (integer lb)."
+        },
+        {
+          "name": "acceptance_status",
+          "type": "string",
+          "description": "ACCEPTED, HELD or REJECTED — the creamery's decision, not the farm's."
+        },
+        {
+          "name": "accepted_pounds",
+          "type": "integer",
+          "description": "Pounds accepted by the creamery (0 for HELD/REJECTED)."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Creamery-measured intake temperature, degrees Fahrenheit with one decimal."
+        },
+        {
+          "name": "hold_reason",
+          "type": "string",
+          "description": "null only when ACCEPTED; otherwise ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER."
+        },
+        {
+          "name": "report_status",
+          "type": "string",
+          "description": "FINAL, CORRECTED or VOID; VOID is terminal for the report."
+        },
+        {
+          "name": "imported_at",
+          "type": "string",
+          "description": "Timezone-aware instant the console stored this version, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "ReleaseDraft",
+      "role": "Farm-local unsent working copy of a first release version, so a release can be prepared and edited before any wire exists or any business ID is consumed.",
+      "visibility": "direct",
+      "lifecycle": "Created or replaced by save_release_draft, listed by list_release_drafts, consumed by export_farm_release (which creates FarmRelease version 1 and deletes the draft), or removed by discard_release_draft with no wire and no business ID; drafts are shape-validated only, the tender and shipping gates are applied at export.",
+      "fields": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "description": "Server-assigned local identifier DRF-0001, DRF-0002, ...; not a wire identity."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID the release will cite."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Exact tender version the release will cite; must equal the current received version at export."
+        },
+        {
+          "name": "release_at",
+          "type": "string",
+          "description": "Timezone-aware instant the milk is released; must fall inside the tender window and not after the clock at export."
+        },
+        {
+          "name": "tank_pounds",
+          "type": "integer",
+          "description": "Pounds released from TANK-0142 (integer lb, >= 0)."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Release temperature, degrees Fahrenheit with one decimal."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Outlet seal identifier recorded at release."
+        },
+        {
+          "name": "released_by",
+          "type": "string",
+          "description": "Farm person who released the milk."
+        },
+        {
+          "name": "farm_release_status",
+          "type": "string",
+          "description": "RELEASED or WITHHELD only (a draft always becomes version 1)."
+        },
+        {
+          "name": "withholding_reason",
+          "type": "string",
+          "description": "null and only null when farm_release_status is RELEASED; otherwise ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET or OTHER."
+        },
+        {
+          "name": "saved_at",
+          "type": "string",
+          "description": "Timezone-aware instant of the last save, stamped from current_time."
+        }
+      ]
+    },
+    {
+      "name": "FarmRelease",
+      "role": "The farm's only outgoing evidence: a versioned release record citing one exact tender version, exported to Lancaster Milk Transit (H10) and Pequea Milk Cooperative (H11); it is release evidence, never custody, acceptance or a shipping determination.",
+      "visibility": "direct",
+      "lifecycle": "Version 1 is created and exported by export_farm_release from a draft; later versions are created and exported by correct_farm_release with the same release_id, version+1, preserving release_at, tender_id, tender_version, farm_id and bulk_tank_id; void_farm_release writes the terminal VOID version after which no version may be created; every version, including predecessors and voids, stays readable through get_farm_release and list_farm_releases. Currentness is the highest non-VOID version. A non-VOID version is RELEASED (reason null, temperature_f <= 45.0 °F, milk may leave), WITHHELD (reason non-null, milk stays), or CORRECTED (a corrected version of an already withheld release, reason non-null, milk stays); VOID carries the reason the release was voided because the wire has no separate void reason.",
+      "fields": [
+        {
+          "name": "release_id",
+          "type": "string",
+          "description": "Business ID assigned by export_farm_release: FR-0001, FR-0002, ...; reused only by corrections and the void of that same record."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Release version starting at 1; each correction or void increments it."
+        },
+        {
+          "name": "predecessor_version",
+          "type": "integer",
+          "description": "Version this one supersedes; null for version 1."
+        },
+        {
+          "name": "tender_id",
+          "type": "string",
+          "description": "Tender business ID the release cites; immutable for the release_id."
+        },
+        {
+          "name": "tender_version",
+          "type": "integer",
+          "description": "Exact tender version cited; immutable for the release_id."
+        },
+        {
+          "name": "farm_id",
+          "type": "string",
+          "description": "FARM-0142, copied from the tender."
+        },
+        {
+          "name": "bulk_tank_id",
+          "type": "string",
+          "description": "TANK-0142, copied from the tender."
+        },
+        {
+          "name": "release_at",
+          "type": "string",
+          "description": "Timezone-aware release instant inside the cited tender window; preserved by every correction."
+        },
+        {
+          "name": "tank_pounds",
+          "type": "integer",
+          "description": "Pounds released (integer lb); correctable."
+        },
+        {
+          "name": "temperature_f",
+          "type": "number",
+          "description": "Release temperature, degrees Fahrenheit with one decimal; correctable."
+        },
+        {
+          "name": "seal_id",
+          "type": "string",
+          "description": "Outlet seal identifier at release; correctable."
+        },
+        {
+          "name": "released_by",
+          "type": "string",
+          "description": "Farm person who released the milk; correctable."
+        },
+        {
+          "name": "farm_release_status",
+          "type": "string",
+          "description": "RELEASED, WITHHELD, CORRECTED or VOID, with the meaning fixed in the lifecycle."
+        },
+        {
+          "name": "withholding_reason",
+          "type": "string",
+          "description": "null only on RELEASED versions; otherwise ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET or OTHER."
+        },
+        {
+          "name": "exported_at",
+          "type": "string",
+          "description": "Timezone-aware instant this version was exported, stamped from current_time."
+        },
+        {
+          "name": "export_targets",
+          "type": "array",
+          "description": "Addressees of this version, always [\"HAULER-LMT-01\", \"COOP-PEQ-01\"]."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "advance_time",
+      "goal": "Moves the console clock forward so pickup windows, release instants and determination expiry become reachable and evaluated as the operator would experience them.",
+      "behavior": "Sets current_time to the supplied timezone-aware instant, which must be strictly later than the current clock (CLOCK_BACKWARDS). Nothing else is rewritten: windows are judged and determinations lapse by computing against the new clock on the next read or gate. Returns previous_time and current_time.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Target timezone-aware ISO 8601 instant, strictly later than the current clock, e.g. 2026-07-21T09:45:00+00:00.",
+          "format": "date-time",
+          "name": "to",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "previous_time": "2026-07-20T13:00:00+00:00",
+            "current_time": "2026-07-21T09:45:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "CLOCK_BACKWARDS",
+              "message": "the clock may only move forward.",
+              "field": "to"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_farm_release",
+      "goal": "Issues the next version of an existing release_id to fix a measured value, seal, releaser or the release decision while preserving release_at and the cited tender, farm and tank identity.",
+      "behavior": "Creates and exports version n+1 of the release_id with predecessor_version equal to base_version, copying release_at, tender_id, tender_version, farm_id and bulk_tank_id from the stored release and taking tank_pounds, temperature_f, seal_id, released_by, farm_release_status and withholding_reason from this call. Preconditions: the release exists (NOT_FOUND); base_version equals the current highest version (STALE_BASE_VERSION); the current version is not VOID (RELEASE_VOIDED). farm_release_status must be RELEASED, WITHHELD or CORRECTED: RELEASED requires withholding_reason null (REASON_NOT_ALLOWED), temperature_f <= 45.0 °F (TEMPERATURE_NOT_MET) and no blocking shipping standing (SHIPPING_SUSPENDED), and additionally requires the cited tender version still to be the current received one and still ISSUED (TENDER_NOT_CURRENT / TENDER_WITHDRAWN); WITHHELD requires a reason (REASON_REQUIRED); CORRECTED requires a reason and a predecessor status of WITHHELD or CORRECTED (CORRECTION_NOT_APPLICABLE). WITHHELD and CORRECTED corrections need no live tender, so a withdrawn tender never strands a withheld record. On success the new version is exported to both targets and returned; a refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release business ID, from list_farm_releases.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being corrected; must be the current highest version.",
+          "name": "base_version",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Corrected whole pounds released, integer >= 0.",
+          "name": "tank_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Corrected release temperature in degrees Fahrenheit with one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected outlet seal identifier.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected name of the releasing farm person.",
+          "name": "released_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RELEASED, WITHHELD or CORRECTED.",
+          "enum": [
+            "RELEASED",
+            "WITHHELD",
+            "CORRECTED"
+          ],
+          "name": "farm_release_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for WITHHELD and CORRECTED (ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET or OTHER); must be null or omitted for RELEASED.",
+          "enum": [
+            "ANTIBIOTIC_TREATMENT",
+            "EQUIPMENT_FAILURE",
+            "TEMPERATURE_NOT_MET",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "withholding_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_id": "FR-0001",
+            "version": 2,
+            "predecessor_version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "release_at": "2026-07-21T05:40:00-04:00",
+            "tank_pounds": 18395,
+            "temperature_f": 37.8,
+            "seal_id": "SEAL-77120",
+            "released_by": "M. Stoltzfus",
+            "farm_release_status": "RELEASED",
+            "withholding_reason": null,
+            "exported_at": "2026-07-21T09:52:00+00:00",
+            "export_targets": [
+              "HAULER-LMT-01",
+              "COOP-PEQ-01"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "STALE_BASE_VERSION",
+              "message": "base_version is not the current version of this release.",
+              "field": "base_version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_release_draft",
+      "goal": "Discards an unsent draft so a mistaken preparation disappears without a wire and without consuming a release_id.",
+      "behavior": "Deletes the draft identified by draft_id; no release record, no export and no business ID results. Unknown draft_id returns DRAFT_NOT_FOUND and changes nothing. Returns draft_id and discarded true.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to delete, from list_release_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "discarded": true
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DRAFT_NOT_FOUND",
+              "message": "no draft with this id exists.",
+              "field": "draft_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "export_farm_release",
+      "goal": "Turns an unsent draft into release version 1 and exports that exact version to Lancaster Milk Transit (H10) and Pequea Milk Cooperative (H11), making the farm's release evidence citable by the hauler and actionable by the cooperative.",
+      "behavior": "Applies every gate before writing anything. Gates: the draft exists (DRAFT_NOT_FOUND); TANK-0142 has at least one recorded reading (TANK_NOT_READ); the draft's tender_version equals the current received version for that tender_id (STALE_TENDER_VERSION); that current version has tender_status ISSUED (TENDER_WITHDRAWN); hauler_id is HAULER-LMT-01 (HAULER_NOT_AUTHORIZED); tender farm_id/bulk_tank_id match FARM-0142/TANK-0142 (TENDER_IDENTITY_MISMATCH); release_at lies inside pickup_window_start..pickup_window_end inclusive (OUTSIDE_PICKUP_WINDOW) and is not later than the console clock (FUTURE_RELEASE_AT); a RELEASED draft requires temperature_f <= 45.0 °F inclusive (TEMPERATURE_NOT_MET — the load may only leave as WITHHELD with TEMPERATURE_NOT_MET) and get_farm_shipping_standing blocks_release false (SHIPPING_SUSPENDED). On success it allocates release_id FR-0001, FR-0002, ..., sets version 1, predecessor_version null, copies the draft values with farm/tank taken from the tender, stamps exported_at from current_time and export_targets [\"HAULER-LMT-01\",\"COOP-PEQ-01\"], deletes the draft, and returns the exported version. Any refusal leaves the draft and every other row unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft to export, from list_release_drafts.",
+          "name": "draft_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_id": "FR-0001",
+            "version": 1,
+            "predecessor_version": null,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "release_at": "2026-07-21T05:40:00-04:00",
+            "tank_pounds": 18420,
+            "temperature_f": 37.8,
+            "seal_id": "SEAL-77120",
+            "released_by": "M. Stoltzfus",
+            "farm_release_status": "RELEASED",
+            "withholding_reason": null,
+            "exported_at": "2026-07-21T09:45:00+00:00",
+            "export_targets": [
+              "HAULER-LMT-01",
+              "COOP-PEQ-01"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "SHIPPING_SUSPENDED",
+              "message": "the current state determination for FARM-0142 is a live SUSPENDED; only a WITHHELD release may be issued.",
+              "field": "farm_release_status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_farm_release",
+      "goal": "Reads every version of one release_id, including superseded and voided predecessors, so the audit trail of a correction or void stays retrievable after export.",
+      "behavior": "Returns release_id, current_version, version_count and versions ordered by version ascending, each version being the full FarmRelease row (status, holding reason, readings, identity, predecessor_version, exported_at, export_targets). Unknown release_id returns NOT_FOUND. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release business ID, from list_farm_releases.",
+          "name": "release_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_id": "FR-0001",
+            "current_version": 2,
+            "version_count": 2,
+            "versions": [
+              {
+                "release_id": "FR-0001",
+                "version": 1,
+                "predecessor_version": null,
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "release_at": "2026-07-21T05:40:00-04:00",
+                "tank_pounds": 18420,
+                "temperature_f": 37.8,
+                "seal_id": "SEAL-77120",
+                "released_by": "M. Stoltzfus",
+                "farm_release_status": "RELEASED",
+                "withholding_reason": null,
+                "exported_at": "2026-07-21T09:45:00+00:00",
+                "export_targets": [
+                  "HAULER-LMT-01",
+                  "COOP-PEQ-01"
+                ]
+              },
+              {
+                "release_id": "FR-0001",
+                "version": 2,
+                "predecessor_version": 1,
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "release_at": "2026-07-21T05:40:00-04:00",
+                "tank_pounds": 18395,
+                "temperature_f": 37.8,
+                "seal_id": "SEAL-77120",
+                "released_by": "M. Stoltzfus",
+                "farm_release_status": "RELEASED",
+                "withholding_reason": null,
+                "exported_at": "2026-07-21T09:52:00+00:00",
+                "export_targets": [
+                  "HAULER-LMT-01",
+                  "COOP-PEQ-01"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "no release with this release_id exists.",
+              "field": "release_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_farm_shipping_standing",
+      "goal": "Derives the farm's shipping standing at the console clock from received determinations so the manager knows before releasing whether the state blocks, warns, or nothing applies — the same gate the release tools apply.",
+      "behavior": "Pure read computed at current_time. Considers received determinations for FARM-0142 whose determination_status is FINAL or CORRECTED and whose effective_at is not after the clock; selects the greatest effective_at, then greatest version, then latest imported_at. effective_status is NO_DETERMINATION when none qualify, LAPSED when the selected determination has a non-null expires_at at or before the clock and no later qualifying determination exists, otherwise the determination token (CLEARED, WARNING, SUSPENDED, REINSTATED). blocks_release is true only for SUSPENDED; warning_visible is true only for WARNING. Returns current_determination (or null) and lapsed_determination (or null). No state is written; expiry is not persisted.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "farm_id": "FARM-0142",
+            "as_of": "2026-07-22T16:30:00+00:00",
+            "effective_status": "SUSPENDED",
+            "blocks_release": true,
+            "warning_visible": false,
+            "current_determination": {
+              "determination_id": "DET-2026-0031",
+              "version": 1,
+              "determination": "SUSPENDED",
+              "determination_status": "FINAL",
+              "effective_at": "2026-07-22T15:00:00+00:00",
+              "expires_at": null,
+              "reason_code": "TEMPERATURE_EXCURSION",
+              "related_intake_report_id": "IR-2026-0009",
+              "related_intake_report_version": 1
+            },
+            "lapsed_determination": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_tank_status",
+      "goal": "Reads TANK-0142's identity and its latest recorded reading so the manager can copy pounds, temperature and seal into a release draft and see whether any reading exists yet.",
+      "behavior": "Pure read of the farm's own tank rows. Returns farm_id, bulk_tank_id, name, reading_count and current_reading (the full latest TankReading, or null when no reading has been recorded). Never changes state and never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "name": "Pequea Valley Farm bulk tank 2",
+            "reading_count": 1,
+            "current_reading": {
+              "reading_id": "TR-0001",
+              "tank_pounds": 18420,
+              "temperature_f": 37.8,
+              "seal_id": "SEAL-77120",
+              "read_by": "M. Stoltzfus",
+              "read_at": "2026-07-21T05:40:00-04:00",
+              "recorded_at": "2026-07-21T09:41:00+00:00"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_compliance_determination",
+      "goal": "Receives the state dairy-sanitation determination version exported to FARM-0142 (H12) so the farm's release gate reads exactly the identity, effective instant, expiry and version the cooperative reads.",
+      "behavior": "Stores the received determination wire unchanged and stamps imported_at from current_time; a determination with effective_at later than the clock is stored but does not count until it is effective. Preconditions: farm_id must be FARM-0142 (FOREIGN_FARM); version must exceed the highest version held for that determination_id (DUPLICATE_VERSION); a version for a determination_id already received as WITHDRAWN is refused (TERMINAL_RECORD). determination_status FINAL, CORRECTED and WITHDRAWN are all accepted as sent; the farm never rewrites a status. Returns the stored record; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Payload with keys determination_id, version, coop_id, farm_id, creamery_id, related_intake_report_id, related_intake_report_version, regulator_id, determination (CLEARED, WARNING, SUSPENDED or REINSTATED), effective_at, expires_at (nullable), reason_code (ROUTINE_REVIEW, ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER) and determination_status (FINAL, CORRECTED or WITHDRAWN).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "determination",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determination_id": "DET-2026-0031",
+            "version": 1,
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "creamery_id": "PLANT-CON-01",
+            "related_intake_report_id": "IR-2026-0009",
+            "related_intake_report_version": 1,
+            "regulator_id": "REG-PA-01",
+            "determination": "SUSPENDED",
+            "effective_at": "2026-07-22T15:00:00+00:00",
+            "expires_at": null,
+            "reason_code": "TEMPERATURE_EXCURSION",
+            "determination_status": "FINAL",
+            "imported_at": "2026-07-22T16:02:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FOREIGN_FARM",
+              "message": "determination is not addressed to FARM-0142.",
+              "field": "farm_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_intake_report",
+      "goal": "Receives the creamery's versioned intake report exported to FARM-0142 (H13) so the manager can see the final acceptance decision and readings for the load its release preceded.",
+      "behavior": "Stores the received intake report wire unchanged and stamps imported_at from current_time; its own received_at is the creamery's intake instant and is preserved as sent. Preconditions: farm_id must be FARM-0142 (FOREIGN_FARM); version must exceed the highest version held for that intake_report_id (DUPLICATE_VERSION); a version for a report already received as VOID is refused (TERMINAL_RECORD). The farm cannot amend or appeal a report. Returns the stored record; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Payload with keys intake_report_id, version, creamery_id, delivery_receipt_id, delivery_receipt_version, farm_id, lab_result_id, lab_result_version, received_at, received_pounds, acceptance_status (ACCEPTED, HELD or REJECTED), accepted_pounds, temperature_f, hold_reason (nullable; ANTIBIOTIC_RESIDUE, TEMPERATURE_EXCURSION, SEAL_TAMPER or OTHER) and report_status (FINAL, CORRECTED or VOID).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "intake_report",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_report_id": "IR-2026-0009",
+            "version": 1,
+            "creamery_id": "PLANT-CON-01",
+            "delivery_receipt_id": "DR-2026-0044",
+            "delivery_receipt_version": 1,
+            "farm_id": "FARM-0142",
+            "lab_result_id": "LR-2026-0051",
+            "lab_result_version": 1,
+            "received_at": "2026-07-21T11:20:00-04:00",
+            "received_pounds": 18395,
+            "acceptance_status": "ACCEPTED",
+            "accepted_pounds": 18395,
+            "temperature_f": 38.2,
+            "hold_reason": null,
+            "report_status": "FINAL",
+            "imported_at": "2026-07-21T15:31:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "TERMINAL_RECORD",
+              "message": "intake report is already terminated as VOID; no later version may be received.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "import_load_tender",
+      "goal": "Receives the cooperative's versioned load tender (H9) so the farm knows which tank, hauler and pickup window it may release against; the received version is what the release gate cites.",
+      "behavior": "Stores the received flat tender wire unchanged, including the offset as sent, and stamps imported_at from current_time. Preconditions: farm_id must be FARM-0142 (FOREIGN_FARM) and bulk_tank_id TANK-0142 (FOREIGN_TANK); version must be a positive integer greater than the highest version already held for that tender_id (DUPLICATE_VERSION when equal or lower); a version for a tender_id already received as WITHDRAWN is refused (TERMINAL_RECORD). All versions are kept as history and the highest version is current. Returns the stored record. A refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "object",
+          "description": "Flat tender payload with keys tender_id, version, coop_id, farm_id, bulk_tank_id, pickup_date (YYYY-MM-DD, America/New_York), pickup_window_start and pickup_window_end (timezone-aware instants), estimated_pounds, milk_class (GRADE_A or MANUFACTURING_GRADE), hauler_id and tender_status (ISSUED or WITHDRAWN).",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "tender",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tender_id": "LT-2026-0719",
+            "version": 1,
+            "coop_id": "COOP-PEQ-01",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "pickup_date": "2026-07-21",
+            "pickup_window_start": "2026-07-21T05:30:00-04:00",
+            "pickup_window_end": "2026-07-21T06:15:00-04:00",
+            "estimated_pounds": 18400,
+            "milk_class": "GRADE_A",
+            "hauler_id": "HAULER-LMT-01",
+            "tender_status": "ISSUED",
+            "imported_at": "2026-07-20T13:05:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_VERSION",
+              "message": "version 1 is not newer than the highest version already received for this tender.",
+              "field": "version"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_farm_releases",
+      "goal": "Lists the farm's release records with their current version so the manager and any reader can find which release governs a tender and whether the milk was released or withheld.",
+      "behavior": "Returns one row per release_id ordered by release_at descending: release_id, current_version, farm_release_status and the key fields of that current version (tender_id, tender_version, release_at, tank_pounds, temperature_f, seal_id, withheld reason, exported_at). Optional tender_id and farm_release_status filters. VOID releases remain listed with their terminal status. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional tender business ID filter, e.g. LT-2026-0719.",
+          "nullable": true,
+          "name": "tender_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional current-version status filter (RELEASED, WITHHELD, CORRECTED or VOID).",
+          "enum": [
+            "RELEASED",
+            "WITHHELD",
+            "CORRECTED",
+            "VOID",
+            null
+          ],
+          "nullable": true,
+          "name": "farm_release_status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "releases": [
+              {
+                "release_id": "FR-0001",
+                "current_version": 1,
+                "farm_release_status": "RELEASED",
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "release_at": "2026-07-21T05:40:00-04:00",
+                "tank_pounds": 18420,
+                "temperature_f": 37.8,
+                "seal_id": "SEAL-77120",
+                "withholding_reason": null,
+                "exported_at": "2026-07-21T09:45:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_determinations",
+      "goal": "Lists the determination versions the farm has received so the manager can inspect the state record behind a blocked or warning release screen.",
+      "behavior": "Returns received determinations for FARM-0142 ordered by effective_at then version descending, each row being the stored wire plus imported_at and is_current (true for the single row get_farm_shipping_standing currently selects). Optional farm filter is not accepted because only FARM-0142 rows exist. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional business ID filter, e.g. DET-2026-0031.",
+          "nullable": true,
+          "name": "determination_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "determinations": [
+              {
+                "determination_id": "DET-2026-0031",
+                "version": 1,
+                "farm_id": "FARM-0142",
+                "determination": "SUSPENDED",
+                "determination_status": "FINAL",
+                "effective_at": "2026-07-22T15:00:00+00:00",
+                "expires_at": null,
+                "reason_code": "TEMPERATURE_EXCURSION",
+                "related_intake_report_id": "IR-2026-0009",
+                "related_intake_report_version": 1,
+                "imported_at": "2026-07-22T16:02:00+00:00",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_intake_reports",
+      "goal": "Lists the creamery intake-report versions received for the farm so the manager can confirm how its released load was finally accepted and at what temperature and pounds.",
+      "behavior": "Returns received intake reports for FARM-0142 ordered by received_at descending, each row being the stored wire plus imported_at and is_current (highest held version of that intake_report_id). Optional delivery_receipt_id narrows to one load. Pure read; returns an empty list before any report arrives.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional hauler receipt ID filter for one load, e.g. DR-2026-0044.",
+          "nullable": true,
+          "name": "delivery_receipt_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "intake_reports": [
+              {
+                "intake_report_id": "IR-2026-0009",
+                "version": 1,
+                "delivery_receipt_id": "DR-2026-0044",
+                "delivery_receipt_version": 1,
+                "farm_id": "FARM-0142",
+                "received_pounds": 18395,
+                "acceptance_status": "ACCEPTED",
+                "accepted_pounds": 18395,
+                "temperature_f": 38.2,
+                "hold_reason": null,
+                "report_status": "FINAL",
+                "received_at": "2026-07-21T11:20:00-04:00",
+                "imported_at": "2026-07-21T15:31:00+00:00",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_received_tenders",
+      "goal": "Lists the tender versions the farm has received so the manager can find the current ISSUED version to release against, or confirm a withdrawal.",
+      "behavior": "Returns received tender versions for FARM-0142 ordered by tender_id then version descending, each row being the stored wire plus imported_at and is_current (highest held version of that tender_id). Optional tender_id narrows to one business ID; optional current_only true returns only the current version of each tender_id. Pure read; empty list when nothing has been received.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional business ID filter, e.g. LT-2026-0719.",
+          "nullable": true,
+          "name": "tender_id",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, return only the highest received version of each tender_id.",
+          "name": "current_only",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "tenders": [
+              {
+                "tender_id": "LT-2026-0719",
+                "version": 1,
+                "farm_id": "FARM-0142",
+                "bulk_tank_id": "TANK-0142",
+                "pickup_window_start": "2026-07-21T05:30:00-04:00",
+                "pickup_window_end": "2026-07-21T06:15:00-04:00",
+                "estimated_pounds": 18400,
+                "milk_class": "GRADE_A",
+                "hauler_id": "HAULER-LMT-01",
+                "tender_status": "ISSUED",
+                "imported_at": "2026-07-20T13:05:00+00:00",
+                "is_current": true
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_release_drafts",
+      "goal": "Lists the unsent farm-local drafts so the manager can find the draft_id to edit, discard, or export.",
+      "behavior": "Returns all current drafts ordered by saved_at descending with every draft field. Pure read; drafts never carry a business ID and never appear in list_farm_releases.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "drafts": [
+              {
+                "draft_id": "DRF-0001",
+                "tender_id": "LT-2026-0719",
+                "tender_version": 1,
+                "release_at": "2026-07-21T05:40:00-04:00",
+                "tank_pounds": 18420,
+                "temperature_f": 37.8,
+                "seal_id": "SEAL-77120",
+                "released_by": "M. Stoltzfus",
+                "farm_release_status": "RELEASED",
+                "withholding_reason": null,
+                "saved_at": "2026-07-21T09:42:00+00:00"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_tank_reading",
+      "goal": "Records a fresh farm observation of TANK-0142 (pounds, temperature, outlet seal) that becomes the tank's current reading and the source values for the next release.",
+      "behavior": "Preconditions: read_at must not be later than the console clock (FUTURE_READING); tank_pounds is an integer >= 0; temperature_f is between 0.0 and 120.0 with one decimal; seal_id and read_by are non-empty. Appends an immutable TankReading with a server-assigned reading_id (TR-0001, TR-0002, ...), stamps recorded_at from current_time and repoints BulkTank.current_reading_id. Returns the created reading. Any invalid value returns a refusal with nothing stored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "integer",
+          "description": "Whole pounds of milk in TANK-0142 at the reading, integer >= 0.",
+          "name": "tank_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Milk temperature in degrees Fahrenheit with one decimal, 0.0-120.0.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Exact outlet seal identifier observed on the tank.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name or initials of the person taking the reading.",
+          "name": "read_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware instant the reading was taken; must not be later than the console clock.",
+          "format": "date-time",
+          "name": "read_at",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "reading_id": "TR-0001",
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "tank_pounds": 18420,
+            "temperature_f": 37.8,
+            "seal_id": "SEAL-77120",
+            "read_by": "M. Stoltzfus",
+            "read_at": "2026-07-21T05:40:00-04:00",
+            "recorded_at": "2026-07-21T09:41:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "FUTURE_READING",
+              "message": "read_at is later than the console clock.",
+              "field": "read_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_release_draft",
+      "goal": "Creates or replaces the farm-local unsent release draft so the manager can prepare a first release version, fix it, and only then submit it to the release gates.",
+      "behavior": "Validates shape and enums only; tender and shipping gates run at export, so a draft may legitimately hold values that export will later refuse. Omit draft_id to create a new draft (DRF-0001, ...); supply an existing draft_id to replace that draft's values. farm_release_status must be RELEASED or WITHHELD; RELEASED requires withholding_reason absent or null (REASON_NOT_ALLOWED) and WITHHELD requires one of ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET, OTHER (REASON_REQUIRED). Unknown draft_id returns DRAFT_NOT_FOUND. Returns the stored draft; a refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Business ID of the received tender the release will cite.",
+          "name": "tender_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Exact received tender version to cite.",
+          "name": "tender_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Timezone-aware release instant; export requires it inside the pickup window.",
+          "format": "date-time",
+          "name": "release_at",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Whole pounds released from TANK-0142, integer >= 0.",
+          "name": "tank_pounds",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Release temperature in degrees Fahrenheit with one decimal.",
+          "name": "temperature_f",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Outlet seal identifier recorded at release.",
+          "name": "seal_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Farm person releasing the milk.",
+          "name": "released_by",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RELEASED or WITHHELD.",
+          "enum": [
+            "RELEASED",
+            "WITHHELD"
+          ],
+          "name": "farm_release_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing draft from list_release_drafts to replace; omit to create a new draft.",
+          "nullable": true,
+          "name": "draft_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required for WITHHELD (ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET or OTHER); must be null or omitted for RELEASED.",
+          "enum": [
+            "ANTIBIOTIC_TREATMENT",
+            "EQUIPMENT_FAILURE",
+            "TEMPERATURE_NOT_MET",
+            "OTHER",
+            null
+          ],
+          "nullable": true,
+          "name": "withholding_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_id": "DRF-0001",
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "release_at": "2026-07-21T05:40:00-04:00",
+            "tank_pounds": 18420,
+            "temperature_f": 37.8,
+            "seal_id": "SEAL-77120",
+            "released_by": "M. Stoltzfus",
+            "farm_release_status": "RELEASED",
+            "withholding_reason": null,
+            "saved_at": "2026-07-21T09:42:00+00:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "REASON_NOT_ALLOWED",
+              "message": "a RELEASED draft may not carry a withholding reason.",
+              "field": "withholding_reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_farm_release",
+      "goal": "Ends a release_id with a terminal VOID version so an erroneous release — including a wrong release_at or a wrong tender identity, which cannot be corrected in place — stops being the farm's release evidence and a fresh release_id can be issued.",
+      "behavior": "Creates and exports version n+1 with farm_release_status VOID, preserved release_at and tender/farm/tank identity, and the readings of the version being voided, after which no later version of that release_id may be created. Preconditions: the release exists (NOT_FOUND); base_version equals the current highest version (STALE_BASE_VERSION); the current version is not already VOID (RELEASE_VOIDED); withholding_reason is required (REASON_REQUIRED) because the release wire has no separate void reason. No tender, shipping or temperature gate applies, so a void is always reachable. Returns the terminal version; a refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Release business ID, from list_farm_releases.",
+          "name": "release_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version being voided; must be the current highest version.",
+          "name": "base_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reason recorded in the VOID version's only reason field (ANTIBIOTIC_TREATMENT, EQUIPMENT_FAILURE, TEMPERATURE_NOT_MET or OTHER).",
+          "enum": [
+            "ANTIBIOTIC_TREATMENT",
+            "EQUIPMENT_FAILURE",
+            "TEMPERATURE_NOT_MET",
+            "OTHER"
+          ],
+          "name": "withholding_reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "release_id": "FR-0002",
+            "version": 2,
+            "predecessor_version": 1,
+            "tender_id": "LT-2026-0719",
+            "tender_version": 1,
+            "farm_id": "FARM-0142",
+            "bulk_tank_id": "TANK-0142",
+            "release_at": "2026-07-21T05:40:00-04:00",
+            "tank_pounds": 18420,
+            "temperature_f": 37.8,
+            "seal_id": "SEAL-77120",
+            "released_by": "M. Stoltzfus",
+            "farm_release_status": "VOID",
+            "withholding_reason": "OTHER",
+            "exported_at": "2026-07-21T10:05:00+00:00",
+            "export_targets": [
+              "HAULER-LMT-01",
+              "COOP-PEQ-01"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "RELEASE_VOIDED",
+              "message": "this release_id is already terminal VOID; no later version may be created.",
+              "field": "release_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

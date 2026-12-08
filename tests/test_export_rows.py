@@ -182,15 +182,28 @@ def test_valid_qualification_exports_without_modifying_saved_tasks(qualified_tas
 
 @pytest.mark.parametrize("evidence_group", ["cases", "audit_cases"])
 def test_rl_rejects_whole_correct_check_failing_evidence_with_valid_hashes(qualified_task, evidence_group):
-    from src.gen.grade_gen.evidence import qualification_evidence_digest
+    from src.gen.grade_gen.evidence import qualification_evidence_digest, stamp_case
+    from src.gen.query_gen.execute import replay_public_calls
+    from src.gen.query_gen.query import Task
+    from src.tools.tool_manager import ToolManager
 
     sample = process_data.load_query_sample(qualified_task)
+    turn = sample["scenarios"][0]["turns"][0]
     task = sample["scenarios"][0]["turns"][0]["best_task"]
     construction = task["construction"]
-    construction[evidence_group] = [{
-        "id": "valid_alternative", "judge_decision": False,
-        "check_results": {"done": False}, "request_satisfied": True,
-    }]
+    case = {
+        **deepcopy(task["reference"]), "id": "valid_alternative", "provenance": "alternative",
+        "judge_decision": False, "check_results": {"done": False}, "request_satisfied": True,
+        "judge_evidence": "The outstanding work is complete despite the check's rejected route.",
+    }
+    manager = ToolManager(sample["environment_config_path"], check_determinism=False)
+    try:
+        assert replay_public_calls(manager, turn["init_state"], ["Counter"], "export-alternative",
+                                   case["trajectory"], case["final_state"], 3) == ""
+    finally:
+        manager.shutdown()
+    stamp_case(Task(covered=task["covered"], construction=construction), case, replay_verified=True)
+    construction[evidence_group] = [case]
     construction["qualification"]["evidence_sha256"] = qualification_evidence_digest(task)
     log = process_data.ExportLog()
 
@@ -319,28 +332,59 @@ def test_source_exclusion_report_blocks_rl_without_mutating_tasks_or_sft(qualifi
     manifest = tmp_path / "manifest.json"
     process_data.write_manifest(manifest, [("saved", sample)], [], {"slime": log})
     result = json.loads(manifest.read_text())
-    assert result["source_exclusions"] == [source]
+    assert set(result["source_exclusions"]) == process_data._QUARANTINED_SOURCES | {source}
     assert result["excluded"] == log.excluded
 
 
 def test_task_exclusions_filter_exact_phase_and_current_reward_source(qualified_task, tmp_path):
+    from src.grade.scanner import _files, _hash, scan_task_phases
+
+    input_digest = _hash(_files(scan_task_phases([qualified_task])[0], diagnostics=True))
     sample = process_data.load_query_sample(qualified_task)
     turn = sample["scenarios"][0]["turns"][0]
     source = turn["best_task"]["construction"]["qualification"]["grade_fcn_sha256"]
     path = tmp_path / "task-exclusions.json"
     path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
-        "phase": "phase_0", "grade_fcn_sha256": source}]}))
+        "phase": "phase_0", "grade_fcn_sha256": source, "input_sha256": input_digest}]}))
     log = process_data.ExportLog.from_source_exclusions(path)
     assert process_data.convert_to_slime_format(sample, log=log) == []
     assert log.excluded[0]["reason"] == "task_quality_exclusion"
 
     path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
-        "phase": "phase_9", "grade_fcn_sha256": source}]}))
+        "phase": "phase_9", "grade_fcn_sha256": source, "input_sha256": input_digest}]}))
     assert len(process_data.convert_to_slime_format(sample, log=process_data.ExportLog.from_source_exclusions(path))) == 1
 
     path.write_text(json.dumps({"sources": [], "tasks": [{"lifecycle_id": sample["id"],
-        "phase": "phase_0", "grade_fcn_sha256": "a" * 64}]}))
+        "phase": "phase_0", "grade_fcn_sha256": "a" * 64, "input_sha256": input_digest}]}))
     assert len(process_data.convert_to_slime_format(sample, log=process_data.ExportLog.from_source_exclusions(path))) == 1
+
+
+@pytest.mark.parametrize("save_corrected", [False, True])
+def test_stale_task_exclusion_does_not_reject_corrected_requalified_input(qualified_task, tmp_path, save_corrected):
+    from src.grade.scanner import _files, _hash, scan_task_phases
+    from src.data.task_bundle import save_task
+    from src.tools.tool_manager import ToolManager
+
+    phase = scan_task_phases([qualified_task])[0]
+    source = hashlib.sha256((phase.folder / "reward.py").read_bytes()).hexdigest()
+    path = tmp_path / "stale-task-exclusion.json"
+    path.write_text(json.dumps({"tasks": [{"lifecycle_id": phase.lifecycle_id, "phase": phase.phase,
+        "grade_fcn_sha256": source, "input_sha256": _hash(_files(phase, diagnostics=True))}]}))
+    corrected = process_data.load_query_sample(qualified_task)
+    corrected["scenarios"][0]["turns"][0]["best_task"]["query"] += " Any supported completion route is allowed."
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        _qualify_fixture(corrected, manager)
+        if save_corrected:
+            save_task(corrected, qualified_task, manager)
+        effective = process_data.load_query_sample(qualified_task) if save_corrected else corrected
+        log = process_data.ExportLog.from_source_exclusions(path)
+        rows = process_data.convert_to_slime_format(effective, tool_manager=manager, log=log)
+    finally:
+        manager.shutdown()
+    assert hashlib.sha256((phase.folder / "reward.py").read_bytes()).hexdigest() == source
+    assert len(rows) == 1
+    assert not log.excluded
 
 
 @pytest.mark.parametrize("review, trials, expected", [
@@ -406,7 +450,9 @@ def test_exported_rows_carry_clock_and_saved_qualification(qualified_task):
     assert meta["qualification"]["grade_fcn_sha256"] == meta["grade_fcn_sha256"]
     assert meta["qualification"]["input_sha256"] == meta["input_identity"]["digest"]
     assert row["id"] == f"{sample['id']}:{meta['phase_id']}"
-    assert meta["difficulty"]["level"] in {"easy", "medium", "hard"}
+    assert meta["difficulty"]["level"] == "unassessed"
+    assert meta["difficulty"]["unknown_effects"] == 1
+    assert meta["difficulty"]["calibration"] == "unmeasured"
     assert log.counts["exported"] >= 1
 
 
@@ -644,38 +690,45 @@ def _trajectory(*calls):
     return [{"role": "assistant", "tools": [{"name": name, "arguments": args}]} for name, args in calls]
 
 
-def test_difficulty_comes_from_the_references_write_work_not_the_probe():
+def test_workload_uses_observed_effects_not_probe_or_tool_names():
     from src.data.process_data import _task_difficulty
     spec = {"checks": [{"id": "a"}, {"id": "b"}], "levers": [{"lever": "affected_set"}]}
-    reads = [("Crm_get_account", {"account_id": "ACC-1"})] * 6
+    reads = [("Crm_read_account", {"account_id": "ACC-1"})] * 6
     write = ("Crm_update_account", json.dumps({"account_id": "ACC-1", "status": "closed", "note": "ok", "flag": True}))
     task = {"spec": spec, "construction": {"solver_probe": {"solved": True, "failed_checks": [], "calls": 3}}}
-    # The string arguments decode; the short value and the bool carry no write work
-    assert _task_difficulty(task, {"trajectory": _trajectory(*reads, write)}) == {
-        "level": "easy", "source": "structure", "calls": 7, "writes": 1, "write_values": 2,
+    trajectory = _trajectory(*reads, write)
+    for step, changed in zip(trajectory, [False] * 6 + [True]):
+        step["tools"][0]["state_changed"] = changed
+    assert _task_difficulty(task, {"trajectory": trajectory}) == {
+        "level": "easy", "source": "structure", "calibration": "unmeasured",
+        "calls": 7, "writes": 1, "unknown_effects": 0,
+        "observed_writes": 1, "observed_noops": 6, "write_values": 2,
         "capped_write_values": 2, "unique_write_tools": 1, "write_envs": 1,
         "checks": 2, "reference_calls": 7, "levers": ["affected_set"],
     }
+    historical = _task_difficulty(task, {"trajectory": _trajectory(*reads, write)})
+    assert historical["level"] == "unassessed" and historical["unknown_effects"] == 7
+    assert historical["writes"] == 0
     assert _task_difficulty({"spec": spec}, {"trajectory": []})["level"] == "easy"
 
 
-def test_difficulty_levels_score_write_work_and_checks():
-    from src.gen.query_gen.complexity import difficulty_level
+def test_workload_levels_score_write_work_and_checks():
+    from src.gen.query_gen.complexity import workload_level
     # Single-write tasks stay easy even with bloated JSON payloads (capped per write)
-    assert difficulty_level({"calls": 4, "writes": 1, "write_values": 29, "capped_write_values": 6,
+    assert workload_level({"calls": 4, "writes": 1, "write_values": 29, "capped_write_values": 6,
                              "unique_write_tools": 1, "write_envs": 1}, 2) == "easy"
     # Few capped write values stay easy even with many checks
-    assert difficulty_level({"calls": 6, "writes": 2, "write_values": 6, "capped_write_values": 6,
+    assert workload_level({"calls": 6, "writes": 2, "write_values": 6, "capped_write_values": 6,
                              "unique_write_tools": 2, "write_envs": 1}, 6) == "easy"
     # Two-write JSON bloat (0036/p0 pattern) stays medium, not hard
-    assert difficulty_level({"calls": 8, "writes": 2, "write_values": 25, "capped_write_values": 12,
+    assert workload_level({"calls": 8, "writes": 2, "write_values": 25, "capped_write_values": 12,
                              "unique_write_tools": 2, "write_envs": 1}, 3) == "medium"
     # Concise multi-env 3-write task is hard without a calls<=5 cliff
-    assert difficulty_level({"calls": 5, "writes": 3, "write_values": 15, "capped_write_values": 15,
+    assert workload_level({"calls": 5, "writes": 3, "write_values": 15, "capped_write_values": 15,
                              "unique_write_tools": 3, "write_envs": 2}, 3) == "hard"
     # Preservation checks do not inflate state-check bonus
     checks = [{"evidence_kind": "state"}, {"evidence_kind": "preservation"}, {"evidence_kind": "preservation"}]
-    assert difficulty_level({"calls": 5, "writes": 2, "write_values": 8, "capped_write_values": 8,
+    assert workload_level({"calls": 5, "writes": 2, "write_values": 8, "capped_write_values": 8,
                              "unique_write_tools": 2, "write_envs": 1}, checks) == "easy"
 
 
@@ -686,10 +739,35 @@ def test_profile_counts_nested_write_values_and_skips_reads():
         ("Desk_check_availability", {"room": "R-101"}),
         ("Desk_list_rooms", {}),
     )
+    for step, changed in zip(trajectory, [True, False, False]):
+        step["tools"][0]["state_changed"] = changed
     assert reference_profile(trajectory) == {
-        "calls": 3, "writes": 1, "write_values": 3,
+        "calls": 3, "writes": 1, "unknown_effects": 0,
+        "observed_writes": 1, "observed_noops": 2,
+        "source": "structure", "calibration": "unmeasured", "write_values": 3,
         "capped_write_values": 3, "unique_write_tools": 1, "write_envs": 1,
     }
+
+
+def test_export_quality_distinguishes_reviewed_decisions_from_authored_levers():
+    task = {"spec": {"levers": [{"lever": "history"}, {"lever": "derivation"}]}, "construction": {"judges": {
+        "review": {"items": {
+            "quality": {"family": "planning_allocation", "presentation": "brief",
+                        "naturalness": "", "intent_drift": "", "decision_delta": ""},
+            "levers": [
+                {"lever": "history", "decision": "Honor the earlier reservation.",
+                 "evidence": "Prior booking consumes the available slot.", "leak": ""},
+                {"lever": "derivation", "decision": "", "evidence": "", "leak": "Use the supplied total."},
+                {"lever": "reconciliation", "decision": " ", "evidence": "\n", "leak": ""},
+                {"lever": "ordering", "decision": "Choose an order.", "evidence": "", "leak": ""},
+                {"lever": "prerequisite", "decision": None, "evidence": None, "leak": None},
+            ],
+        }},
+    }}}
+    quality = process_data._task_metrics(task, {})["quality"]
+    assert quality["family"] == "planning_allocation" and quality["realized_levers"] == ["history"]
+    assert quality["source"] == "review" and quality["calibration"] == "unmeasured"
+    assert "quality" not in process_data._task_metrics({"spec": task["spec"]}, {})
 
 
 def test_bundled_rows_resolve_to_their_own_env_snapshots(tmp_path, monkeypatch):

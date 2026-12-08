@@ -507,7 +507,7 @@ def world_generator(manager, script, verdict):
     gen.config = SimpleNamespace(max_sdk_turns=3)
     gen.tool_manager = manager
     gen.context_manager = SimpleNamespace(get_session=lambda **kw: object())
-    gen.logger = SimpleNamespace(reset_run=lambda *a: None, flush_run=lambda *a: None)
+    gen.logger = SimpleNamespace(reset_run=lambda *a: None, flush_run=lambda *a, **kw: None)
     gen.results = []
     gen._bind_tools = lambda agent, schemas, callback: SimpleNamespace(name=agent.name, call_tool=callback)
 
@@ -627,3 +627,123 @@ def test_rejected_authoring_preserves_state_and_domain_error_chain(invalid):
     if invalid == "domain_link":
         assert caught.value.__cause__ is failure
     assert author.state == {"Desk": state}
+
+
+def test_seed_aggregates_independent_environments_and_collections_transactionally():
+    from src.tools.world_author import materialize_seed_states
+
+    states = {
+        "Good": {"rows": [{"id": "R1"}], "seq": 0},
+        "Collections": {"rows": [{"id": "R1"}, {"id": "R1"}],
+                        "other": [{"id": "S1"}, {"id": "S1"}], "seq": 0},
+        "Domain": {"rows": [], "seq": 0, "count": 9},
+    }
+    original = deepcopy(states)
+    validated = []
+
+    def validate(env, state):
+        validated.append(env)
+        if env == "Domain":
+            raise ValueError("/count membership-count mismatch: declared 9, observed 0")
+
+    def policy(env):
+        collections = {"/rows": {"key": "id", "counter": "/seq"}}
+        if env == "Collections":
+            collections["/other"] = {"key": "id"}
+        return {"collections": collections}
+
+    manager = SimpleNamespace(
+        canonicalize_config=lambda _env, state: state,
+        advance_state=lambda _env, state, _time: state,
+        authoring_policy=policy, validate_state=validate,
+    )
+    with pytest.raises(ValueError) as caught:
+        materialize_seed_states(manager, states, list(states), "2026-08-23T09:00:00Z")
+    message = str(caught.value)
+    assert "no states loaded" in message
+    assert "/Collections/rows [collection/counter validation]" in message
+    assert "/Collections/other [collection/counter validation]" in message
+    assert "/Domain [invariant check]" in message and "declared 9, observed 0" in message
+    assert validated == ["Good", "Domain"]
+    assert states == original  # Even Good's automatic counter repair remains private.
+
+
+def test_seed_schema_diagnostics_are_path_addressed_and_skip_dependent_hooks():
+    from pydantic import BaseModel
+    from src.tools.world_author import materialize_seed_states
+
+    class State(BaseModel):
+        count: int
+        revision: int
+
+    calls = []
+
+    def canonicalize(env, state):
+        return State.model_validate(state).model_dump()
+
+    manager = SimpleNamespace(
+        canonicalize_config=canonicalize,
+        advance_state=lambda env, state, _time: calls.append(env),
+    )
+    with pytest.raises(ValueError) as caught:
+        materialize_seed_states(manager, {"A/B": {"count": "bad", "revision": "bad"},
+                                          "Other": {}}, ["A/B", "Other"], "now")
+    message = str(caught.value)
+    for path in ("/A~1B/count", "/A~1B/revision", "/Other/count", "/Other/revision"):
+        assert path + " [schema validation]" in message
+    assert "input_value" not in message
+    assert calls == []
+
+
+def test_seed_reference_and_domain_failures_remain_enforced_together():
+    from src.tools.world_author import materialize_seed_states
+
+    validated = []
+
+    def validate(env, _state):
+        validated.append(env)
+        raise ValueError("snapshot identity malformed")
+
+    manager = SimpleNamespace(
+        canonicalize_config=lambda _env, state: state,
+        advance_state=lambda _env, state, _time: state,
+        authoring_policy=lambda _env: {"collections": {"/rows": {"key": "id"}}},
+        validate_state=validate,
+    )
+    state = {"Desk": {"rows": [{"id": "Unit-1"}], "owner_id": "Unit-2"},
+             "Snapshot": {"rows": []}}
+    with pytest.raises(ValueError) as caught:
+        materialize_seed_states(manager, state, list(state), "now")
+    assert "references records that do not exist" in str(caught.value)
+    assert "snapshot identity malformed" in str(caught.value)
+    assert state["Desk"]["owner_id"] == "Unit-2"
+    assert validated == ["Snapshot"]
+
+
+def test_many_missing_references_have_bounded_feedback_without_weakening_validation():
+    from src.tools.world_author import materialize_seed_states
+
+    checked = []
+    manager = SimpleNamespace(
+        canonicalize_config=lambda _env, state: state,
+        advance_state=lambda _env, state, _time: state,
+        authoring_policy=lambda _env: {"collections": {"/rows": {"key": "id"}}},
+        validate_state=lambda env, state: checked.append(env),
+    )
+    state = {"Desk": {"rows": [{"id": "Unit-1"}],
+                      "links": [{"row_id": f"Unit-{i}"} for i in range(2, 52)]}}
+    original = deepcopy(state)
+    with pytest.raises(ValueError) as caught:
+        materialize_seed_states(manager, state, ["Desk"], "now")
+    message = str(caught.value)
+    assert "50 missing references" in message and "42 more omitted" in message
+    assert "/links/0/row_id" in message and "/links/49/row_id" not in message
+    assert state == original and checked == []
+    for row in state["Desk"]["links"][:8]:
+        row["row_id"] = "Unit-1"
+    with pytest.raises(ValueError, match="42 missing references"):
+        materialize_seed_states(manager, state, ["Desk"], "now")
+    for row in state["Desk"]["links"]:
+        row["row_id"] = "Unit-1"
+    result, receipt = materialize_seed_states(manager, state, ["Desk"], "now")
+    assert result == state and receipt["status"] == "seeded" and checked == ["Desk"]

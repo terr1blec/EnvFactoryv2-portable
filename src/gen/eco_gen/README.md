@@ -85,6 +85,22 @@ Grade 的总项为 `collaboration`。举例来说，审核返回 `fail`，登记
 
 `grade.json` 的 `requirements` 保留业务判词和公开调用 E ID，`tool_ledger` 保留真实实参、结果与状态变化。`optional` 必须是布尔值；未验证的必要结果使评分 incomplete，实测矛盾使评分 failed。宿主检查跨成员参与和实际写入，业务含义与需求覆盖仍由 agent 判断。开局时间核对属于评分；任务生成按当前工作流和成员源码哈希检查成绩，不另设评分版本门禁。[评分与证据校验](./workflow_grade.py) · [公开工具执行器](./workflow_runner.py)
 
+The operator checks required handoff prerequisites with existing public reads: source IDs/versions,
+receiving linkage, compatible clock/account identity and units, and legitimate payment or statement
+evidence. Required missing inputs remain `unassessed` / `incomplete`; they do not become reproduced
+business failures or optional coverage. Such a blocked requirement does not add a misleading
+cross-member execution error merely because no complete collaboration was possible. Actual public
+readback contradictions remain failures. Empty final output retains the native ledger and agent log,
+without inferring a provider finish reason or granting another business execution attempt.
+
+The frozen assessment does not provide unrestricted world authoring. A new member's legitimate
+simulator fixtures must be established at their owner before publication and assessment. Seed can
+initialize a complete new lifecycle world; Advance can only edit its declared paths. Neither permission
+establishes external authority, allows borrowing payment methods or inventing a bank statement, nor
+permits rewriting immutable receiver history. Use a permitted producer correction and public receiver
+import, or a legitimately supplied external wire; otherwise report the unsupported phase. No environment
+admission or preserved-schema protection is relaxed.
+
 ### 运行命令与结果位置
 
 以下命令在 ToolAgent 仓库根目录运行。
@@ -139,8 +155,11 @@ are reported rather than rebuilt. The canonical configuration uses member concur
 a shared agent-run cap of 4 and one additional full EnvGen retry, without guidance.
 
 `eco_gen.enable_envs_extension` (default `false`) lets the same Design agent assess
-the saved `--ecosystem NAME` before construction. It may add useful compatible members,
-or return the ecosystem unchanged; no addition is required.
+the saved `--ecosystem NAME` before construction. It returns only new `environments`
+and their appended `workflow`, optionally appended `facts` and new-member
+`research_guidance`; `{"environments": {}}` means no extension. Full-design packets
+and existing-member rewrites are rejected. The host preserves the saved core and
+retains its grade on no-op; an actual addition invalidates the previous workflow grade.
 
 ### Member builds and legacy definitions
 
@@ -230,10 +249,10 @@ author. Explicit user requirements and admitted-member contracts stay fixed. Res
 distinguishes grounded behavior from proposed examples; an unresolved material conflict
 stops the build rather than authorizing an unreviewed shared-contract change.
 
-ScenGen passes the setting's facts and member responsibilities directly to Seed, so
-re-authored worlds preserve relevant shared formats and source values. Seed uses the
-scenario phase time; the ecosystem's default opening instant does not override the
-lifecycle clock.
+ScenGen passes the setting's facts, member responsibilities and workflow guide directly to Seed, so
+re-authored worlds receive the actual handoff/authority contract instead of only role summaries. Seed
+uses the scenario phase time; the ecosystem's default opening instant does not override the lifecycle
+clock. The context is not a new semantic verifier or evidence that a historical case has been repaired.
 
 Binding existing members validates any proposed shared opening instant against their
 actual defaults. If a saved setting or opening instant changes during matching, the
@@ -249,6 +268,8 @@ Build reports record each member's attempts under
 If publication succeeded before a logging error, EcoGen verifies and reuses the
 registered member. Cancellation stops sibling builds and waits for started registry
 transactions to settle before returning.
+The shared registry and authored workflow document publish in the same recoverable
+library transaction; a document-write failure cannot leave a new brief paired with an old guide.
 
 ## Independent grading
 
@@ -265,6 +286,8 @@ then runs the workflow through native public tools in isolated member worlds. Th
 assesses each stated requirement; the host checks cited execution evidence, cross-member
 participation and actual state changes. Missing members or source/document drift leave
 the assessment incomplete rather than constructing or repairing an environment.
+At least one main requirement must be demonstrated. An optional branch with missing evidence
+is retained as a warning; a reproduced contradiction fails the assessment even if optional.
 
 Reports are written as `<library>/reports/ecosystem/<name>/<operation_id>/grade.json`.
 They retain requirement verdicts, source/contract hashes, findings and the public-call
@@ -277,7 +300,9 @@ A passed or failed assessment publishes its current-source `workflow_grade` rece
 only after rechecking the captured snapshot under library/ecosystem locks. An incomplete
 assessment retains diagnostics without issuing a current-source receipt. Environment
 source, sketches and admission metadata are never rewritten. Task generation reuses a
-passing receipt only when its workflow fingerprint and member hashes still match.
+passing receipt only when its workflow fingerprint and member hashes still match. Preparation also
+requires the selected/extended spec to match the saved contract: an old smaller ecosystem cannot
+certify a newly added member, including when another publication changed the registry before admission.
 
 
 ## Binding

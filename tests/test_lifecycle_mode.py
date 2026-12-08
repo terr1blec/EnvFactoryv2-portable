@@ -87,6 +87,7 @@ def _ladder(statuses=("pending", "pending", "pending", "pending")):
 def _scen_gen(tmp_path, **config):
     generator = object.__new__(ScenGen)
     generator.config = ScenGenConfig(log_folder=tmp_path / "scenario", **config)
+    generator.batch_folder = tmp_path
     generator.tool_manager = FakeToolManager()
     generator._target_env = None
     generator.logger = SimpleNamespace(logger=logging.getLogger("test_lifecycle"), logs={})
@@ -297,6 +298,27 @@ def test_active_envs_unlock_progressively(tmp_path):
     assert generator._active_envs(bare_context) == bare_context.envs
 
 
+@pytest.mark.asyncio
+async def test_querygen_enters_only_the_decision_first_controller(tmp_path):
+    generator = _query_gen(tmp_path)
+    context = _lifecycle_context(tmp_path)
+    calls = []
+
+    async def construct(current):
+        calls.append("construct")
+        current.current_scenario.block_pending("test complete")
+
+    async def terminate(*_args, **_kwargs):
+        calls.append("terminate")
+
+    generator.construct = construct
+    generator.terminate = terminate
+
+    await generator.gen(context=context)
+
+    assert calls == ["construct", "terminate"]
+
+
 def test_discard_blocks_the_whole_ladder(tmp_path):
     generator = _query_gen(tmp_path)
     context = _lifecycle_context(tmp_path, _ladder(statuses=("done", "pending", "pending", "pending")))
@@ -367,6 +389,76 @@ def test_rejected_turn_keeps_all_candidates_for_audit_and_envevo_without_committ
     assert "candidates[0].construction.rejection" in locations
     assert "candidates[22].construction.rejection" in locations
     assert saved["metrics"]["diagnostic_only"] == int(committed_prefix)
+    coverage = json.loads((folder / "run.json").read_text())["quality"]
+    assert coverage["actual"] == [] and coverage["unassessed"] == int(committed_prefix)
+
+
+@pytest.mark.parametrize("with_semantics", [False, True])
+def test_saved_coverage_counts_selected_reviews_not_targets_or_rejected_candidates(tmp_path, with_semantics):
+    generator = _query_gen(tmp_path)
+    context = _lifecycle_context(tmp_path)
+    context.plan["quality_target"] = {"family": "routine_execution", "presentation": "short_request"}
+    for index, qualified in enumerate([True, False, None]):
+        turn = context.start_turn()
+        task = Task(candidate_index=1, covered=[context.current_scenario.pending_phases[0].id],
+                    validity_status="valid", grade_trustworthy=qualified,
+                    reference=Attempt(final_state=deepcopy(turn.init_state)))
+        if index < 2:
+            task.construction["judges"] = {"review": {"items": {"quality": {
+                "family": "diagnosis_recovery", "presentation": "problem_report",
+                "choices": [
+                    {"id": "current", "kind": "consumer_selected", "decision": "Choose the current source.",
+                     "evidence": "The public revision history supersedes the stale receipt."},
+                    {"id": "blank", "kind": "consumer_selected", "decision": " ", "evidence": " "},
+                    {"id": "given", "kind": "public_given", "decision": "Copy the given verdict.",
+                     "evidence": "Supplied."},
+                ],
+            }}}}
+            task.construction["judges"]["review"]["items"]["levers"] = [
+                {"lever": "reconciliation", "choice_id": "current", "leak": ""},
+                {"lever": "derivation", "choice_id": "blank", "leak": ""},
+                {"lever": "history", "choice_id": "given", "leak": "Given."},
+            ]
+            if with_semantics:
+                items = task.construction["judges"]["review"]["items"]
+                items["checks"] = [{"check_id": "one"}, {"check_id": "two"}]
+                items["quality"]["check_semantics"] = [
+                    {"check_id": "one", "dimensions": ["joint_feasibility", "set_completeness"], "evidence": "Whole set"},
+                    {"check_id": "two", "dimensions": ["joint_feasibility"], "evidence": "Shared constraint"},
+                ]
+        rejected = deepcopy(task)
+        rejected.candidate_index = 0
+        rejected.validity_status = "defect"
+        turn.tasks.extend([rejected, task])
+        turn.best_task = task
+        context.commit_turn()
+    folder = generator.task_folder(context)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "run.json").write_text(json.dumps({"seed": 17}))
+    generator._save_sample(context, status="generating", outcome="incomplete")
+    record = json.loads((folder / "run.json").read_text())
+    assert record["seed"] == 17
+    assert record["quality"] == {
+        "target": {"family": "routine_execution", "presentation": "short_request"},
+        "actual": [{"family": "diagnosis_recovery", "presentation": "problem_report", "count": 2, "qualified": 1}],
+        "unassessed": 1,
+        "examples": [{"family": "diagnosis_recovery", "presentation": "problem_report", "goal": "",
+                      "decisions": [{"decision": "Choose the current source.",
+                                     "evidence": "The public revision history supersedes the stale receipt."}],
+                      # The blank choice and contradictory leaked choice_id are both excluded.
+                      "choice_counts": {"consumer_selected": 1, "tool_computed": 0, "public_given": 0},
+                      "choice_attribution_status": "partial",
+                      "goal_narrowing": None,
+                      "check_semantics_dimensions": ["joint_feasibility", "set_completeness"] if with_semantics else None,
+                      "qualified": qualified} for qualified in (True, False)],
+        "check_semantics": {
+            "source": "review_reported",
+            "dimensions": {"joint_feasibility": 2, "set_completeness": 2} if with_semantics else {},
+            "assessed_tasks": 2 if with_semantics else 0,
+            "unassessed_tasks": 1 if with_semantics else 3,
+            "partial_tasks": 0,
+        },
+    }
 
 
 def test_rejected_turn_stays_live_if_diagnostic_persistence_fails(tmp_path, monkeypatch):

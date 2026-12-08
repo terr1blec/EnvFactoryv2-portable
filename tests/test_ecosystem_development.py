@@ -602,6 +602,7 @@ def _saved_extension(gen, monkeypatch):
         "initial_time": "2026-07-20T14:00:00+00:00",
         "environments": {"Existing": "Owns enrollment.", "Peer": "Owns decisions."},
         "workflow": "Existing confirms enrollment. Peer reviews the case under the same reference.",
+        "research_guidance": {"Existing": "Keep this saved enrollment source."},
     }
     registry = gen.config.environment_config_path
     entries = {}
@@ -621,7 +622,7 @@ def _saved_extension(gen, monkeypatch):
     (gen.config.sketch_folder / "Peer.json").write_text(json.dumps({"description": "Owns decisions."}))
     gen._admit = lambda: (["Existing", "Peer"], {})
     gen.design_agent = SimpleNamespace(name="Design")
-    gen._run_stage = AsyncMock(return_value={"ecosystem": old})
+    gen._run_stage = AsyncMock(return_value={"ecosystem": {"environments": {}}})
     monkeypatch.setattr(module, "ToolManager", lambda *_: SimpleNamespace(
         servers=["Existing", "Peer"], shutdown=lambda: None,
         default_world=lambda _: {"current_time": old["initial_time"]},
@@ -677,7 +678,14 @@ async def test_workflow_extension_publishes_guide_and_requires_new_grade(gen, _s
     expanded.pop("workflow_grade")
     expanded["workflow"] += "\n\nNew uses the decision from Peer to issue an enrollment letter."
     expanded["environments"]["New"] = "Issues letters for approved enrollments."
-    gen._run_stage.return_value = {"ecosystem": {**expanded, "workflow_grade": old["workflow_grade"]}}
+    expanded["facts"] += "\n\nLetters are issued by the registrar."
+    expanded["research_guidance"]["New"] = "Use the public registrar letter policy."
+    gen._run_stage.return_value = {"ecosystem": {
+        "environments": {"New": expanded["environments"]["New"]},
+        "workflow": "New uses the decision from Peer to issue an enrollment letter.",
+        "facts": "Letters are issued by the registrar.",
+        "research_guidance": {"New": expanded["research_guidance"]["New"]},
+    }}
     calls = builds(gen, monkeypatch, ["New"])
     assert await gen.gen(name="Campus") == expanded
     registry = load_ecosystems(gen.config.ecosystem_config_path)
@@ -685,6 +693,47 @@ async def test_workflow_extension_publishes_guide_and_requires_new_grade(gen, _s
     assert document.read_text().strip() == expanded["workflow"]
     assert [c.expected_name for c in calls] == ["New"] and expanded["workflow"] in calls[0].environment_guidance
     assert "Campus" not in gen._usable(registry, list(expanded["environments"]))
+    assert _saved_extension == old
+
+
+@pytest.mark.asyncio
+async def test_empty_extension_preserves_saved_core_and_grade(gen, _saved_extension):
+    old = deepcopy(_saved_extension)
+    before = gen.config.ecosystem_config_path.read_bytes()
+    result = await gen.gen(name="Campus")
+    assert result == old
+    assert gen.config.ecosystem_config_path.read_bytes() == before
+    assert "Campus" in gen._usable({"Campus": result}, list(old["environments"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("packet", [
+    {"name": "Changed", "environments": {}},
+    {"environments": {"Existing": "Changed responsibility"}, "workflow": "Existing changes."},
+    {"environments": {}, "facts": "New time zone"},
+    {"environments": {"New": "Issues letters"}},
+    {"environments": {"New": "Issues letters"}, "workflow": "New issues letters.",
+     "research_guidance": {"Existing": "Changed source"}},
+    {"environments": {}, "workflow_grade": {"passed": True}},
+])
+async def test_extension_rejects_core_rewrites_without_publication(gen, _saved_extension, packet):
+    before = gen.config.ecosystem_config_path.read_bytes()
+    gen._run_stage.return_value = {"ecosystem": packet}
+    with pytest.raises(AssertionError):
+        await gen.gen(name="Campus")
+    assert gen.config.ecosystem_config_path.read_bytes() == before
+
+
+@pytest.mark.asyncio
+async def test_extension_member_cap_counts_saved_and_new_members(gen, _saved_extension):
+    gen.config.max_ecosystem_envs = len(_saved_extension["environments"])
+    before = gen.config.ecosystem_config_path.read_bytes()
+    gen._run_stage.return_value = {"ecosystem": {
+        "environments": {"New": "Issues letters"}, "workflow": "New issues letters from Peer decisions.",
+    }}
+    with pytest.raises(AssertionError, match="member cap"):
+        await gen.gen(name="Campus")
+    assert gen.config.ecosystem_config_path.read_bytes() == before
 
 
 
@@ -1073,6 +1122,43 @@ async def test_new_design_reservations_allow_admitted_member_reuse(gen):
     save_ecosystems(gen.config.ecosystem_config_path, {"Campus": old})
     await gen._save_new([{**spec(), "name": "Other", "environments": {"Existing": "Shared admitted capability."}}])
     assert set(load_ecosystems(gen.config.ecosystem_config_path)) == {"Campus", "Other"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("extension", [False, True])
+async def test_workflow_document_failure_rolls_back_the_shared_brief(gen, monkeypatch, extension):
+    import src.tools.environment_library as library
+
+    original = {**spec(), "workflow": "# Campus\nExisting works with New on payroll."}
+    document = gen.config.interface_folder / "Campus.md"
+    registry_path = gen.config.ecosystem_config_path
+    if extension:
+        save_ecosystems(registry_path, {"Campus": original})
+        document.parent.mkdir(parents=True, exist_ok=True)
+        document.write_text(original["workflow"] + "\n")
+    before = registry_path.read_bytes() if registry_path.is_file() else None
+    before_document = document.read_bytes() if document.is_file() else None
+    environment_before = gen.config.environment_config_path.read_bytes()
+    real_atomic = library.atomic_bytes
+
+    def fail_document(path, value):
+        if path == document.resolve() and not getattr(fail_document, "failed", False):
+            fail_document.failed = True
+            raise OSError("injected workflow write failure")
+        return real_atomic(path, value)
+
+    monkeypatch.setattr(library, "atomic_bytes", fail_document)
+    changed = {**original, "workflow": original["workflow"] + "\nNew publishes the payroll outcome."}
+    with pytest.raises(OSError, match="injected workflow write failure"):
+        if extension:
+            await gen._save_extension(changed, original)
+        else:
+            await gen._save_new([changed])
+    assert (registry_path.read_bytes() if registry_path.is_file() else None) == before
+    assert (document.read_bytes() if document.is_file() else None) == before_document
+    assert gen.config.environment_config_path.read_bytes() == environment_before
+    assert not pending_receipt(gen._env_config().tool_folder).exists()
+
 
 
 
