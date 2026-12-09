@@ -178,23 +178,22 @@ JOB
 
 ### Verified Receipts (HPC3)
 
-**2026-12-09: SFT and RL CPU setup, import checks, and 1-GPU H100 kernel forward+backward smoke tests passed.** Multi-GPU training steps, Megatron checkpoint conversion, RL preflight/rollout, and CPU-only AutomationBench staging remain pending; no full training or rollout result is claimed.
+**2026-12-09/10: SFT, RL, and AutomationBench eval environments are installed and verified on HPC3 (`ACD1-27`).** Both SFT (`swift-qwen35`) and RL (`slime_v2`) passed 1-GPU H100 CUDA forward+backward smoke tests; `Qwen3.5-4B` 4x H100 SFT (`1061315`) is verified running; AutomationBench Python 3.13 `.venv` (`1061606`) passed imports and 600-task `--prepare-only` manifest validation. Megatron checkpoint conversion and RL multi-GPU rollout remain pending.
 
 | Evidence | Receipt |
 | --- | --- |
 | Hosts / OS | ACD-Login-3 + ACD1-27; Rocky Linux 8.10 (glibc 2.28). ACD1-27: `zhijiangguo_rent`, 8x NVIDIA H100 80GB HBM3 (`81559 MiB`, compute capability `9.0`, driver `610.43.02`), 96 CPUs, 2 TB RAM. |
 | Toolchain / build | cuda/12.8 (nvcc V12.8.61); gcc/11.5 (11.5.0, SFT); gcc/13.3 (13.3.0, RL). Slurm CPU job `1057059` on ACD1-27: 12 CPUs, 96G RAM, 0 GPU; ~48 min for flash-attn 2.8.3 targeting sm_80 + sm_90. |
-| Project / Swift | EnvFactoryv2 `bd3502c2cdec2acb9581fbd17caf4b0f0e81d23b` (scripts/docs; base env staged at `b2a09b91163285f4279c54bb952f3d006966d383`); ms-swift `891c0a6b9faec28395e88b010984e68884cfccc2` (4.7.0.dev0). |
-| RL revisions | slime submodule `269f46ad083118c0e1fb75398fb6c7d844febdef`; packed Megatron-LM `1dcf0dafa884ad52ffb243625717a3471643e087`; packed sglang `0b3bb0cbe31873994c9f989fddfe2f87ca839fdd`. AutomationBench not yet staged on HPC3. |
+| Project / Swift | EnvFactoryv2 `b4b91b842615a2c4004e3b4412dba2b8fb018fa4` (base env staged at `b2a09b91163285f4279c54bb952f3d006966d383`); ms-swift `891c0a6b9faec28395e88b010984e68884cfccc2` (4.7.0.dev0). |
+| RL / Eval revisions | slime submodule `269f46ad083118c0e1fb75398fb6c7d844febdef`; packed Megatron-LM `1dcf0dafa884ad52ffb243625717a3471643e087`; packed sglang `0b3bb0cbe31873994c9f989fddfe2f87ca839fdd`; AutomationBench `4a8e1061254004d9dac807054eed33fad7d1ff14` (clean worktree at `/data/user/wangzilin/Projects/AutomationBench`). |
 | SFT manifest | swift-qwen35, Python 3.12.9, C++11 ABI=True; `/data/user/wangzilin/miniconda3/envs/swift-qwen35/env_manifest.freeze.txt` (192 lines). |
 | SFT packages | torch 2.9.1+cu128, torchvision 0.24.1+cu128, triton 3.5.1, transformers 5.24.1, ms-swift 4.7.0.dev0, deepspeed 0.18.9, flash-attn 2.8.3 (EL8 built), causal-conv1d 1.6.2.post1 (EL8 built), flash-linear-attention 0.6.1, tilelang 0.1.16, liger-kernel 0.8.6, qwen-vl-utils 0.0.14, decord 0.6.0. |
-| SFT checks passed | CPU/imports: torch, flash_attn_2_cuda, causal_conv1d_cuda, fla, tilelang, liger_kernel, swift, Qwen3_5ForConditionalGeneration; qwen3_5 null probe rendered `<parameter=x>\nnull\n</parameter>`; `swift sft --help` and `DRY_RUN=1 MODEL_SIZE=4 bash scripts/sft/run_swift_hpc3.sh` passed. **1-GPU H100 smoke** (Slurm `1060149`, ACD1-27): `flash_attn_func` and `causal_conv1d_fn` bfloat16 forward+backward passed (`SFT_GPU_SMOKE_OK`). |
-| SFT pending | Multi-GPU `swift sft` optimizer step on real SFT dataset. |
+| SFT checks passed | CPU/imports + qwen3_5 null probe + position-exact zero-leak `loss=False` encoding verification on `ms-swift 4.7`; 1-GPU H100 kernel smoke (`1060149`); 4x H100 `Qwen3.5-4B` full SFT (`1061315`, `zero2, sp=2, batch=1, accum=16, eff_bsz=32`, ~57 s/step steady state, ~60.9 GiB/GPU). |
+| Eval manifest & checks | `/data/user/wangzilin/Projects/AutomationBench/.venv` (Python 3.13, `automation-bench==1.0.6`, `verifiers==0.2.1`, installed in Slurm `1061606`, `COMPLETED 0:0`, `4m02s`, using offline staged wheels `/data/user/wangzilin/env_wheels/ab_wheels_313`); `EVAL_AB_IMPORTS_OK 0.2.1`, `scripts/eval/run_automationbench_hpc3.sh` `DRY_RUN=1` and 600-task `--prepare-only` passed (`LIVE_PREPARE_ONLY_OK`). |
 | RL manifest | slime_v2, Python 3.12.12; `/data/user/wangzilin/envs/slime_v2/env_manifest.freeze.txt` (319 lines). |
 | RL packages | torch 2.11.0+cu129, torchvision 0.26.0+cu129, triton 3.7.1, ray 2.56.1, sglang 0.5.15.post1, megatron.core 0.16.0rc0, transformer_engine 2.16.1, transformers 5.12.1. |
 | RL checks passed | `setup_slime_hpc3.sh`: SHA256 verification, unpack, relocation, `activate.sh`, stale editable cleanup, `hpc3-sglang.pth`, manifest, and Ray-worker `PYTHONPATH` resolution check. **1-GPU H100 smoke** (Slurm `1060201`, ACD1-27, `COMPLETED 0:0`, `3m20s`): bfloat16 CUDA forward+backward + `sglang`/`megatron.core`/`transformer_engine` under Ray-worker `PYTHONPATH` passed (`RL_GPU_SMOKE_OK`). |
-| Eval pending (CPU only) | Stage the AutomationBench checkout and create its Python 3.13 venv. |
-| RL pending | Megatron `convert_ckpt.sh`, `TOOLAGENT_PREFLIGHT_ONLY=1 bash scripts/slime/run_grpo.sh` (after conversion and eval staging), and multi-GPU rollout/training smoke. |
+| RL pending | Megatron `convert_ckpt.sh`, `TOOLAGENT_PREFLIGHT_ONLY=1 bash scripts/slime/run_grpo.sh`, and multi-GPU rollout/training smoke. |
 
 | Verified artifact | SHA256 |
 | --- | --- |
