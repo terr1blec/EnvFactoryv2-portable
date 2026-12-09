@@ -199,9 +199,8 @@ def openai_to_swift_messages(
     Loss masking rules:
     - If a turn's tool_call / tool_response count mismatches or any call is malformed,
       every tool_call in that turn receives `loss: False`.
-    - When `mask_errored_tool_calls=True`, any individual `tool_call` whose paired
-      `tool_response` returned a tool error also receives `loss: False` (while sibling
-      clean calls in the same batch remain `loss: True`).
+    - When `mask_errored_tool_calls=True`, any tool error masks the whole call group:
+      ms-swift 4.7 merges parallel calls using only the first call's loss flag.
     """
     out: list[dict] = []
     n = len(messages)
@@ -217,7 +216,7 @@ def openai_to_swift_messages(
             rc = msg.get("reasoning_content")
             tcs = msg.get("tool_calls") or []
             current = i >= start
-            call_losses = [False] * len(tcs)
+            call_loss = False
             turn_asst_loss = current
             if current and tcs:
                 next_tool_resps: list[dict] = []
@@ -235,7 +234,7 @@ def openai_to_swift_messages(
                     batch_malformed or is_error_tool_response(next_tool_resps[idx].get("content", ""))
                     for idx in range(len(tcs))
                 ]
-                call_losses = [not batch_malformed and not (mask_errored_tool_calls and err) for err in call_errored]
+                call_loss = not batch_malformed and not (mask_errored_tool_calls and any(call_errored))
                 turn_asst_loss = not (mask_all_error_turn_think and all(call_errored))
             if current and rc and think:
                 out.append({"role": "assistant", "content": f"<think>\n{rc}\n</think>\n", "loss": turn_asst_loss})
@@ -254,7 +253,7 @@ def openai_to_swift_messages(
                     out.append({"role": "assistant", "content": content, "loss": turn_asst_loss})
                     if current and not turn_asst_loss and stats is not None and THINK_BLOCK.search(content):
                         stats["masked_all_error_turn_thinks"] += 1
-            for tc, call_loss in zip(tcs, call_losses):
+            for tc in tcs:
                 fn = tc.get("function") or {}
                 name = fn.get("name", "")
                 raw_args = fn.get("arguments", "{}")

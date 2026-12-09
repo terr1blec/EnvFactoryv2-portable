@@ -61,7 +61,7 @@ def test_mask_pairing_and_history(tmp_path):
     kept, stats = run(tmp_path, [r], "--error-policy", "mask")
     assert stats["error_calls_before"] == stats["error_calls_after"] == 1
     assert stats["after"]["supervised_error_calls"] == 0
-    assert [m["loss"] for m in kept[0]["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    assert [m["loss"] for m in kept[0]["messages"] if m["role"] == "tool_call"] == [False, False, False]
     assert kept[0]["messages"][-1] == msgs[-1]
     assert not run(tmp_path, [r])[0]
     assert run(tmp_path, [r], "--max-tool-errors", "1")[0]
@@ -88,7 +88,7 @@ def test_tool_turn_hygiene_at_phase_and_turn_boundaries(tmp_path):
     current = messages[len(history):]
     assert current[0] == dict(role="assistant", content="<think>one</think>\n<think>two</think>\n", loss=False)
     assert current[1]["role"] == "tool_call" and current[1]["loss"] is False
-    assert current[3] == partial and [m["loss"] for m in current[4:6]] == [False, True]
+    assert current[3] == partial and [m["loss"] for m in current[4:6]] == [False, False]
     assert current[-1] == final
     assert stats["masked_all_error_turn_thinks"] == 1 and stats["stripped_tool_turn_texts"] == 2
     assert stats["before"]["meta_gaming_rows"] == 1 and stats["after"]["meta_gaming_rows"] == 0

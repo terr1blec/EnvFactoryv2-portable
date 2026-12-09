@@ -194,4 +194,21 @@ Running directly on `hpc4` inside `tmux` avoids local Mac sleep / EasyConnect VP
     - Added family-grouped & ecosystem-grouped leakage-free train/val splitting (`--val-ratio`, `--split-by {family,ecosystem}`) + official `bundle_environments` + `manifest.json` generation to `scripts/sft/build_teacher_sft.py export-slime`.
     - Added `scripts/analysis/audit_hard_pool.py` and audited the live `127`-task Pure Hard pool on `hpc4`: **`45/48` ecosystems** (only `ProjectOffice`, `ResearchLibrary`, `SurveyOffice` remaining), **`0` cross-family near-duplicates**, `avg 21.49` tool calls / `11.06` distinct tools / `5.32` checks; on the 26-rollout `DS-V4.1-Flash` pilot, `5/12` failures (`41.7%`) were collateral breaches (confirming why live `rollout/collateral_passed` telemetry is essential for RL).
 
+---
+
+## SFT v0.5 Merged Batch 1–4 Data Review & HPC3 Training Prep (2026-12-10)
+
+- **Data version / paths**:
+  - Merged snapshot: `hpc4:/data/user/wangzilin/Projects/EnvFactoryv2/outputs/sft_v05_b1234_20261209/sft_v05_b1234_64k_groupmasked.jsonl` → synced to `hpc3:/data/user/wangzilin/Projects/EnvFactoryv2/data/sft/sft_v05_b1234_64k.jsonl` (`SHA256: 346ec4e0830d12801d0ee2ee8fe5e724ce0fa135e7af434fbc94076082b9e4a6`).
+  - Composition (`1,420` rows `<= 65,536`, shuffled `seed=42`, `345` unique tasks, `max_per_task=6`, `73` multi-phase rows, weighted avg `~38.2k` tokens / `54.3M` input tokens per epoch): `batch1_k8` (`578`) + `batch2_snap` (`319`) + `batch3_k8` (`336`) + `batch4_snap` (`187`).
+- **Reviewer & Sampling**:
+  - User explicitly opted out of manual HTML review ("我没空人工审阅了，你拿 codex 审阅一下吧") and delegated pre-training audit to **Codex (`gpt-6.2-astra`)** + live `ms-swift 4.7` encoding verification on `hpc3`.
+  - Audited corpus-wide summary (`merged_summary.json`, `1,420` rows, `34,268` tool calls, `0` duplicates, `0` query overlap with `hard229_val.jsonl`, `0` mid-turn visible narration leaks) plus a **19-row stratified sample** (`codex_review_sample.jsonl` covering shortest/median/longest, multi-phase, and `loss=False` rows across all 4 batches).
+- **Findings & Fixes Applied**:
+  1. **Parallel `tool_call` group loss leak (`FIXED`)**: Codex identified (and live `ms-swift 4.7` encoding on `hpc3` confirmed on sample #2) that `swift/template/base.py:_preprocess_tool_call` collapses consecutive `tool_call` messages into one assistant span using only the first call's `loss` flag, leaking supervision onto errored sibling calls in mixed batches. Fixed `scripts/sft/build_teacher_sft.py` + `scripts/sft/clean_shared_sft.py` (`42 passed`) and applied group masking across `sft_v05_b1234_64k.jsonl` (`110` mixed groups / `406` calls newly masked; `2,344/34,268` calls masked total; `<think>` supervision on partial-error turns preserved).
+  2. **HPC3 4x H100 training settings (`FIXED`)**: Updated `scripts/sft/run_swift_hpc3.sh` so `MODEL_SIZE=4` uses `batch=1, accum=16` (preserving `eff_bsz=32` on 4 GPUs / `64` on 8 GPUs while halving peak 64k BF16 logits VRAM from ~30 GiB/rank to ~15 GiB/rank), switched default checkpointing from `--save_steps 100` to `--save_strategy epoch --save_total_limit 3` (saving Epoch 1/2/3 across ~135 total steps), and explicitly pinned `--weight_decay 0.1`.
+  3. **Known retained boundary**: All `1,420` rows are intentionally retained for the v0.5 baseline per user approval ("全量保留一下"), including `212` `meta_gaming`-flagged rows (~15%) and `469` rows with single `<think> > 12k` chars (~33%), to serve as an unfiltered baseline for future ablations.
+- **Decision / Scope**: User approved launching `Qwen3.5-4B` and `Qwen3.5-9B` SFT on `wangzilin@hpc3` (`ACD1-27`, `4x H100 80GB`) after post-fix `ms-swift 4.7` zero-leak re-verification.
+
+
 

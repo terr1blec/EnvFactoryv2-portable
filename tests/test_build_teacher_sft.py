@@ -133,7 +133,12 @@ def test_is_error_tool_response_and_counting():
     assert sft.count_tool_response_errors(msgs) == 2
 
 
-def test_openai_to_swift_masks_errored_tool_call_only():
+@pytest.mark.parametrize("first_response,second_response,think_loss", [
+    ('{"ok": true}', '{"error": "negative amount"}', True),
+    ('{"error": "missing bill"}', '{"error": "negative amount"}', False),
+    ('{"ok": true}', "Unknown function 'BadTool'.", False),
+])
+def test_parallel_error_masks_call_group_independently_of_think(first_response, second_response, think_loss):
     msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},
@@ -146,19 +151,20 @@ def test_openai_to_swift_masks_errored_tool_call_only():
                 {"id": "c2", "type": "function", "function": {"name": "LedgerBooks__post_credit", "arguments": '{"bill_id":"B1","amount":-5}'}},
             ],
         },
-        {"role": "tool", "tool_call_id": "c1", "content": '{"ok": true}'},
-        {"role": "tool", "tool_call_id": "c2", "content": '{"error": "negative amount"}'},
+        {"role": "tool", "tool_call_id": "c1", "content": first_response},
+        {"role": "tool", "tool_call_id": "c2", "content": second_response},
         {"role": "assistant", "content": "Done.", "reasoning_content": "All set."},
     ]
     swift_msgs = sft.openai_to_swift_messages(msgs, think=True, mask_errored_tool_calls=True)
     tc_msgs = [m for m in swift_msgs if m["role"] == "tool_call"]
     assert len(tc_msgs) == 2
-    assert tc_msgs[0]["loss"] is True
+    assert tc_msgs[0]["loss"] is False
     assert tc_msgs[1]["loss"] is False
     assert swift_msgs[2]["content"] == "<think>\nTry two calls in parallel.\n</think>\n"
-    assert swift_msgs[2]["loss"] is True
+    assert swift_msgs[2]["loss"] is think_loss
 
-    # Malformed call masks the whole turn batch
+
+def test_malformed_call_masks_turn():
     bad_msgs = [
         {"role": "system", "content": "sys"},
         {"role": "user", "content": "do it"},

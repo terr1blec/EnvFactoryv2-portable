@@ -74,7 +74,7 @@ def pair_errors(messages, mask):
             for call, failed in zip(messages[first:mid], flags):
                 supervised_errors += failed and call.get("loss") is not False
                 if repair_batch:
-                    call["loss"] = not failed
+                    call["loss"] = False  # ms-swift merges the group into one loss span.
     return errors, calls, valid, supervised_errors
 
 
