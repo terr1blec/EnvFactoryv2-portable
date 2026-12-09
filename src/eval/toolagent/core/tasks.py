@@ -10,6 +10,10 @@ from ..runtime.manager import EvaluationToolManager
 from ..runtime.prompts import SOLVER_INSTRUCTION
 from .storage import read, write
 from .config import ROOT
+from .task_eval_store import index_task_bundles, phase_grade_allows_eval, resolve_task_binding
+from src.data.task_bundle import LIFECYCLE
+from src.gen.evidence import current_time_note
+from src.grade.scanner import scan_task_phases
 from src.tools.tool_manager import ENVIRONMENT_NAME
 from src.utils.data_root import resolve_data_path
 from src.utils.hashing import sha256_json
@@ -83,25 +87,46 @@ def _load_rl_tasks(selection):
     return tasks
 
 
-def load_tasks(selections):
-    tasks, seen = [], set()
+def load_tasks(selections, *, task_roots=None, require_grade=False, ignore_grade=False):
+    tasks, seen = [], {}
+    task_index = index_task_bundles(task_roots) if task_roots else {}
     for selection in selections:
-        if ('rl_jsonl' in selection) == ('checkpoint' in selection):
-            raise ValueError('Each task selector needs exactly one of rl_jsonl or checkpoint')
+        selector_keys = [k for k in ('rl_jsonl', 'checkpoint', 'task_dir') if k in selection]
+        if len(selector_keys) != 1:
+            raise ValueError('Each task selector needs exactly one of rl_jsonl, checkpoint, or task_dir')
         if 'rl_jsonl' in selection:
             if any(k in selection for k in ('scenario', 'turn', 'task')):
                 raise ValueError('RL selectors use row, not scenario/turn/task')
             loaded = _load_rl_tasks(selection)
+        elif 'task_dir' in selection:
+            loaded = _load_task_dir_tasks(
+                selection,
+                require_grade=bool(selection.get('require_grade', require_grade)),
+                ignore_grade=bool(selection.get('ignore_grade', ignore_grade)),
+            )
         else:
             loaded = _load_query_tasks([selection])
         for task in loaded:
             source = task['source']
-            identity = ((source['rl_jsonl'], source['row']) if 'rl_jsonl' in source else
-                        (source['checkpoint'], source['scenario'], source['turn'], str(source['task'])))
+            identity = (
+                (source['rl_jsonl'], source['row']) if 'rl_jsonl' in source else
+                (source['lifecycle_id'], source['phase']) if ('task_dir' in source and source.get('lifecycle_id')) else
+                (source['task_dir'], source['phase']) if 'task_dir' in source else
+                (source['checkpoint'], source['scenario'], source['turn'], str(source['task']))
+            )
             if identity in seen:
+                if 'task_dir' in source and source.get('lifecycle_id'):
+                    previous = seen[identity]
+                    if previous['task_dir'] != source['task_dir']:
+                        scan_task_phases([Path(previous['task_dir']) / previous['phase'],
+                                          Path(source['task_dir']) / source['phase']])
+                    continue
                 raise ValueError(f'Duplicate selection: {source}')
-            seen.add(identity)
+            seen[identity] = source
             task['id'] = f'task-{len(tasks):04d}'
+            binding = resolve_task_binding(task, task.get('private'), task_index=task_index)
+            if binding is not None:
+                task['task_binding'] = binding
             tasks.append(task)
     if not tasks:
         raise ValueError('No executable tasks selected')
@@ -148,6 +173,100 @@ def _query_quality_metadata(task, *, history_eligible=True, identity_history='',
     }
 
 
+def _expand_task_dir_targets(raw_target):
+    """Expand a task root, cohort tree, task folder, or committed phase folder into canonical target paths."""
+    matches = sorted(glob.glob(str(raw_target))) or ([str(raw_target)] if Path(str(raw_target)).exists() else [])
+    if not matches:
+        raise ValueError(f'No task bundle matched {raw_target}')
+    scanned = scan_task_phases(matches)
+    targets, seen = [], set()
+    for tp in scanned:
+        if not tp.selected:
+            continue
+        p = tp.folder.resolve()
+        if p not in seen:
+            seen.add(p)
+            targets.append(p)
+    return targets
+
+
+def _bundle_grade_qualified(bundle_dir, phase_folder, best, *, history_safe=True):
+    """Keep legacy graders usable; independent Grade needs current, safe standalone evidence."""
+    from src.data.process_data import _load_fresh_phase_grade, _QUARANTINED_SOURCES, _quarantined_reference
+    from src.gen.task_quality import quality_acceptance
+    from src.utils.hashing import sha256_text
+
+    source = best.get('grade_fcn')
+    if (not isinstance(source, str) or not source.strip()
+            or sha256_text(source) in _QUARANTINED_SOURCES
+            or not (bundle_dir / phase_folder / 'reward.py').is_file()):
+        return False
+    if best.get('grade_trustworthy') is True:
+        return True
+    if (not history_safe or _quarantined_reference(best.get('reference'))
+            or quality_acceptance(best.get('construction'))['status'] == 'waived'):
+        return False
+    grade = _load_fresh_phase_grade(bundle_dir, phase_folder)
+    decision = (grade or {}).get('decision') or {}
+    return (decision.get('status') == 'passed' and decision.get('eval_grade_safe') is True
+            and grade.get('grade_fcn_sha256') == sha256_text(source))
+
+
+def _standalone_grade_identity(task, environment_hashes):
+    """Bind a standalone Grade audit to the actual independent evaluation inputs."""
+    from src.utils.hashing import sha256_text
+
+    return sha256_json({
+        'query': task['query'], 'messages': task['messages'], 'envs': task['envs'],
+        'initial_state': task['initial_state'], 'opening_time': task.get('opening_time'),
+        'env_sha256': environment_hashes,
+        'grade_fcn_sha256': sha256_text(task['private']['grade_fcn']),
+    })
+
+
+def _make_bundle_task(bundle_dir, header, sample, scenario, turn, phase_folder, si, ti, selection, history,
+                      *, history_eligible=True, identity_history='', grade_history_safe=True):
+    best = turn['best_task']
+    phases = [p for p in scenario['phases'] if p['id'] in best.get('covered', [])]
+    if len(phases) != 1:
+        raise ValueError(f'Stage must cover exactly one phase: {bundle_dir}/{phase_folder}')
+    envs = list(phases[0]['envs'])
+    state = turn.get('init_state')
+    if not state or not set(envs).issubset(state):
+        raise ValueError(f'Missing stage opening: {bundle_dir}/{phase_folder}')
+    instruction = SOLVER_INSTRUCTION.strip() + current_time_note(turn.get('start_time', ''))
+    messages = public_messages(instruction, history, best['query'])
+    difficulty = (best.get('construction') or {}).get('difficulty') or None
+    lid = header.get('id')
+    result = {
+        'source': {'format': 'task_bundle', 'task_dir': str(bundle_dir), 'lifecycle_id': lid,
+                   'phase': phase_folder, 'scenario': si, 'turn': ti},
+        'task_binding': {'task_dir': str(bundle_dir), 'lifecycle_id': str(lid), 'phase': phase_folder},
+        'query': best['query'],
+        'messages': messages,
+        'envs': envs,
+        'initial_state': copy.deepcopy(state),
+        'opening_time': turn.get('start_time'),
+        'registry_source': selection.get('environment_config') or sample.get('environment_config_path'),
+        'private': {
+            **_query_quality_metadata(best, history_eligible=history_eligible,
+                                      identity_history=identity_history, expected_messages=messages),
+            **{k: best[k] for k in ('spec', 'design_note', 'reference', 'witness',
+                                    'grade_status', 'grade_trustworthy', 'grade_fcn', 'validity_status') if k in best},
+            'grade_qualified': _bundle_grade_qualified(bundle_dir, phase_folder, best,
+                                                       history_safe=grade_history_safe),
+            'construction_difficulty': (
+                {**copy.deepcopy(difficulty), 'source': 'QueryGen Forward Judge'}
+                if isinstance(difficulty, dict) and difficulty.get('level') else None
+            ),
+        },
+    }
+    if result['private']['grade_qualified'] and best.get('grade_trustworthy') is not True:
+        expected_hashes = {env: str(header['environment_bindings'][env]['sha256']).lower() for env in envs}
+        result['private']['standalone_grade_candidate'] = _standalone_grade_identity(result, expected_hashes)
+    return result
+
+
 def _verify_calibration_inputs(task, manager):
     """Recompute the same candidate identity as RL export, using frozen actual inputs."""
     from src.gen.grade_gen.evidence import candidate_input_identity
@@ -177,6 +296,63 @@ def _verify_calibration_inputs(task, manager):
         'reasons': [] if matches else [reason],
         'note': 'Internal qualification plus frozen-input verification, not independent semantic certification.',
     }
+
+
+def _load_task_dir_tasks(selection, *, require_grade=False, ignore_grade=False):
+    from src.data.process_data import _task_and_attempts, _quarantined_reference
+    from src.gen.task_quality import quality_acceptance
+    from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
+
+    targets = _expand_task_dir_targets(selection['task_dir'])
+    if not targets:
+        raise ValueError(f'No committed task bundles matched {selection["task_dir"]}')
+    tasks, seen = [], set()
+    for target in targets:
+        bundle_dir = target.parent.resolve() if (target.parent / LIFECYCLE).is_file() and target.name.startswith('phase_') else target.resolve()
+        header = json.loads((bundle_dir / LIFECYCLE).read_text(encoding='utf-8'))
+        sample = load_query_sample(target)
+        scope = {**sample.get('task_selection', {}), **selection}
+        history = []
+        identity_history = []
+        history_eligible = True
+        grade_history_safe = True
+        for si, scenario in enumerate(sample['scenarios']):
+            turn_names = header['scenarios'][si].get('turns', [])
+            for ti, turn in enumerate(scenario.get('turns', [])):
+                phase_folder = turn_names[ti] if ti < len(turn_names) else f'phase_{ti}'
+                chosen = (
+                    ('scenario' not in scope or scope['scenario'] == si)
+                    and ('turn' not in scope or scope['turn'] == ti)
+                    and ('phase' not in selection or selection['phase'] == phase_folder)
+                )
+                best = turn.get('best_task') or {}
+                identity = (str(bundle_dir), phase_folder)
+                if chosen and best.get('query', '').strip() and identity not in seen:
+                    seen.add(identity)
+                    allowed, _ = phase_grade_allows_eval(
+                        bundle_dir / phase_folder, require_grade=require_grade, ignore_grade=ignore_grade,
+                    )
+                    if allowed:
+                        tasks.append(_make_bundle_task(
+                            bundle_dir, header, sample, scenario, turn, phase_folder, si, ti, selection, history,
+                            history_eligible=history_eligible, identity_history=render_turns(identity_history),
+                            grade_history_safe=grade_history_safe,
+                        ))
+                try:
+                    history_eligible = (history_eligible and _task_and_attempts(
+                        {'best_task': best}, require_trust=False) is not None
+                        and _task_and_attempts({'best_task': best}, require_trust=True) is not None)
+                except (KeyError, TypeError, ValueError):
+                    history_eligible = False
+                trajectory = (best.get('reference') or {}).get('trajectory') or []
+                grade_history_safe = (grade_history_safe and not _quarantined_reference(best.get('reference'))
+                                      and not (trajectory and quality_acceptance(best.get('construction'))['status'] == 'waived'))
+                history.extend(_trajectory_to_messages(trajectory))
+                identity_history.append(Turn(best_task=Task(
+                    query=best.get('query', ''),
+                    reference=Attempt(trajectory=trajectory) if isinstance(best.get('reference'), dict) else None,
+                )))
+    return tasks
 
 
 def _load_query_tasks(selections):
@@ -315,6 +491,15 @@ def freeze_tasks(tasks, run_dir):
                 if not result.startswith('Successfully'):
                     raise ValueError(result)
             _verify_calibration_inputs(task, manager)
+            standalone = task['private'].pop('standalone_grade_candidate', None)
+            if standalone is not None:
+                actual_hashes = {env: info['sha256'] for env, info in frozen.items()}
+                matches = standalone == _standalone_grade_identity(task, actual_hashes)
+                task['private']['grade_qualified'] = matches
+                task['private']['standalone_grade_admission'] = {
+                    'eligible': matches, 'input_status': 'verified' if matches else 'rejected',
+                    'reasons': [] if matches else ['stale_standalone_grade_inputs'],
+                }
         finally:
             manager.shutdown()
         task.pop('registry_source')

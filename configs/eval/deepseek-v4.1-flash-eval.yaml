@@ -1,0 +1,65 @@
+# DeepSeek-V4.1-Flash API evaluation preset (pass@8, executable Grade judge).
+# Override input via `--task-dir <dir>` or `--input <rl.jsonl>`.
+tasks:
+  - task_dir: tasks
+
+sampling:
+  n_samples: 8
+
+solvers:
+  - name: deepseek41
+    backend: api
+    model: deepseek_v41_flash_1017_H100_64card
+    endpoint: ${DEEPSEEK_BASE_URL}
+    api_key_env: DEEPSEEK_API_KEY
+    concurrency: 24
+    timeout_seconds: 900
+    max_request_retries: 5
+    request_retry_delay_seconds: 10
+    generation:
+      max_tokens: 65536
+      temperature: 1.0
+      top_p: 1.0
+      extra_headers:
+        Accept-Encoding: identity
+        Content-Encoding: identity
+      extra_body:
+        thinking:
+          type: enabled
+
+runtime:
+  max_interaction_turns: 64
+  max_tool_response_length: 0
+  rollout_max_response_len: 131072
+  rollout_max_context_len: 262144
+
+judge:
+  backend: api
+  model: deepseek_v41_flash_1017_H100_64card
+  endpoint: ${DEEPSEEK_BASE_URL}
+  api_key_env: DEEPSEEK_API_KEY
+  concurrency: 8
+  timeout_seconds: 900
+  max_request_retries: 5
+  request_retry_delay_seconds: 10
+  max_context_tokens: 262144
+  max_turns: 8
+  max_tokens: 16384
+  max_total_tokens: 32768
+  generation:
+    temperature: 0.0
+    extra_headers:
+      Accept-Encoding: identity
+      Content-Encoding: identity
+    extra_body:
+      thinking:
+        type: enabled
+
+retries:
+  attempts: 2
+  judgments: 1
+
+metrics:
+  pass_k: [1, 4, 8]
+
+judge_modes: [grade]

@@ -317,7 +317,8 @@ def _numbers(value):
     return value
 
 
-def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, repair_env: str | None = None) -> dict:
+def _witness(manager: ToolManager, regression: dict, initial_state: dict, *,
+             repair_env: str | None = None, extension_env: str | None = None) -> dict:
     witness_spec(regression, members=initial_state)
     calls, assertions = regression.get("calls"), regression.get("assertions")
     state = deepcopy(initial_state)
@@ -326,14 +327,17 @@ def _witness(manager: ToolManager, regression: dict, initial_state: dict, *, rep
         for call in calls:
             name = call.get("tool")
             authoring = name == "author_apply_changes"
-            # Route by the bound member, not tool existence: an extension's baseline must
-            # actually return its native unknown-tool refusal before the new operation exists.
+            # Only the declared extension may exercise a not-yet-registered tool.
+            # Ordinary repairs must still demonstrate a failure in an existing tool.
             env = (regression["authoring_member"] if authoring else
                    next((member for member in state if name.startswith(f"{member.lower()}_")), None))
             if env is None:
-                raise ValueError(f"Regression tool {name!r} does not belong to a bound member")
+                raise ValueError(f"No registered tool {name!r} belongs to a bound member")
             if env == AUTHOR_ENV:
                 raise ValueError("Regression may not use Author tools")
+            if not authoring and env != extension_env:
+                if manager.resolve_server(name) != env:
+                    raise ValueError(f"Regression tool {name!r} does not belong to the bound member {env!r}")
             if env not in clients:
                 client = f"{env}-evo-{uuid4().hex}"
                 try:
@@ -1117,7 +1121,8 @@ def validate_candidate(folder: Path, env: str, baseline: bytes, candidate, decis
                 except Exception as exc:
                     raise ValueError(f"candidate regression opening is invalid for {name}: {exc}") from exc
             before_result = _witness(before, decision.regression, opening,
-                                     repair_env=env if decision.action == "repair" else None)
+                                     repair_env=env if decision.action == "repair" else None,
+                                     extension_env=env if decision.action == "extend" else None)
             after_result = _witness(after, decision.regression, opening)
             before_opened, after_opened = before_result.pop("opened"), after_result.pop("opened")
             # A failed baseline constructor leaves nothing to compare: preserve the input, except fields it assigns (gen460_0057)

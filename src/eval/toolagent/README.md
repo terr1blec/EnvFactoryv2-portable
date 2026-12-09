@@ -13,7 +13,7 @@ Evaluation budgets and settings are independent of Slime training.
 | `runtime/` | Solver backends, isolated tool sessions and rollout |
 | `evaluation/` | Grade functions, LLM judging and metrics |
 | `ui/` | Terminal progress and trajectory display |
-| `configs/eval/` | Runtime defaults and general API, SGLang and QueryGen presets |
+| `configs/eval/` | Runtime defaults; API, SGLang and QueryGen presets; model-specific `deepseek-v4.1-flash-eval.yaml` and `qwen3.5-8b-eval.yaml` |
 | `src/app/eval_viewer/` | React viewer for saved results |
 | `outputs/eval/runs/` | Generated runs and frozen evidence |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
@@ -40,6 +40,17 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
 # Custom configuration.
 python -m src.eval.toolagent --config /path/to/eval.yaml \
   --input data/slime_rl/train.jsonl --samples 4
+
+# Task bundle folders: skips phases excluded by <phase>/grade.json and writes pass@k into <phase>/eval/.
+python -m src.eval.toolagent --config configs/eval/rl_api.yaml \
+  --task-dir tasks/ \
+  --student-solver qwen9b --teacher-solver deepseek41
+
+# Bind an existing RL JSONL run back into tasks/<id>/<phase>/eval/ without re-running models.
+python -m src.eval.toolagent bind \
+  --run-dir outputs/eval/runs/check \
+  --task-root tasks/ \
+  --student-solver qwen9b --teacher-solver deepseek41
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.
 python -m src.eval.toolagent --query-json path/to/query_checkpoint.json
@@ -94,6 +105,25 @@ evidence without loading a backend or environment. Changed inputs or settings
 require a new run directory; changed judging settings require a new judge ID.
 For bundled RL environments, set `TOOLAGENT_ROOT` to the dataset directory before
 preparing the run.
+
+Task-local attempts are reused across runs only when their own prompt, opening
+state, environment hashes, solver settings and runtime budgets match. Changing
+only the grader permits rollout reuse but always runs the new judge. Legacy
+task-local attempts without this provenance are not reused automatically.
+Per-phase writes are serialized; replacing an attempt or judgment invalidates
+its cached solver metrics until the run binds a consistent snapshot. Summaries
+combine only solver metrics with matching task fingerprints, and explicitly
+requested student/teacher solvers must both be complete before routing.
+`--no-bind-tasks` also disables task-local reuse and writes when resuming a run.
+
+Task bundles retain private difficulty profiles and qualification receipts, but
+calibration admission remains provisional until the frozen opening, query,
+history, tools and environment code match the receipt. Missing or unsafe
+qualification stays diagnostic; a target difficulty is not measured hardness.
+For independent Grade judging, a current standalone `grade.json` with matching
+input and grader hashes and an explicit safe passed decision can substitute for
+legacy `grade_trustworthy`. It does not bypass source quarantine or known
+input/history quality exclusions, and it does not grant calibration admission.
 
 Grade preserves the original grader's reward and errors. Strict success also
 requires normal rollout completion. LLM Judge evaluates the same saved evidence

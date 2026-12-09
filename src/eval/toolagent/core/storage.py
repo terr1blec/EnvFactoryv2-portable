@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
 def now():
@@ -15,9 +16,15 @@ def read(path):
 def write(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_suffix(path.suffix + '.tmp')
-    pending.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
-    pending.replace(path)
+    with NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                            prefix=path.name + '.', suffix='.tmp', delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            stream.write(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+            stream.close()
+            pending.replace(path)
+        finally:
+            pending.unlink(missing_ok=True)
 
 
 def archive(path):
@@ -66,8 +73,12 @@ def write_run_readme(run_dir, manifest, tasks):
     lines.extend(['', '| 任务 | 环境 | 输入来源 |', '| --- | --- | --- |'])
     for task in tasks:
         source = task['source']
-        path = source.get('rl_jsonl') or source.get('checkpoint', '')
-        position = f'row={source["row"]}' if 'row' in source else f'scenario={source.get("scenario")}, turn={source.get("turn")}'
+        path = source.get('rl_jsonl') or source.get('task_dir') or source.get('checkpoint', '')
+        position = (
+            f'row={source["row"]}' if 'row' in source else
+            f'phase={source["phase"]}' if 'task_dir' in source else
+            f'scenario={source.get("scenario")}, turn={source.get("turn")}'
+        )
         lines.append(f'| {task["id"]} | {", ".join(task["envs"])} | `{Path(path).name}` · {position} |')
     lines.extend(['', '## 查看与续跑', '', '在 ToolAgent 仓库根目录执行：', '', '```bash',
                   f'python -m src.eval.toolagent inspect --run-dir "{run_dir}"',

@@ -422,36 +422,7 @@
         }
         .control-btn:hover { opacity: 0.88; }
 
-        .attempt-tabs {
-            display: inline-flex;
-            width: fit-content;
-            max-width: 100%;
-            padding: 3px;
-            gap: 3px;
-            background: #e2e8f0;
-            border-radius: 7px;
-        }
-        .attempt-tab {
-            min-height: 32px;
-            padding: 5px 11px;
-            border: 0;
-            border-radius: 5px;
-            background: transparent;
-            color: var(--muted);
-            font: inherit;
-            font-size: 0.78rem;
-            font-weight: 600;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: 6px;
-            white-space: nowrap;
-        }
-        .attempt-tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
-        .attempt-view { display: none; min-width: 0; }
-        .attempt-view.active { display: grid; gap: 12px; }
-        .sft-status { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+        .grade-status { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
 
         .messages { display: grid; gap: 12px; min-width: 0; }
 
@@ -462,7 +433,6 @@
             border-left: 4px solid;
             background: var(--surface);
         }
-        .message-system        { background: #f0fdf4; border-left-color: #16a34a; }
         .message-user          { background: #eff6ff; border-left-color: #2563eb; }
         .message-assistant     { background: #faf5ff; border-left-color: #7c3aed; }
         .message-reasoning     { background: #fffbeb; border-left-color: #d97706; }
@@ -910,87 +880,6 @@
             }).join('');
         }
 
-        function renderSftMessages(messages) {
-            return (messages || []).map(msg => {
-                let html = '';
-                if (msg.reasoning_content)
-                    html += block('reasoning', 'fa-brain', 'Reasoning', asContent(msg.reasoning_content), true);
-
-                if (msg.role === 'system')
-                    html += block('system', 'fa-shield-halved', 'System', asContent(msg.content), true);
-                else if (msg.role === 'user')
-                    html += block('user', 'fa-user', 'User', asContent(msg.content), false);
-                else if (msg.role === 'assistant') {
-                    if (msg.tool_calls && msg.tool_calls.length) {
-                        const calls = msg.tool_calls.map(call => ({
-                            name: call.function ? call.function.name : '',
-                            arguments: call.function ? call.function.arguments : {},
-                            id: call.id,
-                        }));
-                        html += calls.map(call => block(
-                            'tool-call',
-                            'fa-wrench',
-                            'Tool Call: ' + escapeHtml(call.name || 'unknown') +
-                                (call.id ? ' · ' + escapeHtml(call.id) : ''),
-                            asJson(call.arguments),
-                            false,
-                        )).join('');
-                    }
-                    if (msg.content)
-                        html += block('assistant', 'fa-robot', 'Assistant', asContent(msg.content), false);
-                } else if (msg.role === 'tool') {
-                    const label = 'Tool Response' + (msg.name ? ': ' + escapeHtml(msg.name) : '') +
-                        (msg.tool_call_id ? ' · ' + escapeHtml(msg.tool_call_id) : '');
-                    html += block('tool-response', 'fa-arrow-left', label, asJson(msg.content), true);
-                }
-                return html;
-            }).join('');
-        }
-
-        function judgeSftBadges(sft) {
-            if (!sft || !sft.available)
-                return '<span class="verdict verdict-none"><i class="fas fa-ban"></i> No judge trace</span>';
-            const meta = sft.metadata || {};
-            let badges = sft.eligible_all
-                ? '<span class="verdict verdict-pass"><i class="fas fa-database"></i> All SFT</span>'
-                : '<span class="verdict verdict-none"><i class="fas fa-database"></i> Not exportable</span>';
-            badges += meta.trajectory_mode === 'full'
-                ? '<span class="verdict verdict-none"><i class="fas fa-list-check"></i> Full trajectory</span>'
-                : '<span class="verdict verdict-none"><i class="fas fa-compress"></i> AJ-Bench summary</span>';
-            badges += sft.eligible_verified
-                ? '<span class="verdict verdict-pass"><i class="fas fa-shield-halved"></i> Verified SFT</span>'
-                : '<span class="verdict verdict-warn"><i class="fas fa-filter-circle-xmark"></i> Not verified</span>';
-            if (meta.decision === true)
-                badges += '<span class="verdict verdict-pass"><i class="fas fa-gavel"></i> Teacher pass</span>';
-            else if (meta.decision === false)
-                badges += '<span class="verdict verdict-fail"><i class="fas fa-gavel"></i> Teacher fail</span>';
-            else
-                badges += '<span class="verdict verdict-none"><i class="fas fa-gavel"></i> No verdict</span>';
-            if (meta.grade_agreement === true)
-                badges += '<span class="verdict verdict-pass"><i class="fas fa-code"></i> Checklist agrees</span>';
-            else if (meta.grade_agreement === false)
-                badges += '<span class="verdict verdict-warn"><i class="fas fa-code"></i> Checklist disagrees</span>';
-            if (meta.judge_error)
-                badges += '<span class="verdict verdict-fail"><i class="fas fa-triangle-exclamation"></i> Judge error</span>';
-            return badges;
-        }
-
-        function renderJudgeSft(sft) {
-            if (!sft || !sft.available)
-                return '<div class="sub-loading">No AgentJudgeTeacher trajectory was recorded for this attempt.</div>';
-            const meta = sft.metadata || {};
-            const messages = renderSftMessages(sft.messages);
-            const error = meta.judge_error
-                ? block('diff', 'fa-triangle-exclamation', 'Judge Error', asContent(meta.judge_error), false)
-                : '';
-            return `
-                <div class="sft-status">${judgeSftBadges(sft)}</div>
-                ${error}${messages}
-                ${block('state', 'fa-screwdriver-wrench', `Tools (${(sft.tools || []).length})`, asJson(sft.tools || []), true)}
-                ${block('state', 'fa-tags', 'SFT Metadata', asJson(meta), true)}
-            `;
-        }
-
         function renderToolCalls(content) {
             const calls = Array.isArray(content) ? content : [content];
             return calls.map(c => {
@@ -1026,7 +915,7 @@
             if (!report || Object.keys(report).length === 0) return '';
             const reward = Number(report.reward || 0).toFixed(2);
             const success = report.success === true;
-            const summary = '<div class="sft-status">'
+            const summary = '<div class="grade-status">'
                 + `<span class="verdict ${success ? 'verdict-pass' : 'verdict-fail'}">`
                 + `<i class="fas ${success ? 'fa-circle-check' : 'fa-circle-xmark'}"></i>`
                 + ` Grade ${success ? 'success' : 'incomplete'}</span>`
@@ -1084,7 +973,6 @@
                 + block('diff', 'fa-code-compare', 'State Diff',
                         att.state_diff ? renderStateDiff(att.state_diff) : '', true)
                 + renderGradeReport(att.grade_report);
-            const sftBody = renderJudgeSft(att.judge_sft);
             return `
                 <div class="log-entry folded" data-attempt-index="${att.index}">
                     <div class="log-entry-header" onclick="toggleEntry(this)">
@@ -1099,35 +987,8 @@
                             <button class="control-btn" onclick="event.stopPropagation(); collapseAllInEntry(this)">Collapse All</button>
                         </div>
                     </div>
-                    <div class="messages attempt-content">
-                        <div class="attempt-tabs" role="tablist" aria-label="Attempt data view">
-                            <button class="attempt-tab active" data-view="trajectory" role="tab" aria-selected="true"
-                                    onclick="switchAttemptView(event, this, 'trajectory')">
-                                <i class="fas fa-route"></i> Reference Trajectory
-                            </button>
-                            <button class="attempt-tab" data-view="sft" role="tab" aria-selected="false"
-                                    onclick="switchAttemptView(event, this, 'sft')">
-                                <i class="fas fa-graduation-cap"></i> Judge SFT
-                            </button>
-                        </div>
-                        <div class="attempt-view active" data-attempt-view="trajectory">${trajectoryBody}</div>
-                        <div class="attempt-view" data-attempt-view="sft">${sftBody}</div>
-                    </div>
+                    <div class="messages">${trajectoryBody}</div>
                 </div>`;
-        }
-
-        function switchAttemptView(event, button, view) {
-            event.stopPropagation();
-            const content = button.closest('.attempt-content');
-            content.querySelectorAll('.attempt-tab').forEach(tab => {
-                const active = tab === button;
-                tab.classList.toggle('active', active);
-                tab.setAttribute('aria-selected', String(active));
-            });
-            content.querySelectorAll('.attempt-view').forEach(panel => {
-                panel.classList.toggle('active', panel.dataset.attemptView === view);
-            });
-            collapseLongMessages(content);
         }
 
         function renderTaskBody(data) {

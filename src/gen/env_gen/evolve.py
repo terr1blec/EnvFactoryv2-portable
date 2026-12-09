@@ -339,7 +339,9 @@ def _witness_problem(folder: Path, env: str, baseline: bytes, regression: dict, 
                     initial[env] = {**manager.default_world(env), **initial[env]}
                 opening = regression_opening(manager, regression)
                 executed.start()
-                result = _witness(manager, regression, opening, repair_env=env if action == "repair" else None)
+                result = _witness(manager, regression, opening,
+                                  repair_env=env if action == "repair" else None,
+                                  extension_env=env if action == "extend" else None)
                 executed.stop()
                 if problem := _baseline_witness_problem(regression, result, action):
                     return problem

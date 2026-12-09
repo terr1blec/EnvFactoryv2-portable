@@ -551,6 +551,10 @@ reference's replay. So were new business rules: they change outcomes of old traj
   and at least one correction assertion must fail, or baseline execution must violate a world
   invariant. For repair, a constructor exception on a schema-valid canonical opening can also
   establish baseline failure; the candidate must initialize that same opening without changing it.
+  On an extension's baseline, calls to missing tools of the member being extended
+  produce the normal unknown-tool result, so the witness can demonstrate the missing
+  capability. Invalid openings and missing tools from other members still reject;
+  candidate execution continues to require registered tools.
   The candidate must pass every assertion and world check, and an extension must successfully
   call a tool it added. On the baseline, that same member-local call runs through the public
   dispatcher and returns its native unknown-tool refusal. An unknown member is never substituted.

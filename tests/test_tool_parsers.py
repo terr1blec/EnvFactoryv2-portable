@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.eval.toolagent.runtime.common import TOOL_PARSE_ERROR, call_tools
-from src.tools.tool_parser import DeepSeek_V4ToolParser, GLM53ToolParser, Qwen35ToolParser
+from src.tools.tool_parser import DeepSeek_V4ToolParser, GLM53ToolParser, Qwen35ToolParser, get_tool_parser
 
 
 # Actual assistant text from gen464c_0001 ProposeAgent, before parser changes.
@@ -534,3 +534,565 @@ class TestQwen:
     def test_malformed_spans_ignore_explicit_or_implicit_reasoning(self, text):
         parser = Qwen35ToolParser()
         assert parser.malformed_call_spans(text) == []
+
+
+class TestQwenNullableNone:
+    """Regression suite for MS-Swift XML ``None`` recovery on nullable Qwen tool parameters."""
+
+    _SCALAR_TOOLS = [
+        {
+            "type": "function",
+            "function": {
+                "name": "scalar_matrix",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "req_str": {"type": "string"},
+                        "req_int": {"type": "integer"},
+                        "req_bool": {"type": "boolean"},
+                        "opt_str": {"type": ["string", "null"], "nullable": True},
+                        "opt_int": {"type": ["integer", "null"], "nullable": True},
+                        "opt_num": {"type": ["number", "null"], "nullable": True},
+                        "opt_bool": {"type": ["boolean", "null"], "nullable": True},
+                        "any_str": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                        "one_int": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+                        "only_null": {"type": "null"},
+                    },
+                    "required": ["req_str"],
+                },
+            },
+        }
+    ]
+
+    @classmethod
+    def _parse_scalar(cls, **values):
+        params = "".join(f"<parameter={key}>\n{value}\n</parameter>\n" for key, value in values.items())
+        text = f"<tool_call>\n<function=scalar_matrix>\n{params}</function>\n</tool_call>"
+        [call] = Qwen35ToolParser().extract_tool_calls(text, cls._SCALAR_TOOLS)
+        return json.loads(call.arguments)
+
+    def test_scalar_null_false_zero_empty_and_literal_strings(self):
+        # Exact TitleCase None recovers JSON null only on schemas that accept null.
+        recovered = self._parse_scalar(
+            req_str="None",
+            req_int="None",
+            req_bool="None",
+            opt_str="None",
+            opt_int="None",
+            opt_num="None",
+            opt_bool="None",
+            any_str="None",
+            one_int="None",
+            only_null="None",
+        )
+        assert recovered == {
+            "req_str": "None",
+            "req_int": "None",
+            "req_bool": False,
+            "opt_str": None,
+            "opt_int": None,
+            "opt_num": None,
+            "opt_bool": None,
+            "any_str": None,
+            "one_int": None,
+            "only_null": None,
+        }
+
+        # Case-distinct "none" / "NONE" are legitimate strings and must never become None.
+        lower = self._parse_scalar(req_str="ok", opt_str="none", any_str="none", opt_bool="none", opt_int="none")
+        assert lower["opt_str"] == "none"
+        assert lower["any_str"] == "none"
+        assert lower["opt_bool"] is False
+        assert lower["opt_int"] == "none"
+
+        upper = self._parse_scalar(req_str="ok", opt_str="NONE", any_str="NONE", opt_bool="NONE", opt_int="NONE")
+        assert upper["opt_str"] == "NONE"
+        assert upper["any_str"] == "NONE"
+        assert upper["opt_bool"] is False
+        assert upper["opt_int"] == "NONE"
+
+        # Existing wire "null" behavior, booleans, numeric zero, and empty strings stay distinct.
+        falsy = self._parse_scalar(
+            req_str="",
+            opt_str="",
+            any_str="null",
+            opt_int="0",
+            opt_num="0.0",
+            opt_bool="False",
+            req_bool="false",
+        )
+        assert falsy["req_str"] == ""
+        assert falsy["opt_str"] == ""
+        assert falsy["any_str"] is None
+        assert falsy["opt_int"] == 0 and type(falsy["opt_int"]) is int
+        assert falsy["opt_num"] == 0 and type(falsy["opt_num"]) is int
+        assert falsy["opt_bool"] is False
+        assert falsy["req_bool"] is False
+
+        decimal = self._parse_scalar(req_str="x", opt_str="0", opt_num="0.5", opt_bool="True")
+        assert decimal == {"req_str": "x", "opt_str": "0", "opt_num": 0.5, "opt_bool": True}
+
+        # _strip_newlines removes at most one leading and one trailing newline; padded values stay strings.
+        parser = Qwen35ToolParser()
+        for raw, expected in [
+            ("\n None\n", " None"),
+            ("\nNone \n", "None "),
+            ("\nNone\n\n", "None\n"),
+            ("\n\nNone\n", "\nNone"),
+            ("", ""),
+        ]:
+            xml = (
+                "<tool_call><function=scalar_matrix>"
+                "<parameter=req_str>x</parameter>"
+                f"<parameter=opt_str>{raw}</parameter>"
+                "</function></tool_call>"
+            )
+            [call] = parser.extract_tool_calls(xml, self._SCALAR_TOOLS)
+            parsed = json.loads(call.arguments)
+            assert parsed["opt_str"] == expected
+            assert parsed["opt_str"] is not None
+
+    def test_optional_clear_vs_omission_and_build_schema_from_fn(self):
+        from typing import Optional
+
+        from src.tools.tool_schema import build_schema_from_fn
+
+        def update_ticket(
+            ticket_id: str,
+            assignee: Optional[str] = None,
+            priority: Optional[int] = None,
+            escalated: Optional[bool] = None,
+            budget: Optional[float] = None,
+        ) -> dict:
+            """Update ticket fields.
+
+            Args:
+                ticket_id: Ticket identifier.
+                assignee: Optional assignee handle.
+                priority: Optional priority level.
+                escalated: Optional escalation flag.
+                budget: Optional budget cap.
+            """
+            return {"ticket_id": ticket_id}
+
+        wrapped_tool = build_schema_from_fn(update_ticket).model_dump(exclude_unset=True, exclude_none=True)
+        unwrapped_tool = wrapped_tool["function"]
+
+        clear_xml = (
+            "<tool_call>\n<function=update_ticket>\n"
+            "<parameter=ticket_id>\nT-100\n</parameter>\n"
+            "<parameter=assignee>\nNone\n</parameter>\n"
+            "<parameter=priority>\nNone\n</parameter>\n"
+            "<parameter=escalated>\nNone\n</parameter>\n"
+            "<parameter=budget>\nNone\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        omit_xml = (
+            "<tool_call>\n<function=update_ticket>\n"
+            "<parameter=ticket_id>\nT-100\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+
+        for tools_arg in ([wrapped_tool], [unwrapped_tool]):
+            for parser_name in ("qwen35", "qwen3_coder"):
+                parser = get_tool_parser(parser_name)
+                [cleared] = parser.extract_tool_calls(clear_xml, tools_arg)
+                assert json.loads(cleared.arguments) == {
+                    "ticket_id": "T-100",
+                    "assignee": None,
+                    "priority": None,
+                    "escalated": None,
+                    "budget": None,
+                }
+                [omitted] = parser.extract_tool_calls(omit_xml, tools_arg)
+                assert json.loads(omitted.arguments) == {"ticket_id": "T-100"}
+
+        # Without exclude_none=True, OpenAIFunctionPropertySchema emits "enum": None
+        # (invalid JSON Schema), so _accepts_native_none fails closed to False.
+        unstripped_tool = build_schema_from_fn(update_ticket).model_dump()
+        [fallback] = Qwen35ToolParser().extract_tool_calls(clear_xml, [unstripped_tool])
+        assert json.loads(fallback.arguments) == {
+            "ticket_id": "T-100",
+            "assignee": "None",
+            "priority": "None",
+            "escalated": False,
+            "budget": "None",
+        }
+
+    def test_nested_objects_arrays_xml_markup_and_parallel_calls(self):
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "batch_sync",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "note": {"type": ["string", "null"]},
+                            "payload": {"type": ["object", "null"]},
+                            "items": {"type": ["array", "null"]},
+                        },
+                        "required": ["title"],
+                    },
+                },
+            }
+        ]
+        nested_obj = {
+            "literal_none": "None",
+            "lower": "none",
+            "upper": "NONE",
+            "literal_null": "null",
+            "actual_null": None,
+            "flag": False,
+            "zero": 0,
+            "empty": "",
+        }
+        nested_arr = ["None", "none", "NONE", "null", None, False, 0, ""]
+        markup = 'literal <note attr="None"><item>None</item></note>'
+        text = (
+            "<tool_call>\n"
+            "<function=batch_sync>\n"
+            f"<parameter=title>\n{markup}\n</parameter>\n"
+            "<parameter=note>\nNone\n</parameter>\n"
+            f"<parameter=payload>\n{json.dumps(nested_obj)}\n</parameter>\n"
+            f"<parameter=items>\n{json.dumps(nested_arr)}\n</parameter>\n"
+            "</function>\n"
+            "<function=batch_sync>\n"
+            "<parameter=title>\nNone\n</parameter>\n"
+            "<parameter=payload>\nNone\n</parameter>\n"
+            "<parameter=items>\nNone\n</parameter>\n"
+            "</function>\n"
+            "</tool_call>"
+        )
+        parser = Qwen35ToolParser()
+        assert parser.malformed_call_spans(text, tools) == []
+        calls = [json.loads(c.arguments) for c in parser.extract_tool_calls(text, tools)]
+        assert calls == [
+            {
+                "title": markup,
+                "note": None,
+                "payload": nested_obj,
+                "items": nested_arr,
+            },
+            {
+                "title": "None",
+                "payload": None,
+                "items": None,
+            },
+        ]
+
+    @pytest.mark.parametrize("schema, expected", [
+        ({"type": "string"}, False),
+        ({"type": "integer"}, False),
+        ({"type": "boolean"}, False),
+        # OpenAPI nullable alone without explicit JSON Schema null is rejected.
+        ({"type": "string", "nullable": True}, False),
+        # Any JSON reference is rejected rather than resolved externally.
+        ({"$ref": "#/$defs/NullableStr", "type": ["string", "null"]}, False),
+        ({"anyOf": [{"$dynamicRef": "#node"}, {"type": "null"}]}, False),
+        ({"anyOf": [{"$recursiveRef": "#"}, {"type": "null"}]}, False),
+        # Whole-schema validation must accept None (enum / not / allOf / oneOf).
+        ({"type": ["string", "null"], "enum": ["ISSUED", "VOID"]}, False),
+        ({"type": ["string", "null"], "enum": ["ISSUED", None]}, True),
+        ({"type": ["string", "null"], "not": {"type": "null"}}, False),
+        ({"type": ["string", "null"], "allOf": [{"type": "string"}]}, False),
+        ({"oneOf": [{"type": "null"}, {"type": ["string", "null"]}]}, False),
+        ({"oneOf": [{"type": "string"}, {"type": "null"}]}, True),
+        ({"anyOf": [{"type": "number"}, {"type": "null"}]}, True),
+    ])
+    def test_accepts_native_none_rejects_unsafe_or_conflicting_schemas(self, schema, expected):
+        assert Qwen35ToolParser._accepts_native_none(json.dumps(schema, sort_keys=True)) is expected
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "probe",
+                "parameters": {"type": "object", "properties": {"val": schema}},
+            },
+        }]
+        xml = "<tool_call>\n<function=probe>\n<parameter=val>\nNone\n</parameter>\n</function>\n</tool_call>"
+        [call] = Qwen35ToolParser().extract_tool_calls(xml, tools)
+        parsed = json.loads(call.arguments)["val"]
+        if expected:
+            assert parsed is None
+        else:
+            assert parsed is not None
+
+    def test_slime_format_mask_accepts_nullable_none_and_isolates_non_nullable_none(self):
+        from src.rollout.slime.format_mask import locate_malformed_token_spans
+
+        class _ByteTokenizer:
+            eos_token = "<eos>"
+
+            @staticmethod
+            def decode(ids, **kwargs):
+                return bytes(ids).decode("utf-8", errors="replace")
+
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "check_ver",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "req_int": {"type": "integer"},
+                        "opt_int": {"type": ["integer", "null"], "nullable": True},
+                    },
+                    "required": ["req_int"],
+                },
+            },
+        }]
+        parser = get_tool_parser("qwen35")
+        tokenizer = _ByteTokenizer()
+
+        good_fn = (
+            "<function=check_ver>\n"
+            "<parameter=req_int>\n1\n</parameter>\n"
+            "<parameter=opt_int>\nNone\n</parameter>\n"
+            "</function>"
+        )
+        bad_fn = (
+            "<function=check_ver>\n"
+            "<parameter=req_int>\nNone\n</parameter>\n"
+            "<parameter=opt_int>\nNone\n</parameter>\n"
+            "</function>"
+        )
+
+        valid_text = f"<think>plan</think><tool_call>\n{good_fn}\n</tool_call>"
+        assert parser.malformed_call_spans(valid_text, tools) == []
+        assert locate_malformed_token_spans(
+            parser, tokenizer, list(valid_text.encode()), valid_text, tools, validate_schema=True
+        ) == []
+
+        prefix = f"<think>plan</think><tool_call>\n{good_fn}\n"
+        mixed_text = f"{prefix}{bad_fn}\n</tool_call>"
+        mixed_ids = list(mixed_text.encode())
+        assert parser.malformed_call_spans(mixed_text, tools) == []
+        spans = locate_malformed_token_spans(
+            parser, tokenizer, mixed_ids, mixed_text, tools, validate_schema=True
+        )
+        assert spans == [(len(prefix.encode()), len((prefix + bad_fn).encode()))]
+        assert bytes(mixed_ids[slice(*spans[0])]).decode() == bad_fn
+
+    def test_sft_ground_truth_examples_and_negative_control(self):
+        from jsonschema.validators import validator_for
+        from src.rollout.slime.format_mask import locate_malformed_token_spans
+
+        class _ByteTokenizer:
+            eos_token = "<eos>"
+
+            @staticmethod
+            def decode(ids, **kwargs):
+                return bytes(ids).decode("utf-8", errors="replace")
+
+        parser = Qwen35ToolParser()
+
+        # 1) data_rebuilt row 1 / msg 70: optional nullable string (contact_email=null -> XML None).
+        democalendar_tool = {
+            "name": "democalendar_record_opportunity_reference",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "opportunity_reference": {"type": "string"},
+                    "opportunity_version": {"type": "integer"},
+                    "organization_reference": {"type": "string"},
+                    "contact_reference": {"type": "string"},
+                    "stage": {"type": "string"},
+                    "estimate_usd": {"type": "number"},
+                    "contact_email": {"type": ["string", "null"], "nullable": True},
+                    "owner": {"type": ["string", "null"], "nullable": True},
+                    "source_reference": {"type": ["string", "null"], "nullable": True},
+                },
+                "required": [
+                    "opportunity_reference",
+                    "opportunity_version",
+                    "organization_reference",
+                    "contact_reference",
+                    "stage",
+                    "estimate_usd",
+                ],
+            },
+        }
+        row1_wire = (
+            "<tool_call>\n<function=democalendar_record_opportunity_reference>\n"
+            "<parameter=opportunity_reference>\nOPP-4005\n</parameter>\n"
+            "<parameter=opportunity_version>\n2\n</parameter>\n"
+            "<parameter=organization_reference>\nORG-1005\n</parameter>\n"
+            "<parameter=contact_reference>\nCON-2005\n</parameter>\n"
+            "<parameter=stage>\nQUALIFIED\n</parameter>\n"
+            "<parameter=estimate_usd>\n34500\n</parameter>\n"
+            "<parameter=contact_email>\nNone\n</parameter>\n"
+            "<parameter=owner>\nUSR-SR-02\n</parameter>\n"
+            "<parameter=source_reference>\nLEAD-4475\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        [row1_call] = parser.extract_tool_calls(row1_wire, [democalendar_tool])
+        assert json.loads(row1_call.arguments) == {
+            "opportunity_reference": "OPP-4005",
+            "opportunity_version": 2,
+            "organization_reference": "ORG-1005",
+            "contact_reference": "CON-2005",
+            "stage": "QUALIFIED",
+            "estimate_usd": 34500,
+            "contact_email": None,
+            "owner": "USR-SR-02",
+            "source_reference": "LEAD-4475",
+        }
+
+        # 2) data_rebuilt row 6 / msg 4: required nullable integer (supersedes_version=null -> XML None).
+        manifest_params = {
+            "type": "object",
+            "properties": {
+                "manifest_id": {"type": "string"},
+                "manifest_version": {"type": "integer"},
+                "cultivator_license_id": {"type": "string"},
+                "transporter_license_id": {"type": "string"},
+                "harvest_batch_id": {"type": "string"},
+                "package_lot_id": {"type": "string"},
+                "coa_id": {"type": "string"},
+                "coa_version": {"type": "integer"},
+                "coa_result": {"type": "string", "enum": ["PASS", "FAIL"]},
+                "release_decision_id": {"type": "string"},
+                "product_form": {"type": "string", "enum": ["FLOWER", "PREROLL"]},
+                "package_count": {"type": "integer"},
+                "net_weight_grams": {"type": "number"},
+                "origin_facility_id": {"type": "string"},
+                "destination_license_id": {"type": "string"},
+                "scheduled_pickup_at": {"type": "string", "format": "date-time"},
+                "status": {"type": "string", "enum": ["ISSUED", "CORRECTED", "VOID"]},
+                "supersedes_version": {"type": ["integer", "null"], "nullable": True},
+            },
+            "required": [
+                "manifest_id", "manifest_version", "cultivator_license_id",
+                "transporter_license_id", "harvest_batch_id", "package_lot_id",
+                "coa_id", "coa_version", "coa_result", "release_decision_id",
+                "product_form", "package_count", "net_weight_grams",
+                "origin_facility_id", "destination_license_id",
+                "scheduled_pickup_at", "status", "supersedes_version",
+            ],
+        }
+        manifest_tool = {"name": "valleycannabisdistribution_import_transfer_manifest", "parameters": manifest_params}
+        row6_wire = (
+            "<tool_call>\n<function=valleycannabisdistribution_import_transfer_manifest>\n"
+            "<parameter=manifest_id>\nTM-2026-0088\n</parameter>\n"
+            "<parameter=manifest_version>\n1\n</parameter>\n"
+            "<parameter=cultivator_license_id>\nCUL-0142\n</parameter>\n"
+            "<parameter=transporter_license_id>\nTRA-0214\n</parameter>\n"
+            "<parameter=harvest_batch_id>\nHB-2026-0142\n</parameter>\n"
+            "<parameter=package_lot_id>\nLOT-2026-0142\n</parameter>\n"
+            "<parameter=coa_id>\nCOA-2026-0118\n</parameter>\n"
+            "<parameter=coa_version>\n1\n</parameter>\n"
+            "<parameter=coa_result>\nPASS\n</parameter>\n"
+            "<parameter=release_decision_id>\nRD-2026-0044\n</parameter>\n"
+            "<parameter=product_form>\nFLOWER\n</parameter>\n"
+            "<parameter=package_count>\n48\n</parameter>\n"
+            "<parameter=net_weight_grams>\n4800\n</parameter>\n"
+            "<parameter=origin_facility_id>\nFAC-CUL-0142\n</parameter>\n"
+            "<parameter=destination_license_id>\nRET-0311\n</parameter>\n"
+            "<parameter=scheduled_pickup_at>\n2026-10-08T14:00:00Z\n</parameter>\n"
+            "<parameter=status>\nISSUED\n</parameter>\n"
+            "<parameter=supersedes_version>\nNone\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        [row6_call] = parser.extract_tool_calls(row6_wire, [manifest_tool])
+        row6_args = json.loads(row6_call.arguments)
+        assert row6_args["supersedes_version"] is None
+        assert row6_args["manifest_version"] == 1
+        assert row6_args["package_count"] == 48
+        assert row6_args["net_weight_grams"] == 4800
+        schema_copy = json.loads(json.dumps(manifest_params))
+        schema_copy["properties"]["supersedes_version"].pop("nullable", None)
+        assert validator_for(schema_copy)(schema_copy).is_valid(row6_args)
+        assert locate_malformed_token_spans(
+            parser, _ByteTokenizer(), list(row6_wire.encode()), row6_wire, [manifest_tool], validate_schema=True
+        ) == []
+
+        # 3) data_rebuilt row 263 / msg 4 + row 264 / msg 4 negative control (NetworkDesk filter semantics).
+        networkdesk_tool = {
+            "name": "networkdesk_list_provisioning_requests",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "request_id": {"type": ["string", "null"], "nullable": True},
+                    "line_id": {"type": ["string", "null"], "nullable": True},
+                    "case_id": {"type": ["string", "null"], "nullable": True},
+                    "is_current": {"type": ["boolean", "null"], "nullable": True},
+                },
+            },
+        }
+        stored_requests = [
+            SimpleNamespace(request_id="PRV-2026-0644", line_id="LN-30251", case_id="CW-2026-0412", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0645", line_id="LN-30385", case_id="CW-2026-0413", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0646", line_id="LN-30377", case_id="CW-2026-0414", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0647", line_id="LN-30361", case_id="CW-2026-0415", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0648", line_id="LN-30392", case_id="CW-2026-0416", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0649", line_id="LN-30403", case_id="CW-2026-0417", is_current=True),
+            SimpleNamespace(request_id="PRV-2026-0650", line_id="LN-30411", case_id="CW-2026-0418", is_current=True),
+        ]
+
+        def filter_requests(request_id=None, line_id=None, case_id=None, is_current=None):
+            matched = []
+            for version in stored_requests:
+                if request_id is not None and version.request_id != request_id:
+                    continue
+                if line_id is not None and version.line_id != line_id:
+                    continue
+                if case_id is not None and version.case_id != case_id:
+                    continue
+                if is_current is not None and version.is_current != is_current:
+                    continue
+                matched.append(version)
+            return len(matched)
+
+        row263_wire = (
+            "<tool_call>\n<function=networkdesk_list_provisioning_requests>\n"
+            "<parameter=request_id>\nNone\n</parameter>\n"
+            "<parameter=line_id>\nNone\n</parameter>\n"
+            "<parameter=case_id>\nNone\n</parameter>\n"
+            "<parameter=is_current>\nNone\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        [row263_call] = parser.extract_tool_calls(row263_wire, [networkdesk_tool])
+        row263_args = json.loads(row263_call.arguments)
+        assert row263_args == {
+            "request_id": None,
+            "line_id": None,
+            "case_id": None,
+            "is_current": None,
+        }
+        assert filter_requests(**row263_args) == 7
+        assert filter_requests() == 7
+        assert filter_requests(request_id="None", line_id="None", case_id="None", is_current=False) == 0
+
+        row264_wire = (
+            "<tool_call>\n<function=networkdesk_list_provisioning_requests>\n"
+            "<parameter=is_current>\nTrue\n</parameter>\n"
+            "</function>\n</tool_call>"
+        )
+        [row264_call] = parser.extract_tool_calls(row264_wire, [networkdesk_tool])
+        row264_args = json.loads(row264_call.arguments)
+        assert row264_args == {"is_current": True}
+        assert filter_requests(**row264_args) == 7
+
+    def test_glm53_parser_remains_isolated_from_qwen_native_none(self):
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "net_list",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "request_id": {"type": ["string", "null"], "nullable": True},
+                        "is_current": {"type": ["boolean", "null"], "nullable": True},
+                    },
+                },
+            },
+        }]
+        glm_wire = (
+            "<tool_call>net_list"
+            "<arg_key>request_id</arg_key><arg_value>None</arg_value>"
+            "<arg_key>is_current</arg_key><arg_value>None</arg_value>"
+            "</tool_call>"
+        )
+        [call] = GLM53ToolParser().extract_tool_calls(glm_wire, tools)
+        assert json.loads(call.arguments) == {"request_id": "None", "is_current": False}

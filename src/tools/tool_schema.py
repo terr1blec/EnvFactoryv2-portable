@@ -1,3 +1,4 @@
+import functools
 import inspect
 import types
 import typing
@@ -49,6 +50,37 @@ class OpenAIFunctionToolSchema(BaseModel):
 
     type: str
     function: OpenAIFunctionSchema
+
+
+def _json_value_annotation(annotation):
+    """Map Python's unconstrained object values, not object-shaped models, to Any.
+
+    Transformers falls back to JSON ``object`` for the Python ``object`` type,
+    although its instances also include strings, numbers, arrays and null. Reuse
+    its correct Any mapping through an annotation-only facade; never erase JSON
+    object schemas by shape or traverse TypedDict/model field declarations.
+    """
+    if annotation is object:
+        return Any
+    if annotation is list:
+        return list[Any]
+    origin = typing.get_origin(annotation)
+    args = typing.get_args(annotation)
+    if origin is typing.Annotated:
+        return typing.Annotated[_json_value_annotation(args[0]), *args[1:]]
+    if origin not in (list, dict, tuple, typing.Union, types.UnionType) or not args:
+        return annotation
+    # JSON dictionary keys are strings; only the value annotation needs mapping.
+    mapped = (args[0], _json_value_annotation(args[1])) if origin is dict else tuple(
+        _json_value_annotation(arg) for arg in args
+    )
+    if mapped == args:
+        return annotation
+    if hasattr(annotation, "copy_with"):
+        return annotation.copy_with(mapped)
+    if origin is types.UnionType:
+        return typing.Union[mapped]
+    return origin[mapped]
 
 
 def _bare_list(annotation) -> bool:
@@ -124,7 +156,20 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
             f"which can't be expressed in JSON Schema. Use explicit named parameters."
         )
 
-    raw = get_json_schema(fn)
+    try:
+        hints = typing.get_type_hints(fn, include_extras=True)
+    except Exception:
+        hints = {}
+    mapped_hints = {name: _json_value_annotation(hint) for name, hint in hints.items()}
+    schema_fn = fn
+    if mapped_hints != hints:
+        @functools.wraps(fn)
+        def schema_fn():
+            """Used for schema inspection only; the original tool is never changed."""
+
+        schema_fn.__annotations__ = mapped_hints
+        schema_fn.__signature__ = sig
+    raw = get_json_schema(schema_fn)
     # Transformers also reads annotations for arguments omitted from a decorated public signature.
     parameters = raw["function"]["parameters"]
     properties = parameters.get("properties", {})
@@ -132,11 +177,7 @@ def build_schema_from_fn(fn: Callable, tool_name: Optional[str] = None) -> OpenA
         del properties[name]
     if "required" in parameters:
         parameters["required"] = [name for name in parameters["required"] if name in properties]
-    # transformers renders a bare `list` as an object; the model must see an array
-    try:
-        hints = typing.get_type_hints(fn, include_extras=True)
-    except Exception:
-        hints = {}
+    # Older transformers versions render a bare `list` as an object.
     for name, prop in properties.items():
         if prop.get("type") == "object" and _bare_list(hints.get(name)):
             prop["type"] = "array"

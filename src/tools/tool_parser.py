@@ -491,6 +491,60 @@ class Qwen35ToolParser(ToolParser):
         return types
 
     @staticmethod
+    @lru_cache(maxsize=2048)
+    def _accepts_native_none(schema_json: str) -> bool:
+        """Require an explicit JSON null type AND acceptance by the whole schema.
+
+        No reference resolution is permitted; unknown/conflicting schemas retain
+        the original parser behavior. OpenAPI nullable alone is not JSON Schema.
+        """
+        def declares_null(schema):
+            if not isinstance(schema, dict):
+                return False
+            kind = schema.get("type")
+            if kind == "null" or isinstance(kind, (list, tuple)) and "null" in kind:
+                return True
+            return any(declares_null(member)
+                       for keyword in ("anyOf", "oneOf")
+                       for member in schema.get(keyword, []) or [])
+
+        def has_reference(value):
+            if isinstance(value, dict):
+                return (any(key in value for key in ("$ref", "$dynamicRef", "$recursiveRef"))
+                        or any(has_reference(child) for child in value.values()))
+            return isinstance(value, list) and any(has_reference(child) for child in value)
+
+        try:
+            from jsonschema.validators import validator_for
+            schema = json.loads(schema_json)
+            if not declares_null(schema) or has_reference(schema):
+                return False
+            # Match runtime validation semantics without modifying advertised
+            # schemas. is_valid also enforces outer type/enum/allOf/not/oneOf.
+            return validator_for(schema)(schema).is_valid(None)
+        except Exception:
+            return False
+
+    @staticmethod
+    def _native_none_parameters(tools) -> dict:
+        """Recognize exact native None only where the unmodified schema allows it."""
+        parameters = {}
+        for tool in tools or []:
+            fn = tool.get("function", tool)
+            props = (fn.get("parameters") or {}).get("properties") or {}
+            if fn.get("name"):
+                accepted = set()
+                for key, schema in props.items():
+                    try:
+                        allows = Qwen35ToolParser._accepts_native_none(json.dumps(schema, sort_keys=True))
+                    except (TypeError, ValueError):
+                        allows = False
+                    if allows:
+                        accepted.add(key)
+                parameters[fn["name"]] = accepted
+        return parameters
+
+    @staticmethod
     def _schema_type(schema: dict):
         """A property's ``type``, or its ``anyOf``/``oneOf`` member types as a union.
 
@@ -569,7 +623,7 @@ class Qwen35ToolParser(ToolParser):
         except Exception:
             return value
 
-    def _parse_function(self, func_str: str, param_types: dict) -> tuple:
+    def _parse_function(self, func_str: str, param_types: dict, native_none_parameters=None) -> tuple:
         """Parse one ``name>...<parameter=...>`` chunk into (name, arguments dict).
 
         ``func_str`` is everything after ``<function=``. The function name runs up
@@ -578,6 +632,7 @@ class Qwen35ToolParser(ToolParser):
         name = func_str[: func_str.index(">")].strip()
         params_body = func_str[func_str.index(">") + 1 :]
         schema = param_types.get(name, {})
+        nullable = (native_none_parameters or {}).get(name, set())
         arguments = {}
         for match_text in self.parameter_regex.findall(params_body):
             if ">" not in match_text:
@@ -585,11 +640,13 @@ class Qwen35ToolParser(ToolParser):
             idx = match_text.index(">")
             key = match_text[:idx].strip()
             value = self._strip_newlines(match_text[idx + 1 :])
-            arguments[key] = self._coerce(value, schema.get(key))
+            arguments[key] = (None if value == "None" and key in nullable
+                              else self._coerce(value, schema.get(key)))
         return name, arguments
 
     def extract_tool_calls(self, text, tools=None) -> list:
         param_types = self._param_types(tools)
+        native_none_parameters = self._native_none_parameters(tools)
         contents = [g1 or g2 for g1, g2 in self.tool_call_regex.findall(text)]
         if not contents and self.tool_call_start_token in text:
             # Back-off, matching verl: scan the whole text for <function= blocks. Like verl,
@@ -603,7 +660,7 @@ class Qwen35ToolParser(ToolParser):
                 if ">" not in func_str:  # no name terminator -> unparseable
                     continue
                 try:
-                    name, arguments = self._parse_function(func_str, param_types)
+                    name, arguments = self._parse_function(func_str, param_types, native_none_parameters)
                 except Exception as e:
                     logger.error(f"⚠️ Failed to parse XML tool calls: {e}")
                     continue

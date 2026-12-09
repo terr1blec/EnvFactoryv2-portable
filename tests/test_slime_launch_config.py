@@ -184,6 +184,73 @@ def fake_ray_launch(launch_env, tmp_path):
     return launch, env, project
 
 
+def _fake_gcs(env, project, state):
+    """Exercise the real readiness script against a local GCS stand-in, never Ray."""
+    modules = project / "fake_gcs"
+    for package in ("ray", "ray/_private", "ray/dashboard"):
+        directory = modules / package
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "__init__.py").touch()
+    (modules / "ray/_private/ray_constants.py").write_text(
+        "KV_HEAD_NODE_ID_KEY=b'head'\nKV_NAMESPACE_JOB=b'job'\nKV_NAMESPACE_DASHBOARD=b'dashboard'\n")
+    (modules / "ray/dashboard/consts.py").write_text("DASHBOARD_AGENT_ADDR_NODE_ID_PREFIX='agent:'\n")
+    (modules / "ray/_raylet.py").write_text('''import json, os
+class GcsClient:
+    def __init__(self, address):
+        print('TEST_GCS_ADDRESS=' + address, flush=True)
+    def internal_kv_get(self, key, *, namespace, timeout):
+        assert timeout > 0
+        if os.environ['FAKE_GCS_STATE'] == 'rpc_error':
+            raise RuntimeError('review-gcs-unavailable')
+        if key == b'head':
+            assert namespace == b'job'
+            return b'review-head'
+        assert key == b'agent:review-head' and namespace == b'dashboard'
+        if os.environ['FAKE_GCS_STATE'] == 'missing_agent':
+            return None
+        return json.dumps(['127.0.0.1', 60397, 60398]).encode()
+''')
+    env.update(PYTHONPATH=str(modules), FAKE_GCS_STATE=state,
+               TOOLAGENT_RAY_GCS_PORT="60396", TOOLAGENT_RAY_DASHBOARD_PORT="60395",
+               TOOLAGENT_RAY_AGENT_PORT="60397", TOOLAGENT_RAY_CLIENT_PORT="60394",
+               TOOLAGENT_RAY_TEMP_DIR=str(project / "private ray"), TOOLAGENT_RAY_AGENT_WAIT_TIMEOUT="1")
+
+
+@pytest.mark.parametrize("name", ["run_grpo.sh", "run_ppo.sh"])
+def test_private_ray_ports_wait_for_agent_before_submission(fake_ray_launch, name):
+    launch, env, project = fake_ray_launch
+    _fake_gcs(env, project, "ready")
+    env["MASTER_ADDR"] = "::1"
+    result, calls = launch(name)
+    assert result.returncode == 0, result.stderr
+    assert [call[0] for call in calls] == ["start", "job"]
+    assert _option(calls[0], "--port") == "60396"
+    assert _option(calls[0], "--dashboard-port") == "60395"
+    assert _option(calls[0], "--dashboard-agent-listen-port") == "60397"
+    assert _option(calls[0], "--ray-client-server-port") == "60394"
+    assert _option(calls[0], "--temp-dir") == env["TOOLAGENT_RAY_TEMP_DIR"]
+    assert _option(calls[1], "--address") == "http://127.0.0.1:60395"
+    assert "TEST_GCS_ADDRESS=[::1]:60396" in result.stdout
+    assert "RAY_JOB_AGENT_READY" in result.stdout
+
+
+@pytest.mark.parametrize("state,error", [
+    ("missing_agent", "head job-agent registration did not complete"),
+    ("rpc_error", "review-gcs-unavailable"),
+])
+def test_missing_private_ray_agent_fails_closed_with_private_diagnostics(fake_ray_launch, state, error):
+    launch, env, project = fake_ray_launch
+    _fake_gcs(env, project, state)
+    logs = Path(env["TOOLAGENT_RAY_TEMP_DIR"]) / "session_latest/logs"
+    logs.mkdir(parents=True)
+    (logs / "dashboard_agent.err").write_text("review-private-agent-failure\n")
+    result, calls = launch("run_grpo.sh")
+    assert result.returncode != 0
+    assert error in result.stderr
+    assert [call[0] for call in calls] == ["start"]
+    assert "review-private-agent-failure" in result.stdout
+
+
 def _option(arguments, name):
     for index in range(len(arguments) - 1, -1, -1):
         if arguments[index] == name:

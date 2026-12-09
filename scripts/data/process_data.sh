@@ -3,7 +3,7 @@
 set -euo pipefail
 
 export PYTHONIOENCODING=utf-8
-PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$PROJECT_DIR"
 OUTPUT_DIR="${OUTPUT_DIR:-$PROJECT_DIR/data/slime_rl}"
 case "$OUTPUT_DIR" in /*) ;; *) OUTPUT_DIR="$PROJECT_DIR/$OUTPUT_DIR" ;; esac
@@ -12,7 +12,7 @@ if [ "$#" -eq 0 ]; then
     set -- tasks
 fi
 
-# Pass one or more task roots, e.g. bash scripts/process_data.sh tasks/ tasks_2/.
+# Pass one or more task roots, e.g. bash scripts/data/process_data.sh tasks/ tasks_2/.
 # Set OUTPUT_DIR=data/my_rl to choose a different dataset folder.
 # Each row names its own frozen files; TOOLAGENT_ROOT=OUTPUT_DIR resolves bundled paths.
 # Export saved grade_trustworthy=true phases; no export-time requalification or validation split.

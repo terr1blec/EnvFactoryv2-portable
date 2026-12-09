@@ -37,16 +37,19 @@ def _load_task(folder: Path, phase: str | None = None) -> dict:
     sample["environment_config_path"] = str((folder / LIFECYCLE).resolve())
     for si, scenario in enumerate(sample["scenarios"]):
         names = scenario["turns"]
-        if phase is not None and si == len(sample["scenarios"]) - 1:
-            if phase not in names:
-                raise ValueError(f"{phase} is not a committed phase of {folder}.")
-            names = names[:names.index(phase) + 1]
-            sample["current_turn"] = None
-            sample["task_selection"] = {"scenario": si, "turn": len(names) - 1}
-            for later in scenario["phases"][int(phase.removeprefix("phase_")) + 1:]:
-                if later["status"] == "done":
-                    later["status"] = "pending"
+        if phase is not None:
+            if phase in names:
+                names = names[:names.index(phase) + 1]
+                sample["current_turn"] = None
+                sample["task_selection"] = {"scenario": si, "turn": len(names) - 1}
+                for later in scenario["phases"][int(phase.removeprefix("phase_")) + 1:]:
+                    if later["status"] == "done":
+                        later["status"] = "pending"
+            elif "task_selection" in sample:
+                names = []
         scenario["turns"] = [_load_phase(folder / name) for name in names]
+    if phase is not None and "task_selection" not in sample:
+        raise ValueError(f"{phase} is not a committed phase of {folder}.")
     return sample
 
 
@@ -55,15 +58,21 @@ def _load_phase(folder: Path) -> dict:
     for key in ("task_id", "previous_phase"):
         turn.pop(key)
     turn.update(_read(folder / "state.json"))
-    diagnostics = _read(folder / "construction.json")
+    diagnostics_path = folder / "construction.json"
+    diagnostics = _read(diagnostics_path) if diagnostics_path.is_file() else {"construction": {}, "candidates": []}
     best = turn["best_task"]
     # Bytes, so the request and grader keep their exact line endings
     best["query"] = (folder / "task.md").read_bytes().decode("utf-8")
     reward = folder / "reward.py"
-    best["grade_fcn"] = (reward if reward.is_file() else folder / DRAFT_REWARD).read_bytes().decode("utf-8")
-    best["construction"] = diagnostics["construction"]
-    turn["tasks"] = sorted([*diagnostics["candidates"], deepcopy(best)],
-                           key=lambda task: task["candidate_index"])
+    draft = folder / DRAFT_REWARD
+    best["grade_fcn"] = (
+        reward.read_bytes().decode("utf-8") if reward.is_file() else
+        draft.read_bytes().decode("utf-8") if draft.is_file() else ""
+    )
+    best["construction"] = diagnostics.get("construction") or {}
+    candidates = diagnostics.get("candidates") or []
+    turn["tasks"] = sorted([*candidates, deepcopy(best)],
+                           key=lambda task: task.get("candidate_index", 0))
     return turn
 
 

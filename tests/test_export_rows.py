@@ -8,7 +8,6 @@ import pytest
 
 from src.data import process_data
 from src.utils import data_root
-from src.data.process_judge_sft import convert_querygen_sample_to_rows
 
 
 def _qualify_fixture(sample, manager):
@@ -387,6 +386,39 @@ def test_stale_task_exclusion_does_not_reject_corrected_requalified_input(qualif
     assert not log.excluded
 
 
+def test_inplace_phase_grade_filters_rl_and_sft_until_input_changes(qualified_task):
+    from src.data.task_bundle import save_task
+    from src.grade.scanner import phase_input_sha256
+    from src.tools.tool_manager import ToolManager
+
+    phase_dir = qualified_task / "phase_0"
+    source = hashlib.sha256((phase_dir / "reward.py").read_bytes()).hexdigest()
+    (phase_dir / "grade.json").write_text(json.dumps({
+        "lifecycle_id": "qualified-counter", "phase": "phase_0",
+        "input_sha256": phase_input_sha256(phase_dir), "grade_fcn_sha256": source,
+        "decision": {"status": "failed", "verdict": "exclude_low_quality", "owner": "task",
+                     "eval_grade_safe": False, "sft_reference_safe": False},
+    }))
+    sample = process_data.load_query_sample(qualified_task)
+    rl_log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(sample, log=rl_log) == []
+    assert rl_log.excluded[0]["reason"] == "grade_failed"
+
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        sft_log = process_data.ExportLog()
+        assert process_data.convert_to_swift_format(sample, manager, log=sft_log) == []
+        assert sft_log.excluded[0]["reason"] == "grade_failed"
+
+        sample["scenarios"][0]["turns"][0]["best_task"]["query"] += " Any supported completion route is allowed."
+        _qualify_fixture(sample, manager)
+        save_task(sample, qualified_task, manager)
+        refreshed = process_data.load_query_sample(qualified_task)
+        assert len(process_data.convert_to_slime_format(refreshed, tool_manager=manager)) == 1
+    finally:
+        manager.shutdown()
+
+
 @pytest.mark.parametrize("review, trials, expected", [
     ({"verdict": "keep"}, [], ""),
     ({"verdict": "drop"}, [], "drop"),
@@ -675,7 +707,7 @@ def test_sft_conversion_releases_each_loaded_environment_even_on_failure(tmp_pat
     monkeypatch.setattr(process_data, "_sample_tool_manager", lambda sample, manager:
                         SimpleNamespace(shutdown=lambda: closed.append(sample["id"])))
 
-    def convert(sample, manager):
+    def convert(sample, manager, **kwargs):
         if sample["id"] == "bad":
             raise ValueError("invalid reference")
         return [{"messages": []}]
@@ -1023,9 +1055,9 @@ def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, 
 
     root = Path(__file__).resolve().parents[1]
     project = tmp_path / "project"
-    script = project / "scripts/process_data.sh"
+    script = project / "scripts/data/process_data.sh"
     script.parent.mkdir(parents=True)
-    script.write_bytes((root / "scripts/process_data.sh").read_bytes())
+    script.write_bytes((root / "scripts/data/process_data.sh").read_bytes())
     env = {**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)}
     env.pop("OUTPUT_DIR", None)
     if output_dir is not None:
@@ -1079,110 +1111,248 @@ def test_untrusted_samples_without_a_registry_are_rejected_not_fatal(qualified_t
     assert log.counts["rejected_untrusted"] == 1
 
 
-def _sample():
-    reference = {
-        "grade_success": True,
-        "judge": {
-            "decision": True,
-            "evidence": "Verified.",
-            "termination_reason": "assistant_final",
-            "trajectory": [
-                {"role": "user", "content": "Verify it."},
-                {"role": "assistant", "content": "Approved.", "tools": []},
-            ],
-        },
-    }
-    task = {"covered": ["first"], "reference": reference}
-    return {
-        "envs": ["App"],
-        "scenarios": [{
-            "phases": [{"id": "first", "envs": ["App"]}],
-            "turns": [{
-                "init_state": {"App": {}},
-                "tasks": [task],
-                "best_task": task,
-            }],
-        }],
-    }
-
-
-def test_judge_sft_uses_the_turns_progressively_unlocked_tools():
-    sample = _sample()
-    turn = sample["scenarios"][0]["turns"][0]
-    turn["init_state"] = {"Early": {}, "Future": {}}
-    turn["best_task"] = {"covered": ["first"]}
-    sample["envs"] = ["Early", "Future"]
-    sample["scenarios"] = [{
-        "phases": [
-            {"id": "first", "envs": ["Early"]},
-            {"id": "second", "envs": ["Future"]},
+@pytest.fixture
+def evaluated_task(qualified_task):
+    phase_dir = qualified_task / "phase_0"
+    _save_split_evidence(phase_dir, student_reward=0.0, teacher_reward=0.75)
+    grade_file = phase_dir / "grade.json"
+    grade = json.loads(grade_file.read_text())
+    grade["decision"]["rl_tier"] = "A"
+    grade_file.write_text(json.dumps(grade))
+    eval_phase = phase_dir / "eval"
+    (eval_phase / "attempts").mkdir(parents=True)
+    (eval_phase / "judgments/grade").mkdir(parents=True)
+    teacher_file = eval_phase / "solvers/deepseek41.json"
+    teacher = json.loads(teacher_file.read_text())
+    teacher["clean_passing_samples"] = [1]
+    teacher["samples"] = [{"sample_index": 1, "session_id": "teacher-success"}]
+    teacher_file.write_text(json.dumps(teacher))
+    (eval_phase / "judgments/grade/deepseek41__001.json").write_text(json.dumps({
+        "attempt_session_id": "teacher-success", "status": "complete",
+        "verdict": {"success": True}, "grade_report": {"reward": 1.0},
+    }))
+    (eval_phase / "attempts" / "deepseek41__001.json").write_text(json.dumps({
+        "solver": "deepseek41", "sample_index": 1, "session_id": "teacher-success", "status": "complete",
+        "termination_reason": "assistant_final", "final_reply": "Counter has been completed.",
+        "num_rejected_calls": 0, "usage": {"prompt_tokens": 100, "completion_tokens": 40},
+        "steps": [
+            {"turn": 0, "assistant_message": {"content": "", "reasoning_content": "Call counter_complete first."},
+             "tool_calls": [{"name": "counter_complete", "arguments": "{}"}],
+             "tool_results": [{"name": "counter_complete", "raw": '{"done": true}', "visible": '{"done": true}'}],
+             "malformed": False},
+            {"turn": 1, "assistant_message": {"content": "Counter has been completed.", "reasoning_content": "All done."},
+             "tool_calls": [], "tool_results": [], "malformed": False},
         ],
-        "turns": [turn],
-    }]
-
-    class Manager:
-        def filter_tools(self, envs):
-            return [{"name": f"{env.lower()}_lookup"} for env in envs]
-
-    rows = convert_querygen_sample_to_rows(sample, tool_manager=Manager())
-
-    assert rows[0]["meta_info"]["envs"] == ["Early"]
-    assert rows[0]["tools"] == [{"name": "early_lookup"}]
+    }))
+    return qualified_task
 
 
-@pytest.mark.parametrize("explicit_judges", [False, True])
-def test_judge_export_uses_the_active_envgen_folder_and_accepts_an_override(tmp_path, monkeypatch, explicit_judges):
-    from src.data import process_judge_sft
+@pytest.mark.parametrize("judge_id", ["grade", "custom-grade"])
+def test_bound_task_eval_filters_rl_reward_band_and_exports_teacher_sft_trajectories(evaluated_task, judge_id):
+    from src.tools.tool_manager import ToolManager
 
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(process_judge_sft, "ROOT", tmp_path)
-    if not explicit_judges:
-        config = tmp_path / "configs/gen/run.yaml"
-        config.parent.mkdir(parents=True)
-        config.write_text("library:\n  judge_folder: active_library/verdicts\n")
-    seen = {}
+    qualified_task = evaluated_task
+    eval_phase = qualified_task / "phase_0/eval"
+    if judge_id != "grade":
+        (eval_phase / "judgments/grade").rename(eval_phase / "judgments" / judge_id)
+        teacher_file = eval_phase / "solvers/deepseek41.json"
+        teacher = json.loads(teacher_file.read_text())
+        teacher["judge_id"] = judge_id
+        teacher_file.write_text(json.dumps(teacher))
 
-    def env_rows(registry, judges):
-        seen["env"] = registry, judges
-        return [{"messages": [], "tools": [], "meta_info": {"source": "EnvGen"}}]
+    sample = process_data.load_query_sample(qualified_task)
+    rl_log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(
+        sample, log=rl_log, rl_eval_filter={"solver": "qwen9b", "min_reward": 0.0, "max_reward": 1.0},
+    ) == []
+    assert rl_log.counts["rejected_eval_reward_too_low"] == 1
 
-    def query_rows(roots, registry):
-        seen["query"] = roots, registry
-        return []
+    manager = ToolManager(str(qualified_task / "lifecycle.json"), check_determinism=False)
+    try:
+        sft_rows = process_data.convert_to_swift_format(
+            sample, manager,
+            sft_options={"trajectory_source": "eval", "teacher_solver": "deepseek41",
+                         "student_solver": "qwen9b", "max_student_reward": 0.0, "max_samples_per_task": 1},
+            log=process_data.ExportLog(),
+        )
+        assert len(sft_rows) == 1
+        msgs = sft_rows[0]["messages"]
+        assert any(m["role"] == "assistant" and "<think>" in m["content"] and "Call counter_complete" in m["content"] for m in msgs)
+        assert any(m["role"] == "tool_call" and m["loss"] is True and "counter_complete" in m["content"] for m in msgs)
+        assert msgs[-1] == {"role": "assistant", "content": "Counter has been completed.", "loss": True}
+    finally:
+        manager.shutdown()
 
-    monkeypatch.setattr(process_judge_sft, "collect_envgen_rows", env_rows)
-    monkeypatch.setattr(process_judge_sft, "collect_querygen_rows", query_rows)
-    options = process_judge_sft.parse_args(["--judges-dir", "custom judges"] if explicit_judges else [])
-    assert process_judge_sft.export_judge_sft(
-        environment_config_path=options.environment_config_path, judges_dir=options.judges_dir,
-        data_dirs=options.data_dir, output_path=options.output_path,
-    ) == {"rows": 1, "envgen_rows": 1, "querygen_rows": 0}
-    assert seen["env"] == (Path("configs/environment_config.json"),
-                           Path("custom judges") if explicit_judges else tmp_path / "active_library/verdicts")
-    assert seen["query"] == (["tasks"], Path("configs/environment_config.json"))
-    assert json.loads((tmp_path / "data/sft/judge_sft.jsonl").read_text())["meta_info"]["source"] == "EnvGen"
-    assert not (tmp_path / "active_library").exists()
+    student_file = eval_phase / "solvers/qwen9b.json"
+    student = json.loads(student_file.read_text())
+    student.update(mean_grade_reward=0.5, success_rate=0.5, reward_std=0.5)
+    student_file.write_text(json.dumps(student))
+    rl_rows = process_data.convert_to_slime_format(
+        sample, rl_eval_filter={"solver": "qwen9b", "min_reward": 0.0, "max_reward": 1.0, "require_variance": True},
+    )
+    assert len(rl_rows) == 1
+    assert (rl_rows[0]["metadata"]["lifecycle_id"], rl_rows[0]["metadata"]["phase"]) == ("qualified-counter", "phase_0")
 
 
-@pytest.mark.parametrize("override", [False, True])
-def test_judge_export_script_works_outside_the_project_and_forwards_arguments(tmp_path, override):
-    import os
-    import subprocess
-    import sys
 
-    root = Path(__file__).resolve().parents[1]
-    project = tmp_path / "project"
-    script = project / "scripts/process_judge_sft.sh"
-    script.parent.mkdir(parents=True)
-    script.write_bytes((root / "scripts/process_judge_sft.sh").read_bytes())
-    destination = "data/custom judges.jsonl" if override else "data/sft/judge_sft.jsonl"
-    tasks = project / ("custom tasks" if override else "tasks")
-    tasks.mkdir()
-    (tasks / "sample.json").write_text(json.dumps(_sample()))
-    arguments = ["--judges-dir", "missing verdicts", "--data-dir", "custom tasks",
-                 "--output-path", destination] if override else []
-    subprocess.run(["bash", str(script), *arguments], cwd=tmp_path,
-                   env={**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)},
-                   capture_output=True, text=True, check=True)
-    assert json.loads((project / destination).read_text())["meta_info"]["source"] == "QueryGen"
-    assert not (tmp_path / "data").exists()
+@pytest.mark.parametrize("student, teacher, expected", [
+    (0.2, 1.0, "rl"), (0.8, 0.0, "rl"), (0.199999, 1.0, "sft"),
+    (0.800001, 0.0, "sft"), (0.0, 0.0, "excluded_both_zero"),
+    (0.0, 0.01, "sft"), (0.01, 0.0, "sft"), (1.0, 1.0, "sft"),
+])
+def test_reward_split_uses_inclusive_band_and_exact_double_zero(student, teacher, expected):
+    from scripts.data.split_training_data import reward_split
+
+    assert reward_split(student, teacher, 0.2, 0.8) == expected
+
+
+@pytest.mark.parametrize("reward", [None, True, float("nan"), float("inf"), -0.1, 1.1])
+def test_reward_split_never_routes_invalid_scores_as_sft(reward):
+    from scripts.data.split_training_data import reward_split
+
+    with pytest.raises(ValueError, match="mean_grade_reward"):
+        reward_split(reward, 1.0, 0.2, 0.8)
+
+
+def _save_split_evidence(folder, student_reward=0.5, teacher_reward=1.0):
+    from src.grade.scanner import phase_input_sha256
+
+    sample = process_data.load_query_sample(folder)
+    fps = process_data._current_fingerprints(folder, sample)
+    (folder / "grade.json").write_text(json.dumps({
+        "input_sha256": phase_input_sha256(folder), "grade_fcn_sha256": fps["grade_fcn_sha256"],
+        "decision": {"status": "passed", "eval_grade_safe": True,
+                     "sft_reference_safe": True, "rl_tier": "sft_only"},
+    }))
+    solvers = folder / "eval" / "solvers"
+    solvers.mkdir(parents=True, exist_ok=True)
+    for solver, reward in (("qwen9b", student_reward), ("deepseek41", teacher_reward)):
+        (solvers / f"{solver}.json").write_text(json.dumps({
+            **fps, "solver": solver, "complete": True, "judge_mode": "grade", "judge_id": "grade",
+            "n_samples": 8, "complete_attempts": 8, "valid_judgments": 8,
+            "mean_grade_reward": reward, "clean_passing_samples": [],
+        }))
+
+
+def test_empirical_rl_split_uses_current_audit_not_legacy_receipt_or_static_tier(qualified_task):
+    from scripts.data.split_training_data import process_phase
+
+    folder = qualified_task / "phase_0"
+    construction = json.loads((folder / "construction.json").read_text())
+    construction["construction"]["qualification"]["evidence_sha256"] = "0" * 64
+    (folder / "construction.json").write_text(json.dumps(construction))
+    _save_split_evidence(folder)
+    original = (folder / "construction.json").read_bytes()
+    record, rows = process_phase((str(folder), "qwen9b", "deepseek41", 0.2, 0.8))
+    assert record["split"] == "rl"
+    assert [row["id"] for row in rows] == ["qualified-counter:phase_1"]
+    assert rows[0]["metadata"]["curation"]["reason"] == "current_phase_grade"
+    assert rows[0]["metadata"]["grade_fcn_sha256"] == hashlib.sha256((folder / "reward.py").read_bytes()).hexdigest()
+    assert (folder / "construction.json").read_bytes() == original
+    assert process_data.convert_to_slime_format(process_data.load_query_sample(folder)) == []
+
+
+@pytest.mark.parametrize("field", ["prompt_sha256", "initial_state_sha256", "env_sha256", "grade_fcn_sha256"])
+def test_reward_split_rejects_stale_evaluation(qualified_task, field):
+    from scripts.data.split_training_data import process_phase
+
+    folder = qualified_task / "phase_0"
+    _save_split_evidence(folder)
+    path = folder / "eval" / "solvers" / "qwen9b.json"
+    info = json.loads(path.read_text())
+    info[field] = "stale"
+    path.write_text(json.dumps(info))
+    with pytest.raises(ValueError, match=f"Stale qwen9b evaluation: {field}"):
+        process_phase((str(folder), "qwen9b", "deepseek41", 0.2, 0.8))
+
+
+@pytest.mark.parametrize("mutation", ["missing_hash", "wrong_reward_hash", "changed_input"])
+def test_audited_rl_admission_fails_closed_on_unbound_grade(qualified_task, mutation):
+    folder = qualified_task / "phase_0"
+    _save_split_evidence(folder)
+    grade = json.loads((folder / "grade.json").read_text())
+    if mutation == "missing_hash":
+        grade.pop("input_sha256")
+    elif mutation == "wrong_reward_hash":
+        grade["grade_fcn_sha256"] = "0" * 64
+    else:
+        (folder / "task.md").write_text("A different request")
+    (folder / "grade.json").write_text(json.dumps(grade))
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(process_data.load_query_sample(folder), admission="grade", log=log) == []
+    assert log.excluded[0]["reason"] == "missing_or_stale_grade"
+
+
+def test_reward_sft_split_keeps_audited_reference_and_masks_history(two_phase_task):
+    from scripts.data.split_training_data import process_phase
+
+    folder = two_phase_task / "phase_1"
+    _save_split_evidence(folder, student_reward=0.1, teacher_reward=0.9)
+    record, rows = process_phase((str(folder), "qwen9b", "deepseek41", 0.2, 0.8))
+    assert record["split"] == "sft" and record["sft_source"] == "reference"
+    assert len(rows) == 1
+    messages = rows[0]["messages"]
+    queries = [i for i, msg in enumerate(messages) if msg["role"] == "user"]
+    assert len(queries) == 2
+    assert all(msg["loss"] is False for msg in messages[:queries[-1]] if msg["role"] in {"assistant", "tool_call"})
+    assert all(msg["loss"] is True for msg in messages[queries[-1]:] if msg["role"] in {"assistant", "tool_call"})
+    assert rows[0]["metadata"]["phase"] == "phase_1"
+
+
+@pytest.mark.parametrize("rejudged", [False, True])
+def test_sft_export_rejects_replaced_attempt_even_if_clean_index_remains(evaluated_task, rejudged):
+    path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
+    attempt = json.loads(path.read_text())
+    attempt["session_id"] = "replacement-not-judged"
+    path.write_text(json.dumps(attempt))
+    if rejudged:
+        judgment_path = evaluated_task / "phase_0/eval/judgments/grade/deepseek41__001.json"
+        judgment = json.loads(judgment_path.read_text())
+        judgment["attempt_session_id"] = attempt["session_id"]
+        judgment_path.write_text(json.dumps(judgment))
+    sample = process_data.load_query_sample(evaluated_task)
+    manager = process_data._sample_tool_manager(sample, frozen=True)
+    try:
+        with pytest.raises(ValueError, match="Unverified SFT attempt"):
+            process_data.convert_to_swift_format(sample, manager, sft_options={"trajectory_source": "eval"})
+    finally:
+        manager.shutdown()
+
+
+@pytest.mark.parametrize("name, arguments, result_name", [
+    ("counter_missing", "{}", "counter_missing"),
+    ("counter_complete", "[]", "counter_complete"),
+    ("counter_complete", "{}", "counter_other"),
+])
+def test_passing_eval_with_invalid_tool_calls_is_not_an_sft_target(name, arguments, result_name):
+    attempt = {
+        "status": "complete", "termination_reason": "assistant_final", "final_reply": "Done",
+        "steps": [
+            {"assistant_message": {"content": ""},
+             "tool_calls": [{"name": name, "arguments": arguments}],
+             "tool_results": [{"name": result_name, "visible": "Rejected"}]},
+            {"assistant_message": {"content": "Done"}, "tool_calls": [], "tool_results": []},
+        ],
+    }
+    assert process_data._eval_attempt_to_sft_attempt("Complete the work", attempt, tool_names={"counter_complete"}) is None
+
+
+@pytest.mark.parametrize("field", ["prompt_sha256", "initial_state_sha256", "env_sha256", "grade_fcn_sha256"])
+def test_direct_exports_reject_stale_solver_evidence(evaluated_task, field):
+    path = evaluated_task / "phase_0/eval/solvers/deepseek41.json"
+    info = json.loads(path.read_text())
+    info[field] = "stale"
+    path.write_text(json.dumps(info))
+    sample = process_data.load_query_sample(evaluated_task)
+    log = process_data.ExportLog()
+    assert process_data.convert_to_slime_format(
+        sample, log=log, rl_eval_filter={"solver": "deepseek41", "min_reward": 0.0, "max_reward": 1.0},
+    ) == []
+    assert log.counts["rejected_eval_invalid_or_stale"] == 1
+    manager = process_data._sample_tool_manager(sample, frozen=True)
+    try:
+        assert process_data.convert_to_swift_format(sample, manager, sft_options={
+            "trajectory_source": "eval", "teacher_solver": "deepseek41",
+        }) == []
+    finally:
+        manager.shutdown()

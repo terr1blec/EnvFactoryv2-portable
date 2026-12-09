@@ -23,6 +23,15 @@ class TaskPhase:
     folder: Path
     prior_phases: tuple[str, ...]
     selected: bool = True
+    mirror_folders: tuple[Path, ...] = ()
+
+
+@dataclass(frozen=True)
+class RejectedBundle:
+    path: Path
+    reason: str
+    lifecycle_id: str | None = None
+    phase: str | None = None
 
 
 _REQUIRED = ("task.md", "reward.py", "task.json", "state.json")
@@ -98,7 +107,10 @@ def _committed(root: Path) -> tuple[dict, list[list[str]]]:
     _component(header.get("id"), "lifecycle id")
     chains = []
     seen = set()
-    for scenario in header.get("scenarios", []):
+    scenarios = header.get("scenarios", [])
+    if not isinstance(scenarios, list) or any(not isinstance(scenario, dict) for scenario in scenarios):
+        raise ValueError("Committed scenarios must be a list of objects")
+    for scenario in scenarios:
         chain = scenario.get("turns", [])
         if not isinstance(chain, list):
             raise ValueError("Committed scenario turns must be a list")
@@ -118,6 +130,8 @@ def _sources(root: Path, header: dict) -> dict[str, bytes]:
     frozen = (root / "envs").resolve()
     for env, binding in sorted(bindings.items()):
         _component(env, "environment name")
+        if not isinstance(binding, dict) or not isinstance(binding.get("path"), str):
+            raise ValueError(f"Invalid environment binding: {env}")
         relative = Path(binding["path"])
         path = (root / relative).resolve()
         if relative.is_absolute() or not path.is_relative_to(frozen):
@@ -159,20 +173,190 @@ def _hash(files: dict[str, bytes]) -> str:
     return digest.hexdigest()
 
 
-def scan_task_phases(paths: list[str | Path]) -> list[TaskPhase]:
+def phase_input_sha256(phase_folder: str | Path) -> str | None:
+    """Compute the frozen input_sha256 for a committed phase folder (ignores grade.json and eval/)."""
+    folder = Path(phase_folder).resolve()
+    root = folder.parent
+    if not (root / "lifecycle.json").is_file():
+        return None
+    try:
+        header, chains = _committed(root)
+        chain = next((c for c in chains if folder.name in c), None)
+        if chain is None:
+            return None
+        prior = tuple(chain[: chain.index(folder.name)])
+        tp = TaskPhase(header["id"], folder.name, folder, prior)
+        return _hash(_files(tp, diagnostics=True))
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _validate_phase_files(folder: Path, lifecycle_id: str, previous: str | None) -> None:
+    """Fast structural check on task.json and state.json existence without decoding huge state blobs."""
+    task = _json(folder / "task.json")
+    if (task.get("task_id") != lifecycle_id or task.get("phase") != folder.name
+            or task.get("previous_phase") != previous):
+        raise ValueError(f"Phase identity or prior chain mismatch: {folder}")
+    best = task.get("best_task")
+    if not isinstance(best, dict):
+        raise ValueError(f"Missing selected best_task: {folder}")
+    reference = best.get("reference")
+    if not isinstance(reference, dict) or not isinstance(reference.get("trajectory"), list):
+        raise ValueError(f"Missing reference trajectory: {folder}")
+    if not (folder / "state.json").is_file() or (folder / "state.json").stat().st_size < 2:
+        raise ValueError(f"Missing initial/reference final state: {folder}")
+
+
+def _core_fingerprint(phase: TaskPhase) -> str:
+    """Hash canonical core inputs (ignoring optional judge_config/current_turn or construction trimming)."""
+    root = phase.folder.parent
+    header = _json(root / "lifecycle.json")
+    sources = _sources(root, header)
+    # Copy equivalence is not an admission/cache identity: only known export metadata may differ.
+    core_header = {key: value for key, value in header.items() if key not in {"judge_config", "current_turn"}}
+    files = {"lifecycle.json": sha256_json(core_header).encode("utf-8")}
+    files.update({f"envs/{env}.py": source for env, source in sources.items()})
+    for name in (*phase.prior_phases, phase.phase):
+        folder = root / name
+        for filename in _HISTORY_REQUIRED:
+            files[f"{name}/{filename}"] = (folder / filename).read_bytes()
+    return _hash(files)
+
+
+def _optional_copy_fingerprints(phase: TaskPhase) -> dict[str, object]:
+    """Compare present grading inputs while allowing copies to omit diagnostics or rewards."""
+    fingerprints: dict[str, object] = {}
+    reward = phase.folder / "reward.py"
+    if reward.is_file():
+        fingerprints["reward.py"] = hashlib.sha256(reward.read_bytes()).hexdigest()
+    for name in (*phase.prior_phases, phase.phase):
+        diagnostics = phase.folder.parent / name / "construction.json"
+        if diagnostics.is_file():
+            construction = _json(diagnostics).get("construction")
+            if isinstance(construction, dict) and construction:
+                fingerprints[f"{name}/construction.json"] = {
+                    k: sha256_json(v) for k, v in construction.items()
+                }
+            elif construction:
+                fingerprints[f"{name}/construction.json"] = sha256_json(construction)
+    return fingerprints
+
+
+def _merge_optional_artifact(
+    known_optional: dict[str, object],
+    name: str,
+    digest: object,
+    key: tuple[str, str],
+) -> None:
+    if name not in known_optional:
+        known_optional[name] = digest
+        return
+    prev = known_optional[name]
+    if prev == digest:
+        return
+    if name.endswith("/construction.json") and isinstance(prev, dict) and isinstance(digest, dict):
+        is_sub = all(prev.get(k) == h for k, h in digest.items())
+        is_sup = all(digest.get(k) == h for k, h in prev.items())
+        if is_sub or is_sup:
+            if is_sup:
+                known_optional[name] = digest
+            return
+    raise ValueError(f"Conflicting {name} artifacts for {key[0]}/{key[1]}")
+
+
+def _candidate_rank(item: TaskPhase) -> tuple:
+    root = item.folder.parent
+    has_reward = (item.folder / "reward.py").is_file()
+    trustworthy = False
+    if has_reward:
+        try:
+            trustworthy = (_json(item.folder / "task.json").get("best_task") or {}).get("grade_trustworthy") is True
+        except (OSError, ValueError):
+            pass
+    synth_copy = any(part.endswith("_grade_inputs") for part in root.parts)
+    const_bytes = sum(
+        (root / name / "construction.json").stat().st_size
+        for name in (item.phase, *item.prior_phases)
+        if (root / name / "construction.json").is_file()
+    )
+    full = tuple(
+        (root / name / "construction.json").is_file()
+        for name in (item.phase, *item.prior_phases)
+    )
+    construction_keys = sum(
+        len(_json(root / name / "construction.json").get("construction") or {})
+        for name in (item.phase, *item.prior_phases)
+        if (root / name / "construction.json").is_file()
+    )
+    return (int(synth_copy), -int(has_reward and trustworthy), -int(has_reward),
+            tuple(not present for present in full), -construction_keys, -const_bytes, str(item.folder))
+
+
+def scan_task_phases(
+    paths: list[str | Path],
+    *,
+    rejected_bundles: list[RejectedBundle] | None = None,
+) -> list[TaskPhase]:
     """Scan roots/batches/cohorts or a committed phase, adding its ancestors.
 
-    Conflicting copies fail explicitly; diagnostics are optional, and equivalent
-    copies with construction evidence win over minimal copies independent of order.
-    Only two container levels are inspected, never a recursive repository walk.
+    Conflicting copies fail explicitly: present rewards and selected construction
+    evidence must agree. Minimal copies may omit these inputs; fuller copies win.
+    Up to three container levels are inspected (e.g. ToolAgent-data/tasks/<cohort>/<task>).
+    Malformed legacy bundles discovered under container directories are rejected and
+    recorded in ``rejected_bundles`` when supplied; direct malformed targets raise.
     """
     if not paths:
         raise ValueError("At least one task input is required")
     candidates = []
     multi_root = len(paths) > 1
 
-    def lifecycle(root: Path, selected_phase: str | None = None) -> None:
-        header, chains = _committed(root)
+    def reject_discovered(bundle_path: Path, exc: Exception) -> None:
+        if rejected_bundles is not None:
+            lid = None
+            try:
+                raw_id = json.loads((bundle_path / "lifecycle.json").read_bytes()).get("id")
+                if isinstance(raw_id, str) and raw_id:
+                    lid = raw_id
+            except Exception:
+                pass
+            rejected_bundles.append(RejectedBundle(bundle_path.resolve(), f"{type(exc).__name__}: {exc}", lifecycle_id=lid))
+
+    def validate_discovered_bundle(bundle: Path) -> tuple[dict, list[list[str]]] | None:
+        try:
+            header, chains = _committed(bundle)
+            if not any(chains):
+                return None
+            bindings = header.get("environment_bindings")
+            if not isinstance(bindings, dict) or not bindings:
+                raise ValueError("Missing frozen environment_bindings")
+            frozen = (bundle / "envs").resolve()
+            for env, binding in bindings.items():
+                _component(env, "environment name")
+                if not isinstance(binding, dict) or not isinstance(binding.get("path"), str):
+                    raise ValueError(f"Invalid environment binding: {env}")
+                rel = Path(binding["path"])
+                resolved_env = (bundle / rel).resolve()
+                if rel.is_absolute() or not resolved_env.is_relative_to(frozen) or not resolved_env.is_file():
+                    raise ValueError(f"Missing or escaping frozen snapshot: {env}")
+                expected = binding.get("sha256")
+                if not isinstance(expected, str) or len(expected) != 64:
+                    raise ValueError(f"Missing frozen snapshot checksum: {env}")
+            for chain in chains:
+                for idx, name in enumerate(chain):
+                    pdir = (bundle / name).resolve()
+                    if pdir.parent != bundle.resolve():
+                        raise ValueError(f"Escaping committed phase: {bundle / name}")
+                    for req in _HISTORY_REQUIRED:
+                        if not (pdir / req).is_file():
+                            raise FileNotFoundError(f"Missing {name}/{req}")
+                    _validate_phase_files(pdir, header["id"], chain[idx - 1] if idx else None)
+            return header, chains
+        except (OSError, ValueError, KeyError) as exc:
+            reject_discovered(bundle, exc)
+            return None
+
+    def lifecycle(root: Path, selected_phase: str | None = None, *, validated: tuple[dict, list[list[str]]] | None = None) -> None:
+        header, chains = validated if validated is not None else _committed(root)
         found = False
         for chain in chains:
             if selected_phase is not None and selected_phase not in chain:
@@ -192,7 +376,10 @@ def scan_task_phases(paths: list[str | Path]) -> list[TaskPhase]:
         if (path / "lifecycle.json").is_file():
             if not direct and _live_writer(path):
                 return
-            lifecycle(path)
+            if direct:
+                lifecycle(path)
+            elif (validated := validate_discovered_bundle(path)) is not None:
+                lifecycle(path, validated=validated)
             return
         if depth == 0:
             return
@@ -202,9 +389,8 @@ def scan_task_phases(paths: list[str | Path]) -> list[TaskPhase]:
             if (child / "lifecycle.json").is_file():
                 if _live_writer(child):
                     continue
-                _, chains = _committed(child)
-                if any(chains):
-                    lifecycle(child.resolve())
+                if (validated := validate_discovered_bundle(child.resolve())) is not None:
+                    lifecycle(child.resolve(), validated=validated)
             else:
                 container(child, depth - 1)
 
@@ -218,53 +404,54 @@ def scan_task_phases(paths: list[str | Path]) -> list[TaskPhase]:
         was_file = raw_path.is_file()
         path = raw_path
         if was_file:
-            if path.name == "lifecycle.json":
-                path = path.parent
-            elif path.name == "task.json":
-                path = path.parent
-            else:
+            if path.name not in {"lifecycle.json", "task.json"}:
                 raise ValueError(f"Not a lifecycle.json or task.json: {path}")
+            path = path.parent
         if not path.is_dir():
             raise ValueError(f"Not a task directory: {path}")
-        is_direct_target = (
-            was_file
-            or (path / "lifecycle.json").is_file()
-            or (re.fullmatch(r"phase_\d+", path.name) is not None and (path.parent / "lifecycle.json").is_file())
-        )
+        is_phase = re.fullmatch(r"phase_\d+", path.name) is not None and (path.parent / "lifecycle.json").is_file()
+        is_direct_target = was_file or (path / "lifecycle.json").is_file() or is_phase
         before = len(candidates)
-        if re.fullmatch(r"phase_\d+", path.name) and (path.parent / "lifecycle.json").is_file():
+        if is_phase:
             lifecycle(path.parent, path.name)
         else:
-            container(path, 2, direct=is_direct_target)
+            container(path, 3, direct=is_direct_target)
         if len(candidates) == before and (is_direct_target or not multi_root):
             raise ValueError(f"No committed task phases: {path}")
     if not candidates:
         raise ValueError(f"No committed task phases: {first_resolved}")
 
-    unique = {}
-    fingerprints = {}
+    unique: dict[tuple[str, str], TaskPhase] = {}
+    fingerprints: dict[tuple[str, str], str] = {}
+    optional_fingerprints: dict[tuple[str, str], dict[str, object]] = {}
+    mirrors_by_key: dict[tuple[str, str], set[Path]] = {}
     for phase in candidates:
         key = (phase.lifecycle_id, phase.phase)
+        mirrors_by_key.setdefault(key, set()).add(phase.folder)
         if key in unique:
             old = unique[key]
             if old.prior_phases != phase.prior_phases:
                 raise ValueError(f"Conflicting prior chain for {key[0]}/{key[1]}")
             if old.folder != phase.folder:
                 if key not in fingerprints:
-                    fingerprints[key] = _hash(_files(old, diagnostics=False, require_reward=False))
-                if fingerprints[key] != _hash(_files(phase, diagnostics=False, require_reward=False)):
+                    fingerprints[key] = _core_fingerprint(old)
+                if fingerprints[key] != _core_fingerprint(phase):
                     raise ValueError(f"Conflicting core artifacts for {key[0]}/{key[1]}")
-            # Prefer runnable reward and fuller prior chain so a later packet retains its evidence.
-            def rank(item: TaskPhase) -> tuple:
-                has_reward = (item.folder / "reward.py").is_file()
-                full = tuple((item.folder.parent / name / "construction.json").is_file()
-                             for name in (item.phase, *item.prior_phases))
-                return ((has_reward, *full), str(item.folder))
-            preferred = min((old, phase), key=lambda item: (tuple(not x for x in rank(item)[0]), rank(item)[1]))
-            unique[key] = replace(preferred, selected=old.selected or phase.selected)
+                known_optional = optional_fingerprints.setdefault(key, {})
+                for copy in (old, phase):
+                    for name, digest in _optional_copy_fingerprints(copy).items():
+                        _merge_optional_artifact(known_optional, name, digest, key)
+            unique[key] = replace(min((old, phase), key=_candidate_rank), selected=old.selected or phase.selected)
         else:
             unique[key] = phase
-    return sorted(unique.values(), key=lambda item: (item.lifecycle_id, len(item.prior_phases), item.phase))
+    result = [
+        replace(
+            phase,
+            mirror_folders=tuple(sorted((mirrors_by_key[key] - {phase.folder}), key=str)),
+        )
+        for key, phase in unique.items()
+    ]
+    return sorted(result, key=lambda item: (item.lifecycle_id, len(item.prior_phases), item.phase))
 
 
 def _collect_scalar_tokens(value, out: set[str]) -> None:
@@ -738,6 +925,8 @@ def build_judge_packet(phase: TaskPhase, *, quarantine_path: str | Path | None =
     if quarantine_exclusion is not None:
         precheck["quarantine"] = quarantine_exclusion
 
+    if rl_export_blocker is not None:
+        precheck["export_blocker"] = rl_export_blocker
     state_changes = diff_dict(initial, final)
     relevant_tokens = _relevant_tokens(request_text, non_reply_calls, state_changes)
 

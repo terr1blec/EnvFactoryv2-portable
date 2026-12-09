@@ -1,6 +1,6 @@
 """Task-quality filtering, independent of task generation and solver evaluation."""
 
-TASK_GRADE_VERSION = 4
+TASK_GRADE_VERSION = 5
 
 
 async def grade_paths(paths, **kwargs):

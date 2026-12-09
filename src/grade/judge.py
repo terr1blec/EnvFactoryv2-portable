@@ -101,12 +101,15 @@ exclude the task—it labels shallow/`sft_only` tasks). Inspect `request`, `publ
   discovering target entities/joins/preconditions via read tools before updating state, OR mapping
   an unstructured domain brief across multiple distinct tools (`>= 3` distinct operations or
   multi-stage state-machine transitions with domain/schema/ordering rules) without literal API
-  function names dictated in the prompt.
-- Low (`status="failed", tier="low"`): Shallow clerical chore or API-dictated recipe (`sft_only`)—
-  a trivial 1-2 call single-record lookup/edit/verbatim JSON pass-through with no state-machine or
-  rule coordination, OR a prompt where `literal_tool_mentions` / explicit step-by-step API instructions
-  ('first call tool_x(...), then call tool_y(...)') or `lever_leaks` hand over the exact tool sequence
-  and decision with negligible reasoning. For `low`, include a concise finding such as
+  function names dictated in the prompt. Multi-tool cross-environment reconciliation, handoff, or
+  close-out workflows without literal API dictation belong in `medium` (or `high`) even when the
+  target entities are uniquely resolvable—do not downgrade them to `low` out of hindsight from
+  reading `reference_trace`.
+- Low (`status="failed", tier="low"`): Strictly shallow clerical chore or API-dictated recipe (`sft_only`)—
+  either a trivial 1-2 call single-record lookup/edit/verbatim JSON pass-through with no multi-tool
+  or multi-environment state coordination, OR a prompt where `literal_tool_mentions` / explicit
+  step-by-step API instructions ('first call tool_x(...), then call tool_y(...)') or `lever_leaks`
+  hand over the exact tool sequence and decision. For `low`, include a concise finding such as
   `{"code": "routine_or_dictated", "scope": "request", "evidence": "..."}`. If public evidence is
   genuinely missing, mark `unassessed` with `tier: null`.""",
 }
@@ -146,8 +149,10 @@ A failed correctness rubric (`solvability`, `task_authenticity`, `grader_precisi
 must give a concrete material defect on THIS state: quote the public clause; identify supported
 calls, their resulting fields, and the effective accepting/rejecting predicate. When no such defect
 exists and the relevant code/state are visible, return `passed` (not `unassessed`).
-`rl_challenge` is calibrated independently of defects: use `failed` + `tier: "low"` freely whenever
-the task is routine, clerical, or step-by-step dictated in the prompt.
+`rl_challenge` is calibrated independently of defects: use `failed` + `tier: "low"` only for
+shallow 1-2 call single-record chores or prompts that dictate literal tool calls/step-by-step
+API recipes; non-dictated workflows coordinating `>= 3` distinct tools belong in `medium` or `high`
+(downstream solver evaluation measures model-specific pass rates).
 
 Return exactly one JSON object, no prose:
 {"rubrics": [{"id": "requested rubric ID", "status": "passed|failed|unassessed",
@@ -169,8 +174,11 @@ EVIDENCE_PROMPT = """Resolve previously UNASSESSED rubric IDs using the unabridg
 full reference trajectory, and frozen environment source code now supplied in `evidence`.
 Return JSON for the requested rubric IDs only, using the exact same rubric rules and JSON schema:
 {"rubrics": [{"id": "requested rubric ID", "status": "passed|failed|unassessed",
-"reason": "nonempty evidence-based explanation", "findings": [...]}]}
-Only `rl_challenge` (if requested) includes `tier` (`high`/`medium` iff `passed`, `low` iff `failed`, `null` iff `unassessed`).
+"reason": "nonempty evidence-based explanation", "findings": []}]}
+Passed and unassessed rows MUST have empty findings (`"findings": []`); failed rows must include at least one
+concrete finding `{"code": "...", "scope": "...", "evidence": "..."}`.
+Only `rl_challenge` (if requested) includes `tier` (`high`/`medium` iff `passed`, `low` iff `failed`, `null` iff `unassessed`);
+omit `tier` on all other rubrics.
 Prefer `passed` when the unabridged state and environment code show no material defect; return `failed`
 only with a concrete legal fixed-state counterexample; return `unassessed` only if an artifact is still genuinely missing.
 Rubric instructions:
@@ -208,8 +216,10 @@ commitment, skipped explicit user-preview chronology, or an explicit applicabili
 the public source when the case actually meets that exclusion.
 For solvability/authenticity, confirm only a concrete contradiction, unavailable material operation,
 unrecoverable public target, or reference violation/downgrade of the actual user request. Domain style and
-private construction preferences are not defects. If legality/materiality/acceptance cannot be
-established, use unassessed and keep the task for review. Keep reasoning concise; return JSON.
+private construction preferences are not defects. When unabridged `initial_state`, `environment_sources`,
+and `reward_source` are present and a candidate finding fails to establish a legally reachable material
+counterexample on this fixed state, return `passed` (dismissing the unsupported finding) with empty `findings: []`;
+use `unassessed` ONLY when a decisive artifact is genuinely absent from `evidence`. Keep reasoning concise; return JSON.
 
 Return exactly one JSON object, no prose:
 {"rubrics": [{"id": "requested rubric ID", "status": "passed|failed|unassessed",
@@ -218,7 +228,7 @@ Return exactly one JSON object, no prose:
 "evidence": "quoted public obligation, legal fixed-state counterexample and effective predicate"}]}]}
 The outer key is rubrics; its value is a list. Status values are lowercase.
 Return one row per requested ID, no duplicates/unknown IDs and no tier field.
-Passed rows have empty findings; failed rows need at least one confirmed material finding.
+Passed and unassessed rows MUST have empty findings (`"findings": []`); failed rows need at least one confirmed material finding.
 """
 
 
@@ -341,8 +351,8 @@ def parse_task_grade(value: str | dict, requested: list[str] | None = None) -> d
             problem = "Each finding requires nonempty code, scope and evidence"
         elif status == "failed" and not findings:
             problem = "Failed verdict requires evidence findings"
-        elif status == "passed" and findings:
-            problem = "Passed verdict must have empty findings"
+        elif status in {"passed", "unassessed"} and findings:
+            problem = "Passed and unassessed verdicts must have empty findings"
         elif key == "rl_challenge":
             tier = row.get("tier")
             if "tier" not in row or (status == "unassessed" and tier is not None):
@@ -407,7 +417,100 @@ def _full_packet_from_validation(primary: dict, validation: dict) -> dict:
     full_packet["initial_state"] = validation.get("initial_state", primary.get("initial_state"))
     full_packet["environment_sources"] = validation.get("environment_sources", {})
     full_packet["reference_trace"] = validation.get("reference_trajectory", primary.get("reference_trace"))
+    if all(key in validation for key in ("initial_state", "reference_trajectory", "environment_sources")):
+        full_packet["evidence_note"] = (
+            "Unabridged validation packet: initial_state, reference_trace and environment_sources "
+            "are complete and unsampled. Requests, arguments, grader source and state_changes are "
+            "unabridged; construction_evidence may remain summarized."
+        )
     return full_packet
+
+
+def _extract_response(response, usage: dict) -> tuple[str, object, object, str | None]:
+    provider_usage = _field(response, "usage")
+    for key in usage:
+        count = _field(provider_usage, key, 0)
+        if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
+            usage[key] += count
+    choices = _field(response, "choices", []) or []
+    choice = choices[0] if choices else None
+    message = _field(choice, "message")
+    content = _field(message, "content")
+    raw = content if isinstance(content, str) else ""
+    refusal = _field(message, "refusal")
+    finish = _field(choice, "finish_reason")
+    issue = None
+    if refusal or finish != "stop" or not raw.strip():
+        issue = (
+            f"Provider refusal: {refusal}" if refusal else
+            f"Provider finish_reason={finish}" if finish != "stop" else
+            "Provider returned empty content"
+        )
+    return raw, refusal, finish, issue
+
+
+async def _followup_rubric_pass(
+    client,
+    *,
+    system_prompt: str,
+    user_content: str,
+    requested_ids: list[str],
+    options: dict,
+    transport_retries: int,
+    usage: dict,
+) -> tuple[dict[str, dict], dict[str, str], list[str], str | None]:
+    """Run a secondary rubric pass (escalation or confirmation) with partial retention and 1 format repair."""
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_content},
+    ]
+    accepted: dict[str, dict] = {}
+    pass_errors: dict[str, str] = {}
+    raw_list: list[str] = []
+    provider_issue: str | None = None
+    remaining = list(requested_ids)
+
+    for attempt in range(2):
+        response = await _call_chat(
+            client,
+            messages=messages,
+            options=options,
+            transport_retries=transport_retries if attempt == 0 else 0,
+        )
+        raw, _refusal, _finish, issue = _extract_response(response, usage)
+        raw_list.append(raw)
+        if issue:
+            provider_issue = issue
+            break
+        parsed = parse_task_grade(raw, requested=remaining)
+        for row in parsed["rubrics"]:
+            accepted[row["id"]] = row
+            pass_errors.pop(row["id"], None)
+        for err_key, err_val in parsed["errors"].items():
+            if err_key not in accepted:
+                pass_errors[err_key] = err_val
+        remaining = [key for key in requested_ids if key not in accepted]
+        if not remaining:
+            pass_errors.pop("__format__", None)
+            break
+        if attempt == 1:
+            break
+        messages = messages + [
+            {"role": "assistant", "content": raw},
+            {"role": "user", "content": json.dumps({
+                "type": "FORMAT",
+                "requested": remaining,
+                "errors": {key: pass_errors.get(key, pass_errors.get("__format__", "Invalid row format"))
+                           for key in remaining},
+                "accepted_rubrics": list(accepted.values()),
+                "instruction": (
+                    "Repair only the requested rubric rows using the supplied evidence. "
+                    "Remember: passed and unassessed rows MUST have empty findings (\"findings\": []), "
+                    "and only rl_challenge may include tier. Do not repeat accepted rows."
+                ),
+            }, ensure_ascii=False)},
+        ]
+    return accepted, pass_errors, raw_list, provider_issue
 
 
 async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str | None = None,
@@ -444,24 +547,12 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
             for key in requested:
                 errors[key] = f"{errors.get(key, 'Missing rubric row')}; format retry failed: {type(exc).__name__}: {exc}"
             break
-        provider_usage = _field(response, "usage")
-        for key in usage:
-            count = _field(provider_usage, key, 0)
-            if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-                usage[key] += count
-        choices = _field(response, "choices", []) or []
-        choice = choices[0] if choices else None
-        message = _field(choice, "message")
-        content = _field(message, "content")
-        raw = content if isinstance(content, str) else ""
+        raw, refusal, finish, issue = _extract_response(response, usage)
         raw_responses.append(raw)
-        refusal = _field(message, "refusal")
-        finish = _field(choice, "finish_reason")
-        if refusal or finish != "stop" or not raw.strip():
-            detail = (f"Provider refusal: {refusal}" if refusal else
-                      f"Provider finish_reason={finish}" if finish != "stop" else
-                      "Provider returned empty content")
-            provider_errors[f"__provider_{attempt + 1}__"] = detail
+        if issue:
+            provider_errors[f"__provider_{attempt + 1}__"] = issue
+        if refusal or finish != "stop":
+            break
         parsed = parse_task_grade(raw, requested=requested)
         if semantic_profile is None and parsed.get("semantic_profile"):
             semantic_profile = parsed["semantic_profile"]
@@ -470,7 +561,7 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
             errors.pop(row["id"], None)
         errors.update(parsed["errors"])
         requested = [key for key in RUBRICS if key not in accepted]
-        if attempt == 1 or not requested or refusal or finish != "stop":
+        if attempt == 1 or not requested:
             break
         messages = messages + [{"role": "assistant", "content": raw},
                                {"role": "user", "content": json.dumps({
@@ -498,35 +589,25 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
         exp_content = json.dumps({"requested": unassessed_ids, "evidence": full_packet}, ensure_ascii=False)
         if len(exp_content) + len(EVIDENCE_PROMPT) <= max_input_chars:
             try:
-                exp_response = await _call_chat(
+                exp_accepted, exp_errors, exp_raws, exp_provider_issue = await _followup_rubric_pass(
                     client,
-                    messages=[
-                        {"role": "system", "content": EVIDENCE_PROMPT},
-                        {"role": "user", "content": exp_content},
-                    ],
+                    system_prompt=EVIDENCE_PROMPT,
+                    user_content=exp_content,
+                    requested_ids=unassessed_ids,
                     options=options,
                     transport_retries=transport_retries,
+                    usage=usage,
                 )
-                provider_usage = _field(exp_response, "usage")
-                for key in usage:
-                    count = _field(provider_usage, key, 0)
-                    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-                        usage[key] += count
-                choices = _field(exp_response, "choices", []) or []
-                choice = choices[0] if choices else None
-                message = _field(choice, "message")
-                exp_raw = _field(message, "content")
-                exp_raw = exp_raw if isinstance(exp_raw, str) else ""
-                raw_responses.append(exp_raw)
-                if not _field(message, "refusal") and _field(choice, "finish_reason") == "stop":
-                    exp_parsed = parse_task_grade(exp_raw, requested=unassessed_ids)
-                    if not exp_parsed["errors"]:
-                        resolved_by_id = {item["id"]: item for item in exp_parsed["rubrics"]}
-                        rows = [resolved_by_id.get(row["id"], row) for row in rows]
-                    else:
-                        errors["__evidence_format__"] = "; ".join(f"{k}: {v}" for k, v in exp_parsed["errors"].items())
+                raw_responses.extend(exp_raws)
+                if exp_provider_issue:
+                    errors["__evidence_provider__"] = f"Full-evidence expansion incomplete: {exp_provider_issue}"
                 else:
-                    errors["__evidence_provider__"] = "Full-evidence expansion was refused or interrupted"
+                    if exp_accepted:
+                        rows = [exp_accepted.get(row["id"], row) for row in rows]
+                    if exp_errors:
+                        errors["__evidence_format__"] = "; ".join(
+                            f"{k}: {v}" for k, v in exp_errors.items()
+                        )
             except Exception as exc:
                 errors["__evidence_transport__"] = f"{type(exc).__name__}: {exc}"
 
@@ -535,8 +616,9 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
     if semantic_profile is not None:
         result["semantic_profile"] = semantic_profile
 
+    blocking_errors = {k: v for k, v in errors.items() if k != "__evidence_format__"}
     candidates = [row for row in rows if row["status"] == "failed" and row["id"] != "rl_challenge"]
-    if candidates and not errors:
+    if candidates and not blocking_errors:
         requested = [row["id"] for row in candidates]
         confirm_packet = _full_packet_from_validation(primary, validation or {})
         content = json.dumps({"requested": requested, "candidate_findings": candidates,
@@ -546,29 +628,22 @@ async def judge_task(client, packet: dict, *, model: str, reasoning_effort: str 
             confirmation["errors"]["__budget__"] = "Confirmation evidence exceeds the input budget"
         else:
             try:
-                response = await _call_chat(
+                conf_accepted, conf_errors, conf_raws, conf_provider_issue = await _followup_rubric_pass(
                     client,
-                    messages=[
-                        {"role": "system", "content": CONFIRM_PROMPT},
-                        {"role": "user", "content": content},
-                    ],
+                    system_prompt=CONFIRM_PROMPT,
+                    user_content=content,
+                    requested_ids=requested,
                     options=options,
                     transport_retries=transport_retries,
+                    usage=usage,
                 )
-                provider_usage = _field(response, "usage")
-                for key in usage:
-                    count = _field(provider_usage, key, 0)
-                    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-                        usage[key] += count
-                choices = _field(response, "choices", []) or []
-                choice = choices[0] if choices else None
-                message = _field(choice, "message")
-                raw = _field(message, "content")
-                raw = raw if isinstance(raw, str) else ""
-                confirmation["raw_responses"] = [raw]
-                confirmation.update(parse_task_grade(raw, requested=requested))
-                if _field(message, "refusal") or _field(choice, "finish_reason") != "stop":
-                    confirmation["errors"]["__provider__"] = "Confirmation response was refused or interrupted"
+                confirmation["raw_responses"] = conf_raws
+                confirmation["rubrics"] = [conf_accepted[key] for key in requested if key in conf_accepted]
+                confirmation["errors"] = conf_errors
+                if conf_provider_issue:
+                    confirmation["errors"]["__provider__"] = (
+                        f"Confirmation response was refused or interrupted: {conf_provider_issue}"
+                    )
             except Exception as exc:
                 confirmation["errors"]["__transport__"] = f"{type(exc).__name__}: {exc}"
         result["confirmation"] = confirmation

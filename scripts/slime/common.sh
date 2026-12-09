@@ -48,7 +48,7 @@ done
 [ -f "$SLIME_DIR/scripts/models/qwen3.5-${MODEL_SIZE}.sh" ] || die "Missing Slime model definition for $MODEL_SIZE."
 [ -d "$MODEL_PATH" ] || die "HF checkpoint not found at $MODEL_PATH."
 [ -d "$REF_LOAD" ] || die "Megatron reference checkpoint not found at $REF_LOAD; see scripts/slime/convert_ckpt.sh."
-[ -f "$train_files" ] || die "Training dataset not found at $train_files; run scripts/process_data.sh first."
+[ -f "$train_files" ] || die "Training dataset not found at $train_files; run scripts/data/process_data.sh first."
 [ -f "$custom_config" ] || die "Custom config not found at $custom_config."
 TOOLAGENT_ROOT=${TOOLAGENT_ROOT:-$(dirname "$train_files")}
 case "$TOOLAGENT_ROOT" in /*) ;; *) TOOLAGENT_ROOT="$PROJECT_DIR/$TOOLAGENT_ROOT" ;; esac
@@ -190,18 +190,82 @@ print("SLIME_PREFLIGHT " + json.dumps(values))
         return
     fi
 
+    local ray_dashboard_port=${TOOLAGENT_RAY_DASHBOARD_PORT:-8265}
     local head_args=() job_args=()
     if [ -n "${TOOLAGENT_RAY_AGENT_PORT:-}" ]; then
-        head_args=(--dashboard-agent-listen-port "$TOOLAGENT_RAY_AGENT_PORT")
+        head_args+=(--dashboard-agent-listen-port "$TOOLAGENT_RAY_AGENT_PORT")
+    fi
+    if [ -n "${TOOLAGENT_RAY_GCS_PORT:-}" ]; then
+        head_args+=(--port "$TOOLAGENT_RAY_GCS_PORT")
+    fi
+    if [ -n "${TOOLAGENT_RAY_CLIENT_PORT:-}" ]; then
+        head_args+=(--ray-client-server-port "$TOOLAGENT_RAY_CLIENT_PORT")
+    fi
+    if [ -n "${TOOLAGENT_RAY_TEMP_DIR:-}" ]; then
+        head_args+=(--temp-dir "$TOOLAGENT_RAY_TEMP_DIR")
     fi
     if [ -n "${TOOLAGENT_RAY_SUBMISSION_ID:-}" ]; then
         job_args=(--submission-id "$TOOLAGENT_RAY_SUBMISSION_ID")
     fi
     "$PYTHON_BIN" -m ray.scripts.scripts start --head \
         --node-ip-address "$MASTER_ADDR" --num-gpus "$NGPUS_PER_NODE" \
-        --disable-usage-stats --dashboard-host=0.0.0.0 --dashboard-port=8265 \
+        --disable-usage-stats --dashboard-host=0.0.0.0 --dashboard-port="$ray_dashboard_port" \
         ${head_args[@]+"${head_args[@]}"}
-    "$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:8265" \
+    if [ -n "${TOOLAGENT_RAY_GCS_PORT:-}" ]; then
+        "$PYTHON_BIN" - "$MASTER_ADDR" "$TOOLAGENT_RAY_GCS_PORT" \
+            "${TOOLAGENT_RAY_AGENT_WAIT_TIMEOUT:-120}" "${TOOLAGENT_RAY_TEMP_DIR:-}" <<'PY'
+import json
+import sys
+import time
+from pathlib import Path
+
+from ray._private import ray_constants
+from ray._raylet import GcsClient
+from ray.dashboard.consts import DASHBOARD_AGENT_ADDR_NODE_ID_PREFIX
+
+host, port, timeout, private_temp = sys.argv[1:]
+timeout = int(timeout)
+if timeout <= 0:
+    raise ValueError("TOOLAGENT_RAY_AGENT_WAIT_TIMEOUT must be positive")
+address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+deadline = time.monotonic() + timeout
+waiting_for = "head node registration"
+try:
+    client = GcsClient(address=address)
+    while time.monotonic() < deadline:
+        rpc_timeout = max(0.001, min(5, deadline - time.monotonic()))
+        head = client.internal_kv_get(ray_constants.KV_HEAD_NODE_ID_KEY,
+                                     namespace=ray_constants.KV_NAMESPACE_JOB, timeout=rpc_timeout)
+        if head:
+            waiting_for = "head job-agent registration"
+            key = DASHBOARD_AGENT_ADDR_NODE_ID_PREFIX.encode() + head
+            info = client.internal_kv_get(key, namespace=ray_constants.KV_NAMESPACE_DASHBOARD,
+                                          timeout=max(0.001, min(5, deadline - time.monotonic())))
+            if info:
+                ip, http_port, grpc_port = json.loads(info)
+                print("RAY_JOB_AGENT_READY", json.dumps({"node_id": head.decode(), "ip": ip,
+                      "http_port": http_port, "grpc_port": grpc_port}), flush=True)
+                break
+        time.sleep(max(0, min(0.5, deadline - time.monotonic())))
+    else:
+        raise TimeoutError(f"Ray {waiting_for} did not complete within {timeout}s at {address}")
+except Exception:
+    if private_temp:
+        logs = Path(private_temp) / "session_latest" / "logs"
+        for name in ("dashboard_agent.log", "dashboard_agent.err", "dashboard.log", "raylet.err"):
+            path = logs / name
+            if path.is_file():
+                try:
+                    with path.open("rb") as stream:
+                        stream.seek(max(0, path.stat().st_size - (64 << 10)))
+                        print(f"RAY_STARTUP_DIAGNOSTIC {path}", flush=True)
+                        print(stream.read().decode(errors="replace"), flush=True)
+                except OSError as error:
+                    print(f"Cannot read {path}: {error}", file=sys.stderr)
+    raise
+PY
+    fi
+    "$PYTHON_BIN" -m ray.scripts.scripts job submit --address="http://127.0.0.1:${ray_dashboard_port}" \
         ${job_args[@]+"${job_args[@]}"} --runtime-env-json="$runtime_env_json" \
         -- "$PYTHON_BIN" "$SLIME_DIR/train.py" "${TRAIN_ARGS[@]}"
 }

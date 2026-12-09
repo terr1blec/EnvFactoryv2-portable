@@ -5,7 +5,7 @@ import json
 import pytest
 
 from src.grade.judge import RUBRICS
-from src.grade.report import _apply_history, _decision, _write_reports
+from src.grade.report import _apply_history, _decision, _write_reports, summarize_grade_records
 
 
 def _record(tmp_path, phase, *, failures=(), challenge="high", incomplete=False, digest=None, confirmed=True):
@@ -25,7 +25,7 @@ def _record(tmp_path, phase, *, failures=(), challenge="high", incomplete=False,
             "prior_phases": [f"phase_{index}" for index in range(phase)], "selected": True,
             "grade_fcn_sha256": digest or str(phase + 1) * 64, "rubrics": rubrics,
             "confirmation": confirmation, "self_decision": decision, "decision": dict(decision),
-            "usage": {}, "cached": False}
+            "precheck": {"passed": True}, "usage": {}, "cached": False}
 
 
 def test_prior_defect_is_review_metadata_not_automatic_child_exclusion(tmp_path):
@@ -41,6 +41,7 @@ def test_prior_defect_is_review_metadata_not_automatic_child_exclusion(tmp_path)
     parent.update(_record(tmp_path, 0))
     _apply_history([parent, child])
     assert child["decision"]["verdict"] == "retain"
+    assert child["decision"]["eval_grade_safe"] is True
 
 
 @pytest.mark.parametrize("failures,challenge", [(("grader_precision",), "high"),
@@ -50,6 +51,7 @@ def test_grader_or_difficulty_failure_does_not_taint_clean_history(tmp_path, fai
     child = _record(tmp_path, 1)
     _apply_history([parent, child])
     assert child["decision"]["verdict"] == "retain"
+    assert child["decision"]["eval_grade_safe"] is True
 
 
 @pytest.mark.parametrize("rubric", ["grader_precision", "grader_recall"])
@@ -58,6 +60,8 @@ def test_grader_only_review_does_not_taint_assessed_task_history(tmp_path, rubri
     child = _record(tmp_path, 1)
     _apply_history([parent, child])
     assert parent["decision"]["verdict"] == "retain_for_review"
+    assert parent["decision"]["eval_grade_safe"] is False
+    assert parent["decision"]["sft_reference_safe"] is True
     assert child["decision"]["verdict"] == "retain"
     assert child["history_review"] == []
 
@@ -240,4 +244,56 @@ def test_adjudication_supports_retain_verdict_dismissing_false_review(tmp_path):
         "owner": "none",
         "failed_rubrics": [],
     }
+
+
+def test_nontrivial_multi_tool_workflow_calibrates_low_challenge_and_sets_curation_flags(tmp_path):
+    signals = {"tool_call_count": 7, "unique_tool_count": 5, "active_env_count": 3,
+               "state_change_count": 4, "subgoal_count": 2, "constraint_count": 1,
+               "literal_tool_mentions": [], "procedural_step_markers": 0}
+    multi_tool_low = {**_record(tmp_path, 0, challenge="low"), "lifecycle_id": "L-multi-low", "static_signals": signals}
+    multi_tool_low["self_decision"] = _decision(multi_tool_low["rubrics"], {}, 2, static_signals=signals)
+    assert multi_tool_low["self_decision"]["rl_tier"] == "A"
+    assert multi_tool_low["self_decision"].get("rl_tier_calibrated") is True
+
+    dictated_signals = {**signals, "literal_tool_mentions": ["billing_settle_invoice"]}
+    dictated_low = {**_record(tmp_path, 0, challenge="low"), "lifecycle_id": "L-dictated-low",
+                    "static_signals": dictated_signals}
+    dictated_low["self_decision"] = _decision(dictated_low["rubrics"], {}, 2, static_signals=dictated_signals)
+    assert dictated_low["self_decision"]["rl_tier"] == "sft_only"
+
+    recall_only = {**_record(tmp_path, 0, failures=("grader_recall",), challenge="medium"), "lifecycle_id": "L-recall-only"}
+    bad_task = {**_record(tmp_path, 0, failures=("task_authenticity",), challenge="high"), "lifecycle_id": "L-bad-task"}
+
+    rows = [multi_tool_low, dictated_low, recall_only, bad_task]
+    _apply_history(rows)
+    summary = summarize_grade_records(rows)
+    assert (summary["eval_eligible"], summary["rl_eligible"], summary["sft_eligible"]) == (2, 1, 3)
+    assert (recall_only["decision"]["eval_grade_safe"], recall_only["decision"]["sft_reference_safe"]) == (False, True)
+    assert (bad_task["decision"]["eval_grade_safe"], bad_task["decision"]["sft_reference_safe"]) == (False, False)
+
+
+def test_difficulty_is_diagnostic_and_separates_rl_from_sft_eligibility(tmp_path):
+    easy = _record(tmp_path, 0, challenge="low")
+    medium = _record(tmp_path, 1, challenge="medium")
+    _apply_history([easy, medium])
+    summary = summarize_grade_records([easy, medium])
+    assert summary["retained"] == 2
+    assert summary["eval_eligible"] == 2
+    assert summary["rl_eligible"] == 1
+    assert summary["sft_eligible"] == 2
+    assert summary["excluded_low_quality"] == 0
+
+
+
+@pytest.mark.parametrize("digest", [None, "a" * 64])
+def test_invalid_inputs_are_marked_unsafe_for_eval_and_sft(tmp_path, digest):
+    record = _record(tmp_path, 0)
+    record["grade_fcn_sha256"] = digest
+    record["self_decision"].update(status="invalid", verdict="exclude_invalid_input", owner="input")
+    _apply_history([record])
+    summary = summarize_grade_records([record])
+    assert summary["invalid_inputs"] == 1
+    assert summary["excluded_low_quality"] == 0
+    assert record["decision"]["eval_grade_safe"] is False
+    assert record["decision"]["sft_reference_safe"] is False
 

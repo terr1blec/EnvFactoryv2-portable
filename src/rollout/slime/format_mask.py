@@ -9,10 +9,16 @@ from src.rollout.slime.repetition import canonical_json
 
 
 def _json_schema_with_nullable(schema):
-    """Translate advertised OpenAPI nullable without walking literal data."""
+    """Normalize validation-only nullable/type unions without walking literal data."""
     if not isinstance(schema, dict):
         return schema
     result = {key: value for key, value in schema.items() if key != "nullable"}
+    # Native Transformers can emit repeated primitive types for distinct list[T]
+    # union branches. They mean the same allowed types, but fail check_schema.
+    # Copy only schema nodes: advertised tools and enum/const/default stay intact.
+    kind = result.get("type")
+    if isinstance(kind, list) and all(isinstance(value, str) for value in kind):
+        result["type"] = list(dict.fromkeys(kind))
     for key in ("properties", "patternProperties", "$defs", "definitions", "dependentSchemas"):
         if isinstance(result.get(key), dict):
             result[key] = {name: _json_schema_with_nullable(value) for name, value in result[key].items()}

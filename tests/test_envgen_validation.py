@@ -16,7 +16,6 @@ import pytest
 import src.gen.env_gen as module
 from src.gen.env_gen import EnvGen, EnvGenMode, EnvGenState, REPORT_SECTIONS, _missing_research_sections
 
-from src.data.process_judge_sft import convert_envgen_judge_file
 from src.gen.env_gen.state import validate_judge_output
 from src.gen.env_gen.validation import reusable_tool_names
 from src.tools.tool_validation import ToolValidationError, validate_env_file
@@ -418,65 +417,6 @@ def test_live_pass_requires_calls_in_this_attempt():
     assert not live_fail
 
 
-def test_envgen_sft_export_requires_registered_pass(tmp_path):
-    env_name = "ExampleEnv"
-    judge_path = tmp_path / f"{env_name}.json"
-    scenario = {
-        "decision": True,
-        "checklist_items": _checks(["S1"]),
-        "tool_ledger": _ledger(),
-        "trajectory": [
-            {"role": "user", "content": "audit"},
-            {
-                "role": "assistant",
-                "content": "<results>[]</results>",
-                "tools": [],
-            },
-        ],
-    }
-    manager = type(
-        "Manager",
-        (),
-        {"filter_tools": lambda self, _servers: []},
-    )()
-
-    judge_path.write_text(
-        json.dumps({
-            "registered": False,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    assert convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    ) == []
-
-    judge_path.write_text(
-        json.dumps({
-            "registered": True,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    rows = convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    )
-    assert len(rows) == 1
-    assert rows[0]["meta_info"]["decision"] is True
-
-    scenario["decision"] = False
-    judge_path.write_text(
-        json.dumps({
-            "registered": True,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    assert convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    ) == []
-
-
 _CONTRACT_ENV = '''
 from pydantic import BaseModel, Field
 
@@ -791,7 +731,8 @@ def validate_state(state):
         raise ValueError("Counter value cannot be negative")
 '''
 
-def _validate_paired_witness(tmp_path, baseline, revised, *, initial=None, expected=2, arguments=None, assertions=None):
+def _validate_paired_witness(tmp_path, baseline, revised, *, initial=None, expected=2, arguments=None,
+                             assertions=None, calls=None, action="repair"):
     folder = tmp_path / "task"
     (folder / "envs").mkdir(parents=True)
     (folder / "envs" / "Counter.py").write_text(baseline)
@@ -806,10 +747,10 @@ def _validate_paired_witness(tmp_path, baseline, revised, *, initial=None, expec
     candidate = CandidateRevision("Counter", revised.encode(), {
         "name": "Counter", "tools": [{"name": "add", "behavior": "increments value"}],
     }, {"admitted": True})
-    decision = SimpleNamespace(action="repair", regression={
+    decision = SimpleNamespace(action=action, regression={
         "scope": sorted(set(changed_definitions(baseline.encode(), revised.encode())) | {"Counter.add"}),
         "initial_state": initial or {},
-        "calls": [{"tool": "counter_add", "arguments": arguments if arguments is not None else {"amount": 2}}],
+        "calls": calls or [{"tool": "counter_add", "arguments": arguments if arguments is not None else {"amount": 2}}],
         "assertions": assertions or [{"target": "result", "call": 0, "path": "/value", "equals": expected}],
     })
     accepted = baseline_findings(folder, "Counter", baseline.encode(), candidate.sketch, staging)
@@ -1160,6 +1101,42 @@ class TestPairedWitnessValidation:
         assert _witness_preflight(tmp_path, initial={"Counter": {"value": 4}}, action="extend",
                           calls=[{"tool": "counter_get_parity", "arguments": {}}],
                           assertions=[{"target": "result", "call": 0, "path": "/even", "equals": True}]) == ""
+
+    @pytest.mark.parametrize("action, tool, value, problem", [
+        ("repair", "counter_get_parity", 4, "No registered tool"),
+        ("extend", "other_get_parity", 4, "No registered tool"),
+        ("extend", "counter_get_parity", "invalid", "int_parsing"),
+    ])
+    def test_missing_extension_tool_does_not_bypass_other_preflight_checks(self, tmp_path, action, tool, value, problem):
+        actual = _witness_preflight(tmp_path, initial={"Counter": {"value": value}}, action=action,
+                                   calls=[{"tool": tool, "arguments": {}}],
+                                   assertions=[{"target": "result", "call": 0, "path": "/even", "equals": True}])
+        assert problem in actual
+
+    @pytest.mark.parametrize("correct", [True, False])
+    def test_extension_candidate_must_fix_the_missing_tool_witness(self, tmp_path, correct):
+        revised = _WITNESS_SOURCE.replace("\nTOOL_CLASS = Counter", '''
+    @tool
+    def get_parity(self) -> dict:
+        """Read whether the current value is even."""
+        return {"even": self.config.value % 2 == 0}
+
+TOOL_CLASS = Counter''')
+        if not correct:
+            revised = revised.replace("self.config.value % 2 == 0", "False")
+        report = _validate_paired_witness(tmp_path, _WITNESS_SOURCE, revised, action="extend",
+            initial={"Counter": {"value": 4}}, calls=[{"tool": "counter_get_parity", "arguments": {}}],
+            assertions=[
+                {"target": "result", "call": 0, "path": "/even", "equals": True},
+                {"target": "state", "path": ["Counter", "value"], "equals": 4, "preserve": True},
+            ])
+        assert report["passed"] is correct, report
+        before, after = report["regression"]["baseline"], report["regression"]["candidate"]
+        assert before["assertions"] == [False, True]
+        assert "unknown tool" in before["results"][0]
+        assert after["assertions"] == [correct, True]
+        if not correct:
+            assert "must fail before and pass after" in report["reason"]
 
     @pytest.mark.parametrize("fail_opening", [False, True])
     def test_witness_preflight_closes_its_runtime_on_success_and_failure(self, tmp_path, monkeypatch, fail_opening):

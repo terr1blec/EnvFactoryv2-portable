@@ -71,11 +71,11 @@ and final state only, never the final reply.
 
 ## Grade existing tasks
 
-Filter existing bundles without running a generation agent or solver:
+Filter existing bundles in-place without running a generation agent or solver:
 
 ```bash
-python -m src.grade tasks_usable \
-  --provider deepseek --max-output-tokens 32768 --output-dir outputs/grade/tasks
+python -m src.grade tasks \
+  --provider deepseek --max-output-tokens 32768
 ```
 
 The standalone package judges solvability, task authenticity, grader precision,
@@ -85,6 +85,10 @@ batches, or individual committed phases, including minimal bundles without
 
 `_cohorts/*` are optional task-batch views grouped by environment provenance and
 bundle type. They are not environment sources; pass task paths, not `envs_*` libraries.
+Copies of the same lifecycle phase may omit optional construction evidence, but
+conflicting reward sources or nonempty construction evidence are rejected instead
+of silently sharing a grade. Malformed bundles are reported separately without
+preventing valid siblings from being scanned.
 
 Each phase gets one JSON completion, with at most one repair of malformed rubric
 rows. Unassessed rubrics escalate once against unabridged `initial_state`,
@@ -96,7 +100,9 @@ counterexamples are dismissed or retained for review.
 `.env` provider settings are reused; `--model`, `--endpoint`, and `--api-key-env`
 override them. `--max-output-tokens` (default 16384) includes model reasoning tokens.
 Requests negotiate uncompressed responses to avoid gateway decompression failures.
-Truncation, refusal, missing evidence and API errors keep runnable tasks for review.
+Truncation, refusal, missing evidence and API errors keep runnable tasks for review,
+even when the interrupted response contains parseable rubric JSON; they cannot
+mark a reference safe for SFT.
 A retained-for-review task is not an assessed quality pass. Reasoning-model output
 budgets can be exhausted before any rubric JSON appears; many `finish_reason=length`
 reviews mean incomplete assessment. Raise a suitable model's budget or use a judge
@@ -108,14 +114,16 @@ partial-prefix crash safety without an API key, retaining mechanically valid inp
 without claiming assessed quality. Prechecks execute saved grader Python under the
 existing timeout, not a sandbox.
 
-Reports include per-phase `grade.json`, `retained_tasks.json`, `rl_training_tasks.json`,
-`excluded_tasks.json`, `summary.json`, and `source_exclusions.json`. `rl_training_tasks.json`
-selects clean `passed` tasks with `rl_tier` in `{"S", "A"}` (filtering out `sft_only`,
-`review`, export-blocked `disputed`/stale-receipt phases, near-duplicate queries within an
-environment group, and over-concentrated `(env_group, workflow, task_family)` templates above
-`--max-per-template`). Complete judgments are reused when their inputs, rubric prompts and
-model settings match; `--force` rejudges all phases and `--retry-review` rejudges only
-phases whose saved `self_decision` is `review`.
+Each graded phase receives an in-place `tasks/<id>/<phase>/grade.json` recording its
+frozen `input_sha256`, `grade_fcn_sha256`, static signals, rubric verdicts, and
+`decision` (`status`, `rl_tier`, `eval_grade_safe`, `sft_reference_safe`); `--summary-path`
+optionally writes an aggregate `summary.json`. Non-dictated multi-tool workflows
+(`>= 3` unique tools, `>= 4` calls) calibrate hindsight `low` labels to `rl_tier="A"`
+so genuine operational tasks are not discarded before empirical solver evaluation.
+Complete judgments are reused when their inputs, rubric prompts and model settings
+match (`grade.json` and `eval/` are ignored when hashing phase inputs); `--force`
+rejudges all phases and `--retry-review` rejudges only phases whose saved
+`self_decision` is `review`.
 Missing current runnable artifacts or failed runtime prechecks are separately
 classified as invalid inputs, not proven low-quality tasks. A missing prior reward
 (including draft-only `reward_draft.py` ancestors) does not block or taint the current task.
@@ -124,7 +132,16 @@ automatically excluding them.
 Grader-only review does not flag descendants when solvability and reference
 authenticity are already assessed and provider output is complete.
 
-Use the exclusions with the same input scope when exporting, or pass exact curated
+To keep task bundles unchanged, pass `--output-dir outputs/grade/tasks`.
+External mode writes per-phase `grade.json`, `retained_tasks.json`,
+`rl_training_tasks.json`, `excluded_tasks.json`, `summary.json`, and
+`source_exclusions.json`. `rl_training_tasks.json` selects clean `passed` tasks
+with `rl_tier` in `{"S", "A"}`; it excludes `sft_only`, `review`, export-blocked
+`disputed`/stale-receipt phases, near-duplicate queries within an environment group,
+and over-concentrated `(env_group, workflow, task_family)` templates above
+`--max-per-template`. Difficulty tiers in `retained_tasks.json` are diagnostic.
+
+Use exclusions with the same input scope when exporting, or pass exact curated
 phase paths from `rl_training_tasks.json`:
 
 ```bash
@@ -134,24 +151,40 @@ python -m src.data.process_data \
   --slime_output_train_path data/slime_rl/train.jsonl --bundle_envs
 ```
 
-The exporter still enforces its own qualification receipts. Standalone exclusions
-match `(lifecycle_id, phase, input_sha256, grade_fcn_sha256)`, so an exclusion cannot
-follow a corrected request, fixture or public history merely because its reward
-bytes stayed the same. Regenerate task-scoped reports that lack `input_sha256`.
-The existing `sources[]` format remains available for
-intentional source-wide quarantine. Difficulty tiers are diagnostic in `retained_tasks.json`,
-while `rl_training_tasks.json` applies challenge and corpus-diversity filtering for RL curation.
-Version-1 exclusion reports were over-strict; use newly generated version-4 reports,
-not their old exclusion lists.
+Standalone exclusions match `(lifecycle_id, phase, input_sha256, grade_fcn_sha256)`.
+An exclusion cannot follow a corrected request, fixture or public history merely
+because its reward bytes stayed the same. Regenerate task-scoped reports that lack
+`input_sha256`; the existing `sources[]` format is intentional source-wide quarantine.
+Use newly generated version-5 reports, not over-strict version-1 exclusion lists.
+Raw LLM judgments remain separate from audited and lifecycle decisions. Only quality
+defects enter the persistent exclusion manifest. Missing or invalid runnable artifacts
+remain in `excluded_tasks.json` as diagnostics, not unbound quarantines that could
+block a later repaired task; exporter qualification still applies.
+
+Downstream evaluation (`python -m src.eval.toolagent --task-dir tasks/`) automatically
+reads `tasks/<id>/<phase>/grade.json`, skips excluded/review phases, and writes
+per-phase `pass@k` metrics and solver rollouts into `tasks/<id>/<phase>/eval/`.
+Dataset export then curates RL and SFT splits directly from `<phase>/grade.json`
+and `<phase>/eval/`:
+
+```bash
+python -m src.data.process_data \
+  --raw_data_folder tasks \
+  --require_grade \
+  --rl_eval_solver qwen9b --rl_min_reward 0.0 --rl_max_reward 1.0 --rl_require_variance \
+  --slime_output_train_path data/slime_rl/train.jsonl --bundle_envs
+```
+
+The exporter still enforces its own qualification receipts. In-place `grade.json`
+records are bound to `input_sha256` and `grade_fcn_sha256`, so stale decisions
+never carry over after editing a task request, fixture, or reward file.
+`--source_exclusions_path` remains available for intentional source-wide quarantine.
 
 Model confirmation is static review, not execution proof. Accepted source/execution
-audits are stored as `adjudication`, bound to the complete input and grader hashes.
-They survive cached reuse and forced rejudging while those inputs match; changed
-inputs invalidate them, and invalid runtime prechecks cannot be overridden. Raw
-LLM judgments remain available separately from audited and lifecycle decisions.
-Only quality defects enter the persistent exclusion manifest. Missing or invalid
-runnable artifacts remain in `excluded_tasks.json` as diagnostics, not unbound
-quarantines that could block a later repaired task; exporter qualification still applies.
+audits are stored as `adjudication` inside `<phase>/grade.json`, bound to the complete
+input and grader hashes. They survive cached reuse and forced rejudging while those
+inputs match; changed inputs invalidate them, and invalid runtime prechecks cannot
+be overridden.
 
 
 ## Environment visualization
@@ -269,6 +302,118 @@ Shared environment publication history is recorded in the configured library's
 `evolution/<Env>.json` (currently `envs_new/evolution/<Env>.json`);
 each task's `envs/` remains frozen.
 
+### Reward-based RL / MS-Swift split
+
+Split the current grade-safe task pool using each phase's bound evaluation results:
+
+```bash
+python -m scripts.data.split_training_data \
+  --task-root ../ToolAgent-data \
+  --student-solver qwen9b --teacher-solver deepseek41 \
+  --rl-min 0.2 --rl-max 0.8 \
+  --output-dir ../ToolAgent-data/data --workers 4
+```
+
+The metric is **per-task `mean_grade_reward`**, not binary pass rate. The inclusive
+student reward band `[0.2, 0.8]` goes to RL; everything outside it goes to SFT,
+except tasks where both model means are exactly zero. Double-zero is a dataset
+exclusion policy, not proof of unsolvability. No static RL-tier or reward-variance
+filter is added. Task phases are deduplicated across cohorts by the existing scanner.
+
+Both evaluations must be complete GradeFCN runs bound to the current prompt,
+initial state, reward source, and frozen environment hashes. A current standalone
+`grade.json` with `status="passed"` and `eval_grade_safe=true` is required. This
+explicit empirical workflow uses standalone grading as RL admission authority,
+not historical generation qualification receipts; neither receipts nor task files
+are rewritten. The general `src.data.process_data` entrypoint retains its original
+generation-qualification admission policy.
+Both exporters validate the full evaluation fingerprint and match each selected
+rollout to its successful judgment session; a cached passing index alone is not evidence.
+
+SFT exports **one trajectory per task**: prefer a clean, fully passing teacher
+rollout, then a clean, fully passing student rollout; otherwise use the audited-safe
+authoring reference. Eval trajectories must still match their successful judgment's
+session. Calls must use known tools, object arguments and matching tool responses;
+otherwise selection continues to the next valid rollout or the safe reference.
+Reference-only selections are identified in the manifest, never represented as
+model successes. Partial-reward rollouts are not SFT targets.
+
+To retain **all distinct full-reward teacher tool-call trajectories**, while keeping
+an existing task split and its RL rows unchanged:
+
+```bash
+python -m scripts.data.split_training_data \
+  --task-root ../ToolAgent-data/tasks \
+  --split-manifest ../ToolAgent-data/data/manifest.json \
+  --sft-policy all-distinct-teacher \
+  --student-solver qwen9b --teacher-solver deepseek41 \
+  --rl-min 0.2 --rl-max 0.8 \
+  --output-dir data/exports/toolagent_multi_teacher_20261205 --workers 4
+```
+
+This opt-in policy deduplicates **within each task/teacher** by the complete ordered
+sequence of tool names and canonical JSON argument objects. It ignores reasoning,
+final-answer wording, observation text, call IDs, JSON whitespace/object-key order,
+and batching boundaries. Different call order, argument values and array order remain
+distinct. The existing quality/efficiency ranking chooses the representative of an
+identical call sequence. All selected evaluation attempts must independently satisfy
+`reward == 1.0`, successful matching judgments, proper termination and the existing
+structural/known-tool checks. If no teacher trajectory is usable, the existing
+one-student-or-one-audited-reference fallback remains; fallback sources are not expanded.
+
+`--split-manifest` fixes membership and phase order from that manifest rather than
+adding newly discovered tasks. Export still checks fresh grades, input fingerprints,
+solver scores and routing; drift fails publication. It also requires the RL JSONL's
+row count and SHA-256 to equal the baseline. The output directory must not exist.
+
+In multi-teacher exports, `manifest.counts` still counts task phases, whereas
+`row_counts`, `files[*].rows` and `sft_sources` count examples. Each SFT phase records
+its `samples` and exact JSONL `lines`; `sft_task_sources` counts source tasks. Row
+metadata includes a stable `example_id` and `sft_selection`: original attempt/judgment
+file hashes, selected session/reward, call-sequence hash and duplicate sample indices.
+References retain null evaluation reward/session provenance rather than fabricated
+model successes. `task_example_count` and `uniform_task_weight` are **metadata hints
+only**: plain MS-Swift row sampling does not automatically apply these weights.
+
+`--sft-schema auto` keeps the legacy action contract for `single`, but selects
+`reasoning-action` for `all-distinct-teacher`. The latter requires saved current-phase
+reasoning and at least one schema-valid supervised tool call. Recorded rejected or
+invalid-argument calls mask their entire parallel action batch, while preserving
+reasoning and observations as context. Prior assistant/tool-call history remains
+`loss=false`. If no teacher, student or safe reference meets this contract, the phase
+keeps its SFT split membership but exports zero rows with an explicit exclusion reason;
+`manifest.sft_zero_row_phases` reports that count. Set `--sft-schema legacy-action`
+explicitly when the older contract is intended; the strict mode does not invent reasoning.
+New larger exports require a fresh tokenizer/context-length audit before training;
+these commands build data, not a new training job.
+
+Outputs:
+
+```text
+../ToolAgent-data/data/
+  manifest.json       # rules, counts, exclusions, source task/trajectory and JSONL hashes
+  rl/train.jsonl      # Slime prompts, initial states, reward code and frozen bindings
+  rl/envs/*.py        # move together with the RL JSONL
+  sft/train.jsonl     # MS-Swift agent messages, tools and provenance metadata
+```
+
+All rows are training data. Output order is seeded (`--seed`, default 42).
+The processor refuses an existing destination and publishes only after every
+selected task has exported successfully; missing/stale evaluations fail rather
+than being treated as zero or silently dropped.
+
+MS-Swift uses `messages` with `assistant`, `tool_call`, and `tool_response` roles,
+JSON-encoded `tools`, preserved current-trajectory reasoning, and `loss=false` on
+earlier committed assistant/tool-call history. No runtime environment registry is
+needed for SFT. See the [MS-Swift agent dataset contract](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html).
+On the configured training machine:
+
+```bash
+TRAIN_FILE=../ToolAgent-data/data/sft/train.jsonl bash scripts/sft/run_swift.sh
+TRAIN_FILE=../ToolAgent-data/data/rl/train.jsonl bash scripts/slime/run_grpo.sh
+```
+
+
 ## Train
 
 RL training uses the pinned `slime` submodule with plain GRPO or PPO. Self-refinement
@@ -286,9 +431,13 @@ settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
 could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
 
-Keep training entrypoints limited to `scripts/process_data.sh`,
+Data-processing entrypoints live under `scripts/data/`: `process_data.sh` exports
+generation-qualified RL tasks; `python -m scripts.data.split_training_data` splits
+audited tasks using solver rewards. Judge-SFT export and its viewer preview are
+removed; ordinary task trajectories, grade reports and state diffs remain available.
+Training entrypoints include `scripts/sft/run_swift.sh`,
 `scripts/slime/convert_ckpt.sh`, and the GRPO/PPO launchers;
-`scripts/slime/common.sh` contains their shared setup. HF export uses Slime's
+`scripts/slime/common.sh` contains shared RL setup. HF export uses Slime's
 existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.
 
 Task rewards grade only host-recorded executed calls and final state. Environment
@@ -323,6 +472,16 @@ nominal auxiliary budget and is not deducted from scalar task reward. See
 
 GRPO and PPO share Ray startup, native-argument preflight, and experiment overrides
 (`TOOLAGENT_RAY_AGENT_PORT`, `TOOLAGENT_RAY_SUBMISSION_ID`, `TENSORBOARD_DIR`).
+For concurrent jobs on a shared-network GPU host, assign distinct
+`TOOLAGENT_RAY_GCS_PORT`, `TOOLAGENT_RAY_DASHBOARD_PORT`,
+`TOOLAGENT_RAY_AGENT_PORT`, and `TOOLAGENT_RAY_CLIENT_PORT`, plus a private
+`TOOLAGENT_RAY_TEMP_DIR`. Job submission uses the selected dashboard port;
+do not stop a sibling job's Ray cluster to reclaim the default ports.
+With an explicit GCS port, startup waits for the head node and its job agent to
+register in that cluster's GCS before submitting training. Set
+`TOOLAGENT_RAY_AGENT_WAIT_TIMEOUT` to a positive integer number of seconds (default 120).
+Failure preserves the error and prints diagnostics only from the configured
+private Ray directory; a listening dashboard alone does not prove agent readiness.
 Set `TOOLAGENT_PREFLIGHT_ONLY=1` to validate native Slime arguments without starting Ray.
 
 GRPO also supports `MODEL_SIZE=2B`. Its default CP2 layout uses 49,152 tokens

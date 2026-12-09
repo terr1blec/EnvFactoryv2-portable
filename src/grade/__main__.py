@@ -1,4 +1,4 @@
-"""CLI: python -m src.grade <task folders...> --output-dir outputs/grade/run."""
+"""CLI: python -m src.grade <task folders...> [--summary-path summary.json]."""
 import argparse
 import asyncio
 
@@ -7,9 +7,14 @@ from src.utils.mapping import PROVIDER_MAPPING
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Filter existing task phases with an LLM rubric judge.")
+    parser = argparse.ArgumentParser(
+        description="Grade committed task phases in-place, saving tasks/<id>/<phase>/grade.json."
+    )
     parser.add_argument("paths", nargs="+", help="Task roots, cohort folders, batches, or committed phases.")
-    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--output-dir", default=None,
+                        help="Optional external cohort reports/cache; input bundles stay unchanged in this mode.")
+    parser.add_argument("--summary-path", default=None,
+                        help="Optional cohort summary JSON; grade.json is in-place unless --output-dir is set.")
     parser.add_argument("--provider", choices=PROVIDER_MAPPING, default="deepseek")
     parser.add_argument("--model", help="Literal model ID; overrides the provider's environment setting.")
     parser.add_argument("--endpoint", help="OpenAI-compatible base URL.")
@@ -35,13 +40,17 @@ def main():
         summary = asyncio.run(grade_paths(**vars(args)))
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    rl_count = (summary.get("rl_training") or {}).get("selected_count", 0)
-    print(f"{summary['selected']} selected; {summary['retained']} retained; "
-          f"{rl_count} high-quality RL tasks; "
-          f"{summary['excluded_low_quality']} confirmed low-quality exclusions; "
-          f"{summary['invalid_inputs']} invalid inputs; {summary['review_needed']} retained for review; "
-          f"{summary['cached']} cached")
-    print(f"Reports: {summary['output_dir']}")
+    extra = (f"; {summary['rejected_malformed_bundles']} malformed bundle(s) skipped"
+             if summary.get("rejected_malformed_bundles") else "")
+    print(f"{summary['selected']} selected; {summary['eval_eligible']} eval-eligible (passed); "
+          f"{summary['rl_eligible']} RL-tier; {summary['sft_eligible']} SFT-safe; "
+          f"{summary['excluded_low_quality']} low-quality excluded; "
+          f"{summary['invalid_inputs']} invalid; {summary['review_needed']} review; "
+          f"{summary['cached']} cached{extra}")
+    if summary.get("output_dir"):
+        print(f"Reports: {summary['output_dir']}; {summary['rl_training']['selected_count']} diverse RL tasks")
+    if args.summary_path:
+        print(f"Summary: {args.summary_path}")
     raise SystemExit(1 if summary.get("corrupt_inputs", summary["invalid_inputs"]) else 0)
 
 

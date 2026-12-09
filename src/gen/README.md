@@ -548,15 +548,18 @@ performance from the actual traces and report the scope of any reproduced defect
 Keep all maintained Python test scripts directly under `tests/`; do not create
 nested test directories such as `tests/gen/`.
 
-Tests are organized by subsystem rather than individual fixes. Keep behavioral,
-boundary, publication and qualification regressions in those suites; do not add
-separate wording, forwarding or duplicated sample suites.
+Regression suites follow subsystem ownership, not individual fixes. Retain state,
+boundary, publication, replay and qualification coverage; remove prose/source pins,
+actor-wiring/default echoes and duplicate cases. Reuse local fixtures.
 
 Native SDK rejection results use the same unknown-tool and JSON-object argument
 errors as host replay, so a corrected call does not invalidate its trajectory.
 
 Keep parser recovery in `tests/test_tool_parsers.py` and contract-bound stage-output
-and retry recovery in `tests/test_retry_contract.py`. After changing shared fixtures, run the complete suite:
+and retry recovery in `tests/test_retry_contract.py`. After changing shared fixtures,
+run every consuming suite. For changes spanning the whole test harness, run the
+complete suite:
+
 ```bash
 python -m pytest -q tests
 ```

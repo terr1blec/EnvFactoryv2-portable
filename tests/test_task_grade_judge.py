@@ -8,6 +8,9 @@ from types import SimpleNamespace
 import pytest
 
 from src.grade.judge import RUBRICS, judge_task, parse_task_grade
+from src.grade.report import _apply_history, _decision
+
+_MISSING = object()
 
 
 def verdict(key, status="passed", *, tier="medium"):
@@ -306,3 +309,81 @@ def test_unassessed_rubrics_escalate_to_full_validation_evidence_when_available(
     assert len(endpoint.calls) == 2
     assert next(row for row in result["rubrics"] if row["id"] == "grader_recall")["status"] == "passed"
 
+
+
+@pytest.mark.parametrize("finish,refusal", [("length", None), ("content_filter", None), ("stop", "Cannot assess")])
+def test_provider_incomplete_or_interrupted_output_is_not_retried_or_accepted(finish, refusal):
+    client, endpoint = transport(completion([verdict(key) for key in RUBRICS], finish=finish, refusal=refusal))
+    result = run(client)
+    assert "__provider_1__" in result["errors"] and len(endpoint.calls) == 1
+    assert all(row["status"] == "unassessed" for row in result["rubrics"])
+    record = {**result, "lifecycle_id": "life", "phase": "phase_0", "prior_phases": [],
+              "self_decision": _decision(result["rubrics"], result["errors"], 2)}
+    _apply_history([record])
+    assert record["decision"]["sft_reference_safe"] is False
+
+    client2, endpoint2 = transport(completion(content="", prompt=23, tokens=31, finish=finish, refusal=refusal),
+                                   completion([verdict(key) for key in RUBRICS], prompt=41, tokens=43))
+    result2 = run(client2)
+    assert all(row["status"] == "unassessed" for row in result2["rubrics"]) and len(endpoint2.calls) == 1
+
+
+
+def test_semantic_profile_and_evidence_escalation_with_format_repair():
+    rows = [verdict(key) for key in RUBRICS]
+    valid_profile = {
+        "task_family": "reconciliation_settlement", "reasoning_pattern": "state_diff_reconciliation",
+        "interaction_style": "goal_brief", "decision_summary": "Match unbilled October ledger entries.",
+    }
+    assert parse_task_grade({"rubrics": rows, "semantic_profile": valid_profile})["semantic_profile"] == valid_profile
+    assert "semantic_profile" not in parse_task_grade({"rubrics": rows, "semantic_profile": {"task_family": "bad"}})
+
+    cand_precision = verdict("grader_precision", "failed")
+    initial_rows = [cand_precision if k == "grader_precision" else
+                    verdict("grader_recall", "unassessed") if k == "grader_recall" else verdict(k) for k in RUBRICS]
+    bad_passed_recall = {"id": "grader_recall", "status": "passed", "reason": "Only one target record.",
+                         "findings": [{"code": "note", "scope": "reward.py", "evidence": "No over-pinning."}]}
+    client, endpoint = transport(
+        completion(initial_rows),
+        completion([bad_passed_recall]),
+        completion([verdict("grader_recall", "passed")]),
+        completion([verdict("grader_precision", "passed")]),
+    )
+    result = run(client, {"request": "Complete order 42", "validation_evidence": {
+        "initial_state": {"orders": [{"id": "42"}]}, "environment_sources": {"Orders": "class Orders: pass"},
+        "reference_trajectory": [],
+    }})
+    assert len(endpoint.calls) == 4 and result["errors"] == {}
+    assert next(r for r in result["rubrics"] if r["id"] == "grader_recall")["status"] == "passed"
+    assert _decision(result["rubrics"], result["errors"], 2, result["confirmation"])["verdict"] == "retain"
+
+
+
+@pytest.mark.parametrize("key", ["solvability", "rl_challenge"])
+def test_unassessed_findings_are_format_errors_not_usable_evidence(key):
+    row = verdict(key, "unassessed")
+    row["findings"] = [{"code": "unsupported", "scope": "request", "evidence": "Missing artifact"}]
+    parsed = parse_task_grade({"rubrics": [row]}, requested=[key])
+    assert parsed["rubrics"] == []
+    assert "empty findings" in parsed["errors"][key]
+
+
+def test_secondary_partial_format_repair_retains_valid_rows_and_confirms_defects():
+    candidates = [verdict("solvability", "failed"), verdict("grader_precision", "failed")]
+    initial = [verdict(key, "unassessed") if key in {"solvability", "grader_precision"} else verdict(key)
+               for key in RUBRICS]
+    malformed = {**verdict("solvability"), "reason": ""}
+    client, endpoint = transport(
+        completion(initial), completion([candidates[1], malformed]), completion([candidates[0]]),
+        completion([verdict("solvability"), candidates[1]]),
+    )
+    result = run(client, {"validation_evidence": {
+        "initial_state": {}, "environment_sources": {}, "reference_trajectory": [],
+    }})
+    assert len(endpoint.calls) == 4
+    repair = json.loads(endpoint.calls[2]["messages"][-1]["content"])
+    assert repair["requested"] == ["solvability"]
+    assert repair["accepted_rubrics"] == [candidates[1]]
+    assert result["errors"] == {}
+    decision = _decision(result["rubrics"], result["errors"], 2, result["confirmation"])
+    assert decision["failed_rubrics"] == ["grader_precision"]

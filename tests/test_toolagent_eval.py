@@ -1428,5 +1428,296 @@ def evaluate(trajectory, initial_state, final_state):
         self.assertEqual((r['planned'],r['paired_valid'],r['disagreements']),(3,1,1))
         self.assertIsNone(r['samples'][1]['agreement'])
 
+    async def test_task_dir_evaluation_and_offline_bind_write_per_task_eval_artifacts(self):
+        from src.eval.toolagent import evaluate
+        import shutil
+        from src.eval.toolagent.run import execute
+
+        env_code = (
+            'from pydantic import BaseModel\nfrom src.utils.decorator import tool\n'
+            'class State(BaseModel):\n    done: bool = False\n'
+            'class Counter:\n'
+            '    def __init__(self, config: dict):\n        self.config = State(**config)\n'
+            '    @tool\n    def complete(self) -> dict:\n        """Complete the task."""\n'
+            '        self.config.done = True\n        return {"done": True}\n'
+            'DATABASE_SCHEMA = [State]\nTOOL_CLASS = Counter\n'
+        )
+        reward_code = (
+            'CONSTRAINTS = []\nSUBGOALS = [{"id": "done", "description": "Complete work"}]\n'
+            'def evaluate(trajectory, initial_state, final_state):\n'
+            '    ok = final_state.get("Counter", {}).get("done") is True\n'
+            '    return {"constraints": [], "subgoals": [{"id": "done", "passed": ok, "evidence": {"done": ok}}]}\n'
+        )
+        task_root = self.directory / 'tasks'
+        bundle = task_root / 'sample_0001'
+        (bundle / 'envs').mkdir(parents=True)
+        (bundle / 'envs/Counter.py').write_text(env_code)
+        env_sha = hashlib.sha256(env_code.encode()).hexdigest()
+        write(bundle / 'lifecycle.json', {
+            'id': 'lc-bind-001', 'envs': ['Counter'],
+            'environment_bindings': {'Counter': {'path': 'envs/Counter.py', 'sha256': env_sha}},
+            'scenarios': [{'start_time': '2026-11-30T08:00:00Z', 'turns': ['phase_0'],
+                           'phases': [{'id': 'p1', 'envs': ['Counter'], 'status': 'done'}]}],
+        })
+        (bundle / 'phase_0').mkdir()
+        (bundle / 'phase_0/task.md').write_text('Complete the counter.')
+        (bundle / 'phase_0/reward.py').write_text(reward_code)
+        write(bundle / 'phase_0/state.json', {'init_state': {'Counter': {'done': False}},
+                                              'final_state': {'Counter': {'done': True}},
+                                              'next_state': {'Counter': {'done': True}}})
+        write(bundle / 'phase_0/construction.json', {'construction': {}, 'candidates': []})
+        write(bundle / 'phase_0/task.json', {
+            'task_id': 'lc-bind-001', 'phase': 'phase_0', 'previous_phase': None,
+            'start_time': '2026-11-30T08:00:00Z',
+            'best_task': {
+                'candidate_index': 0, 'covered': ['p1'], 'validity_status': 'valid', 'grade_trustworthy': True,
+                'reference': {'trajectory': [{'role': 'user', 'content': 'Complete the counter.'},
+                                             {'role': 'assistant', 'content': 'Done.'}],
+                              'final_state': {'Counter': {'done': True}}},
+            },
+        })
+
+        cfg_path = self.directory / 'two_solvers.yaml'
+        solver_base = {'backend': 'api', 'endpoint': 'https://example.invalid/v1', 'api_key_env': 'TEST_BIND_KEY', 'n_samples': 2}
+        write(cfg_path, {
+            'tasks': [],
+            'solvers': [{**solver_base, 'name': 'qwen9b', 'model': 'qwen-test'},
+                        {**solver_base, 'name': 'deepseek41', 'model': 'deepseek-test'}],
+            'judge': {**solver_base, 'model': 'deepseek-test'},
+            'judge_modes': ['grade'], 'metrics': {'pass_k': [1, 2]},
+        })
+
+        bad_bundle = task_root / 'sample_excluded'
+        shutil.copytree(bundle, bad_bundle)
+        write(bad_bundle / 'lifecycle.json', {**read(bad_bundle / 'lifecycle.json'), 'id': 'lc-excluded-002'})
+        write(bad_bundle / 'phase_0/task.json', {**read(bad_bundle / 'phase_0/task.json'), 'task_id': 'lc-excluded-002'})
+        write(bad_bundle / 'phase_0/grade.json', {
+            'lifecycle_id': 'lc-excluded-002', 'phase': 'phase_0',
+            'decision': {'status': 'failed', 'verdict': 'exclude_low_quality', 'eval_grade_safe': False},
+        })
+        write(bundle / 'phase_0/grade.json', {
+            'lifecycle_id': 'lc-bind-001', 'phase': 'phase_0',
+            'decision': {'status': 'passed', 'verdict': 'retain', 'rl_tier': 'A', 'eval_grade_safe': True},
+        })
+        selected = load_tasks([{'task_dir': str(bad_bundle)}, {'task_dir': str(bundle)}])
+        self.assertEqual(len(selected), 1)
+        self.assertEqual(selected[0]['source']['lifecycle_id'], 'lc-bind-001')
+        conflicting_bundle = self.directory / 'conflicting_bundle'
+        shutil.copytree(bundle, conflicting_bundle)
+        (conflicting_bundle / 'phase_0/task.md').write_text('A different request with the same lifecycle ID.')
+        with self.assertRaisesRegex(ValueError, 'Conflicting core artifacts'):
+            load_tasks([{'task_dir': str(bundle)}, {'task_dir': str(conflicting_bundle)}])
+
+        def make_client(model):
+            if model['name'] == 'qwen9b':
+                return FakeBackend([([], 'cannot solve', False, None)])
+            return FakeBackend([([ToolCall(name='counter_complete', arguments='{}')], '', False, None),
+                                ([], 'Completed counter.', False, None)])
+
+        with patch.dict('os.environ', {'TEST_BIND_KEY': 'secret'}), \
+             patch('src.eval.toolagent.runtime.rollout.backend', side_effect=make_client):
+            res = await evaluate(task_dir=task_root, config=cfg_path, run_dir=self.directory / 'bound_run',
+                                 student_solver='qwen9b', teacher_solver='deepseek41')
+        self.assertTrue(res['complete'])
+        self.assertFalse((bad_bundle / 'phase_0/eval').exists())
+        eval_summary = read(bundle / 'phase_0/eval/summary.json')
+        self.assertEqual(eval_summary['solvers']['qwen9b']['mean_grade_reward'], 0.0)
+        self.assertEqual(eval_summary['solvers']['deepseek41']['mean_grade_reward'], 1.0)
+        self.assertEqual(eval_summary['solvers']['deepseek41']['clean_passing_samples'], [0, 1])
+        self.assertEqual(eval_summary['routing']['bucket'], 'hard_teacher_solved')
+        self.assertFalse(eval_summary['routing']['rl_eligible'])
+        self.assertTrue(eval_summary['routing']['sft_eligible'])
+        self.assertTrue((bundle / 'phase_0/eval/attempts/deepseek41__000.json').is_file())
+        self.assertTrue((bundle / 'phase_0/eval/judgments/grade/deepseek41__000.json').is_file())
+
+        shutil.rmtree(bundle / 'phase_0/eval')
+        resumed = await execute(res['run_dir'], bind_tasks=False)
+        self.assertTrue(resumed['complete'])
+        self.assertFalse((bundle / 'phase_0/eval').exists())
+        self.assertTrue(read(Path(res['run_dir']) / 'details/manifest.json')['config']['bind_tasks'])
+        rl_jsonl = self.directory / 'exported.jsonl'
+        rl_jsonl.write_text(json.dumps({
+            'id': 'lc-bind-001:p1', 'prompt': [{'role': 'user', 'content': 'Complete the counter.'}],
+            'metadata': {'phase_id': 'p1', 'envs': {'Counter': {'path': str(bundle / 'envs/Counter.py'), 'sha256': env_sha}},
+                         'initial_state': {'Counter': {'done': False}}, 'grade_fcn': reward_code},
+        }) + '\n')
+        with patch.dict('os.environ', {'TEST_BIND_KEY': 'secret'}), \
+             patch('src.eval.toolagent.runtime.rollout.backend', side_effect=make_client):
+            res_unlinked = await evaluate(rl_jsonl, config=cfg_path, run_dir=self.directory / 'jsonl_run', bind_tasks=False)
+        self.assertFalse((bundle / 'phase_0/eval').exists())
+        bound = await execute(res_unlinked['run_dir'], command='bind', task_roots=[task_root],
+                              student_solver='qwen9b', teacher_solver='deepseek41')
+        self.assertTrue(bound['complete'])
+        self.assertEqual(bound['task_binding']['bound_phases'], 1)
+        self.assertEqual(read(bundle / 'phase_0/eval/summary.json')['routing']['bucket'], 'hard_teacher_solved')
+
+    def bound_task(self):
+        selected = task()
+        bundle = self.directory / 'bundle'
+        write(bundle / 'lifecycle.json', {'id': 'bound', 'scenarios': [{'turns': ['phase_0']}]})
+        selected['task_binding'] = {'task_dir': str(bundle), 'lifecycle_id': 'bound', 'phase': 'phase_0'}
+        selected['registry'] = {'Test': {'sha256': 'a' * 64}}
+        return selected, bundle / 'phase_0/eval'
+
+    def bound_attempt(self, selected, session='one', sample=0):
+        return {'task_id': selected['id'], 'solver': 'fake', 'requested_model': 'fake',
+                'sample_index': sample, 'session_id': session, 'status': 'complete',
+                'termination_reason': 'assistant_final', 'final_reply': 'Done', 'steps': [{}]}
+
+    def test_bound_cache_matches_attempt_inputs_and_rollout_settings(self):
+        from src.eval.toolagent.core.task_eval_store import load_bound_attempt, sync_attempt_to_task, task_fingerprints
+        selected, eval_dir = self.bound_task()
+        attempt = self.bound_attempt(selected)
+        sync_attempt_to_task(selected, attempt, model=self.model, runtime=self.runtime)
+        reused = load_bound_attempt({**selected, 'id': 'task-9999'}, self.model, 0, runtime=self.runtime)
+        self.assertEqual(reused['task_id'], 'task-9999')
+        self.assertEqual(reused['session_id'], 'one')
+        for model, runtime in [({**self.model, 'model': 'new-checkpoint'}, self.runtime),
+                               ({**self.model, 'generation': {'temperature': 0}}, self.runtime),
+                               (self.model, {**self.runtime, 'max_interaction_turns': 20})]:
+            with self.subTest(model=model, runtime=runtime):
+                self.assertIsNone(load_bound_attempt(selected, model, 0, runtime=runtime))
+        self.assertIsNotNone(load_bound_attempt(selected, {**self.model, 'n_samples': 8, 'concurrency': 4},
+                                               0, runtime=self.runtime, private={'grade_fcn': 'changed grader'}))
+        for field, value in [('messages', [{'role': 'user', 'content': 'Changed prompt'}]),
+                             ('initial_state', {'Test': {'value': 99}}),
+                             ('registry', {'Test': {'sha256': 'b' * 64}})]:
+            changed = {**selected, field: value}
+            # A newer solver sidecar must never certify an older attempt's inputs.
+            write(eval_dir / 'solvers/fake.json', task_fingerprints(changed))
+            self.assertIsNone(load_bound_attempt(changed, self.model, 0, runtime=self.runtime))
+        write(eval_dir / 'attempts/fake__000.json', attempt)
+        write(eval_dir / 'solvers/fake.json', task_fingerprints(selected))
+        self.assertIsNone(load_bound_attempt(selected, self.model, 0, runtime=self.runtime))
+
+    def test_bound_rejudgments_replace_verdicts_and_reject_stale_sessions(self):
+        from src.eval.toolagent.core.task_eval_store import sync_attempt_to_task, sync_judgment_to_task
+        selected, eval_dir = self.bound_task()
+        attempt = self.bound_attempt(selected)
+        sync_attempt_to_task(selected, attempt, model=self.model, runtime=self.runtime)
+        judgment = {'task_id': selected['id'], 'solver': 'fake', 'sample_index': 0,
+                    'attempt_session_id': 'one', 'status': 'complete',
+                    'verdict': {'success': True, 'task_issues': []}}
+        sync_judgment_to_task(selected, judgment, 'grade')
+        updated = {**judgment, 'verdict': {'success': False, 'task_issues': []}}
+        sync_judgment_to_task(selected, updated, 'grade')
+        self.assertEqual(read(eval_dir / 'judgments/grade/fake__000.json'), updated)
+        self.assertTrue(list((eval_dir / 'judgments/grade/history/fake__000').glob('*.json')))
+        write(eval_dir / 'solvers/fake.json', {'complete': True})
+        write(eval_dir / 'summary.json', {'solvers': {'fake': {'complete': True}}})
+        sync_attempt_to_task(selected, {**attempt, 'session_id': 'two'}, model=self.model, runtime=self.runtime)
+        self.assertFalse((eval_dir / 'solvers/fake.json').exists())
+        self.assertFalse((eval_dir / 'summary.json').exists())
+        current = {**judgment, 'attempt_session_id': 'two'}
+        sync_judgment_to_task(selected, current, 'grade')
+        self.assertIsNone(sync_judgment_to_task(selected, updated, 'grade'))
+        self.assertEqual(read(eval_dir / 'judgments/grade/fake__000.json'), current)
+
+    def test_bound_metrics_use_selected_grade_judge_and_planned_denominator(self):
+        from src.eval.toolagent.core.task_eval_store import sync_run_to_task_dirs
+        selected, eval_dir = self.bound_task()
+        manifest = {'config': {'solvers': [self.model], 'runtime': self.runtime, 'judge_modes': ['grade']}}
+        for index, reward in enumerate([0.0, 0.5, 1.0]):
+            stem = f"{selected['id']}__fake__{index:03d}.json"
+            attempt = self.bound_attempt(selected, session=str(index), sample=index)
+            write(self.directory / 'attempts' / stem, attempt)
+            judgment = {'task_id': selected['id'], 'solver': 'fake', 'sample_index': index,
+                        'attempt_session_id': str(index), 'status': 'complete',
+                        'verdict': {'success': reward == 1.0, 'task_issues': []},
+                        'grade_report': {'reward': reward, 'error': ''}}
+            write(self.directory / 'judgments/review_grade' / stem, judgment)
+            write(self.directory / 'judgments/grade' / stem,
+                  {**judgment, 'grade_report': {'reward': 1.0, 'error': ''}})
+        sync_run_to_task_dirs(self.directory, manifest, [selected], judge_ids={'grade': 'review_grade'})
+        info = read(eval_dir / 'solvers/fake.json')
+        self.assertEqual(info['mean_grade_reward'], 0.5)
+        self.assertEqual(info['success_rate'], 1 / 3)
+        self.assertEqual(info['clean_passing_samples'], [2])
+        self.assertEqual([row['session_id'] for row in info['samples']], ['0', '1', '2'])
+        last = self.directory / 'judgments/review_grade' / f"{selected['id']}__fake__002.json"
+        for invalid in [{'attempt_session_id': 'old'}, {'status': 'error'},
+                        {'verdict': {'success': True, 'task_issues': ['ambiguous task']}}]:
+            write(last, {**judgment, **invalid})
+            sync_run_to_task_dirs(self.directory, manifest, [selected], judge_ids={'grade': 'review_grade'})
+            info = read(eval_dir / 'solvers/fake.json')
+            self.assertFalse(info['complete'])
+            self.assertIsNone(info['mean_grade_reward'])
+            self.assertEqual(info['pass_at_k'], {})
+
+    def test_summary_excludes_incompatible_solver_inputs_and_missing_roles(self):
+        from src.eval.toolagent.core.task_eval_store import rebuild_phase_eval_summary, task_fingerprints
+        selected, eval_dir = self.bound_task()
+        fps = task_fingerprints(selected)
+        info = {'complete': True, 'mean_grade_reward': 1.0, 'success_rate': 1.0, 'clean_passing_samples': [0]}
+        write(eval_dir / 'solvers/student.json', {**fps, **info, 'prompt_sha256': 'old'})
+        write(eval_dir / 'solvers/teacher.json', {**fps, **info})
+        summary = rebuild_phase_eval_summary(eval_dir.parent, fingerprints=fps,
+                                             student_solver='student', teacher_solver='teacher')
+        self.assertEqual(set(summary['solvers']), {'teacher'})
+        self.assertEqual(summary['routing']['status'], 'incomplete')
+        self.assertFalse(summary['routing']['rl_eligible'])
+        self.assertFalse(summary['routing']['sft_eligible'])
+
+    def test_parallel_phase_binding_preserves_matching_attempts_and_metrics(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from src.eval.toolagent.core.task_eval_store import sync_run_to_task_dirs
+        selected, eval_dir = self.bound_task()
+        manifest = {'config': {'solvers': [self.model], 'runtime': self.runtime, 'judge_modes': ['grade']}}
+        runs = []
+        for run in range(4):
+            records = self.directory / f'run-{run}'
+            for sample in range(self.model['n_samples']):
+                stem = f"{selected['id']}__fake__{sample:03d}.json"
+                session = f'{run}-{sample}'
+                write(records / 'attempts' / stem, self.bound_attempt(selected, session, sample))
+                write(records / 'judgments/grade' / stem, {
+                    'task_id': selected['id'], 'solver': 'fake', 'sample_index': sample,
+                    'attempt_session_id': session, 'status': 'complete',
+                    'verdict': {'success': True, 'task_issues': []},
+                    'grade_report': {'reward': 1.0, 'error': ''},
+                })
+            runs.append(records)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(lambda records: sync_run_to_task_dirs(records, manifest, [selected]), runs))
+        self.assertTrue(all(result['bound_phases'] == 1 for result in results))
+        info = read(eval_dir / 'solvers/fake.json')
+        self.assertTrue(info['complete'])
+        for row in info['samples']:
+            stem = f"fake__{row['sample_index']:03d}.json"
+            attempt = read(eval_dir / 'attempts' / stem)
+            judgment = read(eval_dir / 'judgments/grade' / stem)
+            self.assertEqual(row['session_id'], attempt['session_id'])
+            self.assertEqual(judgment['attempt_session_id'], attempt['session_id'])
+            self.assertEqual(attempt, read(Path(info['run_dir']) / 'attempts' / f"{selected['id']}__{stem}")
+                             | {'task_fingerprints': attempt['task_fingerprints'],
+                                'rollout_config_sha256': attempt['rollout_config_sha256']})
+
+    def test_passed_grade_rejects_unhashable_phase_inputs(self):
+        from src.eval.toolagent.core.task_eval_store import phase_grade_allows_eval
+        selected, eval_dir = self.bound_task()
+        write(eval_dir.parent / 'grade.json', {
+            'input_sha256': 'previous', 'decision': {'status': 'passed', 'eval_grade_safe': True},
+        })
+        for require_grade in (False, True):
+            self.assertEqual(phase_grade_allows_eval(eval_dir.parent, require_grade=require_grade),
+                             (False, 'invalid_grade_inputs'))
+
+    def test_concurrent_atomic_writes_use_distinct_temporary_files(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        barrier = Barrier(2)
+        original_replace = Path.replace
+        target = self.directory / 'concurrent.json'
+
+        def simultaneous_replace(pending, destination):
+            barrier.wait(timeout=5)
+            return original_replace(pending, destination)
+
+        with patch.object(Path, 'replace', simultaneous_replace), ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda value: write(target, {'value': value}), range(2)))
+        self.assertIn(read(target), [{'value': 0}, {'value': 1}])
+        self.assertEqual(list(self.directory.glob('*.tmp')), [])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -26,7 +26,7 @@ experiment_name=${project_name}-SFT
 output_dir=/data/user/mxubh/ToolAgent/sft_checkpoints/${experiment_name}
 
 # dataset
-train_files=data/sft/toolagent.jsonl
+train_files="${TRAIN_FILE:-data/sft/toolagent.jsonl}"
 max_length=65536
 truncation_strategy=right # delete, right, left, split
 

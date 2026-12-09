@@ -20,6 +20,12 @@ from .evaluation.compare import compare_judges
 from .evaluation.prompts import JUDGE_PROMPT
 from .runtime.rollout import rollout
 from .core.storage import archive, now, read, write, evidence_dir, write_run_readme
+from .core.task_eval_store import (
+    load_bound_attempt,
+    sync_attempt_to_task,
+    sync_judgment_to_task,
+    sync_run_to_task_dirs,
+)
 from .core.tasks import freeze_tasks, load_tasks, make_manager
 from .core.results import export_results
 from .ui.terminal import Terminal
@@ -27,6 +33,16 @@ from .ui.terminal import Terminal
 
 def key(task, model, sample):
     return f'{task["id"]}__{model["name"]}__{sample:03d}'
+
+
+def _validate_grade_tasks(tasks, cfg, private_by_task=None):
+    if 'grade' in cfg.get('judge_modes', ['llm']):
+        for task in tasks:
+            private = private_by_task[task['id']] if private_by_task is not None else task['private']
+            code = private.get('training_metadata', {}).get('grade_fcn') or private.get('grade_fcn')
+            if not code or (('checkpoint' in task['source'] or 'task_dir' in task['source'])
+                            and private.get('grade_qualified') is not True):
+                raise ValueError(f'{task["id"]} has no qualified grade_fcn; use judge_modes: [llm]')
 
 
 def prepare(config_path, run_dir, **overrides):
@@ -38,17 +54,16 @@ def prepare(config_path, run_dir, **overrides):
         return
     if run_dir.exists() and any(run_dir.iterdir()):
         raise ValueError('New runs need an empty directory')
-    selected = load_tasks(cfg['tasks'])
-    if 'grade' in cfg.get('judge_modes', ['llm']):
-        for task in selected:
-            private = task['private']
-            code = private.get('training_metadata', {}).get('grade_fcn') or private.get('grade_fcn')
-            if not code or ('checkpoint' in task['source'] and private.get('grade_qualified') is not True):
-                raise ValueError(f'{task["id"]} has no qualified grade_fcn; use judge_modes: [llm]')
+    load_kwargs = {k: cfg[k] for k in ('task_roots', 'require_grade', 'ignore_grade') if cfg.get(k)}
+    selected = load_tasks(cfg['tasks'], **load_kwargs) if load_kwargs else load_tasks(cfg['tasks'])
+    _validate_grade_tasks(selected, cfg)
     output_dir = run_dir
     run_dir = output_dir / 'details'
     run_dir.mkdir(parents=True, exist_ok=True)
     tasks = freeze_tasks(selected, run_dir)
+    # Standalone Grade receipts must still match the actual frozen evaluation inputs.
+    if 'grade' in cfg.get('judge_modes', ['llm']):
+        _validate_grade_tasks(tasks, cfg, read(run_dir / 'private.json'))
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     # Freeze evaluation code and its external presets, including uncommitted files.
     for folder in (PACKAGE_DIR.relative_to(ROOT), CONFIG_DIR.relative_to(ROOT)):
@@ -56,7 +71,8 @@ def prepare(config_path, run_dir, **overrides):
                         ignore=shutil.ignore_patterns('__pycache__'))
     for source in ('src/eval/__init__.py',
                    'src/tools/tool_manager.py', 'src/tools/tool_parser.py', 'src/data/process_data.py',
-                   'src/gen/grade_gen/grade.py', 'src/gen/evidence.py', 'src/rewards/grade_runtime.py',
+                   'src/data/task_bundle.py', 'src/gen/grade_gen/grade.py', 'src/gen/evidence.py',
+                   'src/rewards/grade_runtime.py', 'src/utils/hashing.py',
                    'src/utils/trajectory.py', 'src/utils/code.py'):
         target = run_dir / 'implementation' / source
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -79,27 +95,51 @@ def failed_runs(path, session_id=None):
 
 async def run_rollouts(run_dir, manifest, tasks, display=None):
     cfg = manifest['config']
-    managers = {t['id']: make_manager(t, run_dir) for t in tasks}
+    bind_enabled = cfg.get('bind_tasks', True)
+    private = read(run_dir / 'private.json') if (run_dir / 'private.json').exists() else {}
+    managers = {}
+
+    def get_manager(task):
+        if task['id'] not in managers:
+            managers[task['id']] = make_manager(task, run_dir)
+        return managers[task['id']]
+
     async def run_model(model):
         semaphore = asyncio.Semaphore(model['concurrency'])
         async def one(task, sample):
             path = run_dir / 'attempts' / (key(task, model, sample) + '.json')
             label = key(task, model, sample)
             async with semaphore:
-                if path.exists() and read(path)['status'] == 'complete':
-                    if display:
-                        display.emit('skip', label, reason='已有完整 rollout，跳过')
-                    return
+                if path.exists():
+                    saved = read(path)
+                    if saved['status'] == 'complete':
+                        if bind_enabled and task.get('task_binding'):
+                            sync_attempt_to_task(task, saved, model=model, runtime=cfg['runtime'],
+                                                 private=private.get(task['id'], {}))
+                        if display:
+                            display.emit('skip', label, reason='已有完整 rollout，跳过')
+                        return
+                elif bind_enabled and task.get('task_binding'):
+                    reused = load_bound_attempt(task, model, sample, runtime=cfg['runtime'],
+                                                private=private.get(task['id'], {}))
+                    if reused is not None:
+                        write(path, reused)
+                        if display:
+                            display.emit('skip', label, reason='复用任务目录已有匹配指纹的完整 rollout')
+                        return
                 allowance = cfg.get('retries', {}).get('attempts', 0)
                 if failed_runs(path) > allowance and display:
                     display.emit('skip', label, reason='故障重试次数已用完；保留失败记录')
                 while failed_runs(path) <= allowance:
                     archive(path)
                     kwargs = {'on_event': partial(display.emit, label=label)} if display else {}
-                    result = await rollout(task, model, cfg['runtime'], managers[task['id']], sample, path, **kwargs)
+                    result = await rollout(task, model, cfg['runtime'], get_manager(task), sample, path, **kwargs)
                     if result['status'] != 'complete' and failed_runs(path) <= allowance and display:
                         display.emit('retry', label)
                     if result['status'] == 'complete':
+                        if bind_enabled and task.get('task_binding'):
+                            sync_attempt_to_task(task, result, model=model, runtime=cfg['runtime'],
+                                                 private=private.get(task['id'], {}))
                         break
         await asyncio.gather(*(one(task, sample) for task in tasks for sample in range(model['n_samples'])))
     try:
@@ -164,6 +204,8 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
                 if existing.get('attempt_session_id') != attempt['session_id']:
                     archive(path)
                 elif existing['status'] == 'complete':
+                    if cfg.get('bind_tasks', True) and task.get('task_binding'):
+                        sync_judgment_to_task(task, existing, judge_id)
                     if display:
                         display.emit('skip', label, reason='已有当前轨迹的完整判分')
                     return
@@ -178,6 +220,8 @@ async def run_judges(run_dir, manifest, tasks, judge_id, judge_config=None, disp
                 if result['status'] != 'complete' and failed_runs(path, attempt['session_id']) <= allowance and display:
                     display.emit('retry', label)
                 if result['status'] == 'complete':
+                    if cfg.get('bind_tasks', True) and task.get('task_binding'):
+                        sync_judgment_to_task(task, result, judge_id)
                     break
     await asyncio.gather(*(one(task, model, sample) for task in tasks for model in cfg['solvers']
                            for sample in range(model['n_samples'])))
@@ -214,7 +258,8 @@ def replay(run_dir, manifest, tasks, display, task_id=None, solver=None, sample=
 
 
 async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary',
-                  judge_config_path=None, display=None, task_id=None, solver=None, sample=0):
+                  judge_config_path=None, display=None, task_id=None, solver=None, sample=0,
+                  task_roots=None, bind_tasks=None, student_solver=None, teacher_solver=None):
     """Execute a prepared run; return structured reports without exiting the caller."""
     run_dir = Path(run_dir).resolve()
     display = display or Terminal('quiet')
@@ -222,13 +267,15 @@ async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary'
     if not (records_dir / 'manifest.json').exists():
         raise ValueError('New runs need input or config')
     manifest, tasks = read(records_dir / 'manifest.json'), read(records_dir / 'tasks.json')
+    if bind_tasks is not None:
+        manifest['config']['bind_tasks'] = bool(bind_tasks)
     modes = (['llm', 'grade'] if judge_mode == 'both' else [judge_mode]) if judge_mode else manifest['config'].get('judge_modes', ['llm'])
     judge_ids = {mode: (judge_id if mode == 'llm' else ('grade' if judge_id == 'primary' else judge_id + '_grade')) for mode in modes}
     with display.record_to(run_dir / 'console.log', command, enabled=command not in ('inspect', 'replay')):
         if command == 'replay':
             replay(records_dir, manifest, tasks, display, task_id, solver, sample, judge_id)
             return {'run_dir': str(run_dir), 'complete': True, 'exit_code': 0, 'reports': {}}
-        if command not in ('summarize', 'reparse'):
+        if command not in ('summarize', 'reparse', 'bind'):
             display.overview(manifest, tasks, run_dir, command, records_dir)
         if command in ('prepare', 'inspect'):
             display.print(f'已冻结 {len(tasks)} 道任务 / {manifest["planned_attempts"]} 次计划采样；未调用模型。')
@@ -255,16 +302,38 @@ async def execute(run_dir, *, command='run', judge_mode=None, judge_id='primary'
         for mode in report_modes:
             report = summarize(records_dir, judge_ids[mode], report_dir=run_dir)
             reports[mode] = report
-            display.note(f'判分方式：{mode} · {judge_ids[mode]}', 'bold cyan')
-            display.summary(report, run_dir)
+            if command != 'bind':
+                display.note(f'判分方式：{mode} · {judge_ids[mode]}', 'bold cyan')
+                display.summary(report, run_dir)
         export_results(records_dir, manifest, tasks, output_dir=run_dir, judge_ids=judge_ids, reports=reports)
         if set(report_modes) == {'llm', 'grade'}:
             comparison = compare_judges(records_dir, run_dir, judge_ids['llm'], judge_ids['grade'])
-            display.print(f'两种 Judge：{comparison["paired_valid"]}/{comparison["planned"]} 条可对照，{comparison["disagreements"]} 条分歧。')
-        complete = (all(g['rollouts_complete'] == g['planned'] for g in next(iter(reports.values()))['groups'])
-                    if command == 'rollout' else all(reports[mode]['complete'] for mode in modes))
+            if command != 'bind':
+                display.print(f'两种 Judge：{comparison["paired_valid"]}/{comparison["planned"]} 条可对照，{comparison["disagreements"]} 条分歧。')
+        should_bind = (command == 'bind') or (
+            manifest['config'].get('bind_tasks', True) if bind_tasks is None else bool(bind_tasks)
+        )
+        task_binding_report = None
+        if should_bind:
+            task_binding_report = sync_run_to_task_dirs(
+                records_dir, manifest, tasks,
+                output_dir=run_dir, judge_ids=judge_ids,
+                task_roots=task_roots, student_solver=student_solver, teacher_solver=teacher_solver,
+            )
+            if task_binding_report['bound_phases'] > 0:
+                display.note(
+                    f'已保存评测结果至 {task_binding_report["bound_task_dirs"]} 个任务目录 '
+                    f'({task_binding_report["bound_phases"]} 个阶段 -> tasks/<id>/<phase>/eval/)',
+                    'green',
+                )
+        complete = (
+            task_binding_report is not None and task_binding_report['unbound_tasks'] == 0
+            if command == 'bind' else
+            all(g['rollouts_complete'] == g['planned'] for g in next(iter(reports.values()))['groups'])
+            if command == 'rollout' else all(reports[mode]['complete'] for mode in modes)
+        )
         return {'run_dir': str(run_dir), 'complete': complete, 'exit_code': 0 if complete else 2,
-                'reports': reports, 'comparison': comparison}
+                'reports': reports, 'comparison': comparison, 'task_binding': task_binding_report}
 
 
 def preset(backend):
@@ -273,9 +342,11 @@ def preset(backend):
     return CONFIG_DIR / f'rl_{backend}.yaml'
 
 
-async def evaluate(input_path=None, *, query_json=None, backend='api', config=None, run_dir=None,
+async def evaluate(input_path=None, *, query_json=None, task_dir=None, task_roots=None, bind_tasks=None,
+                   require_grade=None, ignore_grade=None,
+                   student_solver=None, teacher_solver=None, backend='api', config=None, run_dir=None,
                    samples=None, row=None, judge_mode=None, display='quiet'):
-    """Evaluate RL JSONL or a QueryGen JSON checkpoint, or resume run_dir.
+    """Evaluate RL JSONL, task bundle folders, or a QueryGen JSON checkpoint, or resume run_dir.
 
     Existing async pipelines: result = await evaluate(export_path, samples=4).
     Synchronous callers: result = asyncio.run(evaluate(export_path, samples=4)).
@@ -283,33 +354,59 @@ async def evaluate(input_path=None, *, query_json=None, backend='api', config=No
     """
     if samples is not None and (type(samples) is not int or samples < 1):
         raise ValueError('samples must be positive')
-    if input_path is not None and query_json is not None:
-        raise ValueError('Choose one input: RL JSONL or QueryGen JSON')
+    supplied = sum(x is not None for x in (input_path, query_json, task_dir))
+    if supplied > 1:
+        raise ValueError('Choose one input: RL JSONL, QueryGen JSON, or task_dir')
     if query_json is not None and config is None and backend != 'api':
         raise ValueError('QueryGen JSON defaults to API; select another backend with a custom config')
     if row is not None and (input_path is None or type(row) is not int or row < 0):
         raise ValueError('row requires input_path and must be nonnegative')
     if judge_mode not in (None, 'llm', 'grade', 'both'):
         raise ValueError('judge_mode must be llm, grade or both')
-    if input_path is None and query_json is None and config is None and (run_dir is None or samples is not None):
-        raise ValueError('Provide input_path/query_json/config for a new run, or run_dir to resume')
+    if supplied == 0 and config is None and (run_dir is None or samples is not None):
+        raise ValueError('Provide input_path/query_json/task_dir/config for a new run, or run_dir to resume')
     load_dotenv(ROOT / '.env')
     run_dir = Path(run_dir).resolve() if run_dir else OUTPUT_DIR / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-    if input_path is not None or query_json is not None or config is not None:
+    _resolve_list = lambda v: [Path(p).resolve() for p in ([v] if isinstance(v, (str, Path)) else v)] if v is not None else None
+    resolved_task_dirs = _resolve_list(task_dir)
+    resolved_roots = _resolve_list(task_roots)
+    if supplied > 0 or config is not None:
         selected_config = Path(config).resolve() if config else (CONFIG_DIR / 'query_json.yaml' if query_json is not None else preset(backend))
         prepare(selected_config, run_dir,
                 input_path=Path(input_path).resolve() if input_path is not None else None,
                 query_json_path=Path(query_json).resolve() if query_json is not None else None,
+                task_dir_paths=resolved_task_dirs,
+                task_roots=resolved_roots,
+                bind_tasks=bind_tasks,
+                require_grade=require_grade,
+                ignore_grade=ignore_grade,
                 row=row, samples=samples,
                 judge_modes=(['llm', 'grade'] if judge_mode == 'both' else [judge_mode]) if judge_mode else None)
-    return await execute(run_dir, judge_mode=judge_mode, display=Terminal(display))
+    return await execute(
+        run_dir,
+        judge_mode=judge_mode,
+        display=Terminal(display),
+        task_roots=resolved_roots,
+        bind_tasks=bind_tasks,
+        student_solver=student_solver,
+        teacher_solver=teacher_solver,
+    )
 
 
 async def main(argv=None):
     parser = argparse.ArgumentParser(description='ToolAgent Evaluation · Independent solver runs and judging')
     parser.add_argument('command', nargs='?', default='run',
-                        choices=['prepare', 'run', 'rollout', 'judge', 'summarize', 'reparse', 'inspect', 'replay'])
+                        choices=['prepare', 'run', 'rollout', 'judge', 'summarize', 'bind', 'reparse', 'inspect', 'replay'])
     parser.add_argument('--input', type=Path, help='RL JSONL；默认使用 DeepSeek API 配置')
+    parser.add_argument('--task-dir', type=Path, nargs='+',
+                        help='任务目录 tasks/<id> 或根目录 tasks/；自动按 <phase>/grade.json 跳过筛除任务，并写入 <phase>/eval/')
+    parser.add_argument('--task-root', type=Path, nargs='+',
+                        help='任务根目录列表；用于将 --input RL JSONL 或已有 --run-dir 绑定回 tasks/<id>/<phase>/eval/')
+    parser.add_argument('--no-bind-tasks', action='store_true', help='禁用写入 tasks/<id>/<phase>/eval/')
+    parser.add_argument('--require-grade', action='store_true', help='仅评测已有 <phase>/grade.json 且判定 passed 的阶段')
+    parser.add_argument('--ignore-grade', action='store_true', help='忽略 <phase>/grade.json，强制评测所有阶段')
+    parser.add_argument('--student-solver', help='RL/SFT 难度路由使用的训练目标模型 solver 名称（如 qwen9b）')
+    parser.add_argument('--teacher-solver', help='SFT 轨迹筛选使用的强模型 solver 名称（如 deepseek41）')
     parser.add_argument('--query-json', type=Path, help='QueryGen 原始 JSON；默认只取已提交的 best task，使用 LLM Judge')
     parser.add_argument('--row', type=int, help='仅选择指定的零基非空记录，须与 --input 一起使用')
     parser.add_argument('--samples', type=int, help='新运行的每模型独立采样次数；RL 默认 8，QueryGen JSON 默认 4')
@@ -325,30 +422,36 @@ async def main(argv=None):
     parser.add_argument('--solver', help='回放的模型名称；默认第一个')
     parser.add_argument('--sample', type=int, default=0, help='回放的零基采样编号；默认 0')
     args = parser.parse_args(argv)
-    if args.input and args.query_json:
-        parser.error('--input 与 --query-json 只能选择一个')
+    has_new_input = sum(bool(x) for x in (args.input, args.query_json, args.task_dir))
+    if has_new_input > 1:
+        parser.error('--input、--query-json 与 --task-dir 只能选择一个')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.judge_id):
         parser.error('judge-id must be a simple name')
-    if args.backend and (args.config or not args.input):
-        parser.error('--backend 仅与 --input 使用；自定义 --config 已指定 backend')
+    if args.backend and (args.config or not (args.input or args.task_dir)):
+        parser.error('--backend 仅与 --input 或 --task-dir 使用；自定义 --config 已指定 backend')
     if args.row is not None and (args.input is None or args.row < 0):
         parser.error('--row 需要 --input，且必须非负')
-    if args.samples is not None and (args.samples < 1 or not (args.input or args.query_json or args.config)):
-        parser.error('--samples 必须为正数，且需要 --input、--query-json 或 --config')
+    if args.require_grade and args.ignore_grade:
+        parser.error('--require-grade 与 --ignore-grade 不能同时使用')
+    if args.samples is not None and (args.samples < 1 or not (has_new_input or args.config)):
+        parser.error('--samples 必须为正数，且需要 --input、--task-dir、--query-json 或 --config')
     if args.sample < 0:
         parser.error('--sample 必须非负')
-    if args.command in ('inspect', 'replay', 'summarize', 'reparse', 'judge') and (args.input or args.query_json or args.config or args.samples):
+    if args.command in ('inspect', 'replay', 'summarize', 'bind', 'reparse', 'judge') and (has_new_input or args.config or args.samples):
         parser.error('此命令读取已有运行，请只指定 --run-dir（新输入先用 prepare）')
     import os
     run_dir = args.run_dir.resolve() if args.run_dir else None
     if run_dir is None:
-        if args.input or args.query_json or args.config:
+        if has_new_input or args.config:
             run_dir = OUTPUT_DIR / 'runs' / datetime.now().strftime('%Y%m%d_%H%M%S_%f')
         else:
-            parser.error('请提供 --input、--query-json 新建评测，或 --run-dir 续跑 / 查看')
-    config_path = args.config.resolve() if args.config else (CONFIG_DIR / 'query_json.yaml' if args.query_json else preset(args.backend or 'api') if args.input else None)
+            parser.error('请提供 --input、--task-dir、--query-json 新建评测，或 --run-dir 续跑 / 查看')
+    config_path = args.config.resolve() if args.config else (CONFIG_DIR / 'query_json.yaml' if args.query_json else preset(args.backend or 'api') if has_new_input else None)
     input_path = args.input.resolve() if args.input else None
     query_json_path = args.query_json.resolve() if args.query_json else None
+    task_dir_paths = [p.resolve() for p in args.task_dir] if args.task_dir else None
+    task_roots = [p.resolve() for p in args.task_root] if args.task_root else None
+    bind_tasks = False if args.no_bind_tasks else None
     judge_path = args.judge_config.resolve() if args.judge_config else None
     os.chdir(ROOT)
     load_dotenv(ROOT / '.env')
@@ -356,11 +459,18 @@ async def main(argv=None):
     if config_path:
         display.note('正在读取评测输入、冻结环境并检查初态…', 'cyan')
         prepare(config_path, run_dir, input_path=input_path, query_json_path=query_json_path,
+                task_dir_paths=task_dir_paths, task_roots=task_roots, bind_tasks=bind_tasks,
+                require_grade=True if args.require_grade else None,
+                ignore_grade=True if args.ignore_grade else None,
                 row=args.row, samples=args.samples,
                 judge_modes=([args.judge_mode] if args.judge_mode != 'both' else ['llm', 'grade']) if args.judge_mode else None)
-    result = await execute(run_dir, command=args.command, judge_mode=args.judge_mode,
-                           judge_id=args.judge_id, judge_config_path=judge_path, display=display,
-                           task_id=args.task, solver=args.solver, sample=args.sample)
+    result = await execute(
+        run_dir, command=args.command, judge_mode=args.judge_mode,
+        judge_id=args.judge_id, judge_config_path=judge_path, display=display,
+        task_id=args.task, solver=args.solver, sample=args.sample,
+        task_roots=task_roots, bind_tasks=bind_tasks,
+        student_solver=args.student_solver, teacher_solver=args.teacher_solver,
+    )
     return result['exit_code']
 
 

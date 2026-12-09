@@ -1,12 +1,17 @@
 """Consumer edges for frozen task-only grading; no providers or environment execution."""
+from datetime import datetime, timezone
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import shutil
+from threading import Thread
 
 import pytest
 
-from src.grade.scanner import build_judge_packet, scan_task_phases
+from src.grade.judge import RUBRICS
+from src.grade.report import grade_paths
+from src.grade.scanner import build_judge_packet, phase_input_sha256, scan_task_phases
 
 
 ENV_SOURCE = '''from typing import Literal
@@ -44,6 +49,12 @@ def evaluate(trajectory, initial_state, final_state):
 def _put(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+
+
+def _grade_opts(monkeypatch, endpoint="http://127.0.0.1:1/v1") -> dict:
+    monkeypatch.setattr("dotenv.load_dotenv", lambda: False)
+    monkeypatch.setenv("TASK_GRADE_TEST_KEY", "fixture-key")
+    return {"model": "fixture", "endpoint": endpoint, "api_key_env": "TASK_GRADE_TEST_KEY"}
 
 
 def _bundle(root: Path, *, full=True, phases=2) -> Path:
@@ -114,13 +125,76 @@ def test_roots_cohort_symlinks_and_copies_prefer_full_deterministically(tmp_path
     assert scan_task_phases([tmp_path])[0].folder.parent == full.resolve()
 
 
-def test_conflicting_core_copy_is_not_silently_deduplicated(tmp_path):
+@pytest.mark.parametrize("filename,value", [
+    ("task.md", "A different user request"),
+    ("reward.py", GOOD_REWARD.replace('== "done"', '== "open"')),
+    ("construction.json", {"construction": {"assessment_review": {"verdict": "drop"}}}),
+])
+def test_conflicting_core_copy_is_not_silently_deduplicated(tmp_path, filename, value):
     full = _bundle(tmp_path / "full")
     other = tmp_path / "other"
     shutil.copytree(full, other)
-    _put(other / "phase_0" / "task.md", "A different user request")
-    with pytest.raises(ValueError, match="Conflicting core artifacts"):
+    _put(other / "phase_0" / filename, value)
+    with pytest.raises(ValueError, match="Conflicting .* artifacts"):
         scan_task_phases([full, other])
+
+
+def test_trimmed_candidate_diagnostics_remain_equivalent(tmp_path):
+    full = _bundle(tmp_path / "full", phases=1)
+    trimmed = tmp_path / "trimmed"
+    shutil.copytree(full, trimmed)
+    path = trimmed / "phase_0" / "construction.json"
+    diagnostics = json.loads(path.read_text())
+    diagnostics.pop("candidates")
+    _put(path, diagnostics)
+    phases = scan_task_phases([trimmed, full])
+    assert len(phases) == 1 and phases[0].folder == (full / "phase_0").resolve()
+    assert phases[0].mirror_folders == ((trimmed / "phase_0").resolve(),)
+
+
+def test_trimmed_construction_subkeys_remain_equivalent(tmp_path):
+    full = _bundle(tmp_path / "full", phases=1)
+    _put(
+        full / "phase_0" / "construction.json",
+        {
+            "construction": {
+                "qualification": {"status": "qualified"},
+                "evidence": {"basis": "request"},
+            },
+            "candidates": [{"diagnostics": "full"}],
+        },
+    )
+    trimmed = tmp_path / "trimmed"
+    shutil.copytree(full, trimmed)
+    _put(
+        trimmed / "phase_0" / "construction.json",
+        {"construction": {"qualification": {"status": "qualified"}}, "candidates": []},
+    )
+    for order in ([trimmed, full], [full, trimmed]):
+        phases = scan_task_phases(order)
+        assert len(phases) == 1 and phases[0].folder == (full / "phase_0").resolve()
+        assert phases[0].mirror_folders == ((trimmed / "phase_0").resolve(),)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("scenarios", None),
+    ("scenarios", {}),
+    ("scenarios", [None]),
+    ("scenarios", ["not a scenario"]),
+    ("environment_bindings", {"Desk": None}),
+    ("environment_bindings", {"Desk": {"path": None}}),
+])
+def test_malformed_bundle_shapes_are_isolated(tmp_path, field, value):
+    good = _bundle(tmp_path / "good", phases=1)
+    bad = _bundle(tmp_path / "bad", phases=1)
+    header = json.loads((bad / "lifecycle.json").read_text())
+    header[field] = value
+    _put(bad / "lifecycle.json", header)
+    rejected = []
+    phases = scan_task_phases([tmp_path], rejected_bundles=rejected)
+    assert len(phases) == 1 and phases[0].folder == (good / "phase_0").resolve()
+    assert len(rejected) == 1 and rejected[0].path == bad.resolve()
+    assert phase_input_sha256(bad / "phase_0") is None
 
 
 def test_optional_minimal_diagnostics_and_frozen_public_registration(tmp_path):
@@ -470,3 +544,331 @@ async def test_quarantined_grader_hash_excludes_without_llm_call(tmp_path, monke
     exclusions = json.loads((tmp_path / "reports" / "source_exclusions.json").read_text())
     assert exclusions["tasks"][0]["grade_fcn_sha256"] == reward_sha
 
+
+
+def test_multi_root_skips_empty_cohorts_live_writers_and_deduplicates_drafts(tmp_path):
+    empty_cohort = tmp_path / "tasks_empty"
+    empty_cohort.mkdir()
+    live_bundle = _bundle(tmp_path / "tasks_live" / "B0001", phases=1)
+    header = json.loads((live_bundle / "lifecycle.json").read_text())
+    header["id"] = "lifecycle-live"
+    _put(live_bundle / "lifecycle.json", header)
+    _put(live_bundle / "status.json", {"stage": "query", "outcome": "running",
+                                       "updated_at": datetime.now(timezone.utc).isoformat()})
+    _bundle(tmp_path / "tasks_done" / "B0000", phases=1)
+    phases = scan_task_phases([empty_cohort, tmp_path / "tasks_live", tmp_path / "tasks_done"])
+    assert [item.lifecycle_id for item in phases] == ["lifecycle-one"]
+
+    first = _bundle(tmp_path / "cohort_a" / "B0000", phases=1)
+    (first / "phase_0" / "reward.py").unlink()
+    _put(first / "phase_0" / "reward_draft.py", GOOD_REWARD)
+    shutil.copytree(first, tmp_path / "cohort_b" / "B0000")
+    assert len(scan_task_phases([tmp_path / "cohort_a", tmp_path / "cohort_b"])) == 1
+
+    # Depth-3 archive root rejects malformed legacy bundles without aborting and deduplicates judge_config-trimmed copies.
+    archive = tmp_path / "data_root"
+    full_copy = _bundle(archive / "tasks" / "tasks_full" / "B_good", full=True, phases=1)
+    min_copy = archive / "tasks" / "tasks_min" / "B_good"
+    shutil.copytree(full_copy, min_copy)
+    min_lc = json.loads((min_copy / "lifecycle.json").read_text())
+    min_lc.pop("judge_config", None)
+    full_lc = {**min_lc, "judge_config": {"provider": "deepseek"}}
+    _put(full_copy / "lifecycle.json", full_lc)
+    _put(min_copy / "lifecycle.json", min_lc)
+    _put(archive / "tasks" / "tasks_legacy" / "B_no_id" / "lifecycle.json", {"environment_bindings": {}})
+    rejected = []
+    scanned = scan_task_phases([archive], rejected_bundles=rejected)
+    assert len(scanned) == 1 and scanned[0].folder == (full_copy / "phase_0").resolve()
+    assert scanned[0].mirror_folders == ((min_copy / "phase_0").resolve(),)
+    assert len(rejected) == 1 and "Invalid lifecycle id" in rejected[0].reason
+
+
+
+@pytest.mark.asyncio
+async def test_quarantine_and_drop_verdict_exclude_without_llm_call(tmp_path, monkeypatch):
+    root = _bundle(tmp_path / "task", phases=1)
+    reward_sha = hashlib.sha256((root / "phase_0" / "reward.py").read_bytes()).hexdigest()
+    q_file = tmp_path / "quarantine.json"
+    _put(q_file, {"sources": [{"grade_fcn_sha256": reward_sha, "finding": "known_bad_grader"}], "references": []})
+    q_packet = build_judge_packet(scan_task_phases([root])[0], quarantine_path=q_file)
+    assert "known_bad_grader" in q_packet["precheck"]["quarantine"]["reason"]
+
+    _put(root / "phase_0" / "construction.json", {
+        "construction": {"qualification": {"grade_fcn_sha256": reward_sha}, "assessment_review": {"verdict": "drop"}},
+        "candidates": [],
+    })
+
+    async def should_not_call(*args, **kwargs):
+        raise AssertionError("Quarantined task should not invoke LLM judge")
+
+    monkeypatch.setattr("src.grade.report.judge_task", should_not_call)
+    summary = await grade_paths([root], summary_path=tmp_path / "summary.json", **_grade_opts(monkeypatch))
+    assert (summary["excluded_low_quality"], summary["retained"]) == (1, 0)
+    assert json.loads((tmp_path / "summary.json").read_text())["excluded_low_quality"] == 1
+    saved = json.loads((root / "phase_0" / "grade.json").read_text())
+    assert saved["decision"]["status"] == "failed" and saved["decision"]["eval_grade_safe"] is False
+
+
+
+@pytest.mark.asyncio
+async def test_larger_evidence_budget_invalidates_cached_review(tmp_path, monkeypatch):
+    root = _bundle(tmp_path / "task", phases=1)
+    options = _grade_opts(monkeypatch)
+    budgets = []
+
+    async def assessed(*args, **kwargs):
+        budgets.append(kwargs["max_input_chars"])
+        rubrics = [{"id": key, "status": "passed", "reason": "Assessed public outcome",
+                    "findings": [], **({"tier": "medium"} if key == "rl_challenge" else {})}
+                   for key in RUBRICS]
+        if kwargs["max_input_chars"] < 800_000:
+            rubrics[0].update(status="unassessed", reason="Full evidence exceeds the input budget")
+        return {"rubrics": rubrics, "errors": {}, "confirmation": None, "usage": {}}
+
+    monkeypatch.setattr("src.grade.report.judge_task", assessed)
+    first = await grade_paths([root], max_input_chars=400_000, **options)
+    assert first["review_needed"] == 1 and first["cached"] == 0
+    cached = await grade_paths([root], max_input_chars=400_000, **options)
+    assert cached["review_needed"] == 1 and cached["cached"] == 1
+    expanded = await grade_paths([root], max_input_chars=800_000, **options)
+    assert expanded["eval_eligible"] == 1 and expanded["cached"] == 0
+    assert budgets == [400_000, 800_000]
+
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_phase_hash_matches_head_files_contract_and_ignores_grade_eval_outputs(tmp_path, full):
+    from src.grade.scanner import _files, _hash
+
+    root = _bundle(tmp_path / "task", full=full)
+    phase = scan_task_phases([root / "phase_1"])[-1]
+    expected = _hash(_files(phase, diagnostics=True))
+    assert phase_input_sha256(phase.folder) == expected
+    assert build_judge_packet(phase)["input_sha256"] == expected
+    _put(phase.folder / "grade.json", {"decision": {"status": "passed"}})
+    _put(phase.folder / "eval" / "solvers" / "test.json", {"reward": 1})
+    assert phase_input_sha256(phase.folder) == expected
+    if full:
+        doc = json.loads((root / "phase_0" / "construction.json").read_text())
+        doc["candidates"].append({"different_unsampled_diagnostics": True})
+        _put(root / "phase_0" / "construction.json", doc)
+        assert phase_input_sha256(phase.folder) != expected
+
+
+@pytest.mark.parametrize("field,value", [
+    ("input_sha256", None), ("input_sha256", "a" * 64),
+    ("grade_fcn_sha256", None), ("grade_fcn_sha256", "a" * 64),
+])
+@pytest.mark.asyncio
+async def test_saved_cache_requires_both_current_hashes_even_with_matching_cache_key(tmp_path, monkeypatch, field, value):
+    root = _bundle(tmp_path / "task", phases=1)
+    calls = []
+
+    async def assessed(*args, **kwargs):
+        calls.append(True)
+        return {"rubrics": [{"id": key, "status": "passed", "reason": "Public outcome verified",
+                             "findings": [], **({"tier": "medium"} if key == "rl_challenge" else {})}
+                            for key in RUBRICS], "errors": {}, "confirmation": None, "usage": {}}
+
+    monkeypatch.setattr("src.grade.report.judge_task", assessed)
+    options = _grade_opts(monkeypatch)
+    await grade_paths([root], **options)
+    path = root / "phase_0" / "grade.json"
+    saved = json.loads(path.read_text())
+    if value is None:
+        saved.pop(field)
+    else:
+        saved[field] = value
+    _put(path, saved)
+    summary = await grade_paths([root], **options)
+    assert summary["cached"] == 0 and len(calls) == 2
+    assert summary["eval_eligible"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external", [False, True])
+async def test_batch_mirrors_and_external_cohort_modes_preserve_input_identity(tmp_path, monkeypatch, external):
+    full = _bundle(tmp_path / "full", phases=1)
+    minimal = tmp_path / "minimal"
+    shutil.copytree(full, minimal)
+    path = minimal / "phase_0" / "construction.json"
+    doc = json.loads(path.read_text())
+    doc.pop("candidates")
+    _put(path, doc)
+    header = json.loads((minimal / "lifecycle.json").read_text())
+    header["judge_config"] = {"provider": "old-export-config"}
+    _put(minimal / "lifecycle.json", header)
+    before = {root: phase_input_sha256(root / "phase_0") for root in (full, minimal)}
+    calls = []
+
+    async def assessed(*args, **kwargs):
+        calls.append(True)
+        return {"rubrics": [{"id": key, "status": "passed", "reason": "Public outcome verified",
+                             "findings": [], **({"tier": "medium"} if key == "rl_challenge" else {})}
+                            for key in RUBRICS], "errors": {}, "confirmation": None,
+                "usage": {}, "raw_responses": ["provider diagnostics"]}
+
+    monkeypatch.setattr("src.grade.report.judge_task", assessed)
+    options = _grade_opts(monkeypatch)
+    if external:
+        options["output_dir"] = tmp_path / "reports"
+    summary = await grade_paths([minimal, full], summary_path=tmp_path / "summary.json", **options)
+    assert summary["selected"] == summary["eval_eligible"] == summary["rl_training"]["selected_count"] == 1
+    assert len(calls) == 1
+    assert json.loads((tmp_path / "summary.json").read_text()) == summary
+    for root in (full, minimal):
+        assert phase_input_sha256(root / "phase_0") == before[root]
+        grade_file = root / "phase_0" / "grade.json"
+        if external:
+            assert not grade_file.exists()
+        else:
+            saved = json.loads(grade_file.read_text())
+            assert saved["input_sha256"] == before[root]
+            assert saved["decision"]["eval_grade_safe"] is True
+            assert "raw_responses" not in saved
+    if external:
+        report = json.loads((tmp_path / "reports" / "tasks" / "lifecycle-one" / "phase_0" / "grade.json").read_text())
+        assert report["raw_responses"] == ["provider diagnostics"]
+        assert (tmp_path / "reports" / "rl_training_tasks.json").is_file()
+    await grade_paths([minimal, full], **options)
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior_status", ["passed", "unassessed"])
+async def test_interrupted_inplace_grading_keeps_child_history_unsafe_and_cacheable(tmp_path, monkeypatch, prior_status):
+    import asyncio
+
+    from src.eval.toolagent.core.task_eval_store import phase_grade_allows_eval
+    from src.utils.run_metadata import atomic_write
+
+    full = _bundle(tmp_path / "full")
+    mirror = tmp_path / "mirror"
+    shutil.copytree(full, mirror)
+    for phase in ("phase_0", "phase_1"):
+        _put(mirror / phase / "construction.json", {"construction": {"evidence": {"basis": "request"}}})
+    prior_ready, child_saved = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def assessed(client, packet, **kwargs):
+        calls.append(packet["phase"])
+        if packet["phase"] == "phase_0":
+            await prior_ready.wait()
+        rubrics = [{"id": key, "status": "passed", "reason": "Public outcome verified", "findings": [],
+                    **({"tier": "medium"} if key == "rl_challenge" else {})} for key in RUBRICS]
+        if packet["phase"] == "phase_0" and prior_status == "unassessed":
+            next(row for row in rubrics if row["id"] == "task_authenticity")["status"] = "unassessed"
+        return {"rubrics": rubrics, "errors": {}, "confirmation": None, "usage": {}}
+
+    def published(path, value):
+        atomic_write(path, value)
+        if Path(path).resolve() == (mirror / "phase_1" / "grade.json").resolve():
+            child_saved.set()
+
+    monkeypatch.setattr("src.grade.report.judge_task", assessed)
+    monkeypatch.setattr("src.grade.report.atomic_write", published)
+    options = _grade_opts(monkeypatch)
+    pending = asyncio.create_task(grade_paths([full, mirror], **options))
+    try:
+        await asyncio.wait_for(child_saved.wait(), timeout=5)
+    finally:
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+
+    for root in (full, mirror):
+        assert not (root / "phase_0" / "grade.json").exists()
+        child = root / "phase_1"
+        saved = json.loads((child / "grade.json").read_text())
+        assert saved["self_decision"]["status"] == "passed"
+        assert saved["decision"]["status"] == "review"
+        assert saved["decision"]["eval_grade_safe"] is False
+        assert saved["decision"]["sft_reference_safe"] is False
+        assert saved["history_review"] == [{"phase": "phase_0", "reason": "Prior quality is unassessed"}]
+        assert saved["input_sha256"] == phase_input_sha256(child)
+        assert phase_grade_allows_eval(child, require_grade=True) == (False, "grade_review")
+
+    # Resume reuses the child's assessed self-decision, not its provisional history verdict.
+    prior_ready.set()
+    summary = await grade_paths([full, mirror], retry_review=True, **options)
+    assert summary["cached"] == 1
+    assert calls.count("phase_0") == 2 and calls.count("phase_1") == 1
+    safe = prior_status == "passed"
+    assert summary["eval_eligible"] == (2 if safe else 0)
+    for root in (full, mirror):
+        saved = json.loads((root / "phase_1" / "grade.json").read_text())
+        assert saved["self_decision"]["status"] == "passed"
+        assert saved["decision"]["status"] == ("passed" if safe else "review")
+        assert saved["decision"]["eval_grade_safe"] is safe
+        assert saved["decision"]["sft_reference_safe"] is safe
+        assert bool(saved["history_review"]) is not safe
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quarantine_target", ["current", "ancestor"])
+async def test_default_reference_quarantine_binds_inplace_and_external_double_hashes(tmp_path, monkeypatch, quarantine_target):
+    from src.grade.scanner import _reference_sha256
+
+    root = _bundle(tmp_path / "task")
+    # Distinguish the two references; their tool operation alone is otherwise identical.
+    task = json.loads((root / "phase_1" / "task.json").read_text())
+    task["best_task"]["reference"]["trajectory"][0]["result"]["phase"] = 1
+    _put(root / "phase_1" / "task.json", task)
+    target = root / ("phase_0" if quarantine_target == "ancestor" else "phase_1")
+    reference = json.loads((target / "task.json").read_text())["best_task"]["reference"]
+    q_file = tmp_path / "quarantine.json"
+    _put(q_file, {"sources": [], "references": [{"reference_sha256": _reference_sha256(reference),
+                                                "finding": "known_bad_reference"}]})
+    monkeypatch.setattr("src.grade.scanner._DEFAULT_QUARANTINE", q_file)
+
+    async def assessed(*args, **kwargs):
+        return {"rubrics": [{"id": key, "status": "passed", "reason": "Public outcome verified", "findings": [],
+                             **({"tier": "medium"} if key == "rl_challenge" else {})} for key in RUBRICS],
+                "errors": {}, "confirmation": None, "usage": {}}
+
+    monkeypatch.setattr("src.grade.report.judge_task", assessed)
+    options = _grade_opts(monkeypatch)
+    await grade_paths([root / "phase_1"], **options)
+    saved = json.loads((root / "phase_1" / "grade.json").read_text())
+    assert saved["decision"]["status"] == "failed"
+    assert saved["decision"]["owner"] == "task"
+    assert saved["decision"]["sft_reference_safe"] is False
+    await grade_paths([root / "phase_1"], output_dir=tmp_path / "reports", **options)
+    exclusions = json.loads((tmp_path / "reports" / "source_exclusions.json").read_text())
+    child = next(row for row in exclusions["tasks"] if row["phase"] == "phase_1")
+    assert child["input_sha256"] == phase_input_sha256(root / "phase_1")
+    assert child["grade_fcn_sha256"] == hashlib.sha256((root / "phase_1" / "reward.py").read_bytes()).hexdigest()
+
+
+def test_mirror_does_not_rebind_manual_adjudication_to_trimmed_input(tmp_path):
+    from src.grade.report import _mirror_grade_payload
+
+    full = _bundle(tmp_path / "full", phases=1)
+    minimal = tmp_path / "minimal"
+    shutil.copytree(full, minimal)
+    (minimal / "phase_0" / "construction.json").unlink()
+    phase = scan_task_phases([full, minimal])[0]
+    packet = build_judge_packet(phase)
+    row = {"lifecycle_id": phase.lifecycle_id, "phase": phase.phase, "prior_phases": [],
+           "input_sha256": packet["input_sha256"], "grade_fcn_sha256": packet["grade_fcn_sha256"],
+           "self_decision": {"status": "passed"}, "decision": {"status": "passed"},
+           "adjudication": {"input_sha256": packet["input_sha256"], "verdict": "retain"}}
+    assert _mirror_grade_payload(row, minimal / "phase_0") is None
+
+
+def test_duplicate_core_hash_verifies_unselected_snapshot_bytes(tmp_path):
+    full = _bundle(tmp_path / "full", phases=1)
+    corrupt = tmp_path / "corrupt"
+    shutil.copytree(full, corrupt)
+    _put(corrupt / "envs" / "Desk.py", ENV_SOURCE + "# unnoticed corrupt copy")
+    with pytest.raises(ValueError, match="snapshot hash mismatch"):
+        scan_task_phases([full, corrupt])
+
+
+def test_duplicate_prior_construction_conflicts_are_not_hidden(tmp_path):
+    full = _bundle(tmp_path / "full")
+    other = tmp_path / "other"
+    shutil.copytree(full, other)
+    _put(other / "phase_0" / "construction.json", {"construction": {"evidence": {"basis": "different"}}})
+    with pytest.raises(ValueError, match="Conflicting .*construction.json artifacts"):
+        scan_task_phases([full / "phase_1", other / "phase_1"])
