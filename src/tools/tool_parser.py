@@ -667,17 +667,22 @@ class Qwen35ToolParser(ToolParser):
                 return value
         if t in ("boolean", "bool", "binary"):
             return value.strip().lower() == "true"
-        # object / array / unknown (no schema): try JSON, then a safe Python
-        # literal (ast.literal_eval, never eval) for single-quoted / tuple-style
-        # values, else keep the raw string.
+        # object / array / unknown (no schema): try JSON first, then allow
+        # ast.literal_eval ONLY for Python container literals (single-quoted
+        # dicts/lists/tuples). Never silently coerce Python keywords like "None"
+        # to null — standard vLLM/SGLang qwen3_coder parsers keep "None" as a
+        # 4-char string, so RL must see the same failure rather than hiding it.
         try:
             return json.loads(value)
         except Exception:
             pass
         try:
-            return _to_jsonable(ast.literal_eval(value))
+            parsed = ast.literal_eval(value)
+            if isinstance(parsed, (dict, list, tuple, set, frozenset)):
+                return _to_jsonable(parsed)
         except Exception:
-            return value
+            pass
+        return value
 
     def _parse_function(self, func_str: str, param_types: dict) -> tuple:
         """Parse one ``name>...<parameter=...>`` chunk into (name, arguments dict).

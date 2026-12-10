@@ -486,6 +486,17 @@ class TestQwen:
         assert arguments["filters"] == {"team": "core"}
         assert arguments["body"] is None
 
+    def test_python_none_literal_is_never_silently_coerced_to_null(self):
+        # Optional string, optional object, and untyped parameters must all keep
+        # Python keyword "None" as a string (matching standard vLLM/SGLang parsers).
+        arguments = self._call(url="/v1/users", body="None", filters="None", extra="None")
+        assert arguments["body"] == "None"
+        assert arguments["filters"] == "None"
+        assert arguments["extra"] == "None"
+        assert Qwen35ToolParser._coerce("None", None) == "None"
+        assert Qwen35ToolParser._coerce("None", "object") == "None"
+        assert Qwen35ToolParser._coerce("null", None) is None
+
     def test_malformed_spans_preserve_valid_parallel_calls_and_reasoning(self):
         parser = Qwen35ToolParser()
         bad = "<function=>bad</function>"
