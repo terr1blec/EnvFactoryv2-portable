@@ -40,6 +40,7 @@ def parser():
     p.add_argument("--tokenizer-path", type=Path)
     p.add_argument("--use-swift-template", action="store_true", help="Measure exact Swift training tokens")
     p.add_argument("--max-single-think-chars", type=int, default=0)
+    p.add_argument("--mask-long-think-chars", type=int, default=0, help="Set loss=False on standalone <think> blocks exceeding N chars (0=disabled)")
     p.add_argument("--drop-meta-gaming", action="store_true")
     p.add_argument("--max-per-phase", type=int, default=1)
     p.add_argument("--max-phases-per-lifecycle", type=int, default=2)
@@ -163,7 +164,7 @@ def clean(args):
     count, mode = sft.build_token_length_counter(args.tokenizer_path, use_swift_template=args.use_swift_template)
     margin = args.length_margin if args.length_margin is not None else (2048 if mode.startswith("hf_piecewise_est") else 0)
     if (min(args.max_per_phase, args.max_phases_per_lifecycle) < 1 or
-            min(margin, args.max_tool_errors, args.max_single_think_chars) < 0 or margin >= args.max_length):
+            min(margin, args.max_tool_errors, args.max_single_think_chars, args.mask_long_think_chars) < 0 or margin >= args.max_length):
         raise ValueError("invalid limits: need positive quotas and max_length > margin >= 0")
     out = args.out_dir
     names = ["train_clean.jsonl", "train_clean_hard.jsonl", "train_clean_easy.jsonl", "clean_stats.json"]
@@ -207,6 +208,7 @@ def clean(args):
             errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
             metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
                                             mask_all_error_turn_think=args.mask_all_error_turn_think))
+            metrics["masked_long_thinks"] = sft.mask_long_thinks(msgs, args.mask_long_think_chars)
             metrics.update(dict(meta_gaming_rows=int(raw_meta), max_think_gt12k_rows=int(raw_longest > 12000),
                                 error_calls=errors, supervised_error_calls=supervised_errors,
                                 current_phase_calls=calls, no_think_rows=int(not raw_blocks),
@@ -284,13 +286,14 @@ def clean(args):
         for key in ("rows", "optional_nulls", "optional_nulls_stripped", "required_nulls", "required_null_rows",
                     "required_null_calls", "nested_null_tcs", "literal_None_str_tcs", "error_calls",
                     "meta_gaming_rows", "max_think_gt12k_rows", "stripped_tool_turn_texts",
-                    "masked_all_error_turn_thinks"):
+                    "masked_all_error_turn_thinks", "masked_long_thinks"):
             totals.setdefault(key, 0)
     stats = dict(before=before, after=after, dropped=drops, tokenizer_mode=mode, length_margin=margin,
                  options={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
                  optional_nulls_stripped=after["optional_nulls_stripped"],
                  stripped_tool_turn_texts=after["stripped_tool_turn_texts"],
                  masked_all_error_turn_thinks=after["masked_all_error_turn_thinks"],
+                 masked_long_thinks=after["masked_long_thinks"],
                  required_null_rows_remaining=after["required_null_rows"],
                  required_null_calls_remaining=after["required_null_calls"],
                  nested_null_tcs=after["nested_null_tcs"], literal_None_str_tcs=after["literal_None_str_tcs"],

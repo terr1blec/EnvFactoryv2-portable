@@ -640,3 +640,46 @@ def test_audit_hard_pool_and_reward_density():
     assert dens["collateral_failures"] == 1
 
 
+def test_mask_long_thinks_preserves_actions_and_final_reply():
+    msgs = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "past"},
+        {"role": "assistant", "content": "<think>\n" + ("p" * 9000) + "\n</think>\n", "loss": False},
+        {"role": "user", "content": "current"},
+        {"role": "assistant", "content": "<think>\n" + ("a" * 8001) + "\n</think>\n", "loss": True},
+        {"role": "tool_call", "content": '{"name":"get_bill","arguments":{"bill_id":"b1"}}', "loss": True},
+        {"role": "tool_response", "content": '{"ok": true}'},
+        {"role": "assistant", "content": "<think>\n" + ("b" * 7999) + "\n</think>\n", "loss": True},
+        {"role": "assistant", "content": "short reply", "loss": True},
+        {"role": "assistant", "content": "<think>\n" + ("c" * 9000) + "\n</think>\nvisible answer", "loss": True},
+    ]
+    assert sft.mask_long_thinks(msgs, 0) == 0
+    assert msgs[4]["loss"] is True
+
+    masked = sft.mask_long_thinks(msgs, 8000)
+    assert masked == 1
+    assert msgs[2]["loss"] is False  # past phase untouched
+    assert msgs[4]["loss"] is False  # >8000 standalone think masked
+    assert msgs[5]["loss"] is True   # following tool_call kept
+    assert msgs[7]["loss"] is True   # <=8000 think kept
+    assert msgs[8]["loss"] is True   # final reply kept
+    assert msgs[9]["loss"] is True   # mixed think+visible NOT masked
+    assert sft.mask_long_thinks(msgs, 8000) == 0  # idempotent
+
+
+def test_build_sft_dataset_mask_long_think_chars():
+    msgs = _make_messages()
+    msgs[2]["reasoning_content"] = "x" * 8500
+    attempt = dict(task_id="t", replicate=0, success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    res = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS, mask_long_think_chars=8000)
+    assert res["audit"]["masked_long_thinks"] == 1
+    assert len(res["swift_rows"]) == 1
+    row_msgs = res["swift_rows"][0]["messages"]
+    think_msg = next(m for m in row_msgs if m["role"] == "assistant" and "<think>" in m["content"])
+    tc_msg = next(m for m in row_msgs if m["role"] == "tool_call")
+    assert think_msg["loss"] is False
+    assert tc_msg["loss"] is True
+
+
+

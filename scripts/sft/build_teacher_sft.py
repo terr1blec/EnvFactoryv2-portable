@@ -173,6 +173,33 @@ def tool_call_sequence_signature(messages: list[dict]) -> str:
     return hashlib.sha256(json.dumps(sig_items, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def mask_long_thinks(messages: list[dict], max_chars: int) -> int:
+    """Mask pure `<think>...</think>` assistant messages longer than `max_chars`.
+
+    Only sets `loss: False` on current-phase standalone `<think>` messages (never
+    masking visible reply text or subsequent `tool_call` messages). In ms-swift 4.7,
+    consecutive assistant messages merge into a list of segments with per-segment
+    `loss` flags, so masking only the `<think>` block preserves full supervision on
+    the following tool call or final answer while keeping the think text in context.
+    """
+    if max_chars <= 0:
+        return 0
+    masked = 0
+    for msg in messages[current_phase_start(messages):]:
+        if msg.get("role") != "assistant" or msg.get("loss") is False:
+            continue
+        content = msg.get("content") or ""
+        if not COMPLETE_THINK.search(content):
+            continue
+        if COMPLETE_THINK.sub("", content).strip():
+            continue
+        think_len = sum(len(block.strip()) for block in THINK_BLOCK.findall(content))
+        if think_len > max_chars:
+            msg["loss"] = False
+            masked += 1
+    return masked
+
+
 def add_tool_turn_options(parser):
     for positive, negative, dest in [
         ("strip-tool-turn-text", "keep-tool-turn-text", "strip_tool_turn_text"),
@@ -553,6 +580,7 @@ def build_sft_dataset(
     strip_tool_turn_text: bool = True,
     mask_all_error_turn_think: bool = True,
     max_single_think_chars: int = 0,
+    mask_long_think_chars: int = 0,
     require_think: bool = True,
     require_completed: bool = True,
     token_counter: Callable[[list[dict], list[dict], str], int] | None = None,
@@ -610,8 +638,10 @@ def build_sft_dataset(
         "strip_tool_turn_text": strip_tool_turn_text,
         "mask_all_error_turn_think": mask_all_error_turn_think,
         "max_single_think_chars": max_single_think_chars,
+        "mask_long_think_chars": mask_long_think_chars,
         "stripped_tool_turn_texts": 0,
         "masked_all_error_turn_thinks": 0,
+        "masked_long_thinks": 0,
         "dropped_long_think": 0,
         "require_completed": require_completed,
         "total_attempts": len(attempts),
@@ -745,6 +775,7 @@ def build_sft_dataset(
             if max_single_think_chars > 0 and longest > max_single_think_chars:
                 audit["dropped_long_think"] += 1
                 continue
+            hygiene["masked_long_thinks"] += mask_long_thinks(swift_msgs, mask_long_think_chars)
             row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
@@ -1409,6 +1440,7 @@ def cmd_build_sft(args: argparse.Namespace) -> None:
         strip_tool_turn_text=args.strip_tool_turn_text,
         mask_all_error_turn_think=args.mask_all_error_turn_think,
         max_single_think_chars=args.max_single_think_chars,
+        mask_long_think_chars=args.mask_long_think_chars,
         require_think=not args.allow_no_think,
         require_completed=not args.allow_non_completed,
         token_counter=token_counter,
@@ -1487,6 +1519,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_sft.add_argument("--no-mask-errored-tool-calls", action="store_true")
     add_tool_turn_options(p_sft)
     p_sft.add_argument("--max-single-think-chars", type=int, default=0)
+    p_sft.add_argument("--mask-long-think-chars", type=int, default=0, help="Set loss=False on standalone <think> blocks exceeding N chars (0=disabled)")
     p_sft.add_argument("--allow-no-think", action="store_true")
     p_sft.add_argument("--allow-non-completed", action="store_true")
     p_sft.set_defaults(func=cmd_build_sft)
