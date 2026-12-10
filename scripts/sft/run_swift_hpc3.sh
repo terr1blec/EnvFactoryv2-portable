@@ -71,4 +71,9 @@ printf 'NPROC_PER_NODE=%q CELOSS_PARALLEL_SIZE=%q ' "$NPROC_PER_NODE" "$CELOSS_P
 printf '%q ' "${cmd[@]}"; printf '\n'
 [[ ${DRY_RUN:-0} != 1 ]] || exit 0
 mkdir -p "$TRITON_CACHE_DIR"
-exec "${cmd[@]}"
+if [[ $MODEL_FAMILY == qwen3_5 && $ds == zero3 ]]; then
+    "${cmd[@]}"
+    python3 "$PROJECT_DIR/scripts/sft/fix_qwen35_zero3_ckpt.py" --base-model "$MODEL_PATH" "$OUTPUT_DIR"
+else
+    exec "${cmd[@]}"
+fi

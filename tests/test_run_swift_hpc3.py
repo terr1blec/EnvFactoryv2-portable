@@ -45,3 +45,25 @@ def test_launcher_dry_run(tmp_path, gpus, overrides):
         assert "--save_steps" not in args
     for option, default in expected.items():
         assert args[args.index("--" + option) + 1] == overrides.get(option.upper(), default)
+
+
+def test_launcher_model_size_9_dry_run(tmp_path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, status in [("module", 0), ("swift", 1)]:
+        stub = bin_dir / name
+        stub.write_text(f"#!/bin/sh\nexit {status}\n")
+        stub.chmod(0o755)
+    (tmp_path / "config.json").write_text("{}")
+    dataset = tmp_path / "train.jsonl"
+    dataset.touch()
+    env = {
+        "PATH": f"{bin_dir}:{os.defpath}", "USER": "tester", "DRY_RUN": "1",
+        "SFT_PREFIX": str(tmp_path), "CONDA_PREFIX": str(tmp_path),
+        "MODEL_SIZE": "9", "MODEL_PATH": str(tmp_path), "PROJECT_DIR": str(tmp_path),
+        "NGPUS_PER_NODE": "4",
+    }
+    args = shlex.split(subprocess.check_output(["bash", str(LAUNCHER), str(dataset)], env=env, text=True))
+    assert args[args.index("--deepspeed") + 1] == "zero3"
+    assert args[args.index("--sequence_parallel_size") + 1] == "4"
+    assert args[args.index("--gradient_accumulation_steps") + 1] == "32"
