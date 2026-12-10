@@ -14,6 +14,14 @@ CONTEXT_LENGTH=${CONTEXT_LENGTH:-262144}
 export HF_HUB_OFFLINE=1
 export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
 export no_proxy="$NO_PROXY"
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
+export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-1}
+export MKL_NUM_THREADS=${MKL_NUM_THREADS:-1}
+export NUMEXPR_NUM_THREADS=${NUMEXPR_NUM_THREADS:-1}
+export VECLIB_MAXIMUM_THREADS=${VECLIB_MAXIMUM_THREADS:-1}
+export RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-1}
+export TOKIO_WORKER_THREADS=${TOKIO_WORKER_THREADS:-1}
+export TOKENIZERS_PARALLELISM=${TOKENIZERS_PARALLELISM:-false}
 
 server=(python -m sglang.launch_server --model-path "$MODEL_PATH" --served-model-name "$SERVED_MODEL_NAME"
     --host 127.0.0.1 --port "$PORT" --dtype bfloat16 --tp-size "${TP_SIZE:-1}" --dp-size "${DP_SIZE:-1}"
@@ -31,6 +39,7 @@ print_cmd "${evaluation[@]}" --probe-server
 print_cmd "${evaluation[@]}"
 [[ ${DRY_RUN:-0} != 1 ]] || exit 0
 
+ulimit -u 65536 2>/dev/null || ulimit -u "$(ulimit -Hu)" 2>/dev/null || true
 source "$SLIME_ACTIVATE_SCRIPT"
 "${evaluation[@]}" --prepare-only
 export TRITON_CACHE_DIR
