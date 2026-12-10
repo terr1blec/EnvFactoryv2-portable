@@ -36,7 +36,8 @@ source "$SLIME_ACTIVATE_SCRIPT"
 export TRITON_CACHE_DIR
 TRITON_CACHE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/automationbench-triton.XXXXXXXX")
 models="http://127.0.0.1:$PORT/v1/models"
-python -c 'import socket,sys; s=socket.socket(); s.bind(("127.0.0.1",int(sys.argv[1])))' "$PORT"
+model_info_url="http://127.0.0.1:$PORT/model_info"
+python -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1])))' "$PORT"
 setsid "${server[@]}" >"$RUN_DIR/sglang-$(date +%s)-$$.log" 2>&1 &
 pid=$!
 cleanup() {
@@ -47,6 +48,10 @@ cleanup() {
     done
     kill -KILL -- "-$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
+    for ((i=0; i<15; i++)); do
+        python -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1])))' "$PORT" 2>/dev/null && break
+        sleep 1
+    done
     rm -rf -- "$TRITON_CACHE_DIR"
 }
 trap cleanup EXIT
@@ -60,12 +65,22 @@ while :; do
     fi
     if model_info=$(curl --max-time 3 -fsS "$models" 2>/dev/null); then
         kill -0 "$pid" 2>/dev/null || { echo "SGLang exited during readiness" >&2; exit 1; }
+        sglang_info=$(curl --max-time 3 -fsS "$model_info_url" 2>/dev/null || true)
         python -c '
-import json, sys
-name, path = sys.argv[1:]
-matches = [m for m in json.load(sys.stdin)["data"] if m["id"] == name]
-sys.exit(not (len(matches) == 1 and matches[0].get("root", path) == path))
-' "$SERVED_MODEL_NAME" "$MODEL_PATH" <<<"$model_info" || {
+import json, os, sys
+name, path, sglang_raw = sys.argv[1:]
+payload = json.load(sys.stdin)
+matches = [m for m in payload.get("data", []) if m.get("id") == name]
+if len(matches) != 1 or matches[0].get("root", name) not in (name, path):
+    sys.stderr.write(f"Unexpected /v1/models payload: {payload}\n")
+    sys.exit(1)
+if sglang_raw:
+    info = json.loads(sglang_raw)
+    served_path = info.get("model_path")
+    if served_path and os.path.realpath(served_path) != os.path.realpath(path):
+        sys.stderr.write(f"Unexpected /model_info model_path={served_path!r} != {path!r}\n")
+        sys.exit(1)
+' "$SERVED_MODEL_NAME" "$MODEL_PATH" "$sglang_info" <<<"$model_info" || {
             echo "Unexpected model identity at $models" >&2
             exit 1
         }
