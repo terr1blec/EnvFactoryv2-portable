@@ -1114,7 +1114,8 @@ def test_untrusted_samples_without_a_registry_are_rejected_not_fatal(qualified_t
 @pytest.fixture
 def evaluated_task(qualified_task):
     phase_dir = qualified_task / "phase_0"
-    _save_split_evidence(phase_dir, student_reward=0.0, teacher_reward=0.75)
+    _save_split_evidence(phase_dir, student_reward=0.0, teacher_reward=0.75,
+                         student_successes=0, teacher_successes=6)
     grade_file = phase_dir / "grade.json"
     grade = json.loads(grade_file.read_text())
     grade["decision"]["rl_tier"] = "A"
@@ -1125,7 +1126,12 @@ def evaluated_task(qualified_task):
     teacher_file = eval_phase / "solvers/deepseek41.json"
     teacher = json.loads(teacher_file.read_text())
     teacher["clean_passing_samples"] = [1]
-    teacher["samples"] = [{"sample_index": 1, "session_id": "teacher-success"}]
+    # Complete synthetic eight-attempt cache; only index 1 is a selectable SFT trace.
+    teacher["samples"] = [
+        {"sample_index": i, "session_id": "teacher-success" if i == 1 else f"fixture-teacher-{i}",
+         "status": "complete", "success": i < 6, "clean_for_sft": i == 1}
+        for i in (1, 0, 2, 3, 4, 5, 6, 7)
+    ]
     teacher_file.write_text(json.dumps(teacher))
     (eval_phase / "judgments/grade/deepseek41__001.json").write_text(json.dumps({
         "attempt_session_id": "teacher-success", "status": "complete",
@@ -1214,7 +1220,8 @@ def test_reward_split_never_routes_invalid_scores_as_sft(reward):
         reward_split(reward, 1.0, 0.2, 0.8)
 
 
-def _save_split_evidence(folder, student_reward=0.5, teacher_reward=1.0):
+def _save_split_evidence(folder, student_reward=0.5, teacher_reward=1.0, *,
+                         student_successes=4, teacher_successes=8):
     from src.grade.scanner import phase_input_sha256
 
     sample = process_data.load_query_sample(folder)
@@ -1226,10 +1233,14 @@ def _save_split_evidence(folder, student_reward=0.5, teacher_reward=1.0):
     }))
     solvers = folder / "eval" / "solvers"
     solvers.mkdir(parents=True, exist_ok=True)
-    for solver, reward in (("qwen9b", student_reward), ("deepseek41", teacher_reward)):
+    for solver, reward, successes in (("qwen9b", student_reward, student_successes),
+                                      ("deepseek41", teacher_reward, teacher_successes)):
         (solvers / f"{solver}.json").write_text(json.dumps({
             **fps, "solver": solver, "complete": True, "judge_mode": "grade", "judge_id": "grade",
             "n_samples": 8, "complete_attempts": 8, "valid_judgments": 8,
+            "successes": successes, "success_rate": successes / 8,
+            "samples": [{"sample_index": i, "status": "complete", "success": i < successes,
+                         "clean_for_sft": False} for i in range(8)],
             "mean_grade_reward": reward, "clean_passing_samples": [],
         }))
 
@@ -1287,7 +1298,7 @@ def test_reward_sft_split_keeps_audited_reference_and_masks_history(two_phase_ta
     from scripts.data.split_training_data import process_phase
 
     folder = two_phase_task / "phase_1"
-    _save_split_evidence(folder, student_reward=0.1, teacher_reward=0.9)
+    _save_split_evidence(folder, student_reward=0.1, teacher_reward=0.9, student_successes=0)
     record, rows = process_phase((str(folder), "qwen9b", "deepseek41", 0.2, 0.8))
     assert record["split"] == "sft" and record["sft_source"] == "reference"
     assert len(rows) == 1

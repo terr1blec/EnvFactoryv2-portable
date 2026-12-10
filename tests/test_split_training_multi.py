@@ -2,20 +2,51 @@
 import hashlib
 import io
 import json
+import importlib.util
+from pathlib import Path
 from collections import Counter
 from copy import deepcopy
 
 import pytest
 
-from scripts.data import split_training_data as split
-from test_export_rows import qualified_task, two_phase_task, evaluated_task, _save_split_evidence
+# Resolve the sibling script so the same tests exercise either a staged copy or the repo.
+_spec = importlib.util.spec_from_file_location(
+    "split_training_data_under_test", Path(__file__).resolve().parents[1] / "scripts/data/split_training_data.py",
+)
+split = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(split)
+from test_export_rows import (qualified_task, two_phase_task, evaluated_task,
+                              _save_split_evidence as _save_legacy_split_evidence)
 from test_multi_teacher_selection import _clear_reasoning, _set_passing, _write_attempt
 
 
 def _policy():
     return {"student_solver": "qwen9b", "teacher_solver": "deepseek41",
-            "metric": "mean_grade_reward", "rl_min": 0.2, "rl_max": 0.8,
-            "inclusive": True, "exclude_sft_both_zero": True}
+            "split_policy": "success-count-v1", "metric": "successes", "n_samples": 8,
+            "sft_student_successes": [6, 7, 8], "sft_student_zero_requires_teacher_positive": True,
+            "rl_all_other_grade_safe": True, "exclude_sft_both_zero": False}
+
+
+def _set_split_successes(folder, *, student_successes=4, teacher_successes=8):
+    """Complete the old shared fixture's sparse metadata, without changing that fixture."""
+    for name, successes in (("qwen9b", student_successes), ("deepseek41", teacher_successes)):
+        path = folder / "eval/solvers" / f"{name}.json"
+        info = json.loads(path.read_bytes())
+        clean = info["clean_passing_samples"]
+        assert len(clean) <= successes
+        passed = set((clean + [i for i in range(8) if i not in clean])[:successes])
+        info.update(successes=successes, success_rate=successes / 8, samples=[
+            # Match historical bound caches; never invent absent session provenance.
+            {"sample_index": i, "status": "complete", "success": i in passed, "clean_for_sft": i in clean}
+            for i in range(8)
+        ])
+        path.write_text(json.dumps(info))
+
+
+def _save_split_evidence(folder, student_reward=.5, teacher_reward=1., *,
+                         student_successes=4, teacher_successes=8):
+    _save_legacy_split_evidence(folder, student_reward, teacher_reward)
+    _set_split_successes(folder, student_successes=student_successes, teacher_successes=teacher_successes)
 
 
 def _baseline(tmp_path, phases=None):
@@ -23,6 +54,13 @@ def _baseline(tmp_path, phases=None):
     root.mkdir(exist_ok=True)
     records = phases or [{"lifecycle_id": "example", "phase": "phase_0",
                           "path": str(root / "example" / "phase_0"), "split": "sft"}]
+    for record in records:
+        if record["split"] == "excluded_not_grade_safe":
+            continue
+        student, teacher = (0, 1) if record["split"] == "sft" else (4, 8)
+        record.update(student_samples=8, teacher_samples=8,
+                      student_successes=student, teacher_successes=teacher,
+                      student_success_rate=student / 8, teacher_success_rate=teacher / 8)
     baseline = {"policy": _policy(), "phases": records, "canonical_phases": len(records),
                 "counts": dict(Counter(r["split"] for r in records))}
     path = tmp_path / "manifest.json"
@@ -47,7 +85,7 @@ def test_load_split_manifest_preserves_record_order(tmp_path):
 def test_load_split_manifest_fails_closed(tmp_path, mutation, match):
     path, root, baseline = _baseline(tmp_path)
     if mutation == "policy":
-        baseline["policy"]["rl_min"] = .1
+        baseline["policy"]["n_samples"] = 7
     elif mutation == "duplicate":
         baseline["phases"].append(deepcopy(baseline["phases"][0]))
     elif mutation == "escape":
@@ -90,7 +128,9 @@ def test_split_manifest_rejects_unsupported_file_root(tmp_path):
         _load(path, input_file)
 
 
-@pytest.mark.parametrize("field", ["split", "student_reward", "teacher_reward", "input_sha256", "fingerprints", "sft_source"])
+@pytest.mark.parametrize("field", ["split", "student_reward", "teacher_reward", "input_sha256", "fingerprints", "sft_source",
+                                   "student_samples", "teacher_samples", "student_successes", "teacher_successes",
+                                   "student_success_rate", "teacher_success_rate"])
 def test_fixed_phase_detects_drift(field):
     baseline = {"lifecycle_id": "example", "phase": "phase_0", "split": "sft",
                 "student_reward": .1, "teacher_reward": .8, "input_sha256": "abc",
@@ -132,7 +172,7 @@ def test_multi_policy_keeps_rl_row_byte_structure(qualified_task):
 
 def test_multi_policy_keeps_one_reference_and_history_masks(two_phase_task):
     folder = two_phase_task / "phase_1"
-    _save_split_evidence(folder, student_reward=.1, teacher_reward=.9)
+    _save_split_evidence(folder, student_reward=.1, teacher_reward=.9, student_successes=0)
     args = (str(folder), "qwen9b", "deepseek41", .2, .8)
     _, before = split.process_phase(args)
     record, after = split.process_phase((*args, "all-distinct-teacher", "legacy-action"))
@@ -191,7 +231,7 @@ def test_cli_drift_refuses_publication(tmp_path, monkeypatch):
 
 def test_single_phase_file_export_can_replay_its_own_manifest(two_phase_task, tmp_path, monkeypatch):
     folder = two_phase_task / "phase_1"
-    _save_split_evidence(folder, student_reward=.1, teacher_reward=.9)
+    _save_split_evidence(folder, student_reward=.1, teacher_reward=.9, student_successes=0)
     original, replay = tmp_path / "original-export", tmp_path / "replay-export"
     monkeypatch.setattr(split, "ProcessPoolExecutor", InlineExecutor)
     common = ["split", "--task-root", str(folder / "task.json")]
@@ -217,6 +257,7 @@ def test_strict_source_fallback_keeps_independently_verified_legacy_source(evalu
     folder = evaluated_task / "phase_0"
     _write_attempt(evaluated_task, 2, solver="qwen9b")
     _set_passing(evaluated_task, [2], "qwen9b")
+    _set_split_successes(folder, student_successes=6, teacher_successes=1)
     _clear_reasoning(evaluated_task)
     args = (str(folder), "qwen9b", "deepseek41", .2, .8)
     baseline, _ = split.process_phase(args)

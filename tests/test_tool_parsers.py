@@ -519,6 +519,20 @@ class TestQwen:
         expected = [] if not closing_wrapper and "think>" in body else [bad]
         assert [text[start:end] for start, end in parser.malformed_call_spans(text, self._tools)] == expected
 
+    @pytest.mark.parametrize("prefix,wrapper_suffix,expected_count", [
+        ("", "</tool_call>", 1), ("", "", 1),
+        ("<function=api_fetch></function>", "</tool_call>", 1),
+        ("", None, 0),
+    ])
+    def test_wrapper_recovery_never_scans_bare_functions(self, prefix, wrapper_suffix, expected_count):
+        parser = Qwen35ToolParser()
+        function = "<function=api_fetch><parameter=url>/v1</parameter></function>"
+        text = prefix + (function if wrapper_suffix is None else "<tool_call>" + function + wrapper_suffix)
+        calls = parser.extract_tool_calls(text, self._tools)
+        assert len(calls) == expected_count
+        if calls:
+            assert json.loads(calls[0].arguments) == {"url": "/v1"}
+
     def test_malformed_spans_detect_empty_wrapper_and_unfinished_function(self):
         parser = Qwen35ToolParser()
         text = "<tool_call>not a function</tool_call><tool_call><function="
@@ -536,8 +550,8 @@ class TestQwen:
         assert parser.malformed_call_spans(text) == []
 
 
-class TestQwenNullableNone:
-    """Regression suite for MS-Swift XML ``None`` recovery on nullable Qwen tool parameters."""
+class TestQwenStrictNull:
+    """Real-row regressions require JSON null; Python None is never a null alias."""
 
     _SCALAR_TOOLS = [
         {
@@ -572,7 +586,7 @@ class TestQwenNullableNone:
         return json.loads(call.arguments)
 
     def test_scalar_null_false_zero_empty_and_literal_strings(self):
-        # Exact TitleCase None recovers JSON null only on schemas that accept null.
+        # Exact TitleCase None stays raw even on schemas that accept JSON null.
         recovered = self._parse_scalar(
             req_str="None",
             req_int="None",
@@ -588,37 +602,41 @@ class TestQwenNullableNone:
         assert recovered == {
             "req_str": "None",
             "req_int": "None",
-            "req_bool": False,
-            "opt_str": None,
-            "opt_int": None,
-            "opt_num": None,
-            "opt_bool": None,
-            "any_str": None,
-            "one_int": None,
-            "only_null": None,
+            "req_bool": "None",
+            "opt_str": "None",
+            "opt_int": "None",
+            "opt_num": "None",
+            "opt_bool": "None",
+            "any_str": "None",
+            "one_int": "None",
+            "only_null": "None",
         }
 
         # Case-distinct "none" / "NONE" are legitimate strings and must never become None.
         lower = self._parse_scalar(req_str="ok", opt_str="none", any_str="none", opt_bool="none", opt_int="none")
         assert lower["opt_str"] == "none"
         assert lower["any_str"] == "none"
-        assert lower["opt_bool"] is False
+        assert lower["opt_bool"] == "none"
         assert lower["opt_int"] == "none"
 
         upper = self._parse_scalar(req_str="ok", opt_str="NONE", any_str="NONE", opt_bool="NONE", opt_int="NONE")
         assert upper["opt_str"] == "NONE"
         assert upper["any_str"] == "NONE"
-        assert upper["opt_bool"] is False
+        assert upper["opt_bool"] == "NONE"
         assert upper["opt_int"] == "NONE"
 
-        # Existing wire "null" behavior, booleans, numeric zero, and empty strings stay distinct.
+        # Non-nullable strings preserve literal null; nullable strings decode it.
+        nulls = self._parse_scalar(req_str="null", opt_str="null", any_str="null")
+        assert nulls == {"req_str": "null", "opt_str": None, "any_str": None}
+
+        # Booleans, numeric zero, and empty strings stay distinct.
         falsy = self._parse_scalar(
             req_str="",
             opt_str="",
             any_str="null",
             opt_int="0",
             opt_num="0.0",
-            opt_bool="False",
+            opt_bool="false",
             req_bool="false",
         )
         assert falsy["req_str"] == ""
@@ -629,7 +647,7 @@ class TestQwenNullableNone:
         assert falsy["opt_bool"] is False
         assert falsy["req_bool"] is False
 
-        decimal = self._parse_scalar(req_str="x", opt_str="0", opt_num="0.5", opt_bool="True")
+        decimal = self._parse_scalar(req_str="x", opt_str="0", opt_num="0.5", opt_bool="true")
         assert decimal == {"req_str": "x", "opt_str": "0", "opt_num": 0.5, "opt_bool": True}
 
         # _strip_newlines removes at most one leading and one trailing newline; padded values stay strings.
@@ -681,10 +699,10 @@ class TestQwenNullableNone:
         clear_xml = (
             "<tool_call>\n<function=update_ticket>\n"
             "<parameter=ticket_id>\nT-100\n</parameter>\n"
-            "<parameter=assignee>\nNone\n</parameter>\n"
-            "<parameter=priority>\nNone\n</parameter>\n"
-            "<parameter=escalated>\nNone\n</parameter>\n"
-            "<parameter=budget>\nNone\n</parameter>\n"
+            "<parameter=assignee>\nnull\n</parameter>\n"
+            "<parameter=priority>\nnull\n</parameter>\n"
+            "<parameter=escalated>\nnull\n</parameter>\n"
+            "<parameter=budget>\nnull\n</parameter>\n"
             "</function>\n</tool_call>"
         )
         omit_xml = (
@@ -707,16 +725,20 @@ class TestQwenNullableNone:
                 [omitted] = parser.extract_tool_calls(omit_xml, tools_arg)
                 assert json.loads(omitted.arguments) == {"ticket_id": "T-100"}
 
-        # Without exclude_none=True, OpenAIFunctionPropertySchema emits "enum": None
-        # (invalid JSON Schema), so _accepts_native_none fails closed to False.
+        # Null parsing no longer depends on a schema-validation rescue overlay.
+        # Even an unstripped schema cannot turn malformed Python None into null.
         unstripped_tool = build_schema_from_fn(update_ticket).model_dump()
         [fallback] = Qwen35ToolParser().extract_tool_calls(clear_xml, [unstripped_tool])
         assert json.loads(fallback.arguments) == {
             "ticket_id": "T-100",
-            "assignee": "None",
-            "priority": "None",
-            "escalated": False,
-            "budget": "None",
+            "assignee": None,
+            "priority": None,
+            "escalated": None,
+            "budget": None,
+        }
+        [raw_none] = Qwen35ToolParser().extract_tool_calls(clear_xml.replace("\nnull\n", "\nNone\n"), [unstripped_tool])
+        assert json.loads(raw_none.arguments) == {
+            "ticket_id": "T-100", "assignee": "None", "priority": "None", "escalated": "None", "budget": "None",
         }
 
     def test_nested_objects_arrays_xml_markup_and_parallel_calls(self):
@@ -771,38 +793,37 @@ class TestQwenNullableNone:
         assert calls == [
             {
                 "title": markup,
-                "note": None,
+                "note": "None",
                 "payload": nested_obj,
                 "items": nested_arr,
             },
             {
                 "title": "None",
-                "payload": None,
-                "items": None,
+                "payload": "None",
+                "items": "None",
             },
         ]
 
-    @pytest.mark.parametrize("schema, expected", [
-        ({"type": "string"}, False),
-        ({"type": "integer"}, False),
-        ({"type": "boolean"}, False),
-        # OpenAPI nullable alone without explicit JSON Schema null is rejected.
-        ({"type": "string", "nullable": True}, False),
-        # Any JSON reference is rejected rather than resolved externally.
-        ({"$ref": "#/$defs/NullableStr", "type": ["string", "null"]}, False),
-        ({"anyOf": [{"$dynamicRef": "#node"}, {"type": "null"}]}, False),
-        ({"anyOf": [{"$recursiveRef": "#"}, {"type": "null"}]}, False),
-        # Whole-schema validation must accept None (enum / not / allOf / oneOf).
-        ({"type": ["string", "null"], "enum": ["ISSUED", "VOID"]}, False),
-        ({"type": ["string", "null"], "enum": ["ISSUED", None]}, True),
-        ({"type": ["string", "null"], "not": {"type": "null"}}, False),
-        ({"type": ["string", "null"], "allOf": [{"type": "string"}]}, False),
-        ({"oneOf": [{"type": "null"}, {"type": ["string", "null"]}]}, False),
-        ({"oneOf": [{"type": "string"}, {"type": "null"}]}, True),
-        ({"anyOf": [{"type": "number"}, {"type": "null"}]}, True),
+    @pytest.mark.parametrize("schema", [
+        {"type": "string"},
+        {"type": "integer"},
+        {"type": "boolean"},
+        # OpenAPI nullable and explicit JSON Schema null are not Python None aliases.
+        {"type": "string", "nullable": True},
+        # Parsing requires no JSON reference resolution.
+        {"$ref": "#/$defs/NullableStr", "type": ["string", "null"]},
+        {"anyOf": [{"$dynamicRef": "#node"}, {"type": "null"}]},
+        {"anyOf": [{"$recursiveRef": "#"}, {"type": "null"}]},
+        # Neither accepting nor conflicting null schemas rescue Python None.
+        {"type": ["string", "null"], "enum": ["ISSUED", "VOID"]},
+        {"type": ["string", "null"], "enum": ["ISSUED", None]},
+        {"type": ["string", "null"], "not": {"type": "null"}},
+        {"type": ["string", "null"], "allOf": [{"type": "string"}]},
+        {"oneOf": [{"type": "null"}, {"type": ["string", "null"]}]},
+        {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        {"anyOf": [{"type": "number"}, {"type": "null"}]},
     ])
-    def test_accepts_native_none_rejects_unsafe_or_conflicting_schemas(self, schema, expected):
-        assert Qwen35ToolParser._accepts_native_none(json.dumps(schema, sort_keys=True)) is expected
+    def test_none_stays_raw_for_nullable_conflicting_and_reference_schemas(self, schema):
         tools = [{
             "type": "function",
             "function": {
@@ -813,12 +834,9 @@ class TestQwenNullableNone:
         xml = "<tool_call>\n<function=probe>\n<parameter=val>\nNone\n</parameter>\n</function>\n</tool_call>"
         [call] = Qwen35ToolParser().extract_tool_calls(xml, tools)
         parsed = json.loads(call.arguments)["val"]
-        if expected:
-            assert parsed is None
-        else:
-            assert parsed is not None
+        assert parsed == "None"
 
-    def test_slime_format_mask_accepts_nullable_none_and_isolates_non_nullable_none(self):
+    def test_slime_format_mask_accepts_nullable_null_and_isolates_python_none(self):
         from src.rollout.slime.format_mask import locate_malformed_token_spans
 
         class _ByteTokenizer:
@@ -848,7 +866,7 @@ class TestQwenNullableNone:
         good_fn = (
             "<function=check_ver>\n"
             "<parameter=req_int>\n1\n</parameter>\n"
-            "<parameter=opt_int>\nNone\n</parameter>\n"
+            "<parameter=opt_int>\nnull\n</parameter>\n"
             "</function>"
         )
         bad_fn = (
@@ -887,7 +905,7 @@ class TestQwenNullableNone:
 
         parser = Qwen35ToolParser()
 
-        # 1) data_rebuilt row 1 / msg 70: optional nullable string (contact_email=null -> XML None).
+        # 1) data_rebuilt row 1 / msg 70: optional nullable string: the historical XML None spelling stays raw.
         democalendar_tool = {
             "name": "democalendar_record_opportunity_reference",
             "parameters": {
@@ -934,12 +952,15 @@ class TestQwenNullableNone:
             "contact_reference": "CON-2005",
             "stage": "QUALIFIED",
             "estimate_usd": 34500,
-            "contact_email": None,
+            "contact_email": "None",
             "owner": "USR-SR-02",
             "source_reference": "LEAD-4475",
         }
 
-        # 2) data_rebuilt row 6 / msg 4: required nullable integer (supersedes_version=null -> XML None).
+        [corrected_row1] = parser.extract_tool_calls(row1_wire.replace("\nNone\n", "\nnull\n"), [democalendar_tool])
+        assert json.loads(corrected_row1.arguments)["contact_email"] is None
+
+        # 2) data_rebuilt row 6 / msg 4: a required nullable integer needs JSON null.
         manifest_params = {
             "type": "object",
             "properties": {
@@ -996,15 +1017,22 @@ class TestQwenNullableNone:
         )
         [row6_call] = parser.extract_tool_calls(row6_wire, [manifest_tool])
         row6_args = json.loads(row6_call.arguments)
-        assert row6_args["supersedes_version"] is None
+        assert row6_args["supersedes_version"] == "None"
         assert row6_args["manifest_version"] == 1
         assert row6_args["package_count"] == 48
         assert row6_args["net_weight_grams"] == 4800
         schema_copy = json.loads(json.dumps(manifest_params))
         schema_copy["properties"]["supersedes_version"].pop("nullable", None)
-        assert validator_for(schema_copy)(schema_copy).is_valid(row6_args)
+        assert not validator_for(schema_copy)(schema_copy).is_valid(row6_args)
         assert locate_malformed_token_spans(
             parser, _ByteTokenizer(), list(row6_wire.encode()), row6_wire, [manifest_tool], validate_schema=True
+        )
+        corrected_row6 = row6_wire.replace("\nNone\n", "\nnull\n")
+        [corrected_call] = parser.extract_tool_calls(corrected_row6, [manifest_tool])
+        assert json.loads(corrected_call.arguments)["supersedes_version"] is None
+        assert validator_for(schema_copy)(schema_copy).is_valid(json.loads(corrected_call.arguments))
+        assert locate_malformed_token_spans(
+            parser, _ByteTokenizer(), list(corrected_row6.encode()), corrected_row6, [manifest_tool], validate_schema=True
         ) == []
 
         # 3) data_rebuilt row 263 / msg 4 + row 264 / msg 4 negative control (NetworkDesk filter semantics).
@@ -1055,12 +1083,17 @@ class TestQwenNullableNone:
         [row263_call] = parser.extract_tool_calls(row263_wire, [networkdesk_tool])
         row263_args = json.loads(row263_call.arguments)
         assert row263_args == {
-            "request_id": None,
-            "line_id": None,
-            "case_id": None,
-            "is_current": None,
+            "request_id": "None",
+            "line_id": "None",
+            "case_id": "None",
+            "is_current": "None",
         }
-        assert filter_requests(**row263_args) == 7
+        assert filter_requests(**row263_args) == 0
+        [corrected_row263] = parser.extract_tool_calls(row263_wire.replace("\nNone\n", "\nnull\n"), [networkdesk_tool])
+        assert json.loads(corrected_row263.arguments) == {
+            "request_id": None, "line_id": None, "case_id": None, "is_current": None,
+        }
+        assert filter_requests(**json.loads(corrected_row263.arguments)) == 7
         assert filter_requests() == 7
         assert filter_requests(request_id="None", line_id="None", case_id="None", is_current=False) == 0
 
@@ -1071,8 +1104,11 @@ class TestQwenNullableNone:
         )
         [row264_call] = parser.extract_tool_calls(row264_wire, [networkdesk_tool])
         row264_args = json.loads(row264_call.arguments)
-        assert row264_args == {"is_current": True}
-        assert filter_requests(**row264_args) == 7
+        assert row264_args == {"is_current": "True"}
+        assert filter_requests(**row264_args) == 0
+        [corrected_row264] = parser.extract_tool_calls(row264_wire.replace("\nTrue\n", "\ntrue\n"), [networkdesk_tool])
+        assert json.loads(corrected_row264.arguments) == {"is_current": True}
+        assert filter_requests(**json.loads(corrected_row264.arguments)) == 7
 
     def test_glm53_parser_remains_isolated_from_qwen_native_none(self):
         tools = [{

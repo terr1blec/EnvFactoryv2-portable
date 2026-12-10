@@ -26,6 +26,7 @@ experiment_name=${project_name}-SFT
 output_dir=/data/user/mxubh/ToolAgent/sft_checkpoints/${experiment_name}
 
 # dataset
+# Per-call masking needs the external plugin below; do not reuse old encoded labels.
 train_files="${TRAIN_FILE:-data/sft/toolagent.jsonl}"
 max_length=65536
 truncation_strategy=right # delete, right, left, split
@@ -59,10 +60,13 @@ CELOSS_PARALLEL_SIZE=2048 \
 swift sft \
     --model "$MODEL_PATH" \
     --dataset "$train_files" \
-    --load_from_cache_file true \
+    --load_from_cache_file false \
     --tuner_type full \
     --torch_dtype bfloat16 \
     --agent_template "$agent_template" \
+    --template_backend swift \
+    --add_non_thinking_prefix false \
+    --external_plugins "$PROJECT_DIR/src/train/ms-swift/toolagent_plugin.py" \
     --loss_scale default \
     --max_length "$max_length" \
     --truncation_strategy "$truncation_strategy" \

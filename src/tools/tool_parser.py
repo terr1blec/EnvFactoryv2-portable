@@ -17,6 +17,7 @@ logger.setLevel(os.getenv("LOGGING_LEVEL", "INFO"))
 load_dotenv()
 
 _JSON_SCALARS = (str, int, float, bool)
+_STRING_SCHEMA_TYPES = frozenset(("string", "str", "text", "varchar", "char", "enum"))
 
 _CHATML_MARKUP_RE = re.compile(r"<\|endoftext\|>|<\|im_end\|>|<\|im_start\|>(?:system|user|assistant)\n?")
 _DEEPSEEK_MARKUP_RE = re.compile(r"<｜begin▁of▁sentence｜>|<｜end▁of▁sentence｜>|<｜User｜>|<｜Assistant｜>")
@@ -491,60 +492,6 @@ class Qwen35ToolParser(ToolParser):
         return types
 
     @staticmethod
-    @lru_cache(maxsize=2048)
-    def _accepts_native_none(schema_json: str) -> bool:
-        """Require an explicit JSON null type AND acceptance by the whole schema.
-
-        No reference resolution is permitted; unknown/conflicting schemas retain
-        the original parser behavior. OpenAPI nullable alone is not JSON Schema.
-        """
-        def declares_null(schema):
-            if not isinstance(schema, dict):
-                return False
-            kind = schema.get("type")
-            if kind == "null" or isinstance(kind, (list, tuple)) and "null" in kind:
-                return True
-            return any(declares_null(member)
-                       for keyword in ("anyOf", "oneOf")
-                       for member in schema.get(keyword, []) or [])
-
-        def has_reference(value):
-            if isinstance(value, dict):
-                return (any(key in value for key in ("$ref", "$dynamicRef", "$recursiveRef"))
-                        or any(has_reference(child) for child in value.values()))
-            return isinstance(value, list) and any(has_reference(child) for child in value)
-
-        try:
-            from jsonschema.validators import validator_for
-            schema = json.loads(schema_json)
-            if not declares_null(schema) or has_reference(schema):
-                return False
-            # Match runtime validation semantics without modifying advertised
-            # schemas. is_valid also enforces outer type/enum/allOf/not/oneOf.
-            return validator_for(schema)(schema).is_valid(None)
-        except Exception:
-            return False
-
-    @staticmethod
-    def _native_none_parameters(tools) -> dict:
-        """Recognize exact native None only where the unmodified schema allows it."""
-        parameters = {}
-        for tool in tools or []:
-            fn = tool.get("function", tool)
-            props = (fn.get("parameters") or {}).get("properties") or {}
-            if fn.get("name"):
-                accepted = set()
-                for key, schema in props.items():
-                    try:
-                        allows = Qwen35ToolParser._accepts_native_none(json.dumps(schema, sort_keys=True))
-                    except (TypeError, ValueError):
-                        allows = False
-                    if allows:
-                        accepted.add(key)
-                parameters[fn["name"]] = accepted
-        return parameters
-
-    @staticmethod
     def _schema_type(schema: dict):
         """A property's ``type``, or its ``anyOf``/``oneOf`` member types as a union.
 
@@ -572,31 +519,47 @@ class Qwen35ToolParser(ToolParser):
         return value
 
     @staticmethod
-    def _coerce(value: str, schema_type):
+    def _coerce(value: str, schema_type, *, strict_json_tokens: bool = True):
         """Convert a raw string value to its schema type.
 
         The XML format is untyped on the wire (int 5 and str "5" look identical),
         so the tool schema is needed to decode correctly. Without a schema, fall
         back to best-effort JSON parsing (keeps genuine strings as strings).
 
-        Rules ported from the vLLM/verl Qwen3-Coder parser: the literal ``null``
-        is type-agnostic ``None``, and a JSON-Schema union type (``type`` given
-        as a list, e.g. ``["integer", "number"]``) coerces as the first non-null
-        member whose coercion sticks (verl reaches the same result for numeric
-        unions through its ``ast.literal_eval`` fallback).
+        Qwen scalar tokens are case-sensitive: only ``null`` can denote ``None``.
+        A non-nullable string schema preserves that token as raw text; an explicit
+        null union member takes priority. Only ``true``/``false`` denote booleans.
+        Invalid bare Python tokens stay raw even when a nullable schema or the
+        literal fallback would otherwise rescue them. JSON whitespace may surround
+        these tokens.
+        GLM opts out to retain its existing case-insensitive scalar coercion.
+
+        A JSON-Schema union coerces as the first non-null member whose coercion
+        sticks. Compound Python literals remain a compatibility fallback, not
+        a guarantee that all parameter values follow strict JSON syntax.
         """
-        if value.lower() == "null":
+        token = value.strip(" \t\r\n")
+        if strict_json_tokens:
+            if token == "null":
+                members = schema_type if isinstance(schema_type, (list, tuple)) else (schema_type,)
+                types = {str(member or "").strip().lower() for member in members}
+                if "null" not in types and types.intersection(_STRING_SCHEMA_TYPES):
+                    return value
+                return None
+            if token == "None" or (token.lower() in ("null", "true", "false") and token != token.lower()):
+                return value
+        elif value.lower() == "null":
             return None
         if isinstance(schema_type, (list, tuple)):
             members = [s for s in schema_type if str(s).lower() != "null"]
             for member in members:
-                coerced = Qwen35ToolParser._coerce(value, member)
-                is_string_member = str(member or "").strip().lower() in ("string", "str", "text", "varchar", "char", "enum")
+                coerced = Qwen35ToolParser._coerce(value, member, strict_json_tokens=strict_json_tokens)
+                is_string_member = str(member or "").strip().lower() in _STRING_SCHEMA_TYPES
                 if is_string_member or not isinstance(coerced, str):
                     return coerced
             return value
         t = str(schema_type or "").strip().lower()
-        if t in ("string", "str", "text", "varchar", "char", "enum"):
+        if t in _STRING_SCHEMA_TYPES:
             return value
         if t.startswith(("int", "uint", "long", "short", "unsigned")):
             try:
@@ -610,6 +573,8 @@ class Qwen35ToolParser(ToolParser):
             except Exception:
                 return value
         if t in ("boolean", "bool", "binary"):
+            if strict_json_tokens:
+                return {"true": True, "false": False}.get(token, value)
             return value.strip().lower() == "true"
         # object / array / unknown (no schema): try JSON, then a safe Python
         # literal (ast.literal_eval, never eval) for single-quoted / tuple-style
@@ -619,20 +584,27 @@ class Qwen35ToolParser(ToolParser):
         except Exception:
             pass
         try:
-            return _to_jsonable(ast.literal_eval(value))
+            literal = ast.parse(value.lstrip(" \t"), mode="eval")
+            # Retain single-quoted containers/tuples, but never turn Python
+            # None/True/False (including nested ones) into Qwen JSON null/bools.
+            if strict_json_tokens and any(
+                    isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, bool))
+                    for node in ast.walk(literal)):
+                return value
+            return _to_jsonable(ast.literal_eval(literal))
         except Exception:
             return value
 
-    def _parse_function(self, func_str: str, param_types: dict, native_none_parameters=None) -> tuple:
+    def _parse_function(self, func_str: str, param_types: dict) -> tuple:
         """Parse one ``name>...<parameter=...>`` chunk into (name, arguments dict).
 
         ``func_str`` is everything after ``<function=``. The function name runs up
         to the first ``>``; likewise each parameter name up to its first ``>``.
         """
-        name = func_str[: func_str.index(">")].strip()
-        params_body = func_str[func_str.index(">") + 1 :]
+        name_end = func_str.index(">")
+        name = func_str[:name_end].strip()
+        params_body = func_str[name_end + 1:]
         schema = param_types.get(name, {})
-        nullable = (native_none_parameters or {}).get(name, set())
         arguments = {}
         for match_text in self.parameter_regex.findall(params_body):
             if ">" not in match_text:
@@ -640,19 +612,12 @@ class Qwen35ToolParser(ToolParser):
             idx = match_text.index(">")
             key = match_text[:idx].strip()
             value = self._strip_newlines(match_text[idx + 1 :])
-            arguments[key] = (None if value == "None" and key in nullable
-                              else self._coerce(value, schema.get(key)))
+            arguments[key] = self._coerce(value, schema.get(key))
         return name, arguments
 
     def extract_tool_calls(self, text, tools=None) -> list:
         param_types = self._param_types(tools)
-        native_none_parameters = self._native_none_parameters(tools)
         contents = [g1 or g2 for g1, g2 in self.tool_call_regex.findall(text)]
-        if not contents and self.tool_call_start_token in text:
-            # Back-off, matching verl: scan the whole text for <function= blocks. Like verl,
-            # this never fires without a <tool_call> token somewhere in the text, so a bare
-            # <function= block stays unparsed (and is handled as a malformed attempt).
-            contents = [text]
         tool_calls = []
         for content in contents:
             for g1, g2 in self.function_regex.findall(content.strip()):
@@ -660,7 +625,7 @@ class Qwen35ToolParser(ToolParser):
                 if ">" not in func_str:  # no name terminator -> unparseable
                     continue
                 try:
-                    name, arguments = self._parse_function(func_str, param_types, native_none_parameters)
+                    name, arguments = self._parse_function(func_str, param_types)
                 except Exception as e:
                     logger.error(f"⚠️ Failed to parse XML tool calls: {e}")
                     continue
@@ -773,7 +738,7 @@ class GLM53ToolParser(ToolParser):
                 if not key:
                     continue
                 value = argument.group("value")
-                arguments[key] = Qwen35ToolParser._coerce(value, schema.get(key))
+                arguments[key] = Qwen35ToolParser._coerce(value, schema.get(key), strict_json_tokens=False)
 
             # A call with no argument tags is a valid zero-argument call. If an
             # argument tag was attempted, however, require every remaining byte

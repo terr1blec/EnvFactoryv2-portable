@@ -3,7 +3,7 @@
 #
 #   conda create -n swift python=3.12
 #   conda activate swift
-#   bash scripts/sft/setup_swift.sh
+#   bash scripts/ms-swift/setup_swift.sh
 #
 # Needs outbound network. Python 3.12 and an NVIDIA GPU of sm_80 or newer are
 # assumed. A CUDA toolkit matching CUDA_TAG must be on PATH (`nvcc --version`)
@@ -90,7 +90,7 @@ pip install tilelang "$TORCH_PIN"
 python -c "import tilelang, tilelang.language; print('tilelang', tilelang.__version__)"
 
 step "8. liger-kernel"
-# Optional -- run_swift.sh does not pass --use_liger_kernel.
+# Used by run_sft.sh when --use_liger_kernel is enabled.
 pip install -U liger-kernel
 
 step "9. vLLM"
@@ -122,5 +122,5 @@ print('Qwen3 and Qwen3.5 model classes: OK')
 PY
 echo
 echo "If this ran on a node without a GPU, CUDA itself is still unverified."
-echo "On a GPU node, before launching scripts/sft/run_swift.sh:"
+echo "On a GPU node, before launching scripts/ms-swift/run_sft.sh:"
 echo "    python -c 'import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))'"

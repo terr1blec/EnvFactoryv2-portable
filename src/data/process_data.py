@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from src.data.task_bundle import LIFECYCLE, assessment_verdict, phase_name
+from src.utils.qwen_tool_serialization import serialize_tool_call
 from src.gen.evidence import current_time_note
 from src.gen.grade_gen.evidence import candidate_input_identity, qualification_problem
 from src.gen.query_gen.query import Attempt, Task, Turn, render_turns
@@ -19,7 +20,6 @@ from src.utils.data_root import portable_path, resolve_data_path
 from src.utils.hashing import sha256_json, sha256_text
 from src.utils.run_metadata import atomic_write
 from src.utils.parser import to_JSON
-from src.utils.tool_result import MALFORMED_CALL
 from src.utils.query_sample import (
     is_query_sample, sample_turns, load_query_sample, query_sample_paths, selected_task_turn,
 )
@@ -511,45 +511,138 @@ def _reasoning_and_content(step: dict) -> tuple[str, str]:
     return reasoning.strip() if isinstance(reasoning, str) else "", content
 
 
-def _invalid_argument_result(result, name: str) -> bool:
-    """Call-boundary rejection only, not NOT_FOUND/conflict/other business errors."""
+def _has_supervised_final_reply(trajectory: list) -> bool:
+    if not trajectory:
+        return False
+    final = trajectory[-1]
+    content = final.get("content")
+    return (final.get("role") == "assistant" and final.get("loss") is not False
+            and isinstance(content, str) and bool(content.strip()))
+
+
+def _tool_batch_mask_reasons(calls: list, responses: list) -> list[str]:
+    """Fail closed only when call/response pairing or execution order is damaged."""
+    if not isinstance(calls, list) or not isinstance(responses, list):
+        return ["invalid_tool_batch_structure"]
+    if len(calls) != len(responses):
+        return ["unanswered_tool_batch"]
+    reasons = []
+    for call, response in zip(calls, responses):
+        if not isinstance(call, dict) or not isinstance(response, dict):
+            reasons.append("invalid_tool_batch_structure")
+            continue
+        if not call.get("name") or response.get("name") != call["name"]:
+            reasons.append("mismatched_tool_response")
+        # A repeated tool name cannot expose reordered responses on its own.
+        # Compare recorded identities when present, but never invent missing IDs.
+        for key in ("call_id", "tool_call_id", "id"):
+            if call.get(key) is not None and response.get(key) is not None and call[key] != response[key]:
+                reasons.append("mismatched_tool_response_id")
+        if (call.get("id") is not None and response.get("tool_call_id") is not None
+                and call["id"] != response["tool_call_id"]):
+            reasons.append("mismatched_tool_response_id")
+    return list(dict.fromkeys(reasons))
+
+
+def _failed_tool_result(result) -> bool:
+    """Inspect execution envelopes, never nested business records or keywords."""
     if isinstance(result, str):
-        prefix = f"Error calling {name}: "
-        if result.startswith(prefix) and MALFORMED_CALL.match(result[len(prefix):]):
-            return True
-        if result.startswith(("Unknown function", "Invalid JSON")):
+        if result.startswith(("Error calling ", "Unknown function", "Invalid JSON")):
             return True
         try:
             result = json.loads(result)
         except ValueError:
             return False
+    if isinstance(result, str):
+        return result.startswith(("Error calling ", "Unknown function", "Invalid JSON"))
     if not isinstance(result, dict):
         return False
-    # Inspect explicit error envelopes, never arbitrary domain code/type/rejected fields.
-    error = result.get("error")
-    codes = [result.get("error_code")]
-    if isinstance(error, dict):
-        codes.extend(error.get(key) for key in ("code", "error_code", "type"))
-    if result.get("success") is False or result.get("status") in ("error", "failed", "rejected"):
-        codes.extend(result.get(key) for key in ("code", "type"))
-    return any(isinstance(code, str) and code in {
-        "INVALID_ARGUMENT", "INVALID_ARGUMENTS", "MALFORMED_CALL", "UNKNOWN_TOOL",
-    } for code in codes)
+    if (result.get("success") is False or bool(result.get("error")) or bool(result.get("error_code"))):
+        return True
+    # Swift's response serializer wraps non-JSON execution text this way.
+    return set(result) == {"result"} and _failed_tool_result(result["result"])
 
 
-def _tool_batch_mask_reasons(calls: list, responses: list) -> list[str]:
-    if len(calls) != len(responses):
-        return ["unanswered_tool_batch"]
-    reasons = []
-    for call, response in zip(calls, responses):
-        name = call.get("name", "")
-        if response.get("name") != name:
-            reasons.append("mismatched_tool_response")
-        elif response.get("rejected") is True or any(
-            _invalid_argument_result(response.get(key), name) for key in ("result", "raw", "visible")
-        ):
-            reasons.append(f"invalid_argument_or_rejected:{name}")
-    return list(dict.fromkeys(reasons))
+def _tool_call_failed(response: dict) -> bool:
+    # Only the execution record's rejected flag is a transport rejection;
+    # a returned business object can legitimately contain rejected=True.
+    return response.get("rejected") is True or _failed_tool_result(response) or any(
+        _failed_tool_result(response.get(key)) for key in ("result", "raw", "visible")
+    )
+
+
+def _sft_tool_response_content(response: dict) -> str:
+    """Keep the existing visible response representation, including error context."""
+    result = response.get("result", "")
+    if isinstance(result, str):
+        try:
+            json.loads(result)
+            return result
+        except ValueError:
+            return json.dumps({"result": result}, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False)
+
+
+def _tool_call_mask_plan(trajectory: list) -> dict:
+    """Per-call loss plan for one phase; no state survives a user/phase boundary.
+
+    Consecutive calls follow the saved execution list, including within a paired
+    parallel batch. IDs are not equality keys. An intervening different call
+    breaks adjacency even when its own loss is False. Reasoning-only assistant
+    fragments do not create a new tool execution.
+    """
+    plan, previous, phase, response_index = {}, None, None, None
+    for index, step in enumerate(trajectory):
+        current_phase = step.get("phase")
+        if step.get("role") in {"user", "system"} or (current_phase is not None and current_phase != phase):
+            previous = None
+        if current_phase is not None:
+            phase = current_phase
+        if step.get("role") == "tool" and index != response_index:
+            previous = None  # An orphan response must not create false adjacency.
+        calls = step.get("tools") if step.get("role") == "assistant" else None
+        if not calls:
+            continue
+        if not isinstance(calls, list) or any(not isinstance(call, dict) for call in calls):
+            raise ValueError("Invalid tool call batch structure")
+        following = trajectory[index + 1] if index + 1 < len(trajectory) else {}
+        response_index = index + 1 if following.get("role") == "tool" else None
+        responses = (following.get("tools") or []) if following.get("role") == "tool" else []
+        batch_reasons = _tool_batch_mask_reasons(calls, responses)
+        entries = []
+        for call_index, call in enumerate(calls):
+            reasons = list(batch_reasons)
+            if step.get("loss") is False or call.get("loss") is False:
+                reasons.append("existing_loss_false")
+            # Raw execution errors may not survive visible-response truncation.
+            recorded = call.get("sft_mask_reasons") or []
+            if not isinstance(recorded, list) or any(not isinstance(reason, str) for reason in recorded):
+                raise ValueError("Invalid per-call mask reasons")
+            reasons.extend(recorded)
+            identity = None
+            if not batch_reasons:
+                response = responses[call_index]
+                if _tool_call_failed(response):
+                    reasons.append("failed_tool_call")
+                try:
+                    call_digest = tool_call_trajectory_sha256([{"role": "assistant", "tools": [call]}])
+                    # Use the same serialization as the emitted tool_response;
+                    # strict hashing rejects duplicate keys, nonfinite/lossy JSON.
+                    response_digest = tool_call_trajectory_sha256([{"role": "assistant", "tools": [{
+                        "name": "response", "arguments": '{"response":' + _sft_tool_response_content(response) + '}',
+                    }]}])
+                    identity = (call_digest, response_digest)
+                except (TypeError, ValueError):
+                    pass  # Unknown equality is not proof of a duplicate.
+                if identity is not None and identity == previous:
+                    reasons.append("adjacent_identical_tool_call_and_response")
+            reasons = list(dict.fromkeys(reasons))
+            entries.append({"trajectory_step": index, "call_index": call_index,
+                            "tool_name": call.get("name"), "reasons": reasons, "loss": not reasons})
+            # Retain failed/already-masked predecessors; never bridge a damaged batch.
+            previous = identity
+        plan[index] = {"batch_reasons": batch_reasons, "calls": entries}
+    return plan
 
 
 def _sft_call_schema_issue(call: dict, tools: list[dict]) -> str | None:
@@ -584,24 +677,30 @@ def _sft_call_schema_issue(call: dict, tools: list[dict]) -> str | None:
 def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tuple[str | None, dict]:
     """Filter before ranking/dedup/capping so a valid same-teacher attempt can win."""
     trajectory = attempt.get("trajectory") or []
-    audit = {"schema": "reasoning-action", "masked_tool_batches": [], "supervised_tool_calls": 0}
-    if not any(_reasoning_and_content(step)[0] for step in trajectory if step.get("role") == "assistant"):
+    audit = {"schema": "reasoning-action", "masked_tool_batches": [], "masked_tool_calls": [],
+             "supervised_tool_calls": 0, "tool_call_loss_policy": "failed-or-adjacent-identical-v1"}
+    if not any(_reasoning_and_content(step)[0] for step in trajectory
+               if step.get("role") == "assistant" and step.get("loss") is not False):
         return "missing_current_reasoning", audit
-    for index, step in enumerate(trajectory):
-        calls = step.get("tools") if step.get("role") == "assistant" else None
-        if not calls:
-            continue
-        following = trajectory[index + 1] if index + 1 < len(trajectory) else {}
-        responses = following.get("tools") or [] if following.get("role") == "tool" else []
-        reasons = step.get("sft_tool_batch_mask_reasons") or _tool_batch_mask_reasons(calls, responses)
+    if not _has_supervised_final_reply(trajectory):
+        return "missing_current_supervised_final_reply", audit
+    try:
+        mask_plan = _tool_call_mask_plan(trajectory)
+    except ValueError:
+        return "invalid_current_tool_batch_structure", audit
+    for index, batch in mask_plan.items():
+        calls = trajectory[index]["tools"]
+        reasons = batch["batch_reasons"]
         if reasons:
             audit["masked_tool_batches"].append({"trajectory_step": index, "reasons": reasons,
                                                   "tool_names": [call.get("name") for call in calls]})
-            continue
-        for call in calls:
+        for call, mask in zip(calls, batch["calls"]):
+            if not mask["loss"]:
+                audit["masked_tool_calls"].append(dict(mask))
+                continue
             if issue := _sft_call_schema_issue(call, tools):
                 return f"invalid_current_tool_call:{issue}", audit
-        audit["supervised_tool_calls"] += len(calls)
+            audit["supervised_tool_calls"] += 1
     if not audit["supervised_tool_calls"]:
         return "no_valid_current_supervised_action", audit
     return None, audit
@@ -619,10 +718,10 @@ def _eval_attempt_to_sft_attempt(query: str, attempt: dict, *, tool_names: set[s
         return None
     for step in steps:
         calls, results = step.get("tool_calls") or [], step.get("tool_results") or []
-        if len(calls) != len(results):
+        if _tool_batch_mask_reasons(calls, results):
             return None
-        for call, result in zip(calls, results):
-            if result.get("name") != call.get("name") or (tool_names is not None and call.get("name") not in tool_names):
+        for call in calls:
+            if tool_names is not None and call.get("name") not in tool_names:
                 return None
             arguments = call.get("arguments")
             try:
@@ -637,14 +736,22 @@ def _eval_attempt_to_sft_attempt(query: str, attempt: dict, *, tool_names: set[s
         msg = step.get("assistant_message") or {}
         reasoning, content = _reasoning_and_content(msg)
         entry: dict = {"role": "assistant", "content": content}
-        if isinstance(reasoning, str) and reasoning.strip():
-            entry["reasoning_content"] = reasoning.strip()
+        if msg.get("loss") is False or step.get("loss") is False:
+            entry["loss"] = False
+        if reasoning:
+            entry["reasoning_content"] = reasoning
         tcalls = step.get("tool_calls") or []
         if tcalls:
-            entry["tools"] = [{"name": tc.get("name", ""), "arguments": tc.get("arguments", "{}")} for tc in tcalls]
-            # Raw may contain the full rejection when visible was truncated.
-            if reasons := _tool_batch_mask_reasons(tcalls, step.get("tool_results") or []):
-                entry["sft_tool_batch_mask_reasons"] = reasons
+            entry["tools"] = []
+            for tc, response in zip(tcalls, step.get("tool_results") or []):
+                converted_call = {"name": tc.get("name", ""), "arguments": tc.get("arguments", "{}")}
+                if tc.get("loss") is False:
+                    converted_call["loss"] = False
+                # Preserve raw error detection without replacing the visible context
+                # or transferring one rejected call's mask to its normal siblings.
+                if _tool_call_failed(response):
+                    converted_call["sft_mask_reasons"] = ["failed_tool_call"]
+                entry["tools"].append(converted_call)
         trajectory.append(entry)
 
         tresults = step.get("tool_results") or []
@@ -688,12 +795,18 @@ def _load_bound_sft_attempts(
 
     def eligible(attempt: dict, source: str) -> bool:
         if not strict_ra:
+            if not _has_supervised_final_reply(attempt.get("trajectory") or []):
+                reject(f"sft_candidate_excluded:{source}:missing_current_supervised_final_reply")
+                return False
             return True
         problem, audit = _validate_reasoning_action_attempt(attempt, tools)
         if log is not None:
             log.masked.extend({"task": _task_folder(sample), "phase": folder_phase, "candidate": source,
-                               "disposition": "candidate_excluded" if problem else "eligible_masked_context", **batch}
+                               "mask_scope": "batch", "disposition": "candidate_excluded" if problem else "eligible_masked_context", **batch}
                               for batch in audit["masked_tool_batches"])
+            log.masked.extend({"task": _task_folder(sample), "phase": folder_phase, "candidate": source,
+                               "mask_scope": "tool_call", "disposition": "candidate_excluded" if problem else "eligible_masked_context", **call}
+                              for call in audit["masked_tool_calls"])
         if problem:
             reject(f"sft_candidate_excluded:{source}:{problem}")
             return False
@@ -1255,27 +1368,12 @@ def convert_to_swift_format(
         log: ExportLog | None = None,
     ) -> list:
     """MS-Swift Agent SFT Format (https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#agent-format)"""
-    def _format_tool_response(tr: dict) -> str:
-        """Format tool response into a JSON string."""
-        result = tr.get("result", "")
-        if isinstance(result, str):
-            try:
-                json.loads(result)
-                return result
-            except (TypeError, ValueError):
-                return json.dumps({"result": result}, ensure_ascii=False)
-        return json.dumps(result, ensure_ascii=False)
-
-    def _get_tool_responses(trajectory: list, assistant_index: int) -> list:
-        next_step = trajectory[assistant_index + 1] if assistant_index + 1 < len(trajectory) else None
-        if not next_step or next_step.get("role") != "tool":
-            return []
-        return next_step.get("tools") or []
-
     def _trajectory_to_swift_messages(
-            trajectory: list, think: bool = True, loss: bool = True
+            trajectory: list, think: bool = True, loss: bool = True,
+            *, mask_records: list | None = None, message_offset: int = 0,
         ) -> list:
         messages = []
+        mask_plan = _tool_call_mask_plan(trajectory)
         for index, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             assert isinstance(content, str)
@@ -1286,34 +1384,35 @@ def convert_to_swift_format(
                 assert content, f"User content should never be empty: {content}."
                 messages.append({"role": "user", "content": content})
             elif role == "assistant":
-                # reasoning content
+                step_loss = loss and step.get("loss") is not False
+                # A call mask never suppresses its reasoning or correct recovery.
                 if reasoning_content and think:
                     assert isinstance(reasoning_content, str)
-                    messages.append({"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n", "loss": loss})
-                # content
+                    messages.append({"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n", "loss": step_loss})
                 if content:
-                    messages.append({"role": "assistant", "content": content, "loss": loss})
-                # tool_calls
+                    messages.append({"role": "assistant", "content": content, "loss": step_loss})
                 tools = step.get("tools")
                 if tools:
-                    tool_responses = _get_tool_responses(trajectory, index)
-                    mask_reasons = step.get("sft_tool_batch_mask_reasons") or _tool_batch_mask_reasons(tools, tool_responses)
-                    # MS-Swift assigns one loss flag to a parallel action batch.
-                    tool_calls_loss = loss and not mask_reasons
-                    for tc in tools:
+                    for tc, mask in zip(tools, mask_plan[index]["calls"]):
                         name = tc["name"]
                         args = tc["arguments"]
                         if isinstance(args, str):
                             args = to_JSON(args)
-                        tool_call = json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
-                        messages.append({"role": "tool_call", "content": tool_call, "loss": tool_calls_loss})
+                        tool_call = serialize_tool_call(name, args)
+                        call_loss = step_loss and mask["loss"]
+                        if mask_records is not None and not call_loss:
+                            mask_records.append({**mask, "message_index": message_offset + len(messages),
+                                                 "loss": False})
+                        # This is an export contract, not proof that Swift keeps
+                        # per-call labels when it merges a parallel action batch.
+                        messages.append({"role": "tool_call", "content": tool_call, "loss": call_loss})
             elif role == "tool":
                 # content
                 if content:
                     messages.append({"role": "user", "content": content})
                 # tool responses
                 for tr in step.get("tools") or []:
-                    messages.append({"role": "tool_response", "content": _format_tool_response(tr)})
+                    messages.append({"role": "tool_response", "content": _sft_tool_response_content(tr)})
         return messages
 
     def _is_trainable(attempt: dict) -> bool:
@@ -1327,11 +1426,7 @@ def convert_to_swift_format(
             return False
 
         # End with valid assistant message
-        trajectory = attempt.get("trajectory") or []
-        if not trajectory:
-            return False
-        last_step = trajectory[-1]
-        return (last_step["role"] == "assistant") and (last_step["content"].strip())
+        return _has_supervised_final_reply(attempt.get("trajectory") or [])
 
     rows = []
     history = []
@@ -1361,10 +1456,14 @@ def convert_to_swift_format(
                             log.reject(sample, turn, f"sft_candidate_excluded:reference:{problem}")
                         continue
                     audit["current_message_start"] = 1 + len(history)
+                call_mask_records = []
                 messages = (
                     [_system_message(turn)]
                     + history
-                    + _trajectory_to_swift_messages(trajectory=attempt["trajectory"])
+                    + _trajectory_to_swift_messages(
+                        trajectory=attempt["trajectory"], mask_records=call_mask_records,
+                        message_offset=1 + len(history),
+                    )
                 )
                 if log is not None:
                     log.counts["exported"] += 1
@@ -1375,8 +1474,19 @@ def convert_to_swift_format(
                     "solver": attempt.get("eval_solver"), "sample_index": attempt.get("eval_sample_index"),
                     "quality_acceptance": quality_acceptance(task.get("construction")),
                     "history_quality_acceptance": list(history_quality),
+                    "sft_tool_serialization": {
+                        "policy": "json-literals-v1", "requires_render_adapter": True,
+                        "swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
+                    },
+                    "sft_call_masking": {
+                        "policy": "failed-or-adjacent-identical-v1", "granularity": "tool_call",
+                        "requires_loss_adapter": True, "masked_calls": call_mask_records,
+                        "swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
+                        "template_backend": "swift", "add_non_thinking_prefix": False,
+                    },
                 }})
                 if strict_ra:
+                    audit["masked_tool_calls"] = call_mask_records
                     rows[-1]["metadata"]["sft_validation"] = audit
                     rows[-1]["metadata"]["sft_validation"]["context_warnings"] = [
                         {"message_index": i, "reason": issue,

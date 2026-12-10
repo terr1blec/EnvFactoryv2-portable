@@ -302,23 +302,25 @@ Shared environment publication history is recorded in the configured library's
 `evolution/<Env>.json` (currently `envs_new/evolution/<Env>.json`);
 each task's `envs/` remains frozen.
 
-### Reward-based RL / MS-Swift split
+### Success-count RL / MS-Swift split
 
-Split the current grade-safe task pool using each phase's bound evaluation results:
+Split the current grade-safe training pool using each phase's bound evaluation results.
+Fix the train/holdout boundary before selecting task roots; use a fresh output directory:
 
 ```bash
 python -m scripts.data.split_training_data \
-  --task-root ../ToolAgent-data \
+  --task-root /path/to/training-task-roots \
   --student-solver qwen9b --teacher-solver deepseek41 \
-  --rl-min 0.2 --rl-max 0.8 \
-  --output-dir ../ToolAgent-data/data --workers 4
+  --split-policy success-count-v1 \
+  --output-dir /path/to/new-export --workers 4
 ```
 
-The metric is **per-task `mean_grade_reward`**, not binary pass rate. The inclusive
-student reward band `[0.2, 0.8]` goes to RL; everything outside it goes to SFT,
-except tasks where both model means are exactly zero. Double-zero is a dataset
-exclusion policy, not proof of unsolvability. No static RL-tier or reward-variance
-filter is added. Task phases are deduplicated across cohorts by the existing scanner.
+Both models must have **eight complete attempts per task phase**. The default
+`success-count-v1` policy uses full-success verdict counts, not `mean_grade_reward`:
+SFT receives student **0/8 with teacher >0/8**, plus student **6/8, 7/8 or 8/8**;
+all other grade-safe tasks go to RL, including double-zero. Rewards remain audit
+metadata. No static RL-tier or reward-variance filter is added. Task phases are
+deduplicated across cohorts by the existing scanner.
 
 Both evaluations must be complete GradeFCN runs bound to the current prompt,
 initial state, reward source, and frozen environment hashes. A current standalone
@@ -338,20 +340,25 @@ otherwise selection continues to the next valid rollout or the safe reference.
 Reference-only selections are identified in the manifest, never represented as
 model successes. Partial-reward rollouts are not SFT targets.
 
-To retain **all distinct full-reward teacher tool-call trajectories**, while keeping
-an existing task split and its RL rows unchanged:
+To retain **all distinct full-reward teacher tool-call trajectories**, while explicitly
+replaying a historical **reward-based** task split and keeping its RL rows unchanged:
 
 ```bash
 python -m scripts.data.split_training_data \
   --task-root ../ToolAgent-data/tasks \
   --split-manifest ../ToolAgent-data/data/manifest.json \
+  --split-policy legacy-reward \
   --sft-policy all-distinct-teacher \
   --student-solver qwen9b --teacher-solver deepseek41 \
   --rl-min 0.2 --rl-max 0.8 \
   --output-dir data/exports/toolagent_multi_teacher_20261205 --workers 4
 ```
 
-This opt-in policy deduplicates **within each task/teacher** by the complete ordered
+For a new success-count manifest, retain `--split-policy success-count-v1` and omit
+`--rl-min/--rl-max`. Old reward manifests are rejected unless `legacy-reward` is explicit;
+legacy replay preserves routing, not the previous SFT loss masks.
+
+This opt-in SFT selection policy deduplicates **within each task/teacher** by the complete ordered
 sequence of tool names and canonical JSON argument objects. It ignores reasoning,
 final-answer wording, observation text, call IDs, JSON whitespace/object-key order,
 and batching boundaries. Different call order, argument values and array order remain
@@ -377,11 +384,13 @@ only**: plain MS-Swift row sampling does not automatically apply these weights.
 
 `--sft-schema auto` keeps the legacy action contract for `single`, but selects
 `reasoning-action` for `all-distinct-teacher`. The latter requires saved current-phase
-reasoning and at least one schema-valid supervised tool call. Recorded rejected or
-invalid-argument calls mask their entire parallel action batch, while preserving
-reasoning and observations as context. Prior assistant/tool-call history remains
-`loss=false`. If no teacher, student or safe reference meets this contract, the phase
-keeps its SFT split membership but exports zero rows with an explicit exclusion reason;
+reasoning and at least one schema-valid supervised tool call. Failed calls and the
+later of adjacent identical calls (same tool, arguments and response) receive
+individual `loss=false` masks; reasoning, observations, recovery and normal siblings
+remain intact. Only damaged call/response pairing masks a whole batch. Prior
+assistant/tool-call history remains `loss=false`. If no teacher, student or safe
+reference meets this contract, the phase keeps its SFT split membership but exports
+zero rows with an explicit exclusion reason;
 `manifest.sft_zero_row_phases` reports that count. Set `--sft-schema legacy-action`
 explicitly when the older contract is intended; the strict mode does not invent reasoning.
 New larger exports require a fresh tokenizer/context-length audit before training;
@@ -405,11 +414,14 @@ than being treated as zero or silently dropped.
 MS-Swift uses `messages` with `assistant`, `tool_call`, and `tool_response` roles,
 JSON-encoded `tools`, preserved current-trajectory reasoning, and `loss=false` on
 earlier committed assistant/tool-call history. No runtime environment registry is
-needed for SFT. See the [MS-Swift agent dataset contract](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html).
+needed for SFT. The training entrypoint loads the unified MS-Swift plugin for
+canonical JSON-literal rendering and per-call loss masks, with fresh encoding. Custom
+launchers must use the same settings; see [Script entrypoints and compatibility checks](scripts/README.md).
+See also the [MS-Swift agent dataset contract](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html).
 On the configured training machine:
 
 ```bash
-TRAIN_FILE=../ToolAgent-data/data/sft/train.jsonl bash scripts/sft/run_swift.sh
+TRAIN_FILE=../ToolAgent-data/data/sft/train.jsonl bash scripts/ms-swift/run_sft.sh
 TRAIN_FILE=../ToolAgent-data/data/rl/train.jsonl bash scripts/slime/run_grpo.sh
 ```
 
@@ -435,7 +447,7 @@ Data-processing entrypoints live under `scripts/data/`: `process_data.sh` export
 generation-qualified RL tasks; `python -m scripts.data.split_training_data` splits
 audited tasks using solver rewards. Judge-SFT export and its viewer preview are
 removed; ordinary task trajectories, grade reports and state diffs remain available.
-Training entrypoints include `scripts/sft/run_swift.sh`,
+Training entrypoints include `scripts/ms-swift/run_sft.sh`,
 `scripts/slime/convert_ckpt.sh`, and the GRPO/PPO launchers;
 `scripts/slime/common.sh` contains shared RL setup. HF export uses Slime's
 existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.
@@ -514,8 +526,8 @@ metrics, runtime options, and adding another benchmark.
 ```bash
 bash scripts/slime/run_grpo.sh
 bash scripts/slime/run_ppo.sh
-bash scripts/sft/setup_swift.sh
-bash scripts/sft/run_swift.sh
+bash scripts/ms-swift/setup_swift.sh
+bash scripts/ms-swift/run_sft.sh
 ```
 
 ## Tests

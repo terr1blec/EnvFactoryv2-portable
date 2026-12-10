@@ -332,10 +332,13 @@ def test_strict_empty_reasoning_is_not_a_label(evaluated_task, reasoning):
 
 
 @pytest.mark.parametrize("location,encoded", [("raw", False), ("raw", True), ("visible", False), ("visible", True)])
-def test_strict_invalid_argument_parallel_batch_is_masked_but_recovery_kept(evaluated_task, location, encoded):
+def test_strict_invalid_argument_only_masks_failed_call_and_keeps_recovery(evaluated_task, location, encoded):
     path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
     attempt = _read(path)
     recovery = deepcopy(attempt["steps"][0])
+    # A changed observation distinguishes the recovery from an exact duplicate.
+    for key in ("raw", "visible"):
+        recovery["tool_results"][0][key] = '{"done": true, "recovered": true}'
     batch = attempt["steps"][0]
     batch["tool_calls"] = [_call('{"page_size": 50}'), _call("{}")]
     rejected = {"success": False, "error": {"code": "INVALID_ARGUMENT", "message": "unexpected keyword"}}
@@ -348,12 +351,13 @@ def test_strict_invalid_argument_parallel_batch_is_masked_but_recovery_kept(eval
     rows = _rows(evaluated_task, STRICT_OPTIONS)
     assert len(rows) == 1
     actions = [message for message in rows[0]["messages"] if message["role"] == "tool_call"]
-    assert [message["loss"] for message in actions] == [False, False, True]
+    assert [message["loss"] for message in actions] == [False, True, True]
     assert json.loads(actions[0]["content"])["arguments"] == {"page_size": 50}
     audit = rows[0]["metadata"]["sft_validation"]
-    assert audit["supervised_tool_calls"] == 1
-    assert audit["masked_tool_batches"][0]["tool_names"] == ["counter_complete", "counter_complete"]
-    assert audit["masked_tool_batches"][0]["reasons"] == ["invalid_argument_or_rejected:counter_complete"]
+    assert audit["supervised_tool_calls"] == 2
+    assert audit["masked_tool_batches"] == []
+    assert audit["masked_tool_calls"][0]["call_index"] == 0
+    assert audit["masked_tool_calls"][0]["reasons"] == ["failed_tool_call"]
     assert audit["context_warnings"][0]["reason"] == "unexpected_parameters:counter_complete:page_size"
 
 
@@ -375,15 +379,18 @@ def test_strict_all_masked_actions_exclude_candidate(evaluated_task, result):
 
 
 @pytest.mark.parametrize("code", ["NOT_FOUND", "CONFLICT", "INSUFFICIENT_FUNDS", "PERMISSION_DENIED"])
-def test_strict_legal_business_error_calls_remain_supervised(evaluated_task, code):
+def test_explicit_error_envelopes_are_masked_but_recovery_is_supervised(evaluated_task, code):
     path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
     attempt = _read(path)
+    recovery = deepcopy(attempt["steps"][0])
     for key in ("raw", "visible"):
         attempt["steps"][0]["tool_results"][0][key] = {"success": False, "error": {"code": code}}
+    attempt["steps"].insert(1, recovery)
     path.write_text(json.dumps(attempt))
     rows = _rows(evaluated_task, STRICT_OPTIONS)
     assert len(rows) == 1
-    assert all(message["loss"] is True for message in rows[0]["messages"] if message["role"] == "tool_call")
+    actions = [message for message in rows[0]["messages"] if message["role"] == "tool_call"]
+    assert [message["loss"] for message in actions] == [False, True]
     assert rows[0]["metadata"]["sft_validation"]["masked_tool_batches"] == []
 
 
@@ -409,7 +416,8 @@ def test_eval_response_record_rejected_is_still_masked(evaluated_task):
     path.write_text(json.dumps(attempt))
     log = process_data.ExportLog()
     assert _rows(evaluated_task, STRICT_OPTIONS, log) == []
-    assert log.masked[0]["reasons"] == ["invalid_argument_or_rejected:counter_complete"]
+    assert log.masked[0]["mask_scope"] == "tool_call"
+    assert log.masked[0]["reasons"] == ["failed_tool_call"]
 
 
 def test_strict_schema_exclusion_falls_back_to_valid_same_teacher(evaluated_task):
@@ -420,6 +428,44 @@ def test_strict_schema_exclusion_falls_back_to_valid_same_teacher(evaluated_task
     rows = _rows(evaluated_task, STRICT_OPTIONS, log)
     assert [row["metadata"]["sample_index"] for row in rows] == [2]
     assert any("invalid_current_tool_call:unexpected_parameters" in item["reason"] for item in log.excluded)
+
+
+@pytest.mark.parametrize("loss_owner", ["message", "step"])
+@pytest.mark.parametrize("distinct", [False, True], ids=["single", "distinct"])
+@pytest.mark.parametrize("options", [OPTIONS, STRICT_OPTIONS], ids=["legacy", "reasoning-action"])
+def test_masked_final_is_excluded_before_same_teacher_ranking(evaluated_task, loss_owner, distinct, options):
+    options = dict(options)
+    if not distinct:
+        options.pop("all_distinct_teacher")
+    _write_attempt(evaluated_task, 1, tokens=1)
+    _write_attempt(evaluated_task, 2, tokens=50)
+    _set_passing(evaluated_task, [1, 2])
+    path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
+    raw = _read(path)
+    final = raw["steps"][-1]
+    (final["assistant_message"] if loss_owner == "message" else final)["loss"] = False
+    path.write_text(json.dumps(raw))
+    before = path.read_bytes()
+    log = process_data.ExportLog()
+    rows = _rows(evaluated_task, options, log)
+    assert [row["metadata"]["sample_index"] for row in rows] == [2]
+    if distinct:
+        assert rows[0]["metadata"]["sft_selection"]["duplicate_sample_indices"] == [2]
+    assert rows[0]["messages"][-1]["loss"] is True
+    assert any("deepseek41__001:missing_current_supervised_final_reply" in item["reason"]
+               for item in log.excluded)
+    assert path.read_bytes() == before, "Excluded final loss must not be restored in the source"
+
+
+@pytest.mark.parametrize("options", [OPTIONS, STRICT_OPTIONS], ids=["legacy", "reasoning-action"])
+def test_all_masked_finals_produce_no_rows_without_overriding_masks(evaluated_task, options):
+    path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
+    raw = _read(path)
+    raw["steps"][-1]["assistant_message"]["loss"] = False
+    path.write_text(json.dumps(raw))
+    log = process_data.ExportLog()
+    assert _rows(evaluated_task, {**options, "trajectory_source": "eval"}, log) == []
+    assert any("missing_current_supervised_final_reply" in item["reason"] for item in log.excluded)
 
 
 @pytest.mark.parametrize("arguments,problem", [

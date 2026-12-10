@@ -3,6 +3,8 @@
 import logging
 from weakref import WeakKeyDictionary
 
+from src.utils.qwen_tool_serialization import patch_tokenizer_chat_template
+
 logger = logging.getLogger(__name__)
 _REASONING_POLICY = WeakKeyDictionary()
 _REASON_PROBE = "\x00reasoning\x00"
@@ -49,7 +51,8 @@ def _map_tokens_to_ids(tokenizer, tokens: list[str] | str | None) -> list[int]:
 
 
 def _render_messages(tokenizer, messages: list[dict], tools: list[dict], add_generation_prompt: bool) -> str:
-    """Render a conversation with the tokenizer's official chat template."""
+    """Render with official markup and canonical Qwen null/bool spelling."""
+    patch_tokenizer_chat_template(tokenizer)
     return tokenizer.apply_chat_template(
         messages, tools=tools or None, tokenize=False, add_generation_prompt=add_generation_prompt
     )
