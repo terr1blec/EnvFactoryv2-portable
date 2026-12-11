@@ -332,7 +332,7 @@ def test_strict_empty_reasoning_is_not_a_label(evaluated_task, reasoning):
 
 
 @pytest.mark.parametrize("location,encoded", [("raw", False), ("raw", True), ("visible", False), ("visible", True)])
-def test_strict_invalid_argument_only_masks_failed_call_and_keeps_recovery(evaluated_task, location, encoded):
+def test_strict_invalid_argument_masks_batch_and_keeps_recovery(evaluated_task, location, encoded):
     path = evaluated_task / "phase_0/eval/attempts/deepseek41__001.json"
     attempt = _read(path)
     recovery = deepcopy(attempt["steps"][0])
@@ -351,11 +351,14 @@ def test_strict_invalid_argument_only_masks_failed_call_and_keeps_recovery(evalu
     rows = _rows(evaluated_task, STRICT_OPTIONS)
     assert len(rows) == 1
     actions = [message for message in rows[0]["messages"] if message["role"] == "tool_call"]
-    assert [message["loss"] for message in actions] == [False, True, True]
+    assert [message["loss"] for message in actions] == [False, False, True]
     assert json.loads(actions[0]["content"])["arguments"] == {"page_size": 50}
+    reasoning = [m for m in rows[0]["messages"] if m["role"] == "assistant" and m["content"].startswith("<think>")]
+    assert [m["loss"] for m in reasoning] == [False, True, True]
     audit = rows[0]["metadata"]["sft_validation"]
-    assert audit["supervised_tool_calls"] == 2
-    assert audit["masked_tool_batches"] == []
+    assert audit["supervised_tool_calls"] == 1
+    assert audit["masked_tool_batches"][0]["reasons"] == ["failed_tool_call"]
+    assert len(audit["masked_tool_calls"]) == 2
     assert audit["masked_tool_calls"][0]["call_index"] == 0
     assert audit["masked_tool_calls"][0]["reasons"] == ["failed_tool_call"]
     assert audit["context_warnings"][0]["reason"] == "unexpected_parameters:counter_complete:page_size"
@@ -391,7 +394,7 @@ def test_explicit_error_envelopes_are_masked_but_recovery_is_supervised(evaluate
     assert len(rows) == 1
     actions = [message for message in rows[0]["messages"] if message["role"] == "tool_call"]
     assert [message["loss"] for message in actions] == [False, True]
-    assert rows[0]["metadata"]["sft_validation"]["masked_tool_batches"] == []
+    assert rows[0]["metadata"]["sft_validation"]["masked_tool_batches"][0]["reasons"] == ["failed_tool_call"]
 
 
 @pytest.mark.parametrize("result", [
@@ -416,7 +419,7 @@ def test_eval_response_record_rejected_is_still_masked(evaluated_task):
     path.write_text(json.dumps(attempt))
     log = process_data.ExportLog()
     assert _rows(evaluated_task, STRICT_OPTIONS, log) == []
-    assert log.masked[0]["mask_scope"] == "tool_call"
+    assert log.masked[0]["mask_scope"] == "batch"
     assert log.masked[0]["reasons"] == ["failed_tool_call"]
 
 
@@ -511,6 +514,47 @@ def test_strict_distinct_action_dedup_keeps_existing_rank_and_teacher_semantics(
     _write_attempt(evaluated_task, 3, calls=[_call("{}"), _call("{}")], tokens=20)
     _set_passing(evaluated_task, [3, 1, 2])
     rows = _rows(evaluated_task, STRICT_OPTIONS)
-    assert [row["metadata"]["sample_index"] for row in rows] == [2, 3]
+    # Candidate 3 has an adjacent duplicate, so its entire action batch is masked.
+    assert [row["metadata"]["sample_index"] for row in rows] == [2]
     assert rows[0]["metadata"]["sft_selection"]["duplicate_sample_indices"] == [1, 2]
     assert all(row["metadata"]["solver"] == "deepseek41" for row in rows)
+
+
+def test_strict_masked_reasoning_is_filtered_before_same_sequence_ranking(evaluated_task):
+    for index, tokens in [(2, 1), (3, 50)]:
+        _write_attempt(evaluated_task, index, tokens=tokens)
+        path = evaluated_task / f"phase_0/eval/attempts/deepseek41__{index:03d}.json"
+        attempt = _read(path)
+        first = attempt["steps"][0]
+        recovery = deepcopy(first)
+        first["tool_results"][0]["visible"] = '{"error": "failed"}'
+        recovery["tool_results"][0]["visible"] = '{"done": true, "recovered": true}'
+        if index == 2:
+            recovery["assistant_message"].pop("reasoning_content")
+        attempt["steps"] = [first, recovery, attempt["steps"][-1]]
+        attempt["steps"][-1]["assistant_message"].pop("reasoning_content", None)
+        path.write_text(json.dumps(attempt))
+    _set_passing(evaluated_task, [2, 3])
+    log = process_data.ExportLog()
+    rows = _rows(evaluated_task, STRICT_OPTIONS, log)
+    assert [row["metadata"]["sample_index"] for row in rows] == [3]
+    assert rows[0]["metadata"]["sft_selection"]["duplicate_sample_indices"] == [3]
+    assert any("no_valid_current_supervised_reasoning" in item["reason"] for item in log.excluded)
+
+
+def test_strict_masked_batch_cannot_displace_valid_same_sequence(evaluated_task):
+    calls = [_call("{}"), _call("{}")]
+    _write_attempt(evaluated_task, 2, calls=calls, tokens=1)
+    _write_attempt(evaluated_task, 3, calls=calls, tokens=50)
+    root = evaluated_task / "phase_0/eval/attempts"
+    masked = _read(root / "deepseek41__002.json")
+    masked["steps"][0]["tool_results"][0]["visible"] = '{"success": false, "error": "failed"}'
+    (root / "deepseek41__002.json").write_text(json.dumps(masked))
+    valid = _read(root / "deepseek41__003.json")
+    valid["steps"][0]["tool_results"][1]["visible"] = '{"done": true, "second": true}'
+    (root / "deepseek41__003.json").write_text(json.dumps(valid))
+    _set_passing(evaluated_task, [2, 3])
+    rows = _rows(evaluated_task, STRICT_OPTIONS)
+    assert [row["metadata"]["sample_index"] for row in rows] == [3]
+    assert rows[0]["metadata"]["sft_selection"]["duplicate_sample_indices"] == [3]
+    assert rows[0]["metadata"]["sft_validation"]["supervised_tool_calls"] == 2

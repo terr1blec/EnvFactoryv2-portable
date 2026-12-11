@@ -490,7 +490,7 @@ def test_exported_rows_carry_clock_and_saved_qualification(qualified_task):
 
 @pytest.mark.parametrize("name", ["author_apply_changes", "clock_set_time"])
 @pytest.mark.parametrize("source", ["reference", "history", "response"])
-@pytest.mark.parametrize("format", ["slime", "swift"])
+@pytest.mark.parametrize("format", ["slime", "sft"])
 def test_training_export_rejects_builtin_calls_in_references_and_history(qualified_task, name, source, format):
     from src.tools.tool_manager import ToolManager
 
@@ -716,6 +716,26 @@ def test_sft_conversion_releases_each_loaded_environment_even_on_failure(tmp_pat
     rows = process_data.convert_to_swift_data([("a", {"id": "bad"}), ("b", {"id": "good"})], tmp_path / "sft.jsonl")
     assert rows == [{"messages": []}]
     assert closed == ["bad", "good"]
+
+
+def test_swift_cli_writes_one_native_agent_row(qualified_task, tmp_path, monkeypatch):
+    destination = tmp_path / "canonical-sft.jsonl"
+    monkeypatch.setattr("sys.argv", ["process_data", "--raw_data_folder", str(qualified_task),
+                                     "--swift_sft_output_path", str(destination)])
+    process_data.main()
+    rows = [json.loads(line) for line in destination.read_text().splitlines()]
+    assert len(rows) == 1
+    row = rows[0]
+    assert {"assistant", "tool_call", "tool_response"} <= {m["role"] for m in row["messages"]}
+    assert all(type(m["loss"]) is bool for m in row["messages"] if m["role"] in {"assistant", "tool_call"})
+    assert isinstance(row["tools"], str) and json.loads(row["tools"])
+    assert row["metadata"]["sft_tool_serialization"] == {
+        "policy": "json-literals-v1",
+        "backend": "ms-swift-native",
+    }
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["files"][str(destination)]["kind"] == "sft"
+    assert manifest["files"][str(destination)]["rows"] == 1
 
 
 def _trajectory(*calls):

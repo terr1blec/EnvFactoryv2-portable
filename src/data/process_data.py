@@ -499,6 +499,17 @@ def sft_schema_mode(options: dict | None) -> str:
     return mode
 
 
+def validate_reasoning_loss_weight(value: float) -> float:
+    """Accept finite nonnegative weights; booleans are masks, not numeric weights."""
+    try:
+        valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("reasoning_loss_weight must be finite, nonnegative, and numeric")
+    return float(value)
+
+
 def _reasoning_and_content(step: dict) -> tuple[str, str]:
     """Only use saved reasoning or a genuine nonempty leading think block."""
     content = step.get("content") if isinstance(step.get("content"), str) else ""
@@ -515,9 +526,9 @@ def _has_supervised_final_reply(trajectory: list) -> bool:
     if not trajectory:
         return False
     final = trajectory[-1]
-    content = final.get("content")
+    _, content = _reasoning_and_content(final)
     return (final.get("role") == "assistant" and final.get("loss") is not False
-            and isinstance(content, str) and bool(content.strip()))
+            and bool(content.strip()))
 
 
 def _tool_batch_mask_reasons(calls: list, responses: list) -> list[str]:
@@ -559,7 +570,7 @@ def _failed_tool_result(result) -> bool:
         return False
     if (result.get("success") is False or bool(result.get("error")) or bool(result.get("error_code"))):
         return True
-    # Swift's response serializer wraps non-JSON execution text this way.
+    # Canonical SFT responses wrap non-JSON execution text this way.
     return set(result) == {"result"} and _failed_tool_result(result["result"])
 
 
@@ -583,16 +594,36 @@ def _sft_tool_response_content(response: dict) -> str:
     return json.dumps(result, ensure_ascii=False)
 
 
-def _tool_call_mask_plan(trajectory: list) -> dict:
-    """Per-call loss plan for one phase; no state survives a user/phase boundary.
+def _tool_call_mask_plan(trajectory: list, *, strict_ra: bool = False) -> dict:
+    """Any masked call masks the contiguous canonical SFT tool-call batch.
 
-    Consecutive calls follow the saved execution list, including within a paired
-    parallel batch. IDs are not equality keys. An intervening different call
-    breaks adjacency even when its own loss is False. Reasoning-only assistant
-    fragments do not create a new tool execution.
+    Duplicate detection follows saved executions and resets at user/phase
+    boundaries. Empty response placeholders do not split an emitted batch.
     """
     plan, previous, phase, response_index = {}, None, None, None
+    pending = []
+
+    def finish_batch():
+        reasons = list(dict.fromkeys(reason for batch in pending
+                                     for call in batch["calls"] for reason in call["reasons"]))
+        for batch in pending:
+            batch["batch_reasons"], batch["loss"] = reasons, not reasons
+            for call in batch["calls"]:
+                if reasons and call["loss"]:
+                    call["reasons"] = ["batch_contains_masked_tool_call"]
+                call["loss"] = not reasons
+        pending.clear()
+
     for index, step in enumerate(trajectory):
+        role = step.get("role")
+        if role == "assistant":
+            reasoning, content = (_reasoning_and_content(step) if strict_ra else
+                                  (step.get("reasoning_content"), step.get("content")))
+            boundary = bool(reasoning or content)
+        else:
+            boundary = role == "user" or (role == "tool" and bool(step.get("content") or step.get("tools")))
+        if boundary:
+            finish_batch()
         current_phase = step.get("phase")
         if step.get("role") in {"user", "system"} or (current_phase is not None and current_phase != phase):
             previous = None
@@ -642,7 +673,30 @@ def _tool_call_mask_plan(trajectory: list) -> dict:
             # Retain failed/already-masked predecessors; never bridge a damaged batch.
             previous = identity
         plan[index] = {"batch_reasons": batch_reasons, "calls": entries}
+        pending.append(plan[index])
+    finish_batch()
     return plan
+
+
+def _masked_reasoning_steps(trajectory: list, mask_plan: dict) -> set[int]:
+    """Associate reasoning fragments with the next call batch, never a later turn.
+
+    Separate assistant reasoning messages belong to the following calls until an
+    emitted user/observation or earlier call intervenes. Empty tool placeholders
+    and skipped system records are not message boundaries.
+    """
+    masked, preceding = set(), []
+    for index, step in enumerate(trajectory):
+        role = step.get("role")
+        if role == "assistant":
+            preceding.append(index)
+            if step.get("tools"):
+                if not mask_plan[index]["loss"]:
+                    masked.update(preceding)
+                preceding.clear()
+        elif role == "user" or (role == "tool" and (step.get("content") or step.get("tools"))):
+            preceding.clear()
+    return masked
 
 
 def _sft_call_schema_issue(call: dict, tools: list[dict]) -> str | None:
@@ -678,14 +732,14 @@ def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tupl
     """Filter before ranking/dedup/capping so a valid same-teacher attempt can win."""
     trajectory = attempt.get("trajectory") or []
     audit = {"schema": "reasoning-action", "masked_tool_batches": [], "masked_tool_calls": [],
-             "supervised_tool_calls": 0, "tool_call_loss_policy": "failed-or-adjacent-identical-v1"}
+             "supervised_tool_calls": 0, "tool_call_loss_policy": "any-masked-call-masks-batch-and-reasoning-v2"}
     if not any(_reasoning_and_content(step)[0] for step in trajectory
                if step.get("role") == "assistant" and step.get("loss") is not False):
         return "missing_current_reasoning", audit
     if not _has_supervised_final_reply(trajectory):
         return "missing_current_supervised_final_reply", audit
     try:
-        mask_plan = _tool_call_mask_plan(trajectory)
+        mask_plan = _tool_call_mask_plan(trajectory, strict_ra=True)
     except ValueError:
         return "invalid_current_tool_batch_structure", audit
     for index, batch in mask_plan.items():
@@ -703,6 +757,11 @@ def _validate_reasoning_action_attempt(attempt: dict, tools: list[dict]) -> tupl
             audit["supervised_tool_calls"] += 1
     if not audit["supervised_tool_calls"]:
         return "no_valid_current_supervised_action", audit
+    masked_reasoning = _masked_reasoning_steps(trajectory, mask_plan)
+    if not any(_reasoning_and_content(step)[0] for index, step in enumerate(trajectory)
+               if step.get("role") == "assistant" and step.get("loss") is not False
+               and index not in masked_reasoning):
+        return "no_valid_current_supervised_reasoning", audit
     return None, audit
 
 
@@ -1367,44 +1426,55 @@ def convert_to_swift_format(
         sft_options: dict | None = None,
         log: ExportLog | None = None,
     ) -> list:
-    """MS-Swift Agent SFT Format (https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html#agent-format)"""
+    """Export native MS-Swift agent messages with conservative batch loss masks.
+
+    Swift 4.6.2 renders JSON literals and preserves message loss natively with
+    template_backend=swift. No ToolAgent training plugin is required.
+    """
     def _trajectory_to_swift_messages(
             trajectory: list, think: bool = True, loss: bool = True,
             *, mask_records: list | None = None, message_offset: int = 0,
         ) -> list:
         messages = []
-        mask_plan = _tool_call_mask_plan(trajectory)
+        # Match emitted text boundaries in both schemas, including empty think blocks.
+        mask_plan = _tool_call_mask_plan(trajectory, strict_ra=think)
+        masked_reasoning = _masked_reasoning_steps(trajectory, mask_plan)
         for index, step in enumerate(trajectory):
             role, content = step["role"], step["content"]
             assert isinstance(content, str)
             reasoning_content = step.get("reasoning_content")
-            if strict_ra and think and role == "assistant":
+            if think and role == "assistant":
                 reasoning_content, content = _reasoning_and_content(step)
             if role == "user":
                 assert content, f"User content should never be empty: {content}."
                 messages.append({"role": "user", "content": content})
             elif role == "assistant":
                 step_loss = loss and step.get("loss") is not False
-                # A call mask never suppresses its reasoning or correct recovery.
+                # Mask the reasoning associated with a rejected batch, not later recovery.
                 if reasoning_content and think:
                     assert isinstance(reasoning_content, str)
-                    messages.append({"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n", "loss": step_loss})
+                    reasoning_loss = step_loss and index not in masked_reasoning
+                    reasoning_message = {"role": "assistant", "content": f"<think>\n{reasoning_content}\n</think>\n",
+                                         "loss": reasoning_loss and reasoning_weight > 0}
+                    if reasoning_weight != 1:
+                        reasoning_message["loss_scale"] = reasoning_weight if reasoning_loss else 0.0
+                    messages.append(reasoning_message)
                 if content:
                     messages.append({"role": "assistant", "content": content, "loss": step_loss})
                 tools = step.get("tools")
                 if tools:
+                    call_loss = step_loss and mask_plan[index]["loss"]
                     for tc, mask in zip(tools, mask_plan[index]["calls"]):
                         name = tc["name"]
                         args = tc["arguments"]
                         if isinstance(args, str):
                             args = to_JSON(args)
                         tool_call = serialize_tool_call(name, args)
-                        call_loss = step_loss and mask["loss"]
                         if mask_records is not None and not call_loss:
                             mask_records.append({**mask, "message_index": message_offset + len(messages),
                                                  "loss": False})
-                        # This is an export contract, not proof that Swift keeps
-                        # per-call labels when it merges a parallel action batch.
+                        # Native Swift keeps the first call's flags when merging;
+                        # every call in this batch must have the same loss.
                         messages.append({"role": "tool_call", "content": tool_call, "loss": call_loss})
             elif role == "tool":
                 # content
@@ -1432,6 +1502,7 @@ def convert_to_swift_format(
     history = []
     history_quality = []
     strict_ra = sft_schema_mode(sft_options) == "reasoning-action"
+    reasoning_weight = validate_reasoning_loss_weight((sft_options or {}).get("reasoning_loss_weight", 1.0))
     distinct_teacher = (sft_options or {}).get("all_distinct_teacher")
     if distinct_teacher is not None and (not isinstance(distinct_teacher, str) or not distinct_teacher.strip()):
         raise ValueError("all_distinct_teacher must be a nonempty solver name")
@@ -1475,17 +1546,19 @@ def convert_to_swift_format(
                     "quality_acceptance": quality_acceptance(task.get("construction")),
                     "history_quality_acceptance": list(history_quality),
                     "sft_tool_serialization": {
-                        "policy": "json-literals-v1", "requires_render_adapter": True,
-                        "swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
+                        "policy": "json-literals-v1",
+                        "backend": "ms-swift-native",
                     },
                     "sft_call_masking": {
-                        "policy": "failed-or-adjacent-identical-v1", "granularity": "tool_call",
-                        "requires_loss_adapter": True, "masked_calls": call_mask_records,
-                        "swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
-                        "template_backend": "swift", "add_non_thinking_prefix": False,
+                        "policy": "any-masked-call-masks-batch-and-reasoning-v2", "granularity": "tool_call_batch_and_reasoning",
+                        "masked_calls": call_mask_records,
                     },
                 }})
+                if reasoning_weight != 1:
+                    rows[-1]["metadata"]["reasoning_loss_weight"] = reasoning_weight
                 if strict_ra:
+                    # Admission above uses hard masks only; zero-weight ablations
+                    # retain exactly the same eligible candidates and text.
                     audit["masked_tool_calls"] = call_mask_records
                     rows[-1]["metadata"]["sft_validation"] = audit
                     rows[-1]["metadata"]["sft_validation"]["context_warnings"] = [
@@ -1550,7 +1623,8 @@ def convert_to_swift_data(
     sft_options: dict | None = None,
     log: ExportLog | None = None,
 ) -> list:
-    """Convert a split to MS-Swift agent-format SFT rows, write them as JSONL, and return them."""
+    """Write and return native MS-Swift agent-format SFT JSONL rows."""
+    validate_reasoning_loss_weight((sft_options or {}).get("reasoning_loss_weight", 1.0))
     tool_manager = (
         ToolManager(str(environment_config_path), check_determinism=False)
         if environment_config_path else None
@@ -1569,7 +1643,7 @@ def convert_to_swift_data(
                     options["log"] = log
                 rows.extend(convert_to_swift_format(sample, manager, **options))
             except Exception as e:
-                print(f"⚠️ Swift SFT conversion error ({path}): {e}")
+                print(f"⚠️ SFT conversion error ({path}): {e}")
             finally:
                 if tool_manager is None and manager is not None:
                     manager.shutdown()
@@ -1696,7 +1770,7 @@ def bundle_environments(rows: list, destination) -> int:
     return len(sources)
 
 
-def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
+def write_manifest(path, samples: list, outputs: list, logs: dict, *, reasoning_loss_weight: float = 1.0) -> None:
     """Each file with its rows and hash, the filter counts, the dropped phases, and the runs behind them."""
     from src.utils.provenance import run_record, utc_now
 
@@ -1713,6 +1787,7 @@ def write_manifest(path, samples: list, outputs: list, logs: dict) -> None:
         "excluded": first.excluded if first else [], # Retained for older manifest readers.
         "excluded_by_format": {kind: log.excluded for kind, log in logs.items()},
         "sft_quality_policy": "exclude_known_waivers_and_their_history; retain_explicitly_unknown_legacy",
+        "reasoning_loss_weight": validate_reasoning_loss_weight(reasoning_loss_weight),
         "source_exclusions": sorted(first.source_exclusions) if first else [],
     }
     path = Path(path)
@@ -1726,7 +1801,8 @@ def parse_args():
     parser.add_argument("--raw_data_folder", type=str, nargs="+", default=["tasks"])
     parser.add_argument("--slime_output_train_path", type=str, default=None)
     parser.add_argument("--slime_output_val_path", type=str, default=None)
-    parser.add_argument("--swift_sft_output_path", type=str, default=None)
+    parser.add_argument("--swift_sft_output_path", type=str, default=None,
+                        help="Native MS-Swift agent-format SFT JSONL (Swift 4.6.2, no plugin).")
     parser.add_argument(
         "--environment_config_path",
         type=str,
@@ -1762,13 +1838,20 @@ def parse_args():
                         help="Optional inclusive upper bound on student mean_grade_reward (e.g. 0.0 for Qwen=0, Teacher>0).")
     parser.add_argument("--sft_max_student_pass_rate", type=float, default=None,
                         help="Optional inclusive upper bound on student success_rate (e.g. 0.0 for hard-but-solvable SFT).")
+    parser.add_argument("--reasoning_loss_weight", "--reasoning-loss-weight", type=float, default=1.0,
+                        help="SFT reasoning token weight (default: 1); 0 masks reasoning without removing its text or changing candidate selection.")
     parser.add_argument("--sft_max_samples_per_task", type=int, default=1,
                         help="Maximum verified passing eval trajectories exported per task phase for SFT.")
     parser.add_argument("--train_val_split_ratio", type=float, default=1.0,
                         help="Fraction of lifecycles used for training; default: all training.")
     parser.add_argument("--shuffle", action="store_true", default=False, help="Shuffle the rows of each written file.")
     parser.add_argument("--seed", type=int, default=42)
-    return parser.parse_args()
+    args = parser.parse_args()
+    try:
+        args.reasoning_loss_weight = validate_reasoning_loss_weight(args.reasoning_loss_weight)
+    except ValueError as exc:
+        parser.error(str(exc))
+    return args
 
 
 def main():
@@ -1840,6 +1923,7 @@ def main():
                 "require_grade": args.require_grade,
                 "exclusions": sft_log,
             }
+        sft_options = {**(sft_options or {}), "reasoning_loss_weight": args.reasoning_loss_weight}
         swift_rows = convert_to_swift_data(
             samples, args.swift_sft_output_path, args.environment_config_path,
             shuffle=args.shuffle, seed=args.seed,
@@ -1862,7 +1946,7 @@ def main():
         for kind, _, path, rows in outputs:
             if kind == "slime":
                 _write_jsonl(Path(path), rows, args.shuffle, args.seed)
-        write_manifest(manifest_path, samples, outputs, logs)
+        write_manifest(manifest_path, samples, outputs, logs, reasoning_loss_weight=args.reasoning_loss_weight)
 
 
 if __name__ == "__main__":

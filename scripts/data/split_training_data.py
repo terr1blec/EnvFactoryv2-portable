@@ -130,36 +130,60 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_bytes())
 
 
-def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action") -> None:
-    """Check the MS-Swift agent JSONL contract before publishing the dataset."""
+def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasoning_loss_weight: float = 1.0) -> None:
+    """Validate native messages; intentional zero reasoning weight does not drop rows."""
+    weight = export.validate_reasoning_loss_weight(reasoning_loss_weight)
     tools = json.loads(row["tools"])
     names = {tool["function"]["name"] for tool in tools}
     messages = row["messages"]
     if not names or messages[0]["role"] != "system" or messages[-1]["role"] != "assistant":
         raise ValueError("SFT requires tools, a system prompt, and a final assistant reply")
-    if not messages[-1]["content"].strip() or messages[-1].get("loss") is not True:
+    if not export._reasoning_and_content(messages[-1])[1].strip() or messages[-1].get("loss") is not True:
         raise ValueError("SFT final assistant reply must carry loss")
+    batch_loss, reasoning = None, []
     for message in messages:
         role = message["role"]
         if role not in {"system", "user", "assistant", "tool_call", "tool_response"} or not isinstance(message["content"], str):
-            raise ValueError("Invalid MS-Swift message")
+            raise ValueError("Invalid SFT message")
+        if role in {"assistant", "tool_call"} and type(message.get("loss")) is not bool:
+            raise ValueError("SFT assistant and tool_call messages require boolean loss")
+        scale = export.validate_reasoning_loss_weight(message.get("loss_scale", 1.0))
+        is_reasoning = role == "assistant" and bool(export._reasoning_and_content(message)[0])
+        if role in {"assistant", "tool_call"} and not is_reasoning and scale != 1:
+            raise ValueError("SFT reasoning weight must not change action/content/final loss_scale")
+        if role == "assistant":
+            if batch_loss is not None:
+                reasoning = []
+            batch_loss = None
+            if is_reasoning:
+                if message["loss"] and (weight == 0 or scale != weight):
+                    raise ValueError("SFT reasoning loss does not match reasoning_loss_weight")
+                reasoning.append(message)
+        elif role == "tool_call":
+            if batch_loss is not None and message["loss"] != batch_loss:
+                raise ValueError("SFT parallel tool calls must share batch loss")
+            batch_loss = message["loss"]
+            if not batch_loss and any(part["loss"] for part in reasoning):
+                raise ValueError("SFT masked batch must also mask its reasoning")
+        else:
+            batch_loss, reasoning = None, []
         if role == "tool_call":
             call = json.loads(message["content"])
             if not isinstance(call["arguments"], dict) or (
                 call["name"] not in names and (sft_schema != "reasoning-action" or message.get("loss") is True)
             ):
-                raise ValueError(f"Invalid MS-Swift tool call: {call['name']}")
+                raise ValueError(f"Invalid SFT tool call: {call['name']}")
             if sft_schema == "reasoning-action" and message.get("loss") is True:
                 if issue := export._sft_call_schema_issue(call, tools):
-                    raise ValueError(f"Invalid supervised MS-Swift tool call: {issue}")
+                    raise ValueError(f"Invalid supervised SFT tool call: {issue}")
         elif role == "tool_response":
             json.loads(message["content"])
     if sft_schema == "reasoning-action":
         current_start = row["metadata"]["sft_validation"]["current_message_start"]
         current = messages[current_start:]
-        if not any(message["role"] == "assistant" and message.get("loss") is True
+        if not any(message["role"] == "assistant" and (weight == 0 or message.get("loss") is True)
                    and export._reasoning_and_content(message)[0] for message in current):
-            raise ValueError("SFT reasoning-action requires real current supervised reasoning")
+            raise ValueError("SFT reasoning-action requires real current reasoning, supervised unless its weight is zero")
         if not any(message["role"] == "tool_call" and message.get("loss") is True for message in current):
             raise ValueError("SFT reasoning-action requires a valid current supervised action")
 
@@ -169,9 +193,10 @@ def process_phase(job: tuple) -> tuple[dict, list[dict]]:
     # Slot eight is an explicit routing policy, never inferred from reward bounds.
     folder, student, teacher, lower, upper, *options = job
     policy = options[0] if options else "single"
-    if len(options) > 3 or policy not in {"single", "all-distinct-teacher"}:
+    if len(options) > 4 or policy not in {"single", "all-distinct-teacher"}:
         raise ValueError(f"Invalid SFT policy: {options!r}")
     split_policy = options[2] if len(options) > 2 else SUCCESS_COUNT_POLICY
+    reasoning_weight = export.validate_reasoning_loss_weight(options[3] if len(options) > 3 else 1.0)
     routing_policy = split_policy_metadata(student, teacher, split_policy=split_policy, lower=lower, upper=upper)
     schema = export.sft_schema_mode({"sft_schema": options[1] if len(options) > 1 else "auto",
                                     "all_distinct_teacher": teacher if policy == "all-distinct-teacher" else None})
@@ -242,11 +267,12 @@ def process_phase(job: tuple) -> tuple[dict, list[dict]]:
                     record["sft_source_baseline"] = legacy_rows[0]["metadata"].get("solver") or "reference"
                 record["sft_schema"] = schema
             sft_options["sft_schema"] = schema
+            sft_options["reasoning_loss_weight"] = reasoning_weight
             rows = export.convert_to_swift_format(sample, manager, log=log, sft_options=sft_options)
         finally:
             manager.shutdown()
         for row in rows:
-            validate_swift_row(row, sft_schema=schema)
+            validate_swift_row(row, sft_schema=schema, reasoning_loss_weight=reasoning_weight)
         if schema == "reasoning-action":
             record["sft_exclusions"] = log.excluded
             record["sft_masked_tool_batches"] = [item for item in log.masked if item.get("mask_scope") == "batch"]
@@ -282,7 +308,7 @@ def process_phase(job: tuple) -> tuple[dict, list[dict]]:
                 raise ValueError(f"Duplicate SFT tool-call trajectory: {folder}: {signature}")
             signatures.add(signature)
             selection["task_example_count"] = len(rows)
-            # Audit/sampling hint only: this does not alter MS-Swift token loss.
+            # Audit/sampling hint only: this does not alter SFT token loss.
             selection["uniform_task_weight"] = 1.0 / len(rows)
             source = metadata.get("solver") or "reference"
             metadata["example_id"] = f"{sample['id']}:{folder.name}:{source}:{signature}"
@@ -421,10 +447,16 @@ def main() -> None:
     parser.add_argument("--sft-schema", choices=("auto", "legacy-action", "reasoning-action"), default="auto",
                         help="auto: all-distinct-teacher requires real current reasoning+valid action; "
                              "single keeps the legacy action-only contract")
+    parser.add_argument("--reasoning-loss-weight", "--reasoning_loss_weight", type=float, default=1.0,
+                        help="SFT reasoning token weight (default: 1); 0 masks reasoning only, without changing source selection")
     parser.add_argument("--split-manifest", type=Path,
                         help="Freeze membership/order, counts, rewards and fingerprints; policy must match. "
                              "Old reward manifests require --split-policy legacy-reward")
     args = parser.parse_args()
+    try:
+        args.reasoning_loss_weight = export.validate_reasoning_loss_weight(args.reasoning_loss_weight)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.split_policy == SUCCESS_COUNT_POLICY and (args.rl_min is not None or args.rl_max is not None):
         parser.error("--rl-min/--rl-max require --split-policy legacy-reward; the default uses successes out of eight")
     if args.split_policy == LEGACY_REWARD_POLICY and args.split_manifest is None:
@@ -458,7 +490,7 @@ def main() -> None:
                 records.append({**record, "row_count": 0})
             else:
                 jobs.append((record["path"], args.student_solver, args.teacher_solver,
-                             args.rl_min, args.rl_max, args.sft_policy, args.sft_schema, args.split_policy))
+                             args.rl_min, args.rl_max, args.sft_policy, args.sft_schema, args.split_policy, args.reasoning_loss_weight))
         # Do not reshuffle: preserving the baseline phase order also preserves RL bytes.
         baseline_records = {(r["lifecycle_id"], r["phase"]): r for r in baseline["phases"]}
     else:
@@ -477,7 +509,7 @@ def main() -> None:
                                 "path": str(phase.folder), "split": "excluded_not_grade_safe", "row_count": 0})
                 continue
             jobs.append((str(phase.folder), args.student_solver, args.teacher_solver,
-                         args.rl_min, args.rl_max, args.sft_policy, args.sft_schema, args.split_policy))
+                         args.rl_min, args.rl_max, args.sft_policy, args.sft_schema, args.split_policy, args.reasoning_loss_weight))
         random.Random(args.seed).shuffle(jobs)
     if not jobs:
         raise ValueError("No grade-safe tasks found; no outputs written")
@@ -515,10 +547,11 @@ def main() -> None:
                        "sft_schema": export.sft_schema_mode({"sft_schema": args.sft_schema,
                            "all_distinct_teacher": args.teacher_solver if args.sft_policy == "all-distinct-teacher" else None}),
                        "sft_schema_requested": args.sft_schema,
-                       "sft_invalid_argument_policy": "mask_individual_failed_call",
-                       "sft_tool_call_mask_policy": "failed-or-adjacent-identical-v1",
-                       "sft_mask_granularity": "tool_call",
-                       "sft_swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
+                       "reasoning_loss_weight": args.reasoning_loss_weight,
+                       "sft_invalid_argument_policy": "any-masked-call-masks-batch-and-reasoning-v2",
+                       "sft_tool_call_mask_policy": "any-masked-call-masks-batch-and-reasoning-v2",
+                       "sft_mask_granularity": "tool_call_batch_and_reasoning",
+                       "sft_backend": "ms-swift-native",
                        "sft_swift_template_backend": "swift",
                        "sft_swift_add_non_thinking_prefix": False,
                        "sft_deduplication": None if args.sft_policy == "single" else "ordered_tool_names_and_canonical_json_arguments",

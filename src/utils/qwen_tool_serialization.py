@@ -20,15 +20,8 @@ _LEGACY_VALUE = re.compile(
 _CANONICAL_VALUE = "args_value | tojson | safe if args_value is not string else args_value"
 
 
-def parameter_text(value) -> str:
-    """Preserve raw strings; use JSON spelling for every non-string value."""
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, ensure_ascii=False, allow_nan=False)
-
-
 def serialize_tool_call(name: str, arguments: dict) -> str:
-    """Keep Swift's structured envelope and explicit nulls, rejecting NaN/Inf."""
+    """Keep Swift's structured tool-call envelope and nulls, rejecting NaN/Inf."""
     if not isinstance(arguments, dict):
         raise ValueError("Tool-call arguments must be a JSON object")
     return json.dumps({"name": name, "arguments": arguments}, ensure_ascii=False, allow_nan=False)

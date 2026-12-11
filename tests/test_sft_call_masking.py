@@ -50,7 +50,7 @@ def flags(exporter, value):
     return [c["loss"] for b in plan.values() for c in b["calls"]]
 
 
-def convert(exporter, monkeypatch, value, *, history=None):
+def convert(exporter, monkeypatch, value, *, history=None, schema="reasoning-action", weight=None):
     class SchemaView:
         builtin_servers = ()
         def filter_tools(self, envs):
@@ -61,8 +61,11 @@ def convert(exporter, monkeypatch, value, *, history=None):
     if history is not None:
         turns.insert(0, ({"best_task": {"reference": history, "construction": {}}}, [], []))
     monkeypatch.setattr(exporter, "_training_turns", lambda *a, **k: turns)
+    options = {"sft_schema": schema}
+    if weight is not None:
+        options["reasoning_loss_weight"] = weight
     rows = exporter.convert_to_swift_format({"id": "mask-fixture", "envs": ["Demo"]}, SchemaView(),
-                                           sft_options={"sft_schema": "reasoning-action"})
+                                           sft_options=options)
     assert len(rows) == 1
     return rows[0]
 
@@ -88,31 +91,58 @@ def test_business_records_are_not_execution_failure(exporter, payload):
     assert not exporter._failed_tool_result(payload)
 
 
-def test_failed_call_only_masks_itself_and_skips_its_schema_validation(exporter, monkeypatch):
-    value = attempt(batch([call("wrong-type"), call(2)], [response({"error": "invalid type"}), response({"value": 2})]))
+def test_failed_call_masks_batch_but_keeps_independent_recovery(exporter, monkeypatch):
+    value = attempt(batch([call("wrong-type"), call(2)], [response({"error": "invalid type"}), response({"value": 2})]),
+                    batch([call(3)], [response({"value": 3})]))
     original = deepcopy(value)
     issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
     assert issue is None and audit["supervised_tool_calls"] == 1
-    assert audit["masked_tool_batches"] == []
+    assert audit["masked_tool_batches"][0]["reasons"] == ["failed_tool_call"]
     assert audit["masked_tool_calls"][0]["call_index"] == 0
     row = convert(exporter, monkeypatch, value)
     actions = [m for m in row["messages"] if m["role"] == "tool_call"]
-    assert [m["loss"] for m in actions] == [False, True]
+    assert [m["loss"] for m in actions] == [False, False, True]
     assert any(m["role"] == "tool_response" and 'invalid type' in m["content"] for m in row["messages"])
-    assert all(m["loss"] is True for m in row["messages"] if m["role"] == "assistant")
+    assert [m["loss"] for m in row["messages"] if m["role"] == "assistant"] == [False, True, True, True]
     contract = row["metadata"]["sft_call_masking"]
-    assert contract["granularity"] == "tool_call" and contract["requires_loss_adapter"] is True
+    assert contract["policy"] == "any-masked-call-masks-batch-and-reasoning-v2"
+    assert contract["granularity"] == "tool_call_batch_and_reasoning"
+    assert len(contract["masked_calls"]) == 2
+    assert contract["masked_calls"][1]["reasons"] == ["batch_contains_masked_tool_call"]
     mark = contract["masked_calls"][0]
     assert mark["reasons"] == ["failed_tool_call"]
     assert row["messages"][mark["message_index"]] == actions[0]
     assert value == original
 
 
-def test_invalid_normal_sibling_is_still_schema_checked(exporter):
-    value = attempt(batch([call("bad"), call("also-bad")], [response({"success": False}), response({"value": 2})]))
+def test_native_swift_export_preserves_json_literals_without_plugin(exporter, monkeypatch):
+    arguments = {"value": 1, "items": [None, True, False, {"nested": None, "text": "雪"}]}
+    value = attempt(batch([call(arguments=arguments)], [response({"value": None, "ok": True})]))
+    before = deepcopy(value)
+    row = convert(exporter, monkeypatch, value)
+    assert isinstance(row["tools"], str) and json.loads(row["tools"]) == TOOLS
+    actions = [m for m in row["messages"] if m["role"] == "tool_call"]
+    assert len(actions) == 1
+    assert json.loads(actions[0]["content"]) == {"name": "demo_read", "arguments": arguments}
+    assert 'null' in actions[0]["content"] and 'true' in actions[0]["content"] and 'false' in actions[0]["content"]
+    assert all(type(m["loss"]) is bool for m in row["messages"] if m["role"] in {"assistant", "tool_call"})
+    assert any(m["role"] == "tool_response" for m in row["messages"])
+    assert row["metadata"]["sft_tool_serialization"] == {
+        "policy": "json-literals-v1",
+        "backend": "ms-swift-native",
+    }
+    assert "conversations" not in row and value == before
+
+
+def test_masked_sibling_is_context_but_independent_normal_batch_is_schema_checked(exporter):
+    failed = batch([call("bad"), call("also-bad")], [response({"success": False}), response({"value": 2})])
+    value = attempt(failed, batch([call(3)], [response({"value": 3})]))
     issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue is None and audit["supervised_tool_calls"] == 1
+    assert len(audit["masked_tool_calls"]) == 2
+    value = attempt(failed, batch([call("still-bad")], [response({"value": 3})]))
+    issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
     assert issue.startswith("invalid_current_tool_call:")
-    assert len(audit["masked_tool_calls"]) == 1
 
 
 @pytest.mark.parametrize("parallel", [False, True])
@@ -121,14 +151,14 @@ def test_adjacent_identical_call_and_response_ignores_object_key_order(exporter,
     b = {"name": "demo_read", "arguments": {"items": [1, 2], "value": 1}}
     ra, rb = response('{"a":1,"b":[2,3]}'), response({"b": [2, 3], "a": 1})
     value = attempt(batch([a, b], [ra, rb])) if parallel else attempt(batch([a], [ra]), batch([b], [rb]))
-    assert flags(exporter, value) == [True, False]
+    assert flags(exporter, value) == ([False, False] if parallel else [True, False])
 
 
 def test_masked_predecessor_still_counts_and_intervening_call_breaks_adjacency(exporter):
     value = attempt(batch([call(loss=False), call(), call()], [response(), response(), response()]))
     assert flags(exporter, value) == [False, False, False]
     value = attempt(batch([call(), call(2, loss=False), call()], [response(), response(), response()]))
-    assert flags(exporter, value) == [True, False, True]
+    assert flags(exporter, value) == [False, False, False]
 
 
 @pytest.mark.parametrize("calls,responses", [
@@ -212,6 +242,8 @@ def raw_attempt():
          "tool_calls": [call("bad"), call(2)],
          "tool_results": [{"name": "demo_read", "visible": "truncated", "raw": '{"error":"bad type"}'},
                           {"name": "demo_read", "visible": '{"value":2}'}]},
+        {"assistant_message": {"content": "", "reasoning_content": "Recover independently."},
+         "tool_calls": [call(3)], "tool_results": [{"name": "demo_read", "visible": '{"value":3}'}]},
         {"assistant_message": {"content": "Done"}, "tool_calls": [], "tool_results": []},
     ]}
 
@@ -221,11 +253,11 @@ def test_raw_error_provenance_survives_visible_truncation(exporter, monkeypatch)
     frozen = deepcopy(raw)
     converted = exporter._eval_attempt_to_sft_attempt("Do it", raw, tool_names={"demo_read"})
     assert converted is not None
-    assert flags(exporter, converted) == [False, True]
+    assert flags(exporter, converted) == [False, False, True]
     row = convert(exporter, monkeypatch, converted)
-    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, True]
+    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, False, True]
     results = [json.loads(m["content"]) for m in row["messages"] if m["role"] == "tool_response"]
-    assert results == [{"result": "truncated"}, {"value": 2}]
+    assert results == [{"result": "truncated"}, {"value": 2}, {"value": 3}]
     assert raw == frozen
 
 
@@ -253,7 +285,7 @@ def test_raw_existing_false_is_not_restored(exporter):
     raw = raw_attempt()
     raw["steps"][0]["tool_calls"][1]["loss"] = False
     converted = exporter._eval_attempt_to_sft_attempt("Do it", raw, tool_names={"demo_read"})
-    assert flags(exporter, converted) == [False, False]
+    assert flags(exporter, converted) == [False, False, True]
 
 
 def test_failure_then_correct_recovery_keeps_recovery_reasoning_and_action(exporter, monkeypatch):
@@ -261,15 +293,15 @@ def test_failure_then_correct_recovery_keeps_recovery_reasoning_and_action(expor
                     batch([call(2)], [response({"value": 2})]))
     row = convert(exporter, monkeypatch, value)
     assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, True]
-    assert all(m["loss"] is True for m in row["messages"] if m["role"] == "assistant")
+    assert [m["loss"] for m in row["messages"] if m["role"] == "assistant"] == [False, True, True, True]
     assert row["messages"][-1]["content"] == "Completed."
 
 
-def test_rejected_raw_call_masks_only_its_own_position(exporter):
+def test_rejected_raw_call_masks_its_batch_but_not_recovery(exporter):
     raw = raw_attempt()
     raw["steps"][0]["tool_results"][0] = {"name": "demo_read", "visible": "redacted", "rejected": True}
     converted = exporter._eval_attempt_to_sft_attempt("Do it", raw, tool_names={"demo_read"})
-    assert flags(exporter, converted) == [False, True]
+    assert flags(exporter, converted) == [False, False, True]
 
 
 def test_step_loss_false_is_preserved_but_not_propagated_to_recovery(exporter, monkeypatch):
@@ -285,3 +317,137 @@ def test_invalid_mask_metadata_and_call_container_fail_closed(exporter):
         value = attempt(batch(calls, []))
         issue, _ = exporter._validate_reasoning_action_attempt(value, TOOLS)
         assert issue == "invalid_current_tool_batch_structure"
+
+
+@pytest.mark.parametrize("failures", [(False, False), (True, False), (False, True), (True, True)])
+def test_batch_failure_policy_is_order_independent(exporter, monkeypatch, failures):
+    results = [response({"error": "failed"}) if failed else response({"value": i})
+               for i, failed in enumerate(failures, 1)]
+    value = attempt(batch([call(1), call(2)], results), batch([call(3)], [response({"value": 3})]))
+    before = deepcopy(value)
+    row = convert(exporter, monkeypatch, value)
+    actions = [m for m in row["messages"] if m["role"] == "tool_call"]
+    assert [m["loss"] for m in actions] == [not any(failures)] * 2 + [True]
+    assert all(type(m["loss"]) is bool and isinstance(m["content"], str) for m in actions)
+    assert value == before
+
+
+def test_all_masked_parallel_batch_is_excluded_before_export(exporter):
+    value = attempt(batch([call(1), call(2)], [response({"error": "failed"}), response({"value": 2})]))
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "no_valid_current_supervised_action"
+    assert audit["supervised_tool_calls"] == 0 and len(audit["masked_tool_calls"]) == 2
+
+
+def test_duplicate_masks_entire_parallel_batch_but_not_later_batch(exporter, monkeypatch):
+    value = attempt(batch([call(1), call(1)], [response(), response()]),
+                    batch([call(3)], [response({"value": 3})]))
+    row = convert(exporter, monkeypatch, value)
+    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    marks = row["metadata"]["sft_call_masking"]["masked_calls"]
+    assert marks[0]["reasons"] == ["batch_contains_masked_tool_call"]
+    assert marks[1]["reasons"] == ["adjacent_identical_tool_call_and_response"]
+
+
+@pytest.mark.parametrize("separator", ["", "   "])
+def test_emitted_assistant_text_is_the_batch_boundary(exporter, monkeypatch, separator):
+    value = attempt(batch([call(1)], []),
+                    [{"role": "assistant", "content": separator, "reasoning_content": "", "tools": [call(2)]},
+                     {"role": "tool", "content": "", "tools": [response({"value": 2})]}],
+                    batch([call(3)], [response({"value": 3})]))
+    row = convert(exporter, monkeypatch, value)
+    messages = row["messages"]
+    actions = [m for m in messages if m["role"] == "tool_call"]
+    assert [m["loss"] for m in actions] == ([False, True, True] if separator else [False, False, True])
+    first = next(i for i, m in enumerate(messages) if m["role"] == "tool_call")
+    if not separator:
+        assert messages[first:first + 2] == actions[:2]
+    else:
+        assert messages[first + 1]["role"] == "assistant" and messages[first + 1]["content"] == separator
+    assert row["metadata"]["sft_validation"]["supervised_tool_calls"] == (2 if separator else 1)
+
+
+@pytest.mark.parametrize("masked_index", [0, 1])
+def test_existing_false_masks_successful_batch_without_restoring_flags(exporter, monkeypatch, masked_index):
+    calls = [call(1), call(2)]
+    calls[masked_index]["loss"] = False
+    value = attempt(batch(calls, [response({"value": 1}), response({"value": 2})]),
+                    batch([call(3)], [response({"value": 3})]))
+    before = deepcopy(value)
+    row = convert(exporter, monkeypatch, value)
+    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    assert [m["loss"] for m in row["messages"] if m["content"].startswith("<think>")] == [False, True, True]
+    assert value == before
+
+
+@pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
+@pytest.mark.parametrize("inline", [False, True])
+def test_batch_masks_separate_and_same_step_reasoning_not_content(exporter, monkeypatch, schema, inline):
+    failed = batch([call(1), call(2, loss=False)], [response(), response({"value": 2})])
+    failed[0]["content"] = "INDEPENDENT_CONTENT"
+    separate = {"role": "assistant", "content": "", "reasoning_content": "SEPARATE_PLAN"}
+    if inline:
+        separate = {"role": "assistant", "content": "<think>SEPARATE_PLAN</think>"}
+        failed[0].pop("reasoning_content")
+        failed[0]["content"] = "<think>SAME_STEP_PLAN</think>INDEPENDENT_CONTENT"
+    value = attempt([separate], failed, batch([call(3)], [response({"value": 3})]))
+    before = deepcopy(value)
+    task = {"construction": {}}
+    monkeypatch.setattr(exporter, "_training_turns", lambda *a, **k: [
+        ({"best_task": task, "init_state": {}, "start_time": ""}, [], [(task, [value])]),
+    ])
+    rows = exporter.convert_to_swift_format({"id": "separate-think", "envs": ["Demo"]},
+        SimpleNamespace(filter_tools=lambda envs: deepcopy(TOOLS)), sft_options={"sft_schema": schema})
+    assert len(rows) == 1
+    messages = rows[0]["messages"]
+    think = [m for m in messages if m["content"].startswith("<think>")]
+    assert [m["loss"] for m in think] == [False, False, True, True]
+    assert next(m for m in messages if m["content"] == "INDEPENDENT_CONTENT")["loss"] is True
+    assert [m["loss"] for m in messages if m["role"] == "tool_call"] == [False, False, True]
+    assert messages[-1]["loss"] is True and value == before
+
+
+def test_only_masked_reasoning_cannot_satisfy_strict_admission(exporter):
+    value = attempt(batch([call(1, loss=False), call(2)], [response(), response({"value": 2})]),
+                    batch([call(3)], [response({"value": 3})]))
+    value["trajectory"][3].pop("reasoning_content")
+    value["trajectory"][-1].pop("reasoning_content")
+    issue, audit = exporter._validate_reasoning_action_attempt(value, TOOLS)
+    assert issue == "no_valid_current_supervised_reasoning"
+    assert audit["supervised_tool_calls"] == 1
+
+
+def test_user_and_observation_boundaries_do_not_mask_unrelated_reasoning(exporter):
+    for boundary in [{"role": "user", "content": "NEXT_TASK"},
+                     {"role": "tool", "content": "", "tools": [response()]}]:
+        value = attempt([{ "role": "assistant", "content": "", "reasoning_content": "UNRELATED"}, boundary],
+                        batch([call(loss=False)], [response()]), batch([call(3)], [response({"value": 3})]))
+        plan = exporter._tool_call_mask_plan(value["trajectory"], strict_ra=True)
+        assert exporter._masked_reasoning_steps(value["trajectory"], plan) == {3}
+
+
+@pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
+@pytest.mark.parametrize("empty_step", [
+    {"content": "<think></think>"},
+    {"content": "", "reasoning_content": "   "},
+])
+def test_empty_reasoning_does_not_split_actual_call_batch(exporter, monkeypatch, schema, empty_step):
+    value = attempt(batch([call(1)], []),
+                    [{"role": "assistant", **empty_step, "tools": [call(2)]},
+                     {"role": "tool", "content": "", "tools": [response({"value": 2})]}],
+                    batch([call(3)], [response({"value": 3})]))
+    row = convert(exporter, monkeypatch, value, schema=schema)
+    actions = [m for m in row["messages"] if m["role"] == "tool_call"]
+    assert [m["loss"] for m in actions] == [False, False, True]
+    start = row["messages"].index(actions[0])
+    assert row["messages"][start:start + 2] == actions[:2]
+    assert [m["loss"] for m in row["messages"] if m["content"].startswith("<think>")] == [False, True, True]
+
+
+def test_skipped_system_step_does_not_split_emitted_tool_call_batch(exporter, monkeypatch):
+    value = attempt(batch([call(1)], []), [{"role": "system", "content": "not emitted"}],
+                    [{"role": "assistant", "content": "", "tools": [call(2)]},
+                     {"role": "tool", "content": "", "tools": [response({"value": 2})]}],
+                    batch([call(3)], [response({"value": 3})]))
+    row = convert(exporter, monkeypatch, value)
+    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, False, True]

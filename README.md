@@ -380,14 +380,17 @@ metadata includes a stable `example_id` and `sft_selection`: original attempt/ju
 file hashes, selected session/reward, call-sequence hash and duplicate sample indices.
 References retain null evaluation reward/session provenance rather than fabricated
 model successes. `task_example_count` and `uniform_task_weight` are **metadata hints
-only**: plain MS-Swift row sampling does not automatically apply these weights.
+only**: plain SFT row sampling does not automatically apply these weights.
 
 `--sft-schema auto` keeps the legacy action contract for `single`, but selects
 `reasoning-action` for `all-distinct-teacher`. The latter requires saved current-phase
 reasoning and at least one schema-valid supervised tool call. Failed calls and the
-later of adjacent identical calls (same tool, arguments and response) receive
-individual `loss=false` masks; reasoning, observations, recovery and normal siblings
-remain intact. Only damaged call/response pairing masks a whole batch. Prior
+later of adjacent identical calls (same tool, arguments and response) trigger
+`loss=false` for their entire tool-call batch, including normal siblings. Existing
+false flags and damaged pairing also mask the whole batch; no failed call is restored.
+The batch's associated reasoning is also `loss=false`, including separate preceding
+reasoning fragments. Observations remain context; independent recovery and final
+answers retain their own supervision. Prior
 assistant/tool-call history remains `loss=false`. If no teacher, student or safe
 reference meets this contract, the phase keeps its SFT split membership but exports
 zero rows with an explicit exclusion reason;
@@ -403,7 +406,7 @@ Outputs:
   manifest.json       # rules, counts, exclusions, source task/trajectory and JSONL hashes
   rl/train.jsonl      # Slime prompts, initial states, reward code and frozen bindings
   rl/envs/*.py        # move together with the RL JSONL
-  sft/train.jsonl     # MS-Swift agent messages, tools and provenance metadata
+  sft/train.jsonl     # MS-Swift native agent messages, tools and provenance metadata
 ```
 
 All rows are training data. Output order is seeded (`--seed`, default 42).
@@ -411,19 +414,42 @@ The processor refuses an existing destination and publishes only after every
 selected task has exported successfully; missing/stale evaluations fail rather
 than being treated as zero or silently dropped.
 
-MS-Swift uses `messages` with `assistant`, `tool_call`, and `tool_response` roles,
-JSON-encoded `tools`, preserved current-trajectory reasoning, and `loss=false` on
-earlier committed assistant/tool-call history. No runtime environment registry is
-needed for SFT. The training entrypoint loads the unified MS-Swift plugin for
-canonical JSON-literal rendering and per-call loss masks, with fresh encoding. Custom
-launchers must use the same settings; see [Script entrypoints and compatibility checks](scripts/README.md).
-See also the [MS-Swift agent dataset contract](https://swift.readthedocs.io/en/latest/Customization/Custom-dataset.html).
-On the configured training machine:
+SFT export is native **MS-Swift 4.6.2 agent JSONL**: `assistant`, `tool_call`,
+and `tool_response` messages, JSON-encoded `tools`, current reasoning, and
+`loss=false` on earlier committed assistant/tool-call history. Failed or otherwise
+masked calls mask their entire parallel call batch and its associated reasoning,
+not later independent recovery or final answers. Swift's native backend preserves
+these fragment masks and renders JSON null/bool literals; no ToolAgent training
+plugin, preparation pass, offline label renderer, or saved-Jinja patch is needed.
+Use `--template_backend swift`, not the Jinja backend. Re-export old data from source
+so batch-and-reasoning masks and strict candidate admission are applied together.
+
+Both data CLIs accept `--reasoning_loss_weight` / `--reasoning-loss-weight` (default `1`).
+The default is identical to the previous reasoning supervision. `0.5` writes native
+`loss_scale=0.5`; `0` writes `loss=false, loss_scale=0` while keeping reasoning text.
+Existing hard masks always win. Tools, ordinary content and final answers are unchanged.
+Candidate selection is performed before this ablation, so zero does not remove samples.
+Swift normalizes by unmasked label count, not sum of weights; zero also removes reasoning
+from that denominator. See the [weight contract and export command](<scripts/README.md>).
+
+The [launcher](<scripts/ms-swift/run_sft.sh>) checks paths and GPU/SP/GBS settings
+before launching with the selected Python interpreter. Install the pinned Swift
+4.6.2 environment separately with the manual setup script; dry-run does not import
+Swift, encode data, or validate model weights.
 
 ```bash
-TRAIN_FILE=../ToolAgent-data/data/sft/train.jsonl bash scripts/ms-swift/run_sft.sh
-TRAIN_FILE=../ToolAgent-data/data/rl/train.jsonl bash scripts/slime/run_grpo.sh
+MODEL_SIZE=4 MODEL_PATH=/path/to/local/Qwen3.5-4B \
+TRAIN_FILE=../ToolAgent-data/data/data_2069/sft/train.jsonl DRY_RUN=1 bash scripts/ms-swift/run_sft.sh
+TRAIN_FILE=../ToolAgent-data/data/data_2069/rl/train.jsonl bash scripts/slime/run_grpo.sh
 ```
+
+Remove `DRY_RUN=1` only when ready to train. This entrypoint never installs an
+environment or rewrites model assets. External HF/Jinja inference must independently
+use correct template assets; the Swift upgrade does not rewrite old saved Jinja.
+Native numeric message weights use `loss_scale` with `--is_binary_loss_scale false`;
+positive parallel calls must have the same weight.
+See [SFT contracts and validation](<scripts/README.md>). The default SP2/SP4 layouts
+and context length still need GPU validation. Running jobs are not modified.
 
 
 ## Train
@@ -441,7 +467,8 @@ set `CUSTOM_CONFIG` to override adapter, reward, and evaluation settings:
 Slime applies it after checking its core training arguments, so core training
 settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
-could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
+could remove evidence needed by the policy or grader. SFT uses MS-Swift 4.6.2
+with native agent messages/loss masks and no ToolAgent runtime plugin.
 
 Data-processing entrypoints live under `scripts/data/`: `process_data.sh` exports
 generation-qualified RL tasks; `python -m scripts.data.split_training_data` splits
@@ -526,8 +553,7 @@ metrics, runtime options, and adding another benchmark.
 ```bash
 bash scripts/slime/run_grpo.sh
 bash scripts/slime/run_ppo.sh
-bash scripts/ms-swift/setup_swift.sh
-bash scripts/ms-swift/run_sft.sh
+TRAIN_FILE=/path/to/native-agent.jsonl bash scripts/ms-swift/run_sft.sh
 ```
 
 ## Tests

@@ -161,6 +161,51 @@ def test_excluded_phase_has_zero_rows_without_stream():
     assert record["row_count"] == 0 and not counts and not sources
 
 
+@pytest.mark.parametrize("loss", [None, 0, 1, "true", "false"])
+@pytest.mark.parametrize("role", ["assistant", "tool_call"])
+def test_validate_swift_row_requires_boolean_supervision_flags(loss, role):
+    row = {"tools": json.dumps([{"function": {"name": "demo_read"}}]), "messages": [
+        {"role": "system", "content": "System"},
+        {"role": "assistant", "content": "Reasoning", "loss": True},
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {}}), "loss": True},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": "Done", "loss": True},
+    ]}
+    split.validate_swift_row(row)
+    row["messages"][1 if role == "assistant" else 2]["loss"] = loss
+    with pytest.raises(ValueError, match="require boolean loss"):
+        split.validate_swift_row(row)
+
+
+@pytest.mark.parametrize("flags", [(True, False), (False, True)])
+def test_validator_rejects_mixed_parallel_masks(flags):
+    row = {"tools": json.dumps([{"function": {"name": "demo_read"}}]), "messages": [
+        {"role": "system", "content": "System"},
+        *[{"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {}}), "loss": flag}
+          for flag in flags],
+        {"role": "assistant", "content": "Done", "loss": True},
+    ]}
+    with pytest.raises(ValueError, match="share batch loss"):
+        split.validate_swift_row(row)
+
+
+@pytest.mark.parametrize("separate_content", [False, True])
+def test_validator_requires_masked_batch_reasoning_and_keeps_recovery(separate_content):
+    row = {"tools": json.dumps([{"function": {"name": "demo_read"}}]), "messages": [
+        {"role": "system", "content": "System"},
+        {"role": "assistant", "content": "<think>BATCH_PLAN</think>", "loss": True},
+        *([{"role": "assistant", "content": "CONTENT", "loss": True}] if separate_content else []),
+        {"role": "tool_call", "content": json.dumps({"name": "demo_read", "arguments": {}}), "loss": False},
+        {"role": "tool_response", "content": "{}"},
+        {"role": "assistant", "content": "<think>RECOVERY</think>", "loss": True},
+        {"role": "assistant", "content": "Done", "loss": True},
+    ]}
+    with pytest.raises(ValueError, match="also mask its reasoning"):
+        split.validate_swift_row(row)
+    row["messages"][1]["loss"] = False
+    split.validate_swift_row(row)
+
+
 def test_multi_policy_keeps_rl_row_byte_structure(qualified_task):
     folder = qualified_task / "phase_0"
     _save_split_evidence(folder)
@@ -211,7 +256,15 @@ def test_cli_multi_manifest_counts_and_atomic_publication(tmp_path, monkeypatch)
     assert manifest["phases"][0]["lines"] == [1, 2]
     assert manifest["sft_sources"] == {"deepseek41": 2}
     assert manifest["split_manifest"]["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert manifest["policy"]["ordering"] == "split_manifest"
+    policy = manifest["policy"]
+    assert policy["ordering"] == "split_manifest"
+    assert policy["sft_invalid_argument_policy"] == "any-masked-call-masks-batch-and-reasoning-v2"
+    assert policy["sft_tool_call_mask_policy"] == "any-masked-call-masks-batch-and-reasoning-v2"
+    assert policy["sft_mask_granularity"] == "tool_call_batch_and_reasoning"
+    assert policy["sft_backend"] == "ms-swift-native"
+    assert policy["sft_swift_template_backend"] == "swift"
+    assert policy["sft_swift_add_non_thinking_prefix"] is False
+    assert not any("plugin" in key for key in policy)
     with pytest.raises(SystemExit):
         split.main()
 

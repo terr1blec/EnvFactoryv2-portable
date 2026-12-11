@@ -1,6 +1,5 @@
-"""Canonical SFT wire spelling, tokenizer history, and loss-plugin composition."""
+"""Canonical tool spelling shared by SFT preprocessing and RL history."""
 from copy import deepcopy
-from importlib import import_module
 import json
 from types import SimpleNamespace
 
@@ -8,16 +7,11 @@ import pytest
 from jinja2 import Environment
 
 from src.utils.qwen_tool_serialization import (
-    canonicalize_chat_template, parameter_text, patch_tokenizer_chat_template, serialize_tool_call,
+    canonicalize_chat_template, patch_tokenizer_chat_template, serialize_tool_call,
 )
 from src.data import process_data
-from src.train import ms_swift
 from src.tools.tool_parser import Qwen35ToolParser
 from src.utils.chat_template import _render_messages
-
-install = ms_swift.tool_serialization.install
-install_loss = ms_swift.tool_call_loss.install
-patch_main = import_module('scripts.ms-swift.patch_chat_template').main
 
 
 LEGACY_EXPRESSION = (
@@ -76,18 +70,12 @@ def assert_arguments(text, expected=ARGS):
     assert "<parameter=literal_none>\nNone\n</parameter>" in text
 
 
-@pytest.mark.parametrize("value,expected", [(None, "null"), (True, "true"), (False, "false"),
-                                             ("None", "None"), ("True", "True"), ("", ""), (0, "0")])
-def test_parameter_text_preserves_literal_and_string_distinction(value, expected):
-    assert parameter_text(value) == expected
-
-
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
 def test_nonfinite_values_fail_instead_of_emitting_non_json(value):
     with pytest.raises(ValueError):
         serialize_tool_call("probe", {"value": value})
     with pytest.raises(ValueError):
-        parameter_text({"nested": [value]})
+        serialize_tool_call("probe", {"nested": [value]})
 
 
 def test_non_object_arguments_fail():
@@ -122,98 +110,6 @@ def test_spacing_variants_of_upstream_expression_are_patched():
     assert_arguments(Tokenizer(canonicalize_chat_template(variant)).apply_chat_template(messages()))
 
 
-class Agent:
-    tool_call_separator = "\n"
-
-    @staticmethod
-    def _parse_tool_call(content):
-        return json.loads(content)
-
-    def _format_tool_calls(self, calls):
-        raise AssertionError("Legacy formatter should be replaced")
-
-
-def template_class(agent_cls):
-    class Template:
-        template_backend = "swift"
-        add_non_thinking_prefix = False
-        template_meta = SimpleNamespace(non_thinking_prefix="")
-
-        def __init__(self, tokenizer):
-            self.agent_template = agent_cls()
-            self.init_processor(tokenizer)
-
-        def init_processor(self, tokenizer):
-            self.tokenizer = tokenizer
-
-        def _preprocess_tool_call(self, inputs):
-            # Native homogeneous batch merger; mixed batches are intercepted by
-            # the existing loss plugin before reaching this method.
-            if inputs.messages and inputs.messages[0]["role"] == "tool_call":
-                calls = inputs.messages
-                inputs.messages = [{"role": "assistant", "content": self.agent_template._format_tool_calls(calls),
-                                    "loss": calls[0].get("loss", True)}]
-    return Template
-
-
-@pytest.mark.parametrize("flags", [(True, False), (False, True), (True, True), (False, False)])
-@pytest.mark.parametrize("order", ["serialization-first", "loss-first"])
-def test_swift_serialization_composes_with_per_call_loss(flags, order):
-    class Qwen(Agent):
-        pass
-    cls = template_class(Qwen)
-    if order == "serialization-first":
-        install((Qwen,), cls)
-        install_loss(cls)
-    else:
-        install_loss(cls)
-        install((Qwen,), cls)
-    template = cls(Tokenizer())
-    calls = [{"role": "tool_call", "content": serialize_tool_call("probe", ARGS), "loss": flag} for flag in flags]
-    original = deepcopy(calls)
-    inputs = SimpleNamespace(messages=deepcopy(calls))
-    template._preprocess_tool_call(inputs)
-    batch = inputs.messages[0]
-    parts = batch["content"] if isinstance(batch["content"], list) else [batch["content"]]
-    assert "".join(parts) == template.agent_template._format_tool_calls(calls)
-    parsed = Qwen35ToolParser().extract_tool_calls("".join(parts), TOOLS)
-    assert [json.loads(call.arguments) for call in parsed] == [ARGS, ARGS]
-    assert batch["loss"] == (list(flags) if flags[0] != flags[1] else flags[0])
-    assert calls == original
-    assert_arguments(template.tokenizer.apply_chat_template(messages()))
-    init = cls.init_processor
-    formatter = Qwen._format_tool_calls
-    install((Qwen,), cls)
-    assert cls.init_processor is init and Qwen._format_tool_calls is formatter
-
-
-@pytest.mark.parametrize("arguments", [None, [], False, 0, "", ["x"]])
-def test_swift_rejects_provided_nonobject_arguments(arguments):
-    class Qwen(Agent):
-        pass
-    cls = template_class(Qwen)
-    install((Qwen,), cls)
-    with pytest.raises(ValueError, match="JSON object"):
-        Qwen()._format_tool_calls([{"content": json.dumps({"name": "probe", "arguments": arguments})}])
-    assert Qwen()._format_tool_calls([{"content": '{"name": "probe"}'}]) == (
-        "<tool_call>\n<function=probe>\n</function>\n</tool_call>"
-    )
-
-
-def test_swift_subclass_and_custom_separator_are_preserved():
-    class Base(Agent):
-        pass
-    class Child(Base):
-        tool_call_separator = "\n\n"
-    cls = template_class(Child)
-    install((Base, Child), cls)
-    calls = [{"content": serialize_tool_call("probe", {})}] * 2
-    assert Child()._format_tool_calls(calls) == (
-        "<tool_call>\n<function=probe>\n</function>\n</tool_call>\n\n"
-        "<tool_call>\n<function=probe>\n</function>\n</tool_call>"
-    )
-
-
 @pytest.mark.parametrize("sorted_arguments", [False, True], ids=["row4560", "row4562"])
 def test_real_riverview_string_null_fields_roundtrip_with_nullable_control(sorted_arguments):
     # Two supervised calls from the same frozen phase, with different key orders.
@@ -234,12 +130,10 @@ def test_real_riverview_string_null_fields_roundtrip_with_nullable_control(sorte
         "type": "object", "properties": properties, "required": list(arguments),
     }}}]
 
-    class Qwen(Agent):
-        pass
-
-    install((Qwen,), template_class(Qwen))
-    text = Qwen()._format_tool_calls([{"role": "tool_call", "loss": True,
-                                      "content": serialize_tool_call(name, arguments)}])
+    tokenizer = Tokenizer(canonicalize_chat_template(LEGACY_TEMPLATE))
+    text = tokenizer.apply_chat_template([{"role": "assistant", "tool_calls": [
+        {"function": {"name": name, "arguments": arguments}},
+    ]}])
     [parsed] = Qwen35ToolParser().extract_tool_calls(text, tools)
     decoded = json.loads(parsed.arguments)
     assert decoded == arguments
@@ -249,58 +143,6 @@ def test_real_riverview_string_null_fields_roundtrip_with_nullable_control(sorte
     assert process_data._sft_call_schema_issue({"name": name, "arguments": decoded}, tools) is None
     damaged = {**decoded, "received_by": None}
     assert process_data._sft_call_schema_issue({"name": name, "arguments": damaged}, tools).endswith(":type")
-
-
-def test_unified_install_preserves_sequence_and_repeated_idempotence(monkeypatch):
-    class Qwen(Agent):
-        pass
-    cls = template_class(Qwen)
-    events = []
-
-    def install_serialization():
-        events.append("serialization")
-        install((Qwen,), cls)
-
-    def install_call_loss():
-        events.append("loss")
-        install_loss(cls)
-
-    monkeypatch.setattr(ms_swift.tool_serialization, "install", install_serialization)
-    monkeypatch.setattr(ms_swift.tool_call_loss, "install", install_call_loss)
-    assert import_module("src.train.ms-swift") is ms_swift
-    assert import_module("src.train.ms-swift.tool_serialization") is ms_swift.tool_serialization
-    assert import_module("src.train.ms-swift.tool_call_loss") is ms_swift.tool_call_loss
-    ms_swift.install()
-    patched = cls.init_processor, cls._preprocess_tool_call, Qwen._format_tool_calls
-    ms_swift.install()
-    assert events == ["serialization", "loss", "serialization", "loss"]
-    assert (cls.init_processor, cls._preprocess_tool_call, Qwen._format_tool_calls) == patched
-    assert_arguments(cls(Tokenizer()).tokenizer.apply_chat_template(messages()))
-
-
-def test_multimodal_processor_and_tokenizer_templates_are_both_patched():
-    class Qwen(Agent):
-        pass
-    class Template:
-        def init_processor(self, processor):
-            self.processor = processor
-            self.tokenizer = processor.tokenizer
-    install((Qwen,), Template)
-    processor = SimpleNamespace(tokenizer=Tokenizer(), chat_template=LEGACY_TEMPLATE)
-    Template().init_processor(processor)
-    assert processor.chat_template == processor.tokenizer.chat_template
-    assert processor.chat_template != LEGACY_TEMPLATE
-    assert_arguments(processor.tokenizer.apply_chat_template(messages()))
-
-
-def test_explicit_template_file_patch_is_idempotent(tmp_path):
-    path = tmp_path / "chat_template.jinja"
-    path.write_text(LEGACY_TEMPLATE, encoding="utf-8")
-    assert patch_main([str(path)]) == 1
-    assert path.read_text(encoding="utf-8") == LEGACY_TEMPLATE
-    assert patch_main([str(path), "--write"]) == 0
-    assert_arguments(Tokenizer(path.read_text(encoding="utf-8")).apply_chat_template(messages()))
-    assert patch_main([str(path), "--write"]) == 0
 
 
 def test_sft_export_preserves_required_optional_null_and_literal_strings(monkeypatch, tmp_path):
@@ -326,12 +168,11 @@ def test_sft_export_preserves_required_optional_null_and_literal_strings(monkeyp
     assert '"required_null": null' in call["content"] and '"optional_null": null' in call["content"]
     assert '"enabled": true' in call["content"] and '"disabled": false' in call["content"]
     assert rows[0]["metadata"]["sft_tool_serialization"] == {
-        "policy": "json-literals-v1", "requires_render_adapter": True,
-        "swift_external_plugin": "src/train/ms-swift/toolagent_plugin.py",
+        "policy": "json-literals-v1",
+        "backend": "ms-swift-native",
     }
-    assert rows[0]["metadata"]["sft_call_masking"]["swift_external_plugin"] == (
-        "src/train/ms-swift/toolagent_plugin.py"
-    )
+    masking = rows[0]["metadata"]["sft_call_masking"]
+    assert masking["granularity"] == "tool_call_batch_and_reasoning"
     assert attempt == original
 
 
