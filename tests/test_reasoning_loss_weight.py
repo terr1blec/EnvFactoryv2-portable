@@ -104,7 +104,10 @@ def test_zero_weight_does_not_admit_hard_mask_only_reasoning(exporter, monkeypat
 
 @pytest.mark.parametrize("weight", [1, .5, 0])
 @pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
-@pytest.mark.parametrize("final", ["<think>Everything is ready.</think>", "  <think></think> \n"])
+@pytest.mark.parametrize("final", [
+    "<think>Everything is ready.</think>", "  <think></think> \n",
+    "<think>Still deciding what to say", "  <think>\n",
+])
 def test_think_only_final_is_ineligible_before_weighting(exporter, weight, schema, final):
     value = attempt(batch([call()], [response()]))
     value["trajectory"][-1] = {"role": "assistant", "content": final}
@@ -119,6 +122,16 @@ def test_think_only_final_is_ineligible_before_weighting(exporter, weight, schem
         sft_options={"sft_schema": schema, "reasoning_loss_weight": weight}) == []
 
 
+@pytest.mark.parametrize("reason", ["response_truncated", "generation_budget", "context_budget"])
+def test_explicitly_truncated_eval_attempt_is_already_excluded(reason):
+    from test_sft_call_masking import raw_attempt
+
+    value = raw_attempt()
+    assert process_data._eval_attempt_to_sft_attempt("Complete the work.", value) is not None
+    value["termination_reason"] = reason
+    assert process_data._eval_attempt_to_sft_attempt("Complete the work.", value) is None
+
+
 @pytest.mark.parametrize("weight", [1, .5, 0])
 @pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
 def test_inline_think_with_real_final_remains_valid(exporter, monkeypatch, weight, schema):
@@ -131,11 +144,26 @@ def test_inline_think_with_real_final_remains_valid(exporter, monkeypatch, weigh
 
 @pytest.mark.parametrize("weight", [1, .5, 0])
 @pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
-def test_validator_rejects_reasoning_only_final(exporter, monkeypatch, weight, schema):
+@pytest.mark.parametrize("unclosed", [False, True])
+def test_validator_rejects_missing_or_unclosed_final(exporter, monkeypatch, weight, schema, unclosed):
     row = convert(exporter, monkeypatch, attempt(batch([call()], [response()])), schema=schema, weight=weight)
-    row["messages"].pop()  # Leave the final reasoning fragment, but no actual answer.
+    if unclosed:
+        row["messages"][-1]["content"] = "<think>Still deciding what to say"
+    else:
+        row["messages"].pop()  # Leave the final reasoning fragment, but no actual answer.
     with pytest.raises(ValueError, match="final assistant reply"):
         split.validate_swift_row(row, sft_schema=schema, reasoning_loss_weight=weight)
+
+
+@pytest.mark.parametrize("weight", [1, .5, 0])
+@pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
+def test_final_without_new_reasoning_and_with_literal_tag_is_valid(exporter, monkeypatch, weight, schema):
+    value = attempt(batch([call()], [response()]))
+    text = "Completed. The literal <think> tag is part of this explanation."
+    value["trajectory"][-1] = {"role": "assistant", "content": text}
+    row = convert(exporter, monkeypatch, value, schema=schema, weight=weight)
+    assert row["messages"][-1] == {"role": "assistant", "content": text, "loss": True}
+    split.validate_swift_row(row, sft_schema=schema, reasoning_loss_weight=weight)
 
 
 @pytest.mark.parametrize("role", ["tool_call", "final"])

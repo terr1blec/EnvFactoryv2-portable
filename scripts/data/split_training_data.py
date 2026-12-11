@@ -138,7 +138,7 @@ def validate_swift_row(row: dict, *, sft_schema: str = "legacy-action", reasonin
     messages = row["messages"]
     if not names or messages[0]["role"] != "system" or messages[-1]["role"] != "assistant":
         raise ValueError("SFT requires tools, a system prompt, and a final assistant reply")
-    if not export._reasoning_and_content(messages[-1])[1].strip() or messages[-1].get("loss") is not True:
+    if not export._has_supervised_final_reply(messages) or messages[-1].get("loss") is not True:
         raise ValueError("SFT final assistant reply must carry loss")
     batch_loss, reasoning = None, []
     for message in messages:

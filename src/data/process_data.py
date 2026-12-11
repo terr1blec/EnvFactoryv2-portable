@@ -526,6 +526,11 @@ def _has_supervised_final_reply(trajectory: list) -> bool:
     if not trajectory:
         return False
     final = trajectory[-1]
+    raw_content = final.get("content")
+    # A truncated leading think block is not visible final-answer content.
+    if (isinstance(raw_content, str) and raw_content.lstrip().startswith("<think>")
+            and "</think>" not in raw_content):
+        return False
     _, content = _reasoning_and_content(final)
     return (final.get("role") == "assistant" and final.get("loss") is not False
             and bool(content.strip()))
