@@ -313,7 +313,7 @@ def _mentions_currency(text: str, currency: str) -> bool:
 _BARE_CELL = re.compile(r"\s*(?P<sign>-)?(?P<number>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*")
 
 
-def _table_amounts(lines: list[str], index: int, currency: str) -> list[Decimal]:
+def _table_decimals(lines: list[str], index: int, matches_header) -> list[Decimal]:
     def cells(line):
         return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
@@ -330,10 +330,14 @@ def _table_amounts(lines: list[str], index: int, currency: str) -> list[Decimal]
     out = []
     for name, cell in zip(header, values):
         bare = _BARE_CELL.fullmatch(cell)
-        if bare and _mentions_currency(name, currency):
+        if bare and matches_header(name):
             value = Decimal(bare["number"].replace(",", ""))
             out.append(-value if bare["sign"] else value)
     return out
+
+
+def _table_amounts(lines: list[str], index: int, currency: str) -> list[Decimal]:
+    return _table_decimals(lines, index, lambda name: _mentions_currency(name, currency))
 
 
 
@@ -483,6 +487,8 @@ def _mask_foreign_metrics(text: str, field_name: str, entry: dict) -> str:
 def _keyless_labeled_scopes(text: str, entry: dict, field_name: str, kind: str) -> list[str] | None:
     """For key=None amount/number fields, collect explicit target-labeled assignments when present.
 
+    Neutral assignments add only a rejection gate; passing ones retain the whole-reply fallback.
+
     Returns:
       - list of RHS/line texts to evaluate independently (every one must agree) when target labels
         or foreign-only labels are detected;
@@ -492,18 +498,17 @@ def _keyless_labeled_scopes(text: str, entry: dict, field_name: str, kind: str) 
     if base_kind not in ("amount", "number"):
         return None
     anchors = _field_anchor_tokens(field_name, entry)
-    if not anchors:
-        return None
 
     lines = text.split("\n")
     target_scopes: list[str] = []
+    neutral_scopes: list[str] = []
     foreign_labeled_lines = 0
     unlabeled_value_lines = 0
     active_section_matches = False
 
     def _label_matches_anchors(label: str) -> bool:
         words = {w.casefold() for w in re.findall(r"[A-Za-z0-9]+", label)}
-        if not words:
+        if not anchors or not words:
             return False
         # Require EVERY distinguishing anchor token to match (so "Opening balance" never matches "remaining_balance")
         for anc in anchors:
@@ -575,6 +580,7 @@ def _keyless_labeled_scopes(text: str, entry: dict, field_name: str, kind: str) 
                 target_scopes.append(_extract_rhs_with_corrections(rhs))
                 last_assigned_was_target = True
             elif _is_neutral_label(label):
+                neutral_scopes.append(rhs)
                 unlabeled_value_lines += 1
                 last_assigned_was_target = False
             else:
@@ -606,6 +612,16 @@ def _keyless_labeled_scopes(text: str, entry: dict, field_name: str, kind: str) 
 
     if target_scopes:
         return target_scopes
+    if neutral_scopes:
+        # The validated keyless contract has one row. Mirror the caller's typed-value policy,
+        # but never use a passing neutral RHS to discard legacy whole-reply contradictions.
+        expected = entry["expected"][0][field_name]
+        decisions = {_match_nearest_scope([(scope, None, None)], kind, expected, entry, field_name)
+                     for scope in neutral_scopes}
+        if True not in decisions or False in decisions:
+            return neutral_scopes
+    if not anchors:
+        return None
     if foreign_labeled_lines > 0 and unlabeled_value_lines == 0:
         return []
     return None
@@ -651,9 +667,6 @@ def _sentence_bounds(text: str, line_start: int, line_end: int, start: int, occu
 
 def _row_scopes(text: str, entry: dict, row: dict, contract: list[dict] | None = None):
     """Yield ordered fallback scopes for each mention of this row."""
-    if entry["key"] is None:
-        yield [(text, None, None)]
-        return
     key = entry["key"]
     occurrences = _row_keys(text, entry, contract=contract)
     lines = text.split("\n")
@@ -715,6 +728,29 @@ def _row_scopes(text: str, entry: dict, row: dict, contract: list[dict] | None =
         yield scopes
 
 
+def _keyless_amount_equation_conflicts(text: str, entry: dict, name: str, expected) -> list[str]:
+    """Enrich an already missing keyless amount, never supply an alternative passing scope."""
+    kind = entry["fields"][name]
+    base_kind, currency = field_type(kind)
+    if base_kind != "amount":
+        return []
+    for clause in re.split(r"[\n;]", text):
+        if clause.count("=") != 1 or "|" in clause:
+            continue
+        left, right = clause.split("=", 1)
+        if ":" in left or not all(any(code == currency for code, _ in _amounts(side)) for side in (left, right)):
+            continue
+        # Only an explicit frozen field label beside the result identifies this equation.
+        # A foreign assignment, substring, metadata anchor or inferred arithmetic result does not.
+        label = _AMOUNT.sub(lambda m: " " if m["before"] or m["after"] else m.group(), right).strip(" \t:.")
+        if _canonical("reason", label) != _canonical("reason", name):
+            continue
+        observed = []
+        if _match_nearest_scope([(clause, None, None)], kind, expected, entry, name, observed) is False and observed:
+            return observed
+    return []
+
+
 def diagnose_delivery_missing(contract: list[dict], reply: str | None, *, limit: int = 10) -> list[dict]:
     """Explain missing fields without changing the host's delivery verdict or evidence."""
     if limit <= 0:
@@ -726,6 +762,11 @@ def diagnose_delivery_missing(contract: list[dict], reply: str | None, *, limit:
         for index, row in enumerate(entry["expected"]):
             observed = {}
             for name, decisions in _missing_decisions(text, entry, row, observed, contract=contract).items():
+                if key is None and not decisions:
+                    conflicts = _keyless_amount_equation_conflicts(text, entry, name, row[name])
+                    if conflicts:
+                        decisions = {False}
+                        observed[name] = conflicts
                 if not decisions:
                     reason = "missing_or_untyped_value_in_scope" if key is None else "row_key_not_found"
                 elif False in decisions:
@@ -799,27 +840,8 @@ def _numbers(text: str, unit: str | None) -> list[Decimal]:
 
 
 def _table_numbers(lines: list[str], index: int, unit: str) -> list[Decimal]:
-    def cells(line):
-        return [cell.strip() for cell in line.strip().strip("|").split("|")]
-
-    row = lines[index]
-    if "|" not in row:
-        return []
-    top = index
-    while top > 0 and "|" in lines[top - 1]:
-        top -= 1
-    header = cells(lines[top])
-    values = cells(row)
-    if top == index or len(header) != len(values):
-        return []
     unit_re = re.compile(r"(?<![A-Za-z])" + _unit_pattern(unit), re.IGNORECASE)
-    out = []
-    for name, cell in zip(header, values):
-        bare = _BARE_CELL.fullmatch(cell)
-        if bare and unit_re.search(name):
-            val = Decimal(bare["number"].replace(",", ""))
-            out.append(-val if bare["sign"] else val)
-    return out
+    return _table_decimals(lines, index, unit_re.search)
 
 
 def _decimals_equal(observed: list[Decimal], expected: Decimal) -> bool:

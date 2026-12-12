@@ -22,6 +22,10 @@ Read the request and public basis independently first. Own, in order: every mate
 coverage, each graded condition's authority, and whether wording leaks the Design's lever work.
 Backward owns reference completion, Forward owns call derivability, and the host validates
 IDs/quotes. Do not repeat those judgments or test call feasibility here.
+Supplied literal public input in the request remains authoritative during repairs and evolution.
+Generated wrapper text may add only compatible context or duties; it cannot waive, contradict, or
+weaken that input, even to fit a writing profile or a binding. Review the complete request, including
+supported typed reply obligations; do not replace requested delivery with state coverage alone.
 
 # Decision
 Block demonstrated missing obligations and unsupported restrictions, not courtesy, wording,
@@ -200,8 +204,12 @@ host checks only binding.answer_facts in the final reply.
   "coverage": "facts" | "unsupported"}]. Use [] only when no reply deliverable is requested
   (an action alone needs no repeated facts). Quote this sentence using the existing quote convention.
   facts means representable by existing typed answer_facts AND requires nonempty answer_fields
-  with complete host-checked coverage. Explanations, reasons, rationales, counts and any other
-  results not representable as identifiers/statuses/amounts/instants are unsupported: inventory
+  with complete host-checked coverage. Supported types are "id", "status", "instant", "number",
+  "number:<unit>", "reason" and "amount:<code>" (a supported ISO currency code). Counts use number
+  or number:<unit> only when frozen literal rows establish the requested values and row association.
+  A reason uses frozen authoritative phrases/codes or explicit synonym sets: one accepted phrase
+  suffices, not arbitrary semantic prose grading. Units must be stated when the type declares one.
+  Explanations, rationales and other results outside this typed boundary are unsupported: inventory
   them explicitly, even if all state checks are ok. Never silently omit them or pretend an
   explanation is a status. Mixed sentences may need both facts and unsupported entries.
   unsupported always routes a blocking Design finding: name the unsupported delivery boundary
@@ -209,8 +217,9 @@ host checks only binding.answer_facts in the final reply.
   remove a legitimate user request merely to pass Review. This inventory is a semantic judgment,
   not a keyword test; the host cannot detect a mistakenly empty inventory.
 - answer_fields maps owning check IDs to {frozen_row_assertion_id: [field, ...]} for every
-  identifier, status, amount or instant the sentence explicitly asks the user to be told now
-  (a list, table, worksheet, figure or time to hand over); {} when it asks to be told nothing.
+  identifier, status, number (including counts/units), supported reason, amount or instant the
+  sentence explicitly asks the user to be told now (a list, table, worksheet, figure or time to
+  hand over); {} when it asks to be told nothing.
   Inventory what the request asks, not what answer_facts already holds: the host blocks a listed
   field that no answer_facts item delivers and any authored answer fact absent from this inventory.
   An action alone does not ask for its stored fields to be repeated. A requested fact no row
@@ -437,9 +446,12 @@ asking to be told", "key": "identifier field naming each row, or null for a sing
 "fields": {"field": "id" | "status" | "instant" | "number" | "number:<unit>" | "reason" | "amount:USD"}}]. The host, not the grader,
 checks every frozen row's listed values in the final reply, associated with that row's key; an
 instant needs an explicit zone, a money amount its ISO currency code (use "number" or "number:<unit>" for non-currency quantities). Do not use answer_facts for
-facts the user did not ask to be told, for free prose or for dynamic expected=[] rows. reference_reply
-must state every answer_facts value and associate each value with its requested subject. Wording,
-row order and supported table, list or prose presentation are not grading requirements.
+facts the user did not ask to be told, for free prose or for dynamic expected=[] rows. A reason is
+an authoritative phrase/code or an explicit list of equivalent phrases: one accepted phrase suffices,
+not multiple required reasons or arbitrary semantic explanation. reference_reply must deliver every
+requested answer_facts field with its row's frozen value (one accepted alternative for a reason).
+Associate each value with its requested subject. Wording, row order and supported table, list or
+prose presentation are not grading requirements.
 Read-only audit (W1) and safe-abstention/hold (W4) tasks: when the task requires zero writes
 (e.g. reconciling totals/counts across tools or pausing on missing authorization/conflict), put
 `unchanged` assertions on the preservation constraint(s) and bind the verified audit/blocker facts
@@ -473,6 +485,14 @@ a coupled cross-system write handoff linked by business keys. Otherwise prefer a
 chain across at least two distinct write tools over single-tool bulk deletes or updates.
 Require at least one state check whose target values cannot be isolated by a list filter:
 derive them from cross-record totals, date-effective rules, supersession or threshold branches.
+"""
+
+DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM = """
+
+# Hard evolution lever contract
+The child must exercise 3-4 distinct difficulty levers, including at least two world levers
+and one request lever. Ground each realization in the current phase's public records and tool
+contracts; do not replace world reasoning with request wording alone.
 """
 
 DESIGN_READONLY_MODE_ADDENDUM = """
@@ -705,6 +725,12 @@ DESIGN_CONTEXT_USER_PROMPT = """# Scenario
 # Phase Entry Event
 {event}
 
+# Literal public input (immutable request text, not completed world effects)
+{public_input}
+
+Preserve every duty in this input through redesign and evolution. Added context or duties must be
+compatible; never weaken or contradict the literal input to fit a Design, writing style or tool limit.
+
 # Phase Situation (private author context)
 {situation}
 
@@ -829,6 +855,12 @@ earlier writes does not establish impossibility from the opening. The host disca
 and executes your final reference calls again from the unchanged opening state, so those calls
 must not depend on exploratory writes or private state.
 Design fields are immutable. If they are infeasible, reject with concrete evidence for Design.
+The host retains supplied literal public input verbatim in task.request, appending it only if absent.
+Use request="" if that input already states the complete task. Writing profiles apply only to authored
+wrapper text. Added context or duties must be compatible; the literal input wins and cannot be
+weakened, contradicted, waived, or relabeled as optional background during repairs or evolution.
+It describes incoming work, not completed world effects. Reject incompatible work rather than
+remove input or relax the active tools, permissions, or typed-answer delivery contract.
 
 # Verify before writing
 - Resolve the actual unfinished work and the full affected set. Select a supported outcome with
@@ -913,7 +945,7 @@ Return one <proposal> containing exactly one of these shapes:
 
 1. Complete proposal:
 {"task": {"request": "natural user request",
-          "reference_reply": "brief final reply after successful calls; states every answer_facts value"},
+          "reference_reply": "brief final reply after successful calls; delivers every answer_facts field (one accepted alternative per reason)"},
  "tool_calls": [{"id": "call_id", "tool": "available_public_tool", "arguments": {}}],
  "evidence": {"design_check_id": {
    "task_description": "verbatim phrase from task.request",
@@ -1144,6 +1176,9 @@ At each following step, you will receive the tool call results.
 
 JUDGE_AGENT_PROMPT = """Judge whether a candidate completed the user-authorized business task.
 The user task defines the required outcome; Design goals organize independent checks.
+Supplied literal public input is part of the required request, not an already-completed event.
+A generated wrapper cannot waive, weaken or contradict it; judge every material duty in the whole
+request, retaining hard's typed-answer delivery requirements and public permission boundaries.
 
 # Verify
 - Read the query, complete trajectory, # Executed state changes, # Changed & Referenced Full
@@ -1301,7 +1336,8 @@ and argument from the user query, committed conversation, public tool schemas, a
 - A value computed from earlier results in this plan (a sum, a filter, a date offset) is derivable
   when the computation is ordinary and unambiguous.
   Whether the plan covers the whole request is not your concern.
-- The closing final_reply is neither a call nor graded: do not judge its wording.
+- The closing final_reply is not a call and is not graded by this Forward Judge: do not judge
+  its wording. The host checks requested typed answer_facts separately.
 - Reject with the exact call ID and argument when a provenance link is missing, circular, private,
   semantically unrelated, or dependent on a later result.
 

@@ -13,7 +13,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.utils.decorator import tool
 
@@ -78,7 +78,6 @@ ENUMERATED_COLUMNS: List[str] = [
     "zone_code", "site_type_code", "boarding_band_code", "site_status",
 ]
 COLUMN_ALLOWED_VALUES: Dict[str, List[str]] = {
-    "site_code": list(SITE_CODE_CATALOG),
     "zone_code": list(ZONE_CODE_SET),
     "site_type_code": list(SITE_TYPE_CODES),
     "boarding_band_code": list(BOARDING_BAND_CODE_SET),
@@ -277,15 +276,15 @@ class ColumnDefinition(BaseModel):
     """One documented column of the draft reference table, in documented order."""
 
     column_name: str = Field(description="One of the six table columns.")
-    position: int = Field(ge=1, description="1-based position in the manifest.")
+    position: int = Field(ge=1, strict=True, description="1-based position in the manifest.")
     data_type: Literal["string", "integer", "boolean", "date"] = Field(description="Declared data type.")
     semantic_role: Literal["JOIN_KEY", "GROUPING_LABEL", "ATTRIBUTE", "DISPLAY"] = Field(
         description="Role of the column for consumers."
     )
-    allowed_values: Optional[List[str]] = Field(default=None, description="Closed value list, or null.")
-    required: bool = Field(description="Whether the column must be non-null on every row.")
-    unique: bool = Field(description="Whether values must be unique across rows.")
-    filterable: bool = Field(description="Whether list_sites exposes this column as a filter.")
+    allowed_values: Optional[List[str]] = Field(default=None, description="Closed catalog subset for zone/type/band/status; null for site_code and site_name.")
+    required: bool = Field(strict=True, description="Whether the column must be non-null on every row.")
+    unique: bool = Field(strict=True, description="Whether values must be unique across rows.")
+    filterable: bool = Field(strict=True, description="Whether list_sites exposes this column as a filter.")
     description: str = Field(description="Short English description shown to analysts.")
 
 
@@ -313,13 +312,13 @@ class VersionColumn(BaseModel):
     """Frozen per-version copy of one documented column."""
 
     column_name: str = Field(description="Frozen column name.")
-    position: int = Field(ge=1, description="Frozen 1-based documented position.")
+    position: int = Field(ge=1, strict=True, description="Frozen 1-based documented position.")
     data_type: str = Field(description="Frozen data type.")
     semantic_role: str = Field(description="Frozen semantic role.")
-    allowed_values: Optional[List[str]] = Field(default=None, description="Frozen closed value list or null.")
-    required: bool = Field(description="Frozen required flag.")
-    unique: bool = Field(description="Frozen unique flag.")
-    filterable: bool = Field(description="Frozen filterable flag.")
+    allowed_values: Optional[List[str]] = Field(default=None, description="Frozen catalog subset for zone/type/band/status; null for site_code and site_name.")
+    required: bool = Field(strict=True, description="Frozen required flag.")
+    unique: bool = Field(strict=True, description="Frozen unique flag.")
+    filterable: bool = Field(strict=True, description="Frozen filterable flag.")
     description: str = Field(description="Frozen column description.")
 
 
@@ -577,6 +576,52 @@ class VersionEvent(BaseModel):
     note: Optional[str] = Field(default=None, description="Short note recorded with the act.")
 
 
+def _validate_column_manifest(columns, rows, *, complete: bool) -> None:
+    """One metadata contract for loading, authoring and public manifest replacement.
+
+    A draft may omit columns awaiting documentation; a publication or public save
+    must be complete. Neither may invent a schema the public writer cannot accept.
+    """
+    seen = set()
+    positions = set()
+    for column in columns:
+        name = _require_catalog(column.column_name, "column_name", TABLE_COLUMNS, "unknown_column")
+        if name in seen:
+            raise _Refusal("duplicate_column", f"Column {name} appears more than once.", "columns")
+        seen.add(name)
+        if column.position in positions:
+            raise _Refusal("invalid_columns", "Column manifest positions must be unique.", "columns")
+        positions.add(column.position)
+        _require_catalog(column.data_type, "data_type", DATA_TYPES, "invalid_data_type")
+        role = _require_catalog(column.semantic_role, "semantic_role", SEMANTIC_ROLES, "invalid_semantic_role")
+        _require_text(column.description, "description", "invalid_columns")
+        if name == "site_code":
+            if role != "JOIN_KEY":
+                raise _Refusal("join_key_role_missing", "site_code must carry the JOIN_KEY semantic_role.", "columns")
+            if not column.required or not column.unique:
+                raise _Refusal("join_key_not_unique", "site_code must be declared required and unique.", "columns")
+        elif role == "JOIN_KEY":
+            raise _Refusal("join_key_role_missing", f"Only site_code may hold the JOIN_KEY role; column {name} cannot.", "columns")
+        allowed = column.allowed_values
+        if name in ENUMERATED_COLUMNS:
+            if not allowed:
+                raise _Refusal("enumerated_column_without_allowed_values", f"Enumerated column {name} must declare its allowed_values.", "columns")
+            _require_text_list(allowed, f"{name}.allowed_values", COLUMN_ALLOWED_VALUES[name], "invalid_allowed_values")
+        elif allowed is not None:
+            raise _Refusal("unexpected_allowed_values", f"Column {name} is not enumerated; its allowed_values must be null.", "columns")
+        if allowed is not None:
+            for row in rows:
+                value = getattr(row, name)
+                if value is not None and value not in allowed:
+                    raise _Refusal("column_values_outside_allowed", f"Row {row.site_code} holds {name} value {value}, outside its allowed_values.", "columns")
+    if complete:
+        missing = [name for name in TABLE_COLUMNS if name not in seen]
+        if missing:
+            raise _Refusal("undocumented_column", f"The manifest omits table column(s) {', '.join(missing)}; every table column must be documented exactly once.", "columns")
+    if len(seen) == len(TABLE_COLUMNS) and positions != set(range(1, len(columns) + 1)):
+        raise _Refusal("invalid_columns", "A complete manifest must use contiguous 1-based positions.", "columns")
+
+
 class MainModel(BaseModel):
     """Complete SiteIndex state for study case CVT-2026-07."""
 
@@ -599,6 +644,24 @@ class MainModel(BaseModel):
     events: Dict[str, VersionEvent] = Field(
         default_factory=_fixture_events, description="Append-only audit events keyed by event_id."
     )
+
+    @model_validator(mode="after")
+    def validate_manifests(self):
+        try:
+            for key, column in self.columns.items():
+                if key != column.column_name:
+                    raise ValueError(f"Column key {key!r} does not match column_name {column.column_name!r}.")
+            # Row corrections can temporarily outgrow a draft's documented subset.
+            # That is a readiness finding, not an invalid schema or unloadable state.
+            _validate_column_manifest(self.columns.values(), (), complete=False)
+            for draft in self.drafts.values():
+                if draft.primary_key != "site_code":
+                    raise ValueError("The declared primary key must be site_code.")
+            for version in self.versions.values():
+                _validate_column_manifest(version.columns, version.rows, complete=True)
+        except _Refusal as exc:
+            raise ValueError(exc.payload["error"]["message"]) from exc
+        return self
 
 
 DATABASE_SCHEMA = [
@@ -628,6 +691,12 @@ AUTHORING_POLICY = {
 
 def validate_authoring(before: dict, after: dict, mode: str) -> None:
     """Domain invariants for Seed/Advance authoring of this member's state."""
+    model = MainModel.model_validate(after)
+    if mode == "seed":
+        try:
+            _validate_column_manifest(model.columns.values(), model.sites.values(), complete=False)
+        except _Refusal as exc:
+            raise ValueError(exc.payload["error"]["message"]) from exc
     sites = after.get("sites") or {}
     for key, row in sites.items():
         code = row.get("site_code")
@@ -644,16 +713,6 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
         if row.get("site_status") not in SITE_STATUS_CODES:
             raise ValueError(f"Site {code!r} site_status {row.get('site_status')!r} is not in the catalog.")
 
-    columns = after.get("columns") or {}
-    positions = []
-    for key, column in columns.items():
-        if column.get("column_name") != key:
-            raise ValueError(f"Column key {key!r} does not match column_name {column.get('column_name')!r}.")
-        if key not in TABLE_COLUMNS:
-            raise ValueError(f"Column {key!r} is not one of the six documented table columns.")
-        positions.append(column.get("position"))
-    if len(positions) != len(set(positions)):
-        raise ValueError("Column manifest positions must be unique.")
 
     scopes = after.get("brief_scopes") or {}
     current_counts: Dict[str, int] = {}
@@ -1501,7 +1560,11 @@ class SiteIndex:
             primary_key: Declared primary key of the table; must be site_code.
             columns: Ordered manifest. Each item needs column_name, data_type
                 (string|integer|boolean|date), semantic_role (JOIN_KEY|GROUPING_LABEL|ATTRIBUTE|DISPLAY),
-                allowed_values (list of strings or null), required, unique, filterable and description.
+                allowed_values (non-empty catalog subset for zone_code, site_type_code,
+                boarding_band_code and site_status; null for site_code and site_name),
+                required, unique, filterable and description. Catalog lists cannot contain
+                duplicate or unknown values. The S01-S12 key catalog still applies even
+                though site_code's allowed_values metadata is null.
 
         Returns:
             primary_key, column_count, columns_saved_at and the stored manifest with 1-based positions.
@@ -1520,20 +1583,10 @@ class SiteIndex:
             if not isinstance(columns, list) or not columns:
                 raise _Refusal("invalid_columns", "columns must be a non-empty list of column definitions.", "columns")
             parsed: List[ColumnDefinition] = []
-            seen: List[str] = []
             for index, raw in enumerate(columns, start=1):
                 if not isinstance(raw, dict):
                     raise _Refusal("invalid_columns", f"columns[{index - 1}] must be an object.", "columns")
                 name = _require_text(raw.get("column_name"), "column_name", "invalid_columns")
-                if name not in TABLE_COLUMNS:
-                    raise _Refusal(
-                        "unknown_column",
-                        f"Column {name} is not one of the six table columns {', '.join(TABLE_COLUMNS)}.",
-                        "columns",
-                    )
-                if name in seen:
-                    raise _Refusal("duplicate_column", f"Column {name} appears more than once.", "columns")
-                seen.append(name)
                 data_type = _require_catalog(raw.get("data_type"), "data_type", DATA_TYPES, "invalid_data_type")
                 role = _require_catalog(
                     raw.get("semantic_role"), "semantic_role", SEMANTIC_ROLES, "invalid_semantic_role"
@@ -1553,38 +1606,6 @@ class SiteIndex:
                 unique = _require_bool(raw.get("unique"), "unique", "invalid_columns")
                 filterable = _require_bool(raw.get("filterable"), "filterable", "invalid_columns")
                 description = _require_text(raw.get("description"), "description", "invalid_columns")
-                if name == "site_code":
-                    if role != "JOIN_KEY":
-                        raise _Refusal(
-                            "join_key_role_missing",
-                            "site_code must carry the JOIN_KEY semantic_role.",
-                            "columns",
-                        )
-                    if not required or not unique:
-                        raise _Refusal(
-                            "join_key_not_unique",
-                            "site_code must be declared required and unique.",
-                            "columns",
-                        )
-                elif role == "JOIN_KEY":
-                    raise _Refusal(
-                        "join_key_role_missing",
-                        f"Only site_code may hold the JOIN_KEY role; column {name} cannot.",
-                        "columns",
-                    )
-                if name in ENUMERATED_COLUMNS:
-                    if not allowed:
-                        raise _Refusal(
-                            "enumerated_column_without_allowed_values",
-                            f"Enumerated column {name} must declare its allowed_values.",
-                            "columns",
-                        )
-                elif allowed is not None:
-                    raise _Refusal(
-                        "unexpected_allowed_values",
-                        f"Column {name} is not enumerated; its allowed_values must be null.",
-                        "columns",
-                    )
                 parsed.append(
                     ColumnDefinition(
                         column_name=name,
@@ -1598,24 +1619,7 @@ class SiteIndex:
                         description=description,
                     )
                 )
-            missing = [name for name in TABLE_COLUMNS if name not in seen]
-            if missing:
-                raise _Refusal(
-                    "undocumented_column",
-                    f"The manifest omits table column(s) {', '.join(missing)}; every table column must be documented exactly once.",
-                    "columns",
-                )
-            for column in parsed:
-                if column.allowed_values is None:
-                    continue
-                for row in self._draft_rows():
-                    value = getattr(row, column.column_name)
-                    if value is not None and value not in column.allowed_values:
-                        raise _Refusal(
-                            "column_values_outside_allowed",
-                            f"Draft row {row.site_code} holds {column.column_name} value {value}, which is not in that column's allowed_values.",
-                            "columns",
-                        )
+            _validate_column_manifest(parsed, self.config.sites.values(), complete=True)
             self.config.columns = {column.column_name: column for column in parsed}
             draft = self.config.drafts.get(case) or TableDraft(primary_key="site_code")
             draft.primary_key = key

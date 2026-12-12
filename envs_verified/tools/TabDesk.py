@@ -139,10 +139,11 @@ class AnswerOption(BaseModel):
 
 class Question(BaseModel):
     question_code: str
-    question_type: Literal["categorical", "rating_1_5"]
+    question_type: Literal["categorical", "rating_1_5", "text"]
     answer_options: List[AnswerOption] = Field(default_factory=list)
     scale_min: Optional[int] = None
     scale_max: Optional[int] = None
+    max_length: Optional[int] = Field(default=None, ge=1, strict=True)
 
 
 class ResponseCounts(BaseModel):
@@ -333,41 +334,25 @@ _SITE_ROWS = [
     ("S12", "Z3", "TRANSIT_CENTER", "HIGH"),
 ]
 
-_SITE_COUNTS = {
-    "S01": 35,
-    "S02": 34,
-    "S03": 35,
-    "S04": 34,
-    "S05": 35,
-    "S06": 34,
-    "S07": 35,
-    "S08": 34,
-    "S09": 35,
-    "S10": 34,
-    "S11": 35,
-    "S12": 32,
-}
+# Frozen FieldDesk owner snapshot: get_form_version(4) and
+# get_response_set(2, usable_page_size=500), captured 2026-12-08.
+# Owner source SHA-256: 08a8cb20d003ce99522c9dbb23b2b77eb7ef3a69558571e89c81679b09098f35.
+# Keep this module self-contained for single-file workflow exports. The constructor
+# below copies the owner's deterministic opening allocation, not an independent survey.
+# Refresh from those public reads and compare every row, question and digest in tests;
+# never rewrite a serialized response-set version when loading an existing world.
+_OPENING_FIELD_DIGEST = "sha256:8326012353d9f708cc001df623e9d469b41b3462b35ac563c745e45aeb37aa75"
 
 _QUESTION_SPECS = [
-    ("Q1", "categorical", [("1", "Bus"), ("2", "Train"), ("3", "Both")]),
-    (
-        "Q2",
-        "categorical",
-        [("1", "Commute"), ("2", "School"), ("3", "Shopping"), ("4", "Recreation")],
-    ),
-    (
-        "Q3",
-        "categorical",
-        [("1", "Rode daily"), ("2", "Rode weekly"), ("3", "Rode monthly"), ("4", "Rarely or never")],
-    ),
-    ("Q4", "categorical", [("1", "Monthly pass"), ("2", "Cash fare"), ("3", "Mobile ticket")]),
+    ("Q1", "categorical", [(c, c) for c in ["COMMUTE", "SCHOOL", "SHOPPING", "MEDICAL", "LEISURE", "OTHER"]]),
+    ("Q2", "categorical", [(c, c) for c in ["DAILY", "WEEKLY", "MONTHLY", "RARELY", "FIRST_TIME"]]),
+    ("Q3", "categorical", [(c, c) for c in ["CASH", "DAY_PASS", "MONTHLY_PASS", "STUDENT_PASS", "EMPLOYER_PASS", "REDUCED_FARE", "OTHER"]]),
+    ("Q4", "categorical", [(c, c) for c in ["NONE", "ONE", "TWO_OR_MORE"]]),
     ("Q5", "rating_1_5", []),
-    ("Q6", "categorical", [("1", "Yes"), ("2", "No")]),
-    ("Q7", "categorical", [("1", "No transfer"), ("2", "One transfer"), ("3", "Two or more transfers")]),
-    ("Q8", "categorical", [("1", "Yes"), ("2", "No"), ("3", "Not sure")]),
+    ("Q6", "rating_1_5", []),
+    ("Q7", "categorical", [(c, c) for c in ["YES", "NO", "UNSURE"]]),
+    ("Q8", "text", []),
 ]
-
-_RATING_SLOTS = [1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5, 5, 5, 2]
 
 
 def _build_questions() -> List[Question]:
@@ -383,6 +368,8 @@ def _build_questions() -> List[Question]:
                     scale_max=5,
                 )
             )
+        elif qtype == "text":
+            out.append(Question(question_code=code, question_type=qtype, max_length=500))
         else:
             out.append(
                 Question(
@@ -394,70 +381,39 @@ def _build_questions() -> List[Question]:
     return out
 
 
-def _swap_ids(responses: List[UsableResponse], target_id: str, site_code: str, local_index: int) -> None:
-    pos_target = -1
-    for i, resp in enumerate(responses):
-        if resp.response_id == target_id:
-            pos_target = i
-            break
-    if pos_target < 0:
-        return
-    pos_site = -1
-    seen = -1
-    for i, resp in enumerate(responses):
-        if resp.site_code == site_code:
-            seen += 1
-            if seen == local_index:
-                pos_site = i
-                break
-    if pos_site < 0 or pos_site == pos_target:
-        return
-    responses[pos_target].response_id, responses[pos_site].response_id = (
-        responses[pos_site].response_id,
-        responses[pos_target].response_id,
-    )
-
-
 def _build_usable_responses() -> List[UsableResponse]:
+    """Reproduce the frozen owner's 412 published v2 rows, in its response-ID order."""
+    options = {code: [value for value, _ in values] for code, _, values in _QUESTION_SPECS}
+    sites = [site for site, _, _, _ in _SITE_ROWS]
     out: List[UsableResponse] = []
-    k = 0
-    for site_index, site_code in enumerate(_SITE_COUNTS.keys()):
-        for _ in range(_SITE_COUNTS[site_code]):
-            answers: Dict[str, Optional[Union[str, int]]] = {}
-            for q_index, (q_code, q_type, options) in enumerate(_QUESTION_SPECS):
-                if (k * 7 + q_index * 11 + 3) % 53 == 0:
-                    continue
-                if q_type == "rating_1_5":
-                    answers[q_code] = _RATING_SLOTS[(k * 7 + site_index * 3) % 20]
-                else:
-                    option = options[(k * 3 + q_index * 5 + site_index) % len(options)]
-                    answers[q_code] = option[0]
-            day = 6 + (k + site_index) % 12
-            hour = 7 + (k % 11)
-            minute = (k * 13) % 60
-            captured = "2026-07-%02dT%02d:%02d:00-07:00" % (day, hour, minute)
-            out.append(
-                UsableResponse(
-                    response_id="R-%d" % (2201 + k),
-                    site_code=site_code,
-                    captured_at=captured,
-                    answers=answers,
-                )
-            )
-            k += 1
-    _swap_ids(out, "R-2214", "S04", 10)
-    _swap_ids(out, "R-2308", "S09", 5)
-    for resp in out:
-        if resp.response_id == "R-2214":
-            resp.answers["Q5"] = 2
-        elif resp.response_id == "R-2308":
-            resp.answers["Q5"] = 4
+    for index in range(412):
+        response_id = "R-%d" % (2201 + index)
+        day = min(17, 6 + index * 11 // 412)
+        hour = 7 + (index * 7) % 11
+        minute = (index * 13) % 60
+        captured = "2026-07-%02dT%02d:%02d:00-07:00" % (day, hour, minute)
+        answers = {
+            "Q1": options["Q1"][index % len(options["Q1"])],
+            "Q2": options["Q2"][(index // 2) % len(options["Q2"])],
+            "Q3": options["Q3"][(index * 3) % len(options["Q3"])],
+            "Q4": options["Q4"][index % len(options["Q4"])],
+            "Q5": 2 if response_id == "R-2214" else 1 + (index * 3) % 5,
+            "Q6": 1 + (index * 2) % 5,
+            "Q7": options["Q7"][index % len(options["Q7"])],
+        }
+        if index % 3 == 0:
+            answers["Q8"] = "Route kept to schedule."
+        site_code = sites[index % 12]
+        # These two owner-established site/capture exceptions identify the revision case.
+        if response_id == "R-2214":
+            site_code = "S04"
+        elif response_id == "R-2308":
+            site_code = "S09"
+            captured = "2026-07-13T07:48:00-07:00"
+        out.append(UsableResponse(
+            response_id=response_id, site_code=site_code, captured_at=captured, answers=answers,
+        ))
     return out
-
-
-def _digest_of(responses: List[UsableResponse]) -> str:
-    payload = json.dumps([r.model_dump() for r in responses], separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _build_response_sets() -> Dict[str, ResponseSetVersion]:
@@ -469,15 +425,15 @@ def _build_response_sets() -> Dict[str, ResponseSetVersion]:
         form_version=4,
         window_start="2026-07-06",
         window_end="2026-07-17",
-        issued_at="2026-07-18T10:00:00-07:00",
+        issued_at="2026-07-18T16:20:00-07:00",
         counts=ResponseCounts(usable=412, withdrawn=6, excluded=0, total=418),
         questions=_build_questions(),
         usable_responses=responses,
-        withdrawn_response_ids=["R-2701", "R-2702", "R-2703", "R-2704", "R-2705", "R-2706"],
+        withdrawn_response_ids=["R-2613", "R-2614", "R-2615", "R-2616", "R-2617", "R-2618"],
         excluded_response_ids=[],
         status="current",
         superseded_by_set_version=None,
-        content_digest=_digest_of(responses),
+        content_digest=_OPENING_FIELD_DIGEST,
         recorded_at="2026-07-20T09:00:00-07:00",
     )
     return {"2": version}
@@ -516,7 +472,7 @@ def _default_study() -> StudyCase:
         fieldwork_end="2026-07-17",
         form_version=4,
         question_codes=[code for code, _, _ in _QUESTION_SPECS],
-        site_scope=list(_SITE_COUNTS.keys()),
+        site_scope=[site for site, _, _, _ in _SITE_ROWS],
         zone_codes=[ZoneCode(code=c, label=l) for c, l in ZONE_CODES],
     )
 
@@ -567,9 +523,11 @@ def _question_dump(question: Question) -> dict:
         out["answer_options"] = [
             {"code": option.code, "label": option.label} for option in question.answer_options
         ]
-    else:
+    elif question.question_type == "rating_1_5":
         out["scale_min"] = question.scale_min
         out["scale_max"] = question.scale_max
+    else:
+        out["max_length"] = question.max_length
     return out
 
 
@@ -627,6 +585,10 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
                             "%s: response %s question %s must be an integer 1-5, got %r."
                             % (label, resp.get("response_id"), code, answer)
                         )
+                if declared.get(code, {}).get("question_type") == "text" and answer is not None:
+                    limit = declared[code].get("max_length")
+                    if not isinstance(answer, str) or (limit is not None and len(answer) > limit):
+                        raise ValueError("%s: text answer must preserve a string within max_length." % label)
 
     for key, table in tables.items():
         seen = []
@@ -1098,7 +1060,7 @@ class TabDesk:
             issued_at: Producer issue timestamp with offset, e.g. 2026-07-18T10:00:00-07:00.
             counts: Integers usable, withdrawn, excluded, total; usable+withdrawn+excluded=total.
             questions: Objects {question_code, question_type, answer_options?|scale_min?,scale_max?};
-                question_type is categorical (options as {code,label}) or rating_1_5 (scale 1-5).
+                question_type is categorical (options as {code,label}), rating_1_5 (scale 1-5), or text (optional positive max_length). Copy the producer's question definitions for this version; old snapshot codes need not match a new version's published answer vocabulary.
             usable_responses: Objects {response_id, site_code, captured_at, answers}; answers maps a
                 declared question code to an option code, an integer 1-5, or null/absent when unanswered.
             withdrawn_response_ids: IDs withdrawn on the respondent's instruction.
@@ -1269,10 +1231,15 @@ class TabDesk:
                         scale_max=5,
                     )
                 )
+            elif qtype == "text":
+                max_length = raw.get("max_length")
+                if max_length is not None and (not _is_int(max_length) or max_length < 1):
+                    return _error("invalid_text_length", "max_length must be a positive integer.", "questions")
+                parsed_questions.append(Question(question_code=code, question_type=qtype, max_length=max_length))
             else:
                 return _error(
                     "invalid_question_type",
-                    "%s question_type must be categorical or rating_1_5." % where,
+                    "%s question_type must be categorical, rating_1_5 or text." % where,
                     "questions",
                 )
         if not isinstance(usable_responses, list):
@@ -1358,6 +1325,10 @@ class TabDesk:
                             "%s answer to %s must be an integer 1-5, got %r." % (where, qcode, value),
                             "usable_responses",
                         )
+                    clean_answers[qcode] = value
+                elif question.question_type == "text":
+                    if not isinstance(value, str) or (question.max_length is not None and len(value) > question.max_length):
+                        return _error("invalid_text_answer", "Text answers must be strings within the declared max_length.", "usable_responses")
                     clean_answers[qcode] = value
                 else:
                     allowed = [o.code for o in question.answer_options]

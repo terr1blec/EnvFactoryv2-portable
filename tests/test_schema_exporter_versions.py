@@ -110,7 +110,7 @@ def test_new_identity_binds_exporter_independent_of_identity_path_version(willow
     assert old["digest"] != current["digest"]
 
 
-@pytest.mark.parametrize("version", [None, True, False, "2", 2.0, 0, 3, -1])
+@pytest.mark.parametrize("version", [None, True, False, "2", 2.0, 0, 4, -1])
 def test_invalid_versions_fail_closed(version, willow_manager):
     task = {"construction": {"schema_exporter_version": version}}
     with pytest.raises(ValueError):
@@ -144,7 +144,7 @@ def test_new_generated_candidates_stamp_current_before_proposal(monkeypatch, wil
         design_agent=SimpleNamespace(name="Design"), propose_agent=SimpleNamespace(name="Propose"),
     )
     async def proposal(_gen, _context, task, **kwargs):
-        assert task.construction["schema_exporter_version"] == 2
+        assert task.construction["schema_exporter_version"] == 3
         return _proposal()
     monkeypatch.setattr(design, "design", AsyncMock(return_value=_design()))
     monkeypatch.setattr(propose, "propose", proposal)
@@ -153,5 +153,5 @@ def test_new_generated_candidates_stamp_current_before_proposal(monkeypatch, wil
     monkeypatch.setattr(execute, "underived_identifiers", lambda *a: [])
     monkeypatch.setattr(execute, "judge_candidate", AsyncMock(return_value={"accepted": True}))
     task = asyncio.run(QueryGen.construct_task(gen, context, spec=_design() if fixed else None))
-    assert task_schema_exporter_version(task) == 2
+    assert task_schema_exporter_version(task) == 3
     assert sha256_json(willow_manager.filter_tools([ENV], exporter_version=task_schema_exporter_version(task))) != LEGACY_TOOLS_HASH

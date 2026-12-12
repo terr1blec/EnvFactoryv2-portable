@@ -101,7 +101,7 @@ async def test_design_contract(monkeypatch, tier, count):
     module = import_module("src.gen.query_gen.design")
     context = NS(id="test", start_turn=Mock(), turns=[], current_scenario=NS(seed_receipt={}, pending_phases=[1]))
     monkeypatch.setattr(module, "_context_fields", lambda *a: dict.fromkeys(
-        ("scenario persona ladder clock event situation tools history difficulty inventory manifest max_plan_calls").split(), ""))
+        ("scenario persona ladder clock event public_input situation tools history difficulty inventory manifest max_plan_calls").split(), ""))
     async def stage(*a, build_prompt, **kw):
         assert (DESIGN_HARD_MODE_ADDENDUM in build_prompt()) == (tier == "hard")
         return {"spec": spec(MIX if count > 1 else MIX[:2], count, 0)}

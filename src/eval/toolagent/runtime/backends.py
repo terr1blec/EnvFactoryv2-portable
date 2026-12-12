@@ -3,6 +3,7 @@ import asyncio
 import copy
 import json
 import os
+import re
 import time
 
 import httpx
@@ -44,6 +45,24 @@ def api_messages(messages):
     return result
 
 
+def _native_call_attempt(content: str) -> bool:
+    """Recognize a leading unquoted pseudo-call, independent of the local parser.
+
+    Fenced/inline examples, quoted snippets and prose are not native calls. This
+    only marks malformed API output; structured SDK calls remain authoritative.
+    """
+    visible = content.lstrip()
+    if visible.startswith("<think>"):
+        closing = visible.find("</think>", len("<think>"))
+        if closing < 0:
+            return False
+        visible = visible[closing + len("</think>"):].lstrip()
+    return bool(re.match(
+        r"<(?:tool_calls?|[｜|]{1,2}DSML[｜|]{1,2}\s*(?:tool_calls?|calls|invoke))(?=[>\s])",
+        visible,
+    ))
+
+
 class APIBackend:
     def __init__(self, config):
         self.config = config
@@ -58,7 +77,6 @@ class APIBackend:
         self.reasoning_usage = {'reported_tokens': 0, 'reported_turns': 0, 'missing_turns': 0}
         self.last_response = None
         self.on_retry = None
-        self.parser = get_tool_parser(config.get('tool_format', 'deepseek_v4'))
         self.messages = []
         self.usage = {'prompt_tokens': 0, 'completion_tokens': 0}
         self.accounting = 'API completion_tokens (includes provider-counted reasoning); context checked using reported prompt usage after each response'
@@ -189,7 +207,7 @@ class APIBackend:
             self.usage[k] += usage[k]
         content = message.get('content') or ''
         calls = [ToolCall(name=c['function']['name'], arguments=c['function']['arguments']) for c in message.get('tool_calls', [])]
-        malformed = not calls and (choice['finish_reason'] == 'tool_calls' or self.parser.is_tool_call_attempt(content))
+        malformed = not calls and (choice['finish_reason'] == 'tool_calls' or _native_call_attempt(content))
         # Native function calling is the API contract; text-only pseudo-calls are format errors.
         self.messages.append({k: v for k, v in message.items()
                               if k in ('role', 'content', 'reasoning_content', 'reasoning_summary', 'response_id', 'tool_calls')})

@@ -906,8 +906,12 @@ def test_native_policy_tool_errors_remain_observations(adapter, name, arguments,
         raise ValueError("native business rejection")
 
     manager = object.__new__(ToolManager)
+    from src.tools.tool_schema import OpenAIFunctionToolSchema
     manager._servers = {"Test": {}}
-    manager._tool_schemas = {}
+    manager._tool_schemas = {"test_add": OpenAIFunctionToolSchema(
+        type="function", function={"name": "test_add", "description": "Native business refusal",
+                                   "parameters": {"type": "object", "properties": {}}},
+    )}
     manager._clients = {"Test-smoke": {"tools": {"add": reject}}}
     try:
         results = adapter.call_tools(manager, [SimpleNamespace(name=name, arguments=arguments)],
@@ -1127,3 +1131,128 @@ def test_malformed_closing_text_is_not_recorded_as_a_reply(adapter, monkeypatch)
     result = asyncio.run(adapter.generate(settings, Sample(row()), {}))
     assert result.status == Sample.Status.COMPLETED
     assert result.metadata["executed_trajectory"] == []
+
+
+def test_tokenizer_reasoning_policy_is_cached_and_isolated(adapter):
+    class ReasoningTokenizer:
+        def __init__(self, keep):
+            self.keep = keep
+            self.probes = 0
+
+        def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+            self.probes += 1
+            return "".join(message["content"] for message in messages) if self.keep else "final"
+
+    keep, strip = ReasoningTokenizer(True), ReasoningTokenizer(False)
+    content = "<think>private</think>\n\nanswer"
+    for _ in range(2):
+        assert adapter._strip_reasoning_in_history(keep, content) == content
+        assert adapter._strip_reasoning_in_history(strip, content) == "answer"
+    assert keep.probes == strip.probes == 1
+
+
+
+def test_tokenizer_suffix_fallback_is_cached_and_isolated(adapter):
+    class PrefixTokenizer:
+        def __init__(self, prefix, separator):
+            self.prefix, self.separator = prefix, separator
+            self.probes = 0
+
+        def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+            if not add_generation_prompt:
+                self.probes += 1
+            return self.prefix + "".join(
+                f"{message['role']}:{message['content']}<eos>{self.separator}" for message in messages
+            ) + ("assistant:" if add_generation_prompt else "")
+
+    first, second = PrefixTokenizer("FIRST", "\n"), PrefixTokenizer("SECOND", "\n\n")
+    observations = [{"role": "tool", "content": "result"}]
+    for _ in range(2):
+        assert adapter._render_new_messages(first, [], observations, [], "<eos>") == "\ntool:result<eos>\nassistant:"
+        assert adapter._render_new_messages(second, [], observations, [], "<eos>") == "\n\ntool:result<eos>\n\nassistant:"
+
+
+
+def test_observations_append_without_retokenizing_generated_ids(adapter):
+    class RecordingTokenizer(Tokenizer):
+        def __init__(self):
+            self.encoded = []
+
+        def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+            return "TOOLS" + super().apply_chat_template(messages, add_generation_prompt=add_generation_prompt)
+
+        def __call__(self, text, **kwargs):
+            self.encoded.append(text)
+            return super().__call__(text, **kwargs)
+
+    tokenizer = RecordingTokenizer()
+    tools = Manager().filter_tools(["Test"])
+    content = "<think>raw reasoning</think>\nadd"
+    messages = [{"role": "user", "content": "question"}, {"role": "assistant", "content": content}]
+    sample = Sample({})
+    sample.tokens = [101, 202, 999999]
+    sample.response = content
+    sample.response_length = 1
+    sample.loss_mask = [1]
+    sample.rollout_log_probs = [-0.125]
+    observations = [{"role": "tool", "content": "raw result"}]
+    truncated = asyncio.run(adapter._append_messages(
+        args(False), sample, tokenizer, messages, observations, tools, "<eos>", False, 2, 4096,
+    ))
+    suffix = "tool:raw result<eos>assistant:"
+    assert not truncated
+    assert tokenizer.encoded == [suffix]
+    assert sample.tokens == [101, 202, 999999] + [ord(char) for char in suffix]
+    assert sample.loss_mask == [1] + [0] * len(suffix)
+    assert sample.rollout_log_probs == [-0.125] + [0.0] * len(suffix)
+    assert sample.response == content + suffix
+
+
+
+@pytest.mark.parametrize("content", ["ping", "literal <|endoftext|> token"])
+def test_role_delimited_observations_preserve_generated_tensors(adapter, content):
+    class RoleTokenizer(Tokenizer):
+        eos_token = "<|endoftext|>"
+
+        def apply_chat_template(self, messages, *, tools, tokenize, add_generation_prompt):
+            if not messages:
+                raise ValueError("Cannot render an empty conversation")
+            # GLM-5.3-Flash's official text-only role/observation framing has
+            # no EOS terminators (revision 46a050bec13002ad29ee795c16e61cf4fa3c4a9c).
+            text = "[gMASK]<sop><|system|>Reasoning Effort: Max"
+            if tools:
+                text += "<|system|><tools>" + str(tools) + "</tools>"
+            for index, message in enumerate(messages):
+                if message["role"] == "tool":
+                    if not index or messages[index - 1]["role"] != "tool":
+                        text += "<|observation|>"
+                    text += "<tool_response>" + message["content"] + "</tool_response>"
+                else:
+                    text += "<|" + message["role"] + "|>" + message["content"]
+            return text + ("<|assistant|><think>" if add_generation_prompt else "")
+
+    tokenizer = RoleTokenizer()
+    messages = [
+        {"role": "system", "content": "Literal <|endoftext|> in instructions"},
+        {"role": "user", "content": "Literal <|endoftext|> in the query"},
+        {"role": "assistant", "content": content},
+    ]
+    tools = [{"type": "function", "function": {"name": "ping", "description": "Literal <|endoftext|> in schema"}}]
+    observations = [{"role": "tool", "content": "result"}]
+    suffix = "<|observation|><tool_response>result</tool_response><|assistant|><think>"
+    sample = Sample({})
+    sample.tokens = [101, 999999]
+    sample.response = content
+    sample.response_length = 1
+    sample.loss_mask = [1]
+    sample.rollout_log_probs = [-0.125]
+    truncated = asyncio.run(adapter._append_messages(
+        args(False), sample, tokenizer, messages, observations, tools, tokenizer.eos_token, False, 2, 4096,
+    ))
+    assert not truncated
+    assert sample.tokens == [101, 999999] + [ord(char) for char in suffix]
+    assert sample.response == content + suffix
+    assert sample.loss_mask == [1] + [0] * len(suffix)
+    assert sample.rollout_log_probs == [-0.125] + [0.0] * len(suffix)
+    # The no-history fallback must also omit the system/user probe bytes.
+    assert adapter._render_new_messages(tokenizer, [], observations, [], tokenizer.eos_token) == suffix

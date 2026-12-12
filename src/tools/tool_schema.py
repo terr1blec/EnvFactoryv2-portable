@@ -11,12 +11,13 @@ from typing_extensions import is_typeddict
 
 
 LEGACY_SCHEMA_EXPORTER_VERSION = 1
-SCHEMA_EXPORTER_VERSION = 2
+STRUCTURED_SCHEMA_EXPORTER_VERSION = 2
+SCHEMA_EXPORTER_VERSION = 3
 
 
 def validate_schema_exporter_version(value: int) -> int:
     """Exporter identity is host-owned metadata, not a JSON Schema keyword."""
-    if type(value) is not int or value not in (LEGACY_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION):
+    if type(value) is not int or value not in (LEGACY_SCHEMA_EXPORTER_VERSION, STRUCTURED_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION):
         raise ValueError(f"Unsupported schema exporter version: {value!r}")
     return value
 
@@ -110,15 +111,20 @@ def _annotation_schema(annotation) -> dict | None:
     return None
 
 
-def _json_annotation_schema(annotation, *, path="parameter", active=()) -> dict:
+def _json_annotation_schema(
+    annotation, *, path="parameter", active=(),
+    exporter_version=STRUCTURED_SCHEMA_EXPORTER_VERSION,
+) -> dict:
     origin, args = typing.get_origin(annotation), typing.get_args(annotation)
     scalars = {str: "string", int: "integer", float: "number", bool: "boolean", type(None): "null"}
     if origin is None and annotation in scalars:
         return {"type": scalars[annotation]}
+    if annotation is object and exporter_version == SCHEMA_EXPORTER_VERSION:
+        return {}  # Python's top type denotes JSON values, not only mapping objects.
     if annotation in (list, dict, object):
         return {"type": "array" if annotation is list else "object"}
     if origin is typing.Annotated:
-        schema = _json_annotation_schema(args[0], path=path, active=active)
+        schema = _json_annotation_schema(args[0], path=path, active=active, exporter_version=exporter_version)
         if temporal_format := _temporal_format(annotation):
             schema["format"] = temporal_format
         return schema
@@ -147,12 +153,14 @@ def _json_annotation_schema(annotation, *, path="parameter", active=()) -> dict:
                 field = children[0]
             if wrappers:
                 field = typing.Annotated[field, *wrappers]
-            properties[name] = _json_annotation_schema(field, path=f"{path}.{name}", active=(*active, annotation))
+            properties[name] = _json_annotation_schema(
+                field, path=f"{path}.{name}", active=(*active, annotation), exporter_version=exporter_version)
             if needed:
                 required.append(name)
         return {"type": "object", "properties": properties, "required": required}
     if origin in (typing.Union, types.UnionType):
-        branches = [_json_annotation_schema(arg, path=path, active=active) for arg in args if arg is not type(None)]
+        branches = [_json_annotation_schema(arg, path=path, active=active, exporter_version=exporter_version)
+                    for arg in args if arg is not type(None)]
         if len(branches) == 1:
             schema = branches[0]
         elif all(set(branch) == {"type"} and isinstance(branch["type"], str) for branch in branches):
@@ -170,7 +178,8 @@ def _json_annotation_schema(annotation, *, path="parameter", active=()) -> dict:
             raise ValueError(f"{path}.<key>: dict keys must be str, not {args[0]!r}")
         child = args[0] if origin is list else args[1]
         schema["items" if origin is list else "additionalProperties"] = _json_annotation_schema(
-            child, path=f"{path}[]" if origin is list else f"{path}.*", active=active)
+            child, path=f"{path}[]" if origin is list else f"{path}.*", active=active,
+            exporter_version=exporter_version)
         return schema
     if origin is typing.Literal and args and all(type(value) in (str, int) for value in args):
         kinds = list(dict.fromkeys(scalars[type(value)] for value in args))
@@ -206,7 +215,7 @@ def _docstring_schema(fn, sig, hints, exporter_version):
 
     facade.__name__ = fn.__name__
     facade.__doc__ = inspect.getdoc(fn)
-    if facade.__doc__ and exporter_version == SCHEMA_EXPORTER_VERSION:
+    if facade.__doc__ and exporter_version != LEGACY_SCHEMA_EXPORTER_VERSION:
         # Normalize fixed v2 docs before upstream sees them: old SDK parsers
         # otherwise reject typed argument labels or truncate colon continuations.
         main, descriptions, returns = _parse_exporter_docs(facade.__doc__, exporter_version)
@@ -350,13 +359,14 @@ def build_schema_from_fn(
 ) -> OpenAIFunctionToolSchema:
     """Infer a versioned OpenAI tool schema with upstream documentation parsing.
 
-    V1 freezes historical parameter shapes; v2 describes finite nested JSON data.
+    V1 and v2 freeze historical parameter shapes and documentation identities.
+    V3 keeps v2 structure while describing ``object`` leaves as JSON values.
     A private facade avoids passing unsupported original hints to Transformers.
 
     Args:
         fn: The function to extract schema from.
         tool_name: Override tool name. Defaults to ``fn.__name__``.
-        exporter_version: Explicit schema identity; defaults to nested JSON v2.
+        exporter_version: Explicit schema identity; defaults to JSON-value leaves v3.
 
     Returns:
         OpenAIFunctionToolSchema for the function.
@@ -383,7 +393,7 @@ def build_schema_from_fn(
             shape = _annotation_schema(hints[name])
             shapes[name] = shape if shape is not None else _legacy_upstream_schema(hints[name])
         else:
-            shapes[name] = _json_annotation_schema(hints[name], path=name)
+            shapes[name] = _json_annotation_schema(hints[name], path=name, exporter_version=exporter_version)
     raw = _docstring_schema(fn, sig, hints, exporter_version)
     _freeze_exporter_docs(raw, fn, exporter_version)
     # Transformers also reads annotations for arguments omitted from a decorated public signature.

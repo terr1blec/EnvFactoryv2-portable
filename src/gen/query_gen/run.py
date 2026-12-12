@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import sys
 import traceback
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
@@ -36,7 +37,7 @@ from src.gen.query_gen.query import (
     Task,
     Turn,
     load_scenario,
-    load_turn,
+    phase_public_input,
     render_turns,
     validate_scenario_progress,
 )
@@ -278,7 +279,8 @@ def _plan_of(sample: dict) -> dict:
     scenario = sample["scenarios"][0]
     return {"persona": sample.get("persona", ""), "scenario": scenario["narrative"], "phases": [
         {"at": phase["event"]["scheduled_at"], "event": phase["event"]["description"],
-         "situation": phase["event"].get("situation", ""), "envs": phase["envs"]}
+         "situation": phase["event"].get("situation", ""), "envs": phase["envs"],
+         **({"public_input": phase["event"]["public_input"]} if phase["event"].get("public_input") else {})}
         for phase in scenario["phases"]
     ]}
 
@@ -444,7 +446,7 @@ class QueryGen(Gen):
         """Run Design -> Propose -> reference -> Review and two Judges with repair, evolve, then grade and commit."""
         task = await self.construct_task(context)
         if task is not None:
-            parent = task
+            base = parent = task
             if self.config.max_task_evolve and past_soft_deadline():
                 # Past the batch's soft deadline the judged parent is graded as it is
                 task.construction.setdefault("evolution", {"role": "parent"})["outcome"] = "skipped_soft_deadline"
@@ -455,18 +457,20 @@ class QueryGen(Gen):
             evolved_child = task is not parent
             context.current_turn.best_task = task
             task = await self._grade_for_commit(context, task)
-            if evolved_child and task.grade_trustworthy is not True and task.grade_status != "infra_error":
-                # An evolved child GradeGen could not qualify falls back to its judged parent
+            while evolved_child and task.grade_trustworthy is not True and task.grade_status != "infra_error":
+                # Walk the real ancestry: an unqualified intermediate child is not a safe fallback.
                 parent_index = task.construction.get("evolution", {}).get("parent")
                 parent = next(
-                    (item for item in context.current_turn.tasks if item.candidate_index == parent_index),
-                    parent,
+                    (item for item in context.current_turn.tasks
+                     if item.candidate_index == parent_index and item.candidate_index < task.candidate_index),
+                    base,
                 )
                 parent.construction.setdefault("evolution", {})["outcome"] = "child_not_qualified"
                 self.logger.logger.info("🧬 Evolve | child %d not qualified; grading parent %d",
                                         task.candidate_index, parent.candidate_index)
                 task = context.current_turn.best_task = parent
                 task = await self._grade_for_commit(context, task)
+                evolved_child = task.construction.get("evolution", {}).get("role") == "child"
             await self._commit_turn(context, len(context.turns))
         return task
 
@@ -1120,6 +1124,7 @@ class QueryGen(Gen):
                             description=(base_phase.event.description if base_phase else "Complete the variant objective."),
                             scheduled_at=scenario.start_time,
                             situation=variant.design_brief,
+                            public_input=base_phase.event.public_input if base_phase else "",
                         ),
                     )
                 ],
@@ -1145,6 +1150,7 @@ class QueryGen(Gen):
                 scenarios=[variant_scenario],
             )
             item["context"] = variant_ctx
+            generator = None
             try:
                 if not variant.variant_id or Path(variant.variant_id).name != variant.variant_id:
                     raise ValueError("variant_id must be a single path component")
@@ -1161,6 +1167,7 @@ class QueryGen(Gen):
                 variant_ctx.outcome = "failed"
                 self.logger.logger.warning("Variant %s failed: %s", variant.variant_id, variant_ctx.error)
             finally:
+                active_interrupt = sys.exc_info()[1]
                 try:
                     for turn in variant_ctx.turns:
                         for task in turn.tasks:
@@ -1175,8 +1182,17 @@ class QueryGen(Gen):
                 valid = [t.best_task for t in variant_ctx.turns
                          if t.best_task and t.best_task.validity_status == "valid"]
                 item.update(valid_tasks=len(valid), qualified_graders=sum(t.grade_trustworthy is True for t in valid))
-                await record(v_idx, {**item, "status": variant_ctx.status or "finalized",
-                        "outcome": variant_ctx.outcome or "incomplete", "error": variant_ctx.error})
+                try:
+                    await record(v_idx, {**item, "status": variant_ctx.status or "finalized",
+                            "outcome": variant_ctx.outcome or "incomplete", "error": variant_ctx.error})
+                except BaseException:
+                    if active_interrupt is None:
+                        raise
+                    self.logger.logger.exception("Recording variant %s failed; preserving primary %s.",
+                                                 variant.variant_id, type(active_interrupt).__name__)
+                finally:
+                    if generator is not None:
+                        generator.context_manager.close_session(variant_ctx.id)
 
         async def admitted(index, variant):
             async with semaphore:
@@ -1437,26 +1453,29 @@ class QueryGen(Gen):
                 existing_state=base,
                 sub_id=f"SeedAgent:{next_phase.id}:{attempt}",
             )
+            if set(seeded_states) != set(new_envs):
+                raise ValueError("Boundary Seed must return exactly the new environments.")
             base.update(deepcopy(seeded_states))
 
-        agent = self.advance_agent
-        prompt = ADVANCE_AGENT_USER_PROMPT.format(
-            event_description=next_phase.event.description,
-            situation=next_phase.event.situation,
-            effective_at=effective_at,
-            scenario=context.current_scenario.narrative,
-            persona=context.persona,
-            history=render_turns(context.turns + [context.current_turn]),
-            existing_envs=json.dumps(existing_envs, ensure_ascii=False),
-            seeded_envs=json.dumps(new_envs, ensure_ascii=False),
-            schema=(
-                self.tool_manager.get_config_schema(existing_envs)
-                if existing_envs else "(none)"
-            ),
-        )
-        # An env whose only Advance writes are clocks advance_clocks already moved needs no agent
         advance_manifest: list = []
-        if existing_envs and not all(self._clock_only(env) for env in existing_envs):
+        if next_phase.event.public_input:
+            summary = ("Literal public input will be delivered in the next request. Deterministic lifecycle "
+                       "time effects and new-environment baselines were applied; no additional Advance "
+                       "author edits or solver calls processed this input.")
+            next_state, calls = base, []
+        elif existing_envs and not all(self._clock_only(env) for env in existing_envs):
+            agent = self.advance_agent
+            prompt = ADVANCE_AGENT_USER_PROMPT.format(
+                event_description=next_phase.event.description,
+                situation=next_phase.event.situation,
+                effective_at=effective_at,
+                scenario=context.current_scenario.narrative,
+                persona=context.persona,
+                history=render_turns(context.turns + [context.current_turn]),
+                existing_envs=json.dumps(existing_envs, ensure_ascii=False),
+                seeded_envs=json.dumps(new_envs, ensure_ascii=False),
+                schema=self.tool_manager.get_config_schema(existing_envs),
+            )
             summary, next_state, calls = await self._advance_world(
                 agent, id=context.id, sub_id=f"{agent.name}:{turn_idx}" + (f":retry{attempt}" if attempt else ""),
                 context=context, system_prompt=ADVANCE_AGENT_PROMPT, prompt=prompt,
@@ -1533,6 +1552,9 @@ class QueryGen(Gen):
                 "phase_scope_mismatch",
             )
             return
+        public_input = phase_public_input(scenario, turn.best_task)
+        if public_input and public_input not in turn.best_task.query:
+            raise ValueError("Selected request is missing its literal public input.")
         agent_state = deepcopy(turn.best_task.reference.final_state)
         phase_index = scenario.phases.index(phase)
         next_phase = (
@@ -1636,6 +1658,9 @@ class QueryGen(Gen):
                 or execute.gate_reason(self, task.reference)
             ):
                 raise ValueError(f"Turn {index} requires a valid completed reference.")
+            public_input = phase_public_input(scenario, task)
+            if public_input and public_input not in task.query:
+                raise ValueError(f"Turn {index} request is missing its literal public input.")
             if turn.final_state != task.reference.final_state:
                 raise ValueError(f"Turn {index} final_state differs from its reference.")
             active = list(scenario.phases[index].envs)
@@ -1650,6 +1675,8 @@ class QueryGen(Gen):
                 expected_state = deepcopy(turn.final_state)
             else:
                 next_phase = scenario.phases[index + 1]
+                if next_phase.event.public_input and (turn.advance.calls or turn.advance.advance_manifest):
+                    raise ValueError("Public input boundary cannot carry existing-world author calls or an Advance manifest.")
                 existing_envs = list(scenario.phases[index].envs)
                 new_envs = [
                     env for env in next_phase.envs
@@ -1846,6 +1873,7 @@ class QueryGen(Gen):
         if not finalize:
             context.error = None
         interrupted: Optional[BaseException] = None
+        primary_error: Optional[BaseException] = None
 
         # Run standalone: restore a checkpoint or take an already-planned context, then finalize
         try:
@@ -1900,16 +1928,27 @@ class QueryGen(Gen):
             # A batch time limit or an interrupt, not a pipeline defect: no traceback
             context.error = f"CancelledError: {exc}".rstrip(": ")
             self.logger.logger.warning("⏹️ Pipeline cancelled, saving artifacts and logs.")
-            interrupted = exc
-        except (Exception, KeyboardInterrupt) as exc:
+            interrupted = primary_error = exc
+        except (Exception, KeyboardInterrupt, SystemExit) as exc:
             context.error = traceback.format_exc()
             self.logger.logger.exception("❌ Pipeline aborted by %s, saving artifacts and logs.", type(exc).__name__)
+            primary_error = exc
             interrupted = None if isinstance(exc, Exception) else exc
 
-        await self.terminate(
-            context,
-            error=context.error,
-        )
+        try:
+            await self.terminate(
+                context,
+                error=context.error,
+            )
+        except BaseException:
+            try:
+                self.context_manager.close_session(context.id)
+            except Exception:
+                self.logger.logger.exception("Could not close the failed finalization session.")
+            if primary_error is None:
+                raise
+            self.logger.logger.exception("Finalization failed; preserving the pipeline's primary exception.")
+            raise primary_error
         if interrupted is not None:
             raise interrupted
         return context

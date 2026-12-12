@@ -120,7 +120,8 @@ async def test_existing_read_limit_skips_oversized_log(tmp_path, monkeypatch):
     assert saved["tool_refusals"] == {
         "logs/QueryGen/small.json": "desk_submit -> refusal x1",
     }
-    assert saved["tool_refusals_status"] == "scanned"
+    assert saved["tool_refusals_status"] == "failed"
+    assert saved["tool_refusals_error"] == "Refusal scan failed."
 
 
 @pytest.mark.asyncio
@@ -128,7 +129,7 @@ async def test_scan_failure_is_nonfatal_and_does_not_persist_exception_text(tmp_
     def fail(_folder):
         raise OSError(f"Unable to read token={ERROR_SECRET} args={ARG_SECRET}")
 
-    monkeypatch.setattr(run_gen, "tool_refusals", fail)
+    monkeypatch.setattr(run_gen, "tool_refusal_report", fail)
     assert await run_gen._evolve(0, tmp_path, EnvGenConfig(evolve=False), None) is None
     saved = read_run_metadata(tmp_path)
     assert saved["tool_refusals"] == {}

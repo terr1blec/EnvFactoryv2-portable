@@ -32,7 +32,8 @@ _ENV_PREFIXES = (
 _SECRET = re.compile(r"(KEY|_TOKEN|SECRET|PASSWORD|AUTH)$", re.IGNORECASE) # GEN_MAX_TOKENS_CAP is not a secret
 _SECRET_FLAG = re.compile(r"(api[-_]?key|secret|password|passwd|auth|access[-_]?token|bearer)", re.IGNORECASE)
 _RECORDS: dict[tuple[str, str], dict] = {} # Isolate stages and destinations within this process
-_INVOCATION = ("stage", "configs", "models", "telemetry", "outcome", "generation_outcome", "error_type", "error_message", "finished_at")
+_INVOCATION = ("stage", "configs", "models", "telemetry", "outcome", "generation_outcome", "error_type",
+               "error_message", "finished_at", "reason_code", "stage_elapsed_seconds")
 
 SOURCE_SCHEME = "git-worktree-v1"
 REQUIRE_CLEAN = "GEN_REQUIRE_CLEAN_WORKTREE"

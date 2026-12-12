@@ -6,7 +6,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agents import Agent
 
-from src.gen import Gen, GenConfig
+from src.gen import Gen, GenConfig, cleanup_log_and_session
 from src.gen.task_contract import TaskSpec
 from src.gen.grade_gen.bindings import bound_evidence
 from src.gen.grade_gen.instructions import (
@@ -385,7 +385,7 @@ class GradeGen(Gen):
             return await self._generate(context)
         finally:
             tag = f"run_{str(context.run_id).replace(':', '-')}" if context.run_id else ""
-            await self.dump_log(context.id, *((tag,) if tag else ()))
+            await cleanup_log_and_session(self, context.id, *((tag,) if tag else ()), close=False)
 
     async def _generate(self, context: GradeGenContext) -> str:
         """Run the implement / audit / repair loop; `gen` persists the agent log."""

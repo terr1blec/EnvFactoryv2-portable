@@ -18,6 +18,22 @@ def validate_goal_weights(weights: dict[str, int]) -> None:
         raise ValueError("goal_weights must sum to 1..100.")
 
 
+def validate_goal_schedule(schedule: dict, *, enabled: bool, weights: dict[str, int]) -> None:
+    """Validate saved assignment metadata, not a reallocation of the caller's chosen goal."""
+    required = {"enabled", "goal_kind", "seed", "index", "count", "weights", "policy"}
+    if not isinstance(schedule, dict) or not required <= set(schedule):
+        raise ValueError("goal_schedule must be an object with complete assignment metadata.")
+    validate_goal_weights(schedule["weights"])
+    if (type(schedule["enabled"]) is not bool or schedule["enabled"] != enabled
+            or type(schedule["seed"]) is not int
+            or type(schedule["index"]) is not int or type(schedule["count"]) is not int
+            or not 0 <= schedule["index"] < schedule["count"]
+            or schedule["weights"] != weights
+            or schedule["policy"] != "opening_phase"
+            or schedule["goal_kind"] not in (GOAL_KINDS if enabled else (None,))):
+        raise ValueError("goal_schedule must match enabled state, goal kind, weights, batch bounds and opening_phase policy.")
+
+
 def allocate_goals(num_batches: int, weights: dict[str, int], seed: int | None,
                    *, enabled: bool = True) -> list[str | None]:
     """Largest-remainder quotas, seeded tie breaking and shuffle; no generation retries."""

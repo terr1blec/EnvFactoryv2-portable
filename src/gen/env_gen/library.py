@@ -80,6 +80,19 @@ def library_lock(tool_folder):
         os.close(descriptor)
 
 
+@contextmanager
+def library_and_ecosystem_locks(tool_folder, ecosystem_config_path):
+    """Acquire library_lock then ecosystem_lock in canonical order without double-flocking one directory."""
+    from src.gen.eco_gen.registry import ecosystem_lock
+
+    with library_lock(tool_folder):
+        if Path(tool_folder).resolve().parent == Path(ecosystem_config_path).resolve().parent:
+            yield
+        else:
+            with ecosystem_lock(ecosystem_config_path):
+                yield
+
+
 def _ecosystem_path(path, registry_path, tool_folder):
     if path is None:
         return None

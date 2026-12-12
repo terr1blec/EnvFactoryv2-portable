@@ -2,6 +2,7 @@ import ast
 import asyncio
 import json
 import re
+import sys
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -15,7 +16,7 @@ from dotenv import load_dotenv
 
 from agents import Agent, RunContextWrapper, set_tracing_disabled
 
-from src.gen import Gen, GenConfig, GenContextManager
+from src.gen import Gen, GenConfig, GenContextManager, cleanup_log_and_session
 from src.gen.artifacts import operation_folder
 from src.utils.decorator import ContextOverflowError, ModelOutputError, ModelOutputValidationError, provider_failure_kind, retry
 from src.utils.diff import unified_text_diff
@@ -1836,11 +1837,8 @@ class EnvGen(EnvEvolution, Gen):
             try:
                 worker.tool_manager.unregister_server(env_name)
             finally:
-                try:
-                    context.code_path.unlink(missing_ok=True)
-                    revision_log = await worker.dump_log(context.id, env_name, "revision")
-                finally:
-                    worker.context_manager.close_session(context.id)
+                context.code_path.unlink(missing_ok=True)
+                revision_log = await cleanup_log_and_session(worker, context.id, env_name, "revision")
 
         passed = error is None and context.state == EnvGenState.Terminated
         changed = context.code.encode("utf-8") != source
@@ -2172,9 +2170,16 @@ class EnvGen(EnvEvolution, Gen):
                 # The library catalog may have grown; all directed inputs after it must still match.
                 research_suffix = RESEARCH_AGENT_USER_PROMPT.split("{current_sketches}", 1)[1].format(
                     available_domains=", ".join(AVAILABLE_DOMAINS), environment_guidance=config.environment_guidance)
+                assigned_prompt = (f"# Assigned Ecosystem Member\n{name}\n"
+                                   "Its responsibility and shared workflow are already chosen; skip catalog/gap discovery.\n\n"
+                                   "# User-Provided Guidance (If Any)\n"
+                                   + (config.environment_guidance or "None"))
                 if config.research_guidance:
-                    research_suffix += "\n\nResearch guidance (source targets and questions):\n" + config.research_guidance
-                if turn["system"] != expected_system or not turn["input"].endswith(research_suffix):
+                    guidance = "\n\nResearch guidance (source targets and questions):\n" + config.research_guidance
+                    research_suffix += guidance
+                    assigned_prompt += guidance
+                if (turn["system"] != expected_system
+                        or not (turn["input"] == assigned_prompt or turn["input"].endswith(research_suffix))):
                     return
             elif context.research_report == research:
                 # 外层显式提供了同一份调研；上面已核对完整 Draft 输入，下面仍走原有草稿校验。
@@ -2270,5 +2275,11 @@ class EnvGen(EnvEvolution, Gen):
             self.contract_conflict = isinstance(error, ContractConflictError)
             self.member_cases_used = context.member_cases_used
             self.failure_reason = reason
-            await self.terminate(context, success=success, outcome=outcome, reason=reason)
+            active_interrupt = sys.exc_info()[1]
+            try:
+                await self.terminate(context, success=success, outcome=outcome, reason=reason)
+            except BaseException:
+                if active_interrupt is None:
+                    raise
+                self.logger.logger.exception("Termination cleanup failed; preserving primary %s.", type(active_interrupt).__name__)
         return (context.env_name or context.id) if success else None

@@ -46,14 +46,10 @@ def _brief(spec):
 
 @contextmanager
 def _locks(generator, base):
-    # Library writers never acquire the ecosystem lock. Keep this order in future
-    # repair publishers too, and avoid flocking the same directory twice.
-    with library_lock(base.tool_folder):
-        if Path(base.tool_folder).resolve().parent == generator.config.ecosystem_config_path.resolve().parent:
-            yield
-        else:
-            with ecosystem_lock(generator.config.ecosystem_config_path):
-                yield
+    from src.gen.env_gen.library import library_and_ecosystem_locks
+
+    with library_and_ecosystem_locks(base.tool_folder, generator.config.ecosystem_config_path):
+        yield
 
 
 @dataclass

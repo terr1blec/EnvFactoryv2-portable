@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from src.tools.tool_schema import (
-    LEGACY_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION,
+    LEGACY_SCHEMA_EXPORTER_VERSION, STRUCTURED_SCHEMA_EXPORTER_VERSION, SCHEMA_EXPORTER_VERSION,
     build_schema_from_fn, validate_schema_exporter_version,
 )
 from src.tools.tool_validation import (
@@ -68,7 +68,7 @@ def _load(tmp_path, source, **kwargs):
     return validate_env_file("fixture", str(path), check_determinism=False, **kwargs)
 
 
-@pytest.mark.parametrize("value", [True, False, None, "2", 2.0, 0, 3])
+@pytest.mark.parametrize("value", [True, False, None, "2", 2.0, 0, 4])
 def test_exporter_version_is_exact_integer(value):
     with pytest.raises(ValueError, match="exporter version"):
         validate_schema_exporter_version(value)
@@ -76,8 +76,9 @@ def test_exporter_version_is_exact_integer(value):
 
 def test_exporter_versions():
     assert validate_schema_exporter_version(1) == LEGACY_SCHEMA_EXPORTER_VERSION
-    assert validate_schema_exporter_version(2) == SCHEMA_EXPORTER_VERSION
-    assert inspect.signature(build_schema_from_fn).parameters["exporter_version"].default == 2
+    assert validate_schema_exporter_version(2) == STRUCTURED_SCHEMA_EXPORTER_VERSION
+    assert validate_schema_exporter_version(3) == SCHEMA_EXPORTER_VERSION
+    assert inspect.signature(build_schema_from_fn).parameters["exporter_version"].default == 3
 
 
 @pytest.mark.parametrize("annotation", [Row, List[Row], Dict[str, Row], Optional[Row], Union[Row, str], List[Dict[str, Optional[Row]]]])
@@ -124,9 +125,10 @@ def test_unsupported_dict_keys(key):
 
 
 @pytest.mark.parametrize("kind,expected", [(list, "array"), (dict, "object"), (object, "object"), (List[object], "array")])
-def test_historical_bare_shapes(kind, expected):
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_bare_shapes(kind, expected, version):
     assert _is_allowed_param_type(kind)
-    assert _parameter(kind)["type"] == expected
+    assert _parameter(kind, version=version)["type"] == expected
 
 
 @pytest.mark.parametrize("future", [False, True])

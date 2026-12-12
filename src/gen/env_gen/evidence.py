@@ -591,13 +591,17 @@ def _refusal(result: str) -> tuple[str, str] | None:
     return code, (message + (f" {_excerpt(extra, 250)}" if extra else "")).strip()
 
 
-def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
-    """Per QueryGen log, the refusals and crashes env tools returned to Propose, most frequent first."""
-    packet = {}
+def _tool_refusal_groups(folder: Path):
+    """Per log, the parsed group counters/messages or an unavailable diagnostic, before presentation."""
     for path in sorted(Path(folder).glob("logs/QueryGen/*.json")):
-        trace, diagnostic = _read(path)
+        try:
+            trace, diagnostic = _read(path)
+        except OSError as exc:
+            trace, diagnostic = None, str(exc)
         if trace is None: # Never silently: an unread log looks like one without refusals
-            logger.warning("Refusals not read from %s: %s", path, _excerpt(diagnostic, 200))
+            diagnostic = _excerpt(diagnostic or "Trace could not be read.", 200)
+            logger.warning("Refusals not read from %s: %s", path, diagnostic)
+            yield str(path.relative_to(folder)), {}, {}, diagnostic
             continue
         counts, messages = {}, {}
         for agent, turns in trace.items() if isinstance(trace, dict) else ():
@@ -623,9 +627,37 @@ def tool_refusals(folder: Path, limit: int = 12) -> dict[str, str]:
                             counts[key] = counts.get(key, 0) + 1
                             messages.setdefault(key, _excerpt(refusal[1], 200))
         if counts:
-            packet[str(path.relative_to(folder))] = "\n".join(
+            yield str(path.relative_to(folder)), counts, messages, None
+
+
+def tool_refusals(folder: Path, limit: int | None = None) -> dict[str, str]:
+    """Per log, grouped refusals/crashes (most frequent first) or an explicit unavailable diagnostic.
+
+    All groups are retained unless the caller explicitly caps them; prompt/report consumers own their budgets.
+    """
+    return {path: "Refusal evidence unavailable: " + diagnostic if diagnostic is not None else "\n".join(
                 f"{name} -> {code} x{counts[(name, code)]}: {messages[(name, code)]}"
                 for name, code in sorted(counts, key=lambda key: -counts[key])[:limit])
+            for path, counts, messages, diagnostic in _tool_refusal_groups(folder)}
+
+
+def tool_refusal_report(folder: Path) -> dict[str, list[str] | None]:
+    """Redacted rows made from parsed counters, with None marking each unavailable log.
+
+    Names obey the metadata syntax rule, not a tool-registration check. Codes/messages are never
+    reparsed as rows: only exact code equality selects the historical exception label.
+    """
+    packet = {}
+    for path, counts, _messages, diagnostic in _tool_refusal_groups(folder):
+        if diagnostic is not None:
+            packet[path] = None
+            continue
+        rows = [f"{name} -> {'exception' if code == 'exception' else 'refusal'} x{count}"
+                for (name, code), count in sorted(counts.items(), key=lambda item: -item[1])
+                if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,119}", name)
+                and type(count) is int and 0 < count < 10**12]
+        if rows:
+            packet[path] = rows
     return packet
 
 

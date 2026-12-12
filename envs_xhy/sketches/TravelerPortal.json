@@ -1,0 +1,1315 @@
+{
+  "name": "TravelerPortal",
+  "description": "The traveler-facing self-service portal of the VisaOffice Bristol Portugal short-stay Schengen service. A signed-in traveler resolves their own application by the consulate returned reference, reads its standing and outstanding action, pauses or resumes the advisory subscription on that reference, and reads the notices that arrived in a chosen Europe/London window.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "PortalTraveler",
+      "role": "The signed-in traveler's own account. It is the scope key for every read and write in the portal and the destination the traveler expects alerts at; nothing in the portal is readable outside it.",
+      "visibility": "direct",
+      "lifecycle": "Created once at opening for the signed-in traveler (traveler_ref TRV-1001, display_name \"Amelia Hart\", family_name \"Hart\", date_of_birth 1989-04-12, alert_email amelia.hart@example.com, no mobile, preferred_language en-GB, created_at = 2026-07-20T14:00:00Z). Read by get_my_profile; alert destination fields changed only by update_alert_destination, which also refreshes updated_at and appends an alert_destination_updated PortalEvent. Never deleted; no tool can read another traveler's profile.",
+      "fields": [
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Portal-issued stable identifier of the signed-in traveler (e.g. \"TRV-1001\"); the scope key applied to every case, subscription, notice and event read."
+        },
+        {
+          "name": "display_name",
+          "type": "string",
+          "description": "Given-and-family display name shown back to the traveler; set at opening and not editable through any tool."
+        },
+        {
+          "name": "family_name",
+          "type": "string",
+          "description": "Family name as it appears on the application, shown back with the profile so the traveler can confirm the name the consulate keyed."
+        },
+        {
+          "name": "date_of_birth",
+          "type": "string",
+          "description": "ISO date (YYYY-MM-DD) of the traveler's birth, shown back with the profile; date only, no time component."
+        },
+        {
+          "name": "alert_email",
+          "type": "string",
+          "description": "Email address alerts are sent to; changed by update_alert_destination, must be a syntactically valid address."
+        },
+        {
+          "name": "alert_mobile",
+          "type": "string",
+          "description": "Optional mobile number in E.164 form (leading + then 7-15 digits); null when the traveler has supplied none, and set back to null by passing an explicit null."
+        },
+        {
+          "name": "preferred_language",
+          "type": "string",
+          "description": "Language the traveler wants portal wording in: one of en-GB (default) or pt-PT."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the profile was opened (2026-07-20T14:00:00Z)."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the last alert-destination change; equals created_at until the first update."
+        }
+      ]
+    },
+    {
+      "name": "TravelerCase",
+      "role": "The traveler-safe projection of one submitted application, keyed by the consulate returned reference. It carries the submission standing and any outstanding action the traveler must act on, and is the anchor the subscription and notices attach to.",
+      "visibility": "direct",
+      "lifecycle": "Absent at opening. Created by record_case_link when the traveler records SubmissionDesk's returned reference and status; each later record_case_link on the same reference updates the same case_ref in place and appends a status_mirrored PortalEvent. correct_case_link retires a mis-keyed version (superseded_by set to the replacement case_ref) and creates a new current version; the superseded version stays readable through list_my_cases with include_superseded. Read by get_my_case and list_my_cases. No tool can set a status other than by mirroring an upstream fact.",
+      "fields": [
+        {
+          "name": "case_ref",
+          "type": "string",
+          "description": "Portal-local case identifier (e.g. \"TC-0001\"), unique per version; used as the input to correct_case_link."
+        },
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Owner scope key; only the matching session traveler can read or correct the record."
+        },
+        {
+          "name": "returned_reference",
+          "type": "string",
+          "description": "The consulate returned reference exactly as SubmissionDesk reported it (e.g. \"PT-LIS-2026-004821\"), stored and matched verbatim with no reformatting or case-folding; never the TripCase application reference."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Destination country code from the closed catalog; \"PT\" for every case in this scope."
+        },
+        {
+          "name": "visa_class",
+          "type": "string",
+          "description": "Visa class of the application; \"short_stay_schengen\"."
+        },
+        {
+          "name": "application_reference_on_file",
+          "type": "string",
+          "description": "Optional TripCase application reference the office supplied, shown as a distinctly labelled office reference; never accepted as a lookup key."
+        },
+        {
+          "name": "submitted_on",
+          "type": "string",
+          "description": "ISO date the application was submitted at the consulate, as mirrored; may not be later than the current Europe/London date at mirroring time."
+        },
+        {
+          "name": "status_code",
+          "type": "string",
+          "description": "Mirrored submission status from the closed catalog: submitted, under_consideration, further_documents_requested, changed_departure_recorded, decision_recorded, closed."
+        },
+        {
+          "name": "status_label",
+          "type": "string",
+          "description": "Traveler-safe wording derived from status_code (e.g. further_documents_requested -> \"More documents needed\"); never caller-supplied."
+        },
+        {
+          "name": "submission_complete",
+          "type": "boolean",
+          "description": "Derived: true when status_code is submitted, under_consideration, decision_recorded or closed; false for further_documents_requested and changed_departure_recorded, which always carry an outstanding action."
+        },
+        {
+          "name": "outstanding_action",
+          "type": "object",
+          "description": "Null unless status_code is further_documents_requested or changed_departure_recorded, in which case {action_code (closed notice action-code catalog), text (short traveler-facing instruction), due_date (ISO date or null)}."
+        },
+        {
+          "name": "rule_version_label",
+          "type": "string",
+          "description": "Opaque label of the EntryRules version the case was assessed against (e.g. \"PT-SS-2026-v3\"); display only, never evaluated here."
+        },
+        {
+          "name": "consular_fee_eur",
+          "type": "number",
+          "description": "Consular visa fee in EUR exactly as published by the consulate and mirrored (e.g. 90); displayed as recorded, never converted and never combined with a GBP office fee."
+        },
+        {
+          "name": "last_mirrored_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the most recent successful record_case_link or correct_case_link for this version."
+        },
+        {
+          "name": "superseded_by",
+          "type": "string",
+          "description": "Null for the current version; the replacement case_ref once correct_case_link retires this version. Retired versions remain readable but are never returned by get_my_case."
+        }
+      ]
+    },
+    {
+      "name": "AdvisorySubscription",
+      "role": "The portal's mirror of the AdvisoryWire subscription for one returned reference, plus the traveler's own pause/resume state changes against it. It is the record pause and resume act on and the interval history the window read uses to flag notices that arrived while paused.",
+      "visibility": "direct",
+      "lifecycle": "Absent at opening. Created by record_subscription once a TravelerCase for the reference is linked to the traveler (state active). State moves active -> paused by pause_my_subscription and paused -> active by resume_my_subscription, each writing state_changed_at and a pause_history interval plus a PortalEvent. The portal never invents a subscription and never deletes one; a subscription stays on its original returned reference even after correct_case_link retires that case version.",
+      "fields": [
+        {
+          "name": "subscription_ref",
+          "type": "string",
+          "description": "AdvisoryWire's subscription reference, preserved verbatim as recorded (e.g. \"AW-SUB-8842\"); the portal does not mint it."
+        },
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Owner scope key; only the matching session traveler can read or pause/resume the subscription."
+        },
+        {
+          "name": "returned_reference",
+          "type": "string",
+          "description": "The consulate returned reference this subscription follows, stored verbatim and matched exactly."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Destination code the subscription covers; \"PT\"."
+        },
+        {
+          "name": "rule_version_label",
+          "type": "string",
+          "description": "Rule version label AdvisoryWire associated with the subscription at mirroring time; display only."
+        },
+        {
+          "name": "state",
+          "type": "string",
+          "description": "One of active or paused. paused suppresses new alert sending only; it does not withdraw, hide or delete any notice."
+        },
+        {
+          "name": "state_changed_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the last state change, equal to created_at while never paused."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the subscription was mirrored into the portal."
+        },
+        {
+          "name": "pause_history",
+          "type": "array",
+          "description": "Ordered pause intervals: [{paused_at (UTC instant), resumed_at (UTC instant or null while the pause is open), changed_by (always \"traveler\")}]. Used to compute arrived_while_paused and never trimmed."
+        }
+      ]
+    },
+    {
+      "name": "NoticeArrival",
+      "role": "The portal's mirror of one published AdvisoryWire notice version matched to this traveler's returned reference. It is what the traveler reads in the notice window, with the arrival instant the window filters on and the effective window and required action shown.",
+      "visibility": "direct",
+      "lifecycle": "Absent at opening; upstream notices exist only in AdvisoryWire and none is matched to this traveler's reference. Created by record_notice_version, which flips the earlier version of the same notice to superseded when supersedes_version is set, and flips a notice to withdrawn when status withdrawn is recorded. Superseded and withdrawn versions stay readable. Read by list_my_notices_in_window and get_my_notice; acknowledge_notice_action sets acknowledged_at.",
+      "fields": [
+        {
+          "name": "notice_id",
+          "type": "string",
+          "description": "AdvisoryWire notice identifier, preserved verbatim (e.g. \"AW-NOT-2214\"); one notice_id may have several versions."
+        },
+        {
+          "name": "version",
+          "type": "integer",
+          "description": "Published version number of the notice; (notice_id, version) identifies the mirrored record and a higher version supersedes the lower one."
+        },
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Owner scope key resolved from matched_returned_reference; only the matching session traveler can read it."
+        },
+        {
+          "name": "matched_returned_reference",
+          "type": "string",
+          "description": "The returned reference AdvisoryWire matched the notice to, stored verbatim; the portal records the match and never re-decides applicability."
+        },
+        {
+          "name": "destination",
+          "type": "string",
+          "description": "Destination code the notice affects; \"PT\"."
+        },
+        {
+          "name": "affected_rule_version_label",
+          "type": "string",
+          "description": "EntryRules rule version label the notice changes (e.g. \"PT-SS-2026-v3\"); display only."
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "description": "Short traveler-facing headline of the notice."
+        },
+        {
+          "name": "required_action",
+          "type": "object",
+          "description": "{action_code (additional_financial_evidence, departure_date_change, insurance_requirement_change, appointment_or_biometrics_instruction, processing_time_change, consular_fee_change), text (short traveler-facing instruction), due_date (ISO date or null)}."
+        },
+        {
+          "name": "effective_from",
+          "type": "string",
+          "description": "Europe/London local date the notice takes effect; may be later than the arrival instant and is never used for window filtering."
+        },
+        {
+          "name": "effective_until",
+          "type": "string",
+          "description": "Europe/London local date the notice stops applying, or null when open-ended."
+        },
+        {
+          "name": "arrived_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the notice version was published/arrived; the only field the notice window filters on, converted to Europe/London for comparison."
+        },
+        {
+          "name": "supersedes_version",
+          "type": "integer",
+          "description": "Version of the same notice this version replaces, or null for a first version."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "One of published, superseded, withdrawn; a superseded or withdrawn version stays readable with its status."
+        },
+        {
+          "name": "acknowledged_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the traveler acknowledged the required action, or null; set only by acknowledge_notice_action and visible only here."
+        }
+      ]
+    },
+    {
+      "name": "NoticeWindowRead",
+      "role": "The portal's record of each notice-window query the traveler ran, so the traveler can see what window they asked for and what came back, including how many notices arrived while paused.",
+      "visibility": "indirect",
+      "lifecycle": "Absent at opening. Created by every successful list_my_notices_in_window call with the resolved local dates, request instant, result count and arrived_while_paused count; read back through list_portal_events (window_read entries) and repeated reads append new records rather than overwrite.",
+      "fields": [
+        {
+          "name": "window_id",
+          "type": "string",
+          "description": "Portal-local identifier of the query (e.g. \"WR-0001\")."
+        },
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Owner scope key of the traveler who ran the query."
+        },
+        {
+          "name": "returned_reference",
+          "type": "string",
+          "description": "The returned reference the window was read for, verbatim."
+        },
+        {
+          "name": "from_date",
+          "type": "string",
+          "description": "Inclusive Europe/London local start date as supplied."
+        },
+        {
+          "name": "to_date",
+          "type": "string",
+          "description": "Inclusive Europe/London local end date as supplied."
+        },
+        {
+          "name": "requested_at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant the query was accepted."
+        },
+        {
+          "name": "result_count",
+          "type": "integer",
+          "description": "Number of notice versions returned in the window."
+        },
+        {
+          "name": "arrived_while_paused_count",
+          "type": "integer",
+          "description": "How many of those notice versions arrived during an open pause interval of the subscription."
+        }
+      ]
+    },
+    {
+      "name": "PortalEvent",
+      "role": "The traveler's own append-only trail of what happened to their case, subscription, notices and window reads, giving the portal a readable history without exposing staff state.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating portal tool (case_linked, case_link_corrected, status_mirrored, subscription_mirrored, subscription_paused, subscription_resumed, notice_mirrored, notice_acknowledged, window_read, alert_destination_updated). Never updated or deleted; read by list_portal_events in reverse chronological order.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Portal-local event identifier (e.g. \"PE-000012\"), increasing in creation order."
+        },
+        {
+          "name": "traveler_ref",
+          "type": "string",
+          "description": "Owner scope key; only the matching session traveler can list these events."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of case_linked, case_link_corrected, status_mirrored, subscription_mirrored, subscription_paused, subscription_resumed, notice_mirrored, notice_acknowledged, window_read, alert_destination_updated."
+        },
+        {
+          "name": "subject_ref",
+          "type": "string",
+          "description": "The record the event concerns: a case_ref, returned_reference, subscription_ref, notice_id or window_id."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC ISO-8601 instant of the event."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Short machine-generated description of the change, including the caller-supplied correction reason where one was given."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "acknowledge_notice_action",
+      "goal": "Lets the traveler mark that they have read a notice's required action, so the portal shows their acknowledgement alongside the notice.",
+      "behavior": "Requires notice_id and version of a notice matched to the session traveler's own reference (else not_found). On success acknowledged_at becomes current_time, a notice_acknowledged PortalEvent is appended, and the get_my_notice payload is returned with acknowledged_at set; an optional note is stored in the event note only. A second acknowledgement of the same version is refused with invalid_transition and writes no event. Acknowledgement is portal-local: it does not change the case status_code, outstanding_action or submission_complete, and does not touch any AdvisoryWire, SubmissionDesk or DocumentVault record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identifier.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number being acknowledged.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional short message stored in the event note only.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "AW-NOT-2214",
+            "version": 2,
+            "destination": "PT",
+            "affected_rule_version_label": "PT-SS-2026-v3",
+            "title": "Additional financial evidence required for Portugal short-stay applications",
+            "required_action": {
+              "action_code": "additional_financial_evidence",
+              "text": "Provide three months of bank statements to the visa office",
+              "due_date": "2026-07-31"
+            },
+            "effective_from": "2026-07-24",
+            "effective_until": null,
+            "arrived_at": "2026-07-24T08:20:00Z",
+            "arrived_at_local": "2026-07-24T09:20:00+01:00",
+            "status": "published",
+            "supersedes_version": 1,
+            "acknowledged_at": "2026-07-24T16:05:00Z",
+            "arrived_while_paused": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_case_link",
+      "goal": "Repairs a case the traveler recorded against a wrong returned reference, submitted date or status, without rewriting the subscription or notice matches that belong to the old reference.",
+      "behavior": "Preconditions: case_ref must be a current (not already superseded) TravelerCase version owned by the session traveler, and reason must be a non-empty string; at least one of returned_reference, submitted_on or status_code must be supplied and every supplied value passes the same validation as record_case_link. On success the old version keeps its evidence with superseded_by set to the new case_ref and stays readable via list_my_cases(include_superseded=true); a new current version is created with the corrected values and the uncorrected ones carried over, last_mirrored_at becomes current_time, and case_link_corrected is appended with the reason. Subscriptions and NoticeArrival records are never re-pointed, re-dated or re-matched to the new reference; they stay on the reference they were recorded against, so the traveler mirrors the correct subscription separately. Refuses with not_found (the unknown-reference body) when the corrected reference is held by another traveler's case, with reference_in_use when it is the current reference of another of the traveler's own case versions, and with same_reference when nothing actually changes. Returns the new current case in the get_my_case shape plus supersedes_case_ref.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "case_ref of the current version to correct.",
+          "name": "case_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Non-empty explanation, recorded in the event note.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected consulate returned reference, verbatim.",
+          "nullable": true,
+          "name": "returned_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected YYYY-MM-DD submission date.",
+          "nullable": true,
+          "name": "submitted_on",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected mirrored status.",
+          "enum": [
+            "submitted",
+            "under_consideration",
+            "further_documents_requested",
+            "changed_departure_recorded",
+            "decision_recorded",
+            "closed",
+            null
+          ],
+          "nullable": true,
+          "name": "status_code",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Replacement action object, required when the corrected status is further_documents_requested or changed_departure_recorded.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "outstanding_action",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "TC-0002",
+            "supersedes_case_ref": "TC-0001",
+            "returned_reference": "PT-LIS-2026-004922",
+            "destination": "PT",
+            "visa_class": "short_stay_schengen",
+            "application_reference_on_file": "VO-APP-2026-0417",
+            "submitted_on": "2026-07-21",
+            "status_code": "submitted",
+            "status_label": "Application submitted",
+            "submission_complete": true,
+            "outstanding_action": null,
+            "rule_version_label": "PT-SS-2026-v3",
+            "consular_fee_eur": 90,
+            "last_mirrored_at": "2026-07-21T15:20:00Z",
+            "superseded_by": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_case",
+      "goal": "Resolves one submitted application by the consulate returned reference so the traveler can see its current standing and any outstanding action.",
+      "behavior": "Looks up the current TravelerCase version by exact, case-sensitive returned_reference among the session traveler's own cases; the TripCase application reference is not accepted as a key and yields not_found. Returns the same row shape as list_my_cases plus a derived submission_complete flag and, when status_code is further_documents_requested or changed_departure_recorded, a non-null outstanding_action {action_code, text, due_date}. Unknown references and references belonging to another traveler both refuse with the identical not_found body. Read-only: cannot change status_code, outstanding_action or submitted_on.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The consulate returned reference, stored verbatim.",
+          "name": "returned_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "TC-0001",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "visa_class": "short_stay_schengen",
+            "application_reference_on_file": "VO-APP-2026-0417",
+            "submitted_on": "2026-07-21",
+            "status_code": "further_documents_requested",
+            "status_label": "More documents needed",
+            "submission_complete": false,
+            "outstanding_action": {
+              "action_code": "additional_financial_evidence",
+              "text": "Upload three months of bank statements to the visa office",
+              "due_date": "2026-07-31"
+            },
+            "rule_version_label": "PT-SS-2026-v3",
+            "consular_fee_eur": 90,
+            "last_mirrored_at": "2026-07-24T09:40:00Z",
+            "superseded_by": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "not_found",
+              "message": "No case with that returned reference is linked to your account.",
+              "field": "returned_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_notice",
+      "goal": "Reads one mirrored notice version in full, including its required action, effective window, arrival instant and supersession or withdrawal status.",
+      "behavior": "Requires notice_id and version and returns the record only when its matched_returned_reference belongs to the session traveler; an unknown notice_id, an unknown version and another traveler's notice all refuse with the identical not_found body. The response carries title, required_action, effective_from, effective_until, arrived_at, arrived_at_local, status, supersedes_version, affected_rule_version_label, destination and acknowledged_at, plus arrived_while_paused computed from the reference's subscription pause intervals. Staff-only material such as editor identity, internal matching notes or other affected travelers is never returned. Read-only; does not record a window read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Notice identifier as returned by a window read.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Version number of the notice to read.",
+          "name": "version",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "AW-NOT-2214",
+            "version": 2,
+            "destination": "PT",
+            "affected_rule_version_label": "PT-SS-2026-v3",
+            "title": "Additional financial evidence required for Portugal short-stay applications",
+            "required_action": {
+              "action_code": "additional_financial_evidence",
+              "text": "Provide three months of bank statements to the visa office",
+              "due_date": "2026-07-31"
+            },
+            "effective_from": "2026-07-24",
+            "effective_until": null,
+            "arrived_at": "2026-07-24T08:20:00Z",
+            "arrived_at_local": "2026-07-24T09:20:00+01:00",
+            "status": "published",
+            "supersedes_version": 1,
+            "acknowledged_at": null,
+            "arrived_while_paused": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_profile",
+      "goal": "Lets the signed-in traveler confirm the name, date of birth and alert destination the portal holds for them, before relying on case and notice reads.",
+      "behavior": "Returns the single PortalTraveler record whose traveler_ref is the session traveler; takes no arguments and can never return another traveler. Read-only. Always succeeds while the signed-in profile exists. Response nests the alert destination as alert_destination {email, mobile, preferred_language} and carries the UTC instants created_at and updated_at.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "traveler_ref": "TRV-1001",
+            "display_name": "Amelia Hart",
+            "family_name": "Hart",
+            "date_of_birth": "1989-04-12",
+            "alert_destination": {
+              "email": "amelia.hart@example.com",
+              "mobile": null,
+              "preferred_language": "en-GB"
+            },
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:00:00Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_my_subscription",
+      "goal": "Shows the traveler the advisory subscription attached to one of their returned references — its state, when it last changed and its pause history — so they know whether alerts are currently being sent.",
+      "behavior": "Resolves the reference in this order: an existing AdvisorySubscription for that exact reference owned by the session traveler is returned (this keeps a subscription readable after correct_case_link retired its case version); otherwise, when a current TravelerCase for the reference belongs to the traveler, refuses with no_subscription because the office/coordinator has not subscribed it yet; otherwise refuses with the identical not_found body used for unknown and other-traveler references. The portal never fabricates an active subscription. Response carries subscription_ref, returned_reference, destination, rule_version_label, state, state_changed_at, created_at, pause_history (each interval with paused_at, resumed_at or null, changed_by) and notice_count = the number of NoticeArrival versions mirrored for that reference. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The consulate returned reference whose subscription to read, exactly as recorded.",
+          "name": "returned_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_ref": "AW-SUB-8842",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "rule_version_label": "PT-SS-2026-v3",
+            "state": "paused",
+            "state_changed_at": "2026-07-23T08:15:00Z",
+            "created_at": "2026-07-21T11:00:00Z",
+            "pause_history": [
+              {
+                "paused_at": "2026-07-23T08:15:00Z",
+                "resumed_at": null,
+                "changed_by": "traveler"
+              }
+            ],
+            "notice_count": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "no_subscription",
+              "message": "No advisory subscription has been created for that returned reference yet.",
+              "field": "returned_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_cases",
+      "goal": "Shows the traveler every application case linked to their own account, so they can find the returned reference to read a case or its subscription.",
+      "behavior": "Returns only TravelerCase records whose traveler_ref is the session traveler, newest first. By default retired versions are excluded; include_superseded=true adds them with their superseded_by value. Each row carries case_ref, returned_reference, destination, visa_class, application_reference_on_file, submitted_on, status_code, status_label, submission_complete, outstanding_action, rule_version_label, consular_fee_eur, last_mirrored_at and superseded_by. Empty at opening. Accepts no staff-side filter such as destination or all-travelers.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "boolean",
+          "description": "When true, also list retired case versions.",
+          "name": "include_superseded",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 1,
+            "cases": [
+              {
+                "case_ref": "TC-0001",
+                "returned_reference": "PT-LIS-2026-004821",
+                "destination": "PT",
+                "visa_class": "short_stay_schengen",
+                "application_reference_on_file": "VO-APP-2026-0417",
+                "submitted_on": "2026-07-21",
+                "status_code": "under_consideration",
+                "status_label": "Being considered by the consulate",
+                "submission_complete": true,
+                "outstanding_action": null,
+                "rule_version_label": "PT-SS-2026-v3",
+                "consular_fee_eur": 90,
+                "last_mirrored_at": "2026-07-21T10:05:00Z",
+                "superseded_by": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_notices_in_window",
+      "goal": "Answers a chosen Europe/London date window with the notices that arrived in it for one of the traveler's returned references, including notices that arrived while the subscription was paused.",
+      "behavior": "Preconditions: from_date and to_date are Europe/London local dates, and the reference resolves to the session traveler's own subscription or, failing that, their own current case (else the identical not_found body for unknown and other-traveler references). Refuses with invalid_window when from_date is after to_date, window_in_future when to_date is later than the current Europe/London date, and window_too_long when the inclusive span exceeds 366 days. Filters the NoticeArrival records whose matched_returned_reference equals the reference exactly, keeping those whose arrived_at converted to Europe/London falls in the inclusive local-date range [from_date, to_date]; filtering is on arrival only, never on effective_from or effective_until, so a notice that arrived inside the window but takes effect later is listed and one that arrived earlier but is still effective is not. Each row carries notice_id, version, title, required_action, effective_from, effective_until, arrived_at, arrived_at_local, status, supersedes_version, acknowledged_at and arrived_while_paused (true when arrived_at falls inside any pause interval of that reference's subscription, whether still open or already closed). Superseded and withdrawn versions are included with their status; rows are ordered by arrived_at ascending. Every successful read stores a NoticeWindowRead with result_count and arrived_while_paused_count and appends a window_read PortalEvent; a refusal stores nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The traveler's returned reference whose notices to read, exactly as recorded.",
+          "name": "returned_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local start date, YYYY-MM-DD.",
+          "name": "from_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Inclusive local end date, YYYY-MM-DD; not later than today in Europe/London, span at most 366 days.",
+          "name": "to_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "window_id": "WR-0001",
+            "returned_reference": "PT-LIS-2026-004821",
+            "from_date": "2026-07-20",
+            "to_date": "2026-07-26",
+            "requested_at": "2026-07-26T09:00:00Z",
+            "result_count": 2,
+            "arrived_while_paused_count": 1,
+            "notices": [
+              {
+                "notice_id": "AW-NOT-2214",
+                "version": 1,
+                "title": "Portugal short-stay processing time extended",
+                "required_action": {
+                  "action_code": "processing_time_change",
+                  "text": "Allow 21 calendar days for a decision",
+                  "due_date": null
+                },
+                "effective_from": "2026-07-22",
+                "effective_until": null,
+                "arrived_at": "2026-07-22T07:45:00Z",
+                "arrived_at_local": "2026-07-22T08:45:00+01:00",
+                "status": "superseded",
+                "supersedes_version": null,
+                "acknowledged_at": null,
+                "arrived_while_paused": false
+              },
+              {
+                "notice_id": "AW-NOT-2214",
+                "version": 2,
+                "title": "Additional financial evidence required for Portugal short-stay applications",
+                "required_action": {
+                  "action_code": "additional_financial_evidence",
+                  "text": "Provide three months of bank statements to the visa office",
+                  "due_date": "2026-07-31"
+                },
+                "effective_from": "2026-07-24",
+                "effective_until": null,
+                "arrived_at": "2026-07-24T08:20:00Z",
+                "arrived_at_local": "2026-07-24T09:20:00+01:00",
+                "status": "published",
+                "supersedes_version": 1,
+                "acknowledged_at": null,
+                "arrived_while_paused": true
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "window_in_future",
+              "message": "The window end may not be later than today in Europe/London.",
+              "field": "to_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_portal_events",
+      "goal": "Shows the traveler their own append-only trail of case links, status mirrors, subscription changes, mirrored notices, acknowledgements and window reads, so they can see what changed and when.",
+      "behavior": "Returns only PortalEvent records whose traveler_ref is the session traveler, newest first, with an optional filter by event_type and an optional limit (1-200, default 50). Each row carries event_id, event_type, subject_ref, at (UTC instant), at_local (Europe/London rendering) and note. Filtering by an unknown event_type is refused with invalid_parameter. Never exposes another traveler's events and never returns staff-side records. Read-only.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter, one of case_linked, case_link_corrected, status_mirrored, subscription_mirrored, subscription_paused, subscription_resumed, notice_mirrored, notice_acknowledged, window_read or alert_destination_updated.",
+          "enum": [
+            "case_linked",
+            "case_link_corrected",
+            "status_mirrored",
+            "subscription_mirrored",
+            "subscription_paused",
+            "subscription_resumed",
+            "notice_mirrored",
+            "notice_acknowledged",
+            "window_read",
+            "alert_destination_updated",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum events to return, 1 to 200; defaults to 50.",
+          "name": "limit",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "count": 2,
+            "events": [
+              {
+                "event_id": "PE-000012",
+                "event_type": "window_read",
+                "subject_ref": "WR-0001",
+                "at": "2026-07-26T09:00:00Z",
+                "at_local": "2026-07-26T10:00:00+01:00",
+                "note": "Read notices for 2026-07-20 to 2026-07-26: 2 results, 1 arrived while paused"
+              },
+              {
+                "event_id": "PE-000011",
+                "event_type": "subscription_resumed",
+                "subject_ref": "AW-SUB-8842",
+                "at": "2026-07-25T07:30:00Z",
+                "at_local": "2026-07-25T08:30:00+01:00",
+                "note": "Advisory subscription resumed"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pause_my_subscription",
+      "goal": "Stops new advisory alerts being sent to the traveler for one returned reference while keeping every notice already or later matched readable in the portal.",
+      "behavior": "Preconditions: an AdvisorySubscription for that exact reference must belong to the session traveler (else not_found for an unknown or other-traveler reference, or no_subscription when only a current case exists without a subscription), and its state must be active — an already-paused subscription is refused with invalid_transition and writes no event. On success state becomes paused, state_changed_at becomes current_time, a pause interval {paused_at: current_time, resumed_at: null, changed_by: \"traveler\"} is appended, subscription_paused is appended to PortalEvent, and the payload includes the suppression instruction for the advisory side: {subscription_ref, returned_reference, state: \"paused\", effective_from: current_time, suppress_new_alerts: true}. The optional reason_code is recorded in the event note only. Pausing never hides, deletes, withdraws or unmaps a notice, never changes a case status, and never re-dates notices already mirrored.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The traveler's returned reference to pause.",
+          "name": "returned_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional reason recorded in the event note: travel_underway, checking_infrequently or no_reason.",
+          "nullable": true,
+          "name": "reason_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_ref": "AW-SUB-8842",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "rule_version_label": "PT-SS-2026-v3",
+            "state": "paused",
+            "state_changed_at": "2026-07-23T08:15:00Z",
+            "created_at": "2026-07-21T11:00:00Z",
+            "pause_history": [
+              {
+                "paused_at": "2026-07-23T08:15:00Z",
+                "resumed_at": null,
+                "changed_by": "traveler"
+              }
+            ],
+            "notice_count": 2,
+            "alert_suppression": {
+              "subscription_ref": "AW-SUB-8842",
+              "returned_reference": "PT-LIS-2026-004821",
+              "state": "paused",
+              "effective_from": "2026-07-23T08:15:00Z",
+              "suppress_new_alerts": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_case_link",
+      "goal": "Records the submission facts the traveler obtained from SubmissionDesk — the returned consulate reference and its status — as the traveler's own case, which every later case, subscription and notice read is keyed on.",
+      "behavior": "Preconditions: returned_reference is a non-empty string stored verbatim (no trimming, reformatting or case-folding) and must not be the office application reference; destination must be PT; visa_class must be short_stay_schengen; submitted_on must be an ISO date not later than the current Europe/London date; status_code must be one of submitted, under_consideration, further_documents_requested, changed_departure_recorded, decision_recorded, closed; consular_fee_eur, when given, must be a positive number recorded as-is in EUR with no conversion; rule_version_label and application_reference_on_file are optional display strings. outstanding_action is required when status_code is further_documents_requested or changed_departure_recorded, must carry an action_code from the closed catalog and a text, and is otherwise refused with unexpected_field. The first call for a reference creates a TravelerCase with case_ref, destination, visa_class and a derived status_label/submission_complete, appending a case_linked PortalEvent; a later call with the same reference updates that same case_ref in place, refreshes last_mirrored_at and appends status_mirrored, leaving no previous status live. Refuses with not_found (the same body as an unknown reference) when the reference is currently held by another traveler's case, and with reference_retired when the reference was retired by correct_case_link — clearance is to correct the current case version to that reference instead. Returns the case in the get_my_case shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Consulate returned reference from SubmissionDesk.",
+          "name": "returned_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination code; only PT is accepted.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visa class; only short_stay_schengen is accepted.",
+          "name": "visa_class",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "YYYY-MM-DD submission date, not later than today in Europe/London.",
+          "name": "submitted_on",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "submitted, under_consideration, further_documents_requested, changed_departure_recorded, decision_recorded or closed.",
+          "enum": [
+            "submitted",
+            "under_consideration",
+            "further_documents_requested",
+            "changed_departure_recorded",
+            "decision_recorded",
+            "closed"
+          ],
+          "name": "status_code",
+          "required": true
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Required action object for the two incomplete statuses, otherwise omit.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "outstanding_action",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EntryRules version label, display only.",
+          "nullable": true,
+          "name": "rule_version_label",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Office application reference, shown labelled and never used as a lookup key.",
+          "nullable": true,
+          "name": "application_reference_on_file",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Consular fee in euro, recorded as published.",
+          "nullable": true,
+          "name": "consular_fee_eur",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "case_ref": "TC-0001",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "visa_class": "short_stay_schengen",
+            "application_reference_on_file": "VO-APP-2026-0417",
+            "submitted_on": "2026-07-21",
+            "status_code": "submitted",
+            "status_label": "Application submitted",
+            "submission_complete": true,
+            "outstanding_action": null,
+            "rule_version_label": "PT-SS-2026-v3",
+            "consular_fee_eur": 90,
+            "last_mirrored_at": "2026-07-21T10:05:00Z",
+            "superseded_by": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_notice_version",
+      "goal": "Records a published AdvisoryWire notice version that was matched to one of the traveler's returned references, making it readable in the portal and in later notice windows.",
+      "behavior": "Preconditions: matched_returned_reference must resolve to a case or subscription of the session traveler (else not_found — the portal never accepts a notice for someone else's reference); status must be published or withdrawn; arrived_at must be a UTC ISO-8601 instant not later than current_time, because a notice that has not yet arrived is not readable; effective_from is a required Europe/London local date and effective_until is a later-or-equal local date or null; action_code must come from the closed catalog. On success the (notice_id, version) record is created with destination PT and the traveler resolved from the matched reference, and notice_mirrored is appended. A published version whose supersedes_version names an existing version of the same notice flips that earlier version to superseded (kept readable); recording status withdrawn flips the named supersedes_version or, absent one, the latest published version of the notice to withdrawn. Re-recording the identical (notice_id, version) is refused with notice_version_exists. Refuses with notice_version_order when supersedes_version is not lower than version or when the named predecessor does not exist. Returns the mirrored notice in the get_my_notice shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "AdvisoryWire notice identifier, preserved verbatim.",
+          "name": "notice_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Published version number; higher versions supersede lower.",
+          "name": "version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The returned reference AdvisoryWire matched the notice to.",
+          "name": "matched_returned_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short traveler-facing headline.",
+          "name": "title",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "{action_code, text, due_date} with action_code from additional_financial_evidence, departure_date_change, insurance_requirement_change, appointment_or_biometrics_instruction, processing_time_change or consular_fee_change.",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "name": "required_action",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Europe/London local date the notice takes effect.",
+          "name": "effective_from",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "UTC ISO-8601 instant the version arrived.",
+          "name": "arrived_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published for a new or superseding version, withdrawn for a withdrawal.",
+          "enum": [
+            "published",
+            "withdrawn"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Europe/London local end date, or null.",
+          "nullable": true,
+          "name": "effective_until",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Version of the same notice this record replaces.",
+          "nullable": true,
+          "name": "supersedes_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "EntryRules rule version label affected.",
+          "nullable": true,
+          "name": "affected_rule_version_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "notice_id": "AW-NOT-2214",
+            "version": 2,
+            "matched_returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "affected_rule_version_label": "PT-SS-2026-v3",
+            "title": "Additional financial evidence required for Portugal short-stay applications",
+            "required_action": {
+              "action_code": "additional_financial_evidence",
+              "text": "Provide three months of bank statements to the visa office",
+              "due_date": "2026-07-31"
+            },
+            "effective_from": "2026-07-24",
+            "effective_until": null,
+            "arrived_at": "2026-07-24T08:20:00Z",
+            "supersedes_version": 1,
+            "status": "published",
+            "acknowledged_at": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_subscription",
+      "goal": "Records AdvisoryWire's subscription for one of the traveler's returned references so the traveler can control it and read matched notices; without it pause, resume and notice reads are refused.",
+      "behavior": "Preconditions: a current TravelerCase with that exact returned_reference belongs to the session traveler (otherwise not_found), and subscription_ref is a non-empty string preserved verbatim. destination must be PT and initial_state, when supplied, must be active (a subscription is only ever mirrored in the active state; pause is a traveler action). Creates the AdvisorySubscription with created_at and state_changed_at at current_time, an empty pause_history, and appends a subscription_mirrored PortalEvent. Calling again for the same returned_reference with the same subscription_ref returns the existing record unchanged without a new event; a different subscription_ref for a reference that already has one is refused with subscription_exists. Returns the get_my_subscription shape.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The traveler's case returned reference, verbatim.",
+          "name": "returned_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdvisoryWire's subscription reference, preserved verbatim.",
+          "name": "subscription_ref",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Destination code covered; only PT is accepted.",
+          "name": "destination",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rule version label AdvisoryWire associated.",
+          "nullable": true,
+          "name": "rule_version_label",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_ref": "AW-SUB-8842",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "rule_version_label": "PT-SS-2026-v3",
+            "state": "active",
+            "state_changed_at": "2026-07-21T11:00:00Z",
+            "created_at": "2026-07-21T11:00:00Z",
+            "pause_history": [],
+            "notice_count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "resume_my_subscription",
+      "goal": "Restarts advisory alerts for one returned reference after a pause, closing the open pause interval so the traveler can tell exactly which notices arrived while alerts were off.",
+      "behavior": "Preconditions: an AdvisorySubscription for that exact reference must belong to the session traveler (else not_found for an unknown or other-traveler reference, or no_subscription when only a current case exists without a subscription), and its state must be paused — an already-active subscription is refused with invalid_transition and writes no event. On success state becomes active, state_changed_at becomes current_time, the open pause interval gets resumed_at = current_time, subscription_resumed is appended to PortalEvent, and the payload includes {subscription_ref, returned_reference, state: \"active\", effective_from: current_time, suppress_new_alerts: false}. Notices that arrived during the closed interval stay readable and keep their arrived_while_paused flag in later window reads.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The traveler's returned reference to resume.",
+          "name": "returned_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "subscription_ref": "AW-SUB-8842",
+            "returned_reference": "PT-LIS-2026-004821",
+            "destination": "PT",
+            "rule_version_label": "PT-SS-2026-v3",
+            "state": "active",
+            "state_changed_at": "2026-07-25T07:30:00Z",
+            "created_at": "2026-07-21T11:00:00Z",
+            "pause_history": [
+              {
+                "paused_at": "2026-07-23T08:15:00Z",
+                "resumed_at": "2026-07-25T07:30:00Z",
+                "changed_by": "traveler"
+              }
+            ],
+            "notice_count": 2,
+            "alert_suppression": {
+              "subscription_ref": "AW-SUB-8842",
+              "returned_reference": "PT-LIS-2026-004821",
+              "state": "active",
+              "effective_from": "2026-07-25T07:30:00Z",
+              "suppress_new_alerts": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_alert_destination",
+      "goal": "Lets the traveler change the email, mobile number or language alerts should be sent to, so later notices reach the address they actually use.",
+      "behavior": "Accepts any non-empty subset of alert_email, alert_mobile and preferred_language; supplying none is refused with missing_field. alert_email must be a syntactically valid address; alert_mobile must be E.164 (a leading + then 7-15 digits) and an explicit null clears it; preferred_language must be en-GB or pt-PT. On success the fields change, updated_at becomes current_time, an alert_destination_updated PortalEvent is appended, and the full profile is returned in the same shape as get_my_profile. Does not resend, replay or re-date any notice already mirrored, and does not touch any subscription.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New email address; one @ with non-empty local part and domain.",
+          "nullable": true,
+          "name": "alert_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "New E.164 mobile number, or null to remove the stored number.",
+          "nullable": true,
+          "name": "alert_mobile",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Wording language, en-GB or pt-PT.",
+          "enum": [
+            "en-GB",
+            "pt-PT",
+            null
+          ],
+          "nullable": true,
+          "name": "preferred_language",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "traveler_ref": "TRV-1001",
+            "display_name": "Amelia Hart",
+            "family_name": "Hart",
+            "date_of_birth": "1989-04-12",
+            "alert_destination": {
+              "email": "a.hart@example.co.uk",
+              "mobile": "+447700900123",
+              "preferred_language": "pt-PT"
+            },
+            "created_at": "2026-07-20T14:00:00Z",
+            "updated_at": "2026-07-20T14:12:00Z"
+          }
+        }
+      ]
+    }
+  ]
+}

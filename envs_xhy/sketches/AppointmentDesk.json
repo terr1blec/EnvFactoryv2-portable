@@ -1,0 +1,1984 @@
+{
+  "name": "AppointmentDesk",
+  "description": "Millbrook Community Advice appointment desk: a scheduler publishes slot inventory and books, reschedules or cancels advice appointments against an active CaseLink referral, using only current PreferenceBook versions for contact method, accessibility and callback window.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "ReferralSnapshot",
+      "role": "Read-only local copy of the CaseLink referral that authorises a booking; the only record whose status can make a referral bookable, and the upstream business fact the scheduler looks up from the reference the handling adviser supplies.",
+      "visibility": "direct",
+      "lifecycle": "Created by the first apply_referral_update for a referral reference and refreshed by later ones (the sole arrival path for this peer-owned fact); read by list_referrals, get_referral, book_appointment and reschedule_appointment. Never authored, activated or withdrawn by this desk. Opening fixtures carry RF-2026-0451 (active), RF-2026-0455 (active), RF-2026-0448 (withdrawn) and RF-2026-0439 (unresolved).",
+      "fields": [
+        {
+          "name": "referral_reference",
+          "type": "string",
+          "description": "Shared CaseLink case key, copied verbatim (e.g. RF-2026-0451); the identity every booking cites."
+        },
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "CaseLink person reference for the caller (e.g. PR-2026-0184); keys preferences and appointment reads."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "CaseLink household reference (e.g. HH-2026-0072); copied onto the appointment."
+        },
+        {
+          "name": "referral_status",
+          "type": "string",
+          "description": "Peer status: active, withdrawn or unresolved. Only active permits booking or rescheduling; changes only through apply_referral_update."
+        },
+        {
+          "name": "referral_type",
+          "type": "string",
+          "description": "CaseLink referral type (e.g. housing, debt); copied for display only, never gates booking."
+        },
+        {
+          "name": "issue_code",
+          "type": "string",
+          "description": "CaseLink issue code (e.g. HOUSING_REPAIR); copied for display only, never gates booking."
+        },
+        {
+          "name": "status_changed_at",
+          "type": "string",
+          "description": "Peer-supplied ISO 8601 instant when the status changed; an update with an earlier instant is refused as out of order."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant this desk received the current status."
+        },
+        {
+          "name": "snapshot_source",
+          "type": "string",
+          "description": "The peer operation that delivered the current status, taken from the source_reference argument."
+        },
+        {
+          "name": "status_history",
+          "type": "array",
+          "description": "Append-only list of {referral_status, status_changed_at, recorded_at, source_reference} in the order this desk received them."
+        },
+        {
+          "name": "live_appointment_reference",
+          "type": "string",
+          "description": "Reference of the appointment in status booked for this referral, or null; derived from Appointment, shown on reads."
+        }
+      ]
+    },
+    {
+      "name": "PreferenceSnapshot",
+      "role": "Local read-only copy of PreferenceBook's current versions for a person, holding exactly one current row per (person, preference key) so a booking can cite the versions it relied on and never use a superseded value.",
+      "visibility": "direct",
+      "lifecycle": "Rows arrive only through apply_preference_versions, which inserts the new current row and marks the previous row superseded. Read by get_case_preferences (current rows only) and consumed by book_appointment, reschedule_appointment and correct_appointment. Opening fixtures hold contact_method, accessibility, callback_window, language and message_handling for PR-2026-0184 and PR-2026-0190.",
+      "fields": [
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "CaseLink person reference this preference belongs to."
+        },
+        {
+          "name": "preference_key",
+          "type": "string",
+          "description": "Explicit key: contact_method, accessibility or callback_window (gating) or language, message_handling (readable only)."
+        },
+        {
+          "name": "preference_version_id",
+          "type": "string",
+          "description": "PreferenceBook version id (e.g. PV-2026-0912), cited in an appointment's frozen preference_basis."
+        },
+        {
+          "name": "version_number",
+          "type": "integer",
+          "description": "Monotonic version number per (person, key); a later read must carry a strictly higher number or it is refused."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "description": "Raw peer value: contact_method is one of telephone, email, sms, post; callback_window is 'HH:MM-HH:MM' local within 09:00-17:00; accessibility is a comma-separated list of accessibility_features; language and message_handling are free text."
+        },
+        {
+          "name": "value_display",
+          "type": "string",
+          "description": "Human-readable rendering of value, derived on receipt."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "Peer-supplied instant the version was recorded in PreferenceBook."
+        },
+        {
+          "name": "received_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant this desk received the version."
+        },
+        {
+          "name": "superseded_by_version_id",
+          "type": "string",
+          "description": "Id of the version that replaced this row, or null while it is current; superseded rows never appear in a current read and are never cited by a booking."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentSlot",
+      "role": "The desk's own bookable capacity: one adviser, one room or phone line, one local start time and duration, carrying the accessibility features the venue provides.",
+      "visibility": "direct",
+      "lifecycle": "Created open by create_slots; open -> booked on book_appointment; booked -> open when the booking is cancelled or rescheduled away; open or blocked -> blocked by block_slot; open or blocked -> withdrawn by withdraw_slot (booked slots cannot be blocked or withdrawn). Read by search_slots, get_slot, book_appointment and reschedule_appointment. Opening fixtures hold open slots at 15:30, 16:00 and 16:30 local on 20 July 2026 and further open slots on 21-22 July, including telephone lines inside a 13:00-16:00 callback window and in-person rooms carrying step_free_access, hearing_loop and private_room.",
+      "fields": [
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Desk inventory identifier, format SLOT-YYYYMMDD-HHMM-NN (local date and time)."
+        },
+        {
+          "name": "starts_at_local",
+          "type": "string",
+          "description": "Local start wall time with offset for the slot's own date (Europe/London, e.g. 2026-07-20T15:30:00+01:00)."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "Same instant in UTC (e.g. 2026-07-20T14:30:00Z); used for past checks and ordering."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Whole minutes from the catalog 30, 45 or 60."
+        },
+        {
+          "name": "ends_at_local",
+          "type": "string",
+          "description": "Derived start plus duration, in local time with offset."
+        },
+        {
+          "name": "ends_at_utc",
+          "type": "string",
+          "description": "Derived end instant in UTC."
+        },
+        {
+          "name": "appointment_mode",
+          "type": "string",
+          "description": "telephone or in_person; fixed at creation and copied onto any booking."
+        },
+        {
+          "name": "office_code",
+          "type": "string",
+          "description": "Venue code, MILLBROOK_TOWN_CENTRE."
+        },
+        {
+          "name": "room_or_line_code",
+          "type": "string",
+          "description": "Concrete resource: ROOM_1 or ROOM_2 for in_person, PHONE_LINE_A or PHONE_LINE_B for telephone."
+        },
+        {
+          "name": "adviser_id",
+          "type": "string",
+          "description": "Staff resource holding the slot (ADV-01 to ADV-06)."
+        },
+        {
+          "name": "accessibility_features",
+          "type": "array",
+          "description": "Features the resource provides, from step_free_access, hearing_loop, bsl_interpreter_available, private_room, quiet_room."
+        },
+        {
+          "name": "slot_status",
+          "type": "string",
+          "description": "open, booked, blocked or withdrawn; only open slots in the future are searchable and bookable."
+        },
+        {
+          "name": "source_note",
+          "type": "string",
+          "description": "Free text recorded by create_slots describing the capacity run."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the slot was published."
+        },
+        {
+          "name": "withdrawn_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of withdrawal, or null."
+        },
+        {
+          "name": "withdrawal_reason",
+          "type": "string",
+          "description": "Reason supplied to withdraw_slot, or null; withdrawn slots stay readable and never return to open."
+        },
+        {
+          "name": "block_reason",
+          "type": "string",
+          "description": "Reason supplied to block_slot, or null; a blocked slot keeps its resource out of use."
+        },
+        {
+          "name": "current_appointment_reference",
+          "type": "string",
+          "description": "Reference of the appointment occupying the slot, or null; set on booking and cleared when the slot returns to open."
+        }
+      ]
+    },
+    {
+      "name": "Appointment",
+      "role": "The booking of record: the confirmed advice appointment the handling adviser, ContactHub and ShiftLog cite by appointment_reference, holding the frozen preference basis it was made on and its reschedule/cancellation chain.",
+      "visibility": "direct",
+      "lifecycle": "Minted as booked by book_appointment (no draft state); booked -> cancelled by cancel_appointment (terminal) or booked -> rescheduled by reschedule_appointment (terminal, with a new booked appointment citing it via replaces_appointment_reference). Fields other than time/duration may be amended by correct_appointment while booked. Read by get_appointment, list_appointments and list_appointment_events. No opening appointments exist; all are produced by the workflow.",
+      "fields": [
+        {
+          "name": "appointment_reference",
+          "type": "string",
+          "description": "Desk-minted booking reference, format APT-YYYY-NNNNNN (e.g. APT-2026-000123); the value ContactHub and ShiftLog copy."
+        },
+        {
+          "name": "sequence",
+          "type": "integer",
+          "description": "iCalendar-style revision counter: 0 on first booking, incremented for each rescheduled replacement, so a stale copy is detectable."
+        },
+        {
+          "name": "referral_reference",
+          "type": "string",
+          "description": "CaseLink referral this booking cites; changed only by correct_appointment, which keeps the prior value in corrections."
+        },
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "CaseLink person reference for the caller."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "CaseLink household reference copied from the referral snapshot."
+        },
+        {
+          "name": "referral_status_at_booking",
+          "type": "string",
+          "description": "The referral status relied on when the booking was made (always active at that moment); never rewritten by a later peer status change."
+        },
+        {
+          "name": "slot_id",
+          "type": "string",
+          "description": "Slot occupied by this booking; fixed after booking (a different time is a reschedule, not a correction)."
+        },
+        {
+          "name": "appointment_mode",
+          "type": "string",
+          "description": "telephone or in_person, copied from the slot; amendable only when the slot supports the corrected mode."
+        },
+        {
+          "name": "starts_at_local",
+          "type": "string",
+          "description": "Local start wall time with offset for the appointment date (Europe/London)."
+        },
+        {
+          "name": "starts_at_utc",
+          "type": "string",
+          "description": "Same instant in UTC."
+        },
+        {
+          "name": "ends_at_local",
+          "type": "string",
+          "description": "Local end time derived from start plus duration."
+        },
+        {
+          "name": "duration_minutes",
+          "type": "integer",
+          "description": "Slot duration in whole minutes (30, 45 or 60)."
+        },
+        {
+          "name": "time_zone",
+          "type": "string",
+          "description": "Always Europe/London."
+        },
+        {
+          "name": "office_code",
+          "type": "string",
+          "description": "Venue code copied from the slot (MILLBROOK_TOWN_CENTRE)."
+        },
+        {
+          "name": "room_or_line_code",
+          "type": "string",
+          "description": "Room or phone line copied from the slot."
+        },
+        {
+          "name": "adviser_id",
+          "type": "string",
+          "description": "Adviser holding the slot."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "booked, rescheduled or cancelled. rescheduled and cancelled are terminal; no completion, attendance or expiry state exists here."
+        },
+        {
+          "name": "preference_basis",
+          "type": "array",
+          "description": "Frozen snapshot of the current versions relied on, each {preference_key, preference_version_id, version_number, value}; a later preference change never rewrites it, while a reschedule builds a fresh basis."
+        },
+        {
+          "name": "basis_read_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the preference basis was read."
+        },
+        {
+          "name": "contact_channel_used",
+          "type": "string",
+          "description": "Value of the current contact_method version at booking (telephone, email, sms or post)."
+        },
+        {
+          "name": "callback_window_applied",
+          "type": "string",
+          "description": "Current callback_window value at booking ('HH:MM-HH:MM' local) or null when no current version existed; enforced as containment for telephone appointments."
+        },
+        {
+          "name": "accessibility_required",
+          "type": "string",
+          "description": "Current accessibility value at booking (comma-separated accessibility_features) or null; the slot was required to carry every listed feature."
+        },
+        {
+          "name": "requires_scheduler_action",
+          "type": "boolean",
+          "description": "Set true when a recorded peer referral update makes the cited referral withdrawn or unresolved while this booking is live; blocks reschedule and correction until the scheduler cancels."
+        },
+        {
+          "name": "action_required_reason",
+          "type": "string",
+          "description": "Why scheduler action is required (e.g. referral withdrawn as recorded at 2026-07-20T15:40:00Z), or null."
+        },
+        {
+          "name": "booking_note",
+          "type": "string",
+          "description": "Free text supplied at booking or replaced by correct_appointment."
+        },
+        {
+          "name": "booked_by",
+          "type": "string",
+          "description": "Signed-in scheduler identity that created the booking."
+        },
+        {
+          "name": "booked_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant the booking was made."
+        },
+        {
+          "name": "replaces_appointment_reference",
+          "type": "string",
+          "description": "The rescheduled predecessor this booking replaces, or null."
+        },
+        {
+          "name": "replaced_by_appointment_reference",
+          "type": "string",
+          "description": "The replacement created when this booking was rescheduled, or null."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of cancellation, or null."
+        },
+        {
+          "name": "cancelled_by",
+          "type": "string",
+          "description": "Scheduler identity that cancelled, or null."
+        },
+        {
+          "name": "cancellation_reason_code",
+          "type": "string",
+          "description": "One of REFERRAL_WITHDRAWN, CALLER_REQUEST, WRONG_REFERENCE, ADVISER_UNAVAILABLE, DUPLICATE_BOOKING, OTHER, or null."
+        },
+        {
+          "name": "cancellation_note",
+          "type": "string",
+          "description": "Free text supplied with a cancellation, or null."
+        },
+        {
+          "name": "corrections",
+          "type": "array",
+          "description": "Append-only list of {corrected_at, reason, changed_fields, prior_values, new_values} from correct_appointment."
+        },
+        {
+          "name": "correction_count",
+          "type": "integer",
+          "description": "Number of corrections applied to this booking."
+        },
+        {
+          "name": "corrected_at",
+          "type": "string",
+          "description": "Instant of the most recent correction, or null."
+        }
+      ]
+    },
+    {
+      "name": "AppointmentEvent",
+      "role": "Append-only audit trail for inventory and booking transitions so a cancellation, reschedule or correction can be defended at handover and after a complaint.",
+      "visibility": "indirect",
+      "lifecycle": "One row appended by every mutating tool (create_slots, block_slot, withdraw_slot, book_appointment, reschedule_appointment, cancel_appointment, correct_appointment, apply_referral_update, apply_preference_versions). Read by list_appointment_events; never updated or deleted.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Minted identifier, format EVT-YYYY-NNNNNN, in append order."
+        },
+        {
+          "name": "subject_type",
+          "type": "string",
+          "description": "appointment, slot, referral or preference."
+        },
+        {
+          "name": "subject_reference",
+          "type": "string",
+          "description": "appointment_reference, slot_id, referral_reference or person_reference the event concerns."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "slot_opened, slot_blocked, slot_withdrawn, booked, rescheduled_out, rescheduled_in, cancelled, corrected, referral_update_recorded or preference_versions_recorded."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "ISO 8601 UTC instant of the transition."
+        },
+        {
+          "name": "actor_id",
+          "type": "string",
+          "description": "Signed-in scheduler identity, or the peer source for recorded peer facts."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Cancellation or action reason code where one applies, otherwise null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Free text supplied with the transition, or null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "Names of fields changed by the transition."
+        },
+        {
+          "name": "prior_values",
+          "type": "object",
+          "description": "Field name to previous value map for the changed fields."
+        },
+        {
+          "name": "new_values",
+          "type": "object",
+          "description": "Field name to new value map for the changed fields."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "apply_preference_versions",
+      "goal": "Record the current PreferenceBook versions the handling adviser read for a person, so booking and rescheduling cite exactly those version ids and a superseded value can never be reused.",
+      "behavior": "Peer-fact intake; the desk never invents a preference value. For each supplied version the previous current row for that (person_reference, preference_key) is marked superseded_by_version_id = the new id and the new row becomes current; keys listed in absent_keys have their current row retired with superseded_by_version_id = \"RETRACTED\" and disappear from current reads. Refusals, atomic (nothing recorded): a version_number less than or equal to the current row's number for that key (code stale_preference_version), a preference_key outside the closed catalog (code invalid_preference_key), a callback_window not formatted HH:MM-HH:MM inside 09:00-17:00 or with start not before end (code invalid_preference_value), an accessibility value containing a code outside accessibility_features, a contact_method outside telephone/email/sms/post, or a key appearing in both versions and absent_keys. Appends one preference_versions_recorded event and returns the resulting current rows. Existing appointments keep their frozen preference_basis; only a later booking, reschedule or correction reads the new rows.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference, e.g. PR-2026-0184.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Current versions from PreferenceBook; each item needs preference_key, preference_version_id, version_number, value and recorded_at. May be empty.",
+          "items": {
+            "type": "object"
+          },
+          "name": "versions",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier of the PreferenceBook read that delivered them.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Preference keys PreferenceBook reported as having no current version; their current rows are retired.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "absent_keys",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_reference": "PR-2026-0184",
+            "current_versions": [
+              {
+                "preference_key": "contact_method",
+                "preference_version_id": "PV-2026-0912",
+                "version_number": 3,
+                "value": "telephone",
+                "value_display": "Telephone",
+                "recorded_at": "2026-07-20T10:05:00Z",
+                "received_at": "2026-07-20T13:45:00Z"
+              },
+              {
+                "preference_key": "callback_window",
+                "preference_version_id": "PV-2026-0915",
+                "version_number": 2,
+                "value": "13:00-16:00",
+                "value_display": "13:00-16:00 local",
+                "recorded_at": "2026-07-20T10:05:00Z",
+                "received_at": "2026-07-20T13:45:00Z"
+              }
+            ],
+            "superseded_version_ids": [
+              "PV-2026-0888",
+              "PV-2026-0889"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "stale_preference_version",
+              "message": "Version 1 of callback_window for PR-2026-0184 is not newer than the recorded current version 2.",
+              "field": "versions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "apply_referral_update",
+      "goal": "Record the referral status and references delivered by the CaseLink case coordinator, creating the snapshot the first time a referral reference arrives and refreshing it thereafter; this is the only route by which a referral becomes bookable or is recorded as withdrawn.",
+      "behavior": "Peer-fact intake; the desk never sets a status of its own. Creates the ReferralSnapshot when referral_reference is new, otherwise refreshes status and references, appends to status_history and logs a referral_update_recorded event. Referral identity is fixed: if person_reference differs from the recorded one the update is refused (code person_reference_mismatch) because a different person is a different referral reference. Out-of-order peer delivery is refused: status_changed_at earlier than the recorded status_changed_at (code status_out_of_order), or equal to it while carrying a different referral_status. On withdrawn or unresolved, every appointment in status booked citing that referral is flagged requires_scheduler_action with action_required_reason naming the new status and instant; the desk does not cancel it itself and does not free the slot until the scheduler cancels. Returns the refreshed snapshot and the flagged appointment reference, or null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink referral key, e.g. RF-2026-0451.",
+          "name": "referral_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "active, withdrawn or unresolved.",
+          "name": "referral_status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CaseLink person reference the referral points at.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CaseLink household reference the referral points at.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant when CaseLink changed the status.",
+          "name": "status_changed_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Identifier of the peer operation or message that delivered it.",
+          "name": "source_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink referral type for display, e.g. housing.",
+          "nullable": true,
+          "name": "referral_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink issue code for display, e.g. HOUSING_REPAIR.",
+          "nullable": true,
+          "name": "issue_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral": {
+              "referral_reference": "RF-2026-0451",
+              "person_reference": "PR-2026-0184",
+              "household_reference": "HH-2026-0072",
+              "referral_status": "withdrawn",
+              "status_changed_at": "2026-07-20T15:40:00Z",
+              "recorded_at": "2026-07-20T15:41:00Z",
+              "snapshot_source": "caselink.referral.status_changed",
+              "live_appointment_reference": "APT-2026-000123"
+            },
+            "flagged_appointment": {
+              "appointment_reference": "APT-2026-000123",
+              "requires_scheduler_action": true,
+              "action_required_reason": "Referral RF-2026-0451 recorded as withdrawn at 2026-07-20T15:40:00Z; cancel the booking with a reason code."
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "status_out_of_order",
+              "message": "status_changed_at 2026-07-20T08:00:00Z precedes the recorded 2026-07-20T09:12:00Z for referral RF-2026-0451.",
+              "field": "status_changed_at"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "block_slot",
+      "goal": "Take open capacity out of use when an adviser becomes unavailable, without deleting it and without silently un-booking anyone.",
+      "behavior": "Sets an open slot to blocked with a reason, keeping it readable; logs slot_blocked with the prior status. Refuses a booked slot with code slot_booked (reschedule or cancel the booking first), an already blocked or withdrawn slot with code slot_not_available, a slot whose start is not in the future with code slot_in_past, and a missing reason with code reason_required. Returns the updated slot.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Slot to take out of use, e.g. SLOT-20260720-1600-01.",
+          "name": "slot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the capacity is unavailable, e.g. adviser sickness.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_id": "SLOT-20260720-1600-01",
+            "slot_status": "blocked",
+            "block_reason": "Adviser sickness",
+            "current_appointment_reference": null,
+            "starts_at_local": "2026-07-20T16:00:00+01:00",
+            "starts_at_utc": "2026-07-20T15:00:00Z",
+            "duration_minutes": 30,
+            "appointment_mode": "in_person",
+            "room_or_line_code": "ROOM_1",
+            "adviser_id": "ADV-03",
+            "event_id": "EVT-2026-000031"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_booked",
+              "message": "Slot SLOT-20260720-1600-01 holds booking APT-2026-000123; reschedule or cancel it before blocking.",
+              "field": "slot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "book_appointment",
+      "goal": "Turn an open slot into the confirmed appointment of record for an active CaseLink referral, freezing the current PreferenceBook versions it relied on, so ContactHub and ShiftLog can cite the appointment reference.",
+      "behavior": "Preconditions, all checked against the desk's own records at the clock instant; any failure refuses and changes nothing: the referral snapshot must exist (code referral_not_found) and be exactly active (code referral_not_active, naming the recorded status and status_changed_at); the slot must exist (code slot_not_found), be open (code slot_not_open), and start after the clock (code slot_in_past); no other appointment in status booked may cite the same referral (code live_booking_exists, naming the existing appointment reference); a current contact_method version must exist (code missing_contact_method). The current accessibility value's features must all be present on the slot (code accessibility_not_available, naming the missing features). For appointment_mode telephone the slot's local start time must fall inside the current callback_window, and that window must exist (code outside_callback_window or missing_callback_window); for in_person the window is recorded but not enforced. When expected_preference_basis is supplied, each cited key must match the current version id or the call is refused with code preference_basis_stale so a scheduler who read an older version cannot book on it. On success it mints appointment_reference APT-YYYY-NNNNNN with sequence 0, copies person/household/slot facts, freezes preference_basis with basis_read_at, derives contact_channel_used, callback_window_applied and accessibility_required, sets the slot to booked with current_appointment_reference, and appends a booked event. It never sends a message.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Active CaseLink referral key, e.g. RF-2026-0451.",
+          "name": "referral_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open future slot from search_slots, e.g. SLOT-20260720-1530-01.",
+          "name": "slot_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note stored on the booking.",
+          "nullable": true,
+          "name": "booking_note",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional optimistic check; items with preference_key and preference_version_id that must still be current.",
+          "items": {
+            "type": "object"
+          },
+          "nullable": true,
+          "name": "expected_preference_basis",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-000123",
+            "sequence": 0,
+            "referral_reference": "RF-2026-0451",
+            "person_reference": "PR-2026-0184",
+            "household_reference": "HH-2026-0072",
+            "referral_status_at_booking": "active",
+            "slot_id": "SLOT-20260720-1530-01",
+            "appointment_mode": "telephone",
+            "starts_at_local": "2026-07-20T15:30:00+01:00",
+            "starts_at_utc": "2026-07-20T14:30:00Z",
+            "ends_at_local": "2026-07-20T16:00:00+01:00",
+            "duration_minutes": 30,
+            "time_zone": "Europe/London",
+            "office_code": "MILLBROOK_TOWN_CENTRE",
+            "room_or_line_code": "PHONE_LINE_A",
+            "adviser_id": "ADV-02",
+            "status": "booked",
+            "contact_channel_used": "telephone",
+            "callback_window_applied": "13:00-16:00",
+            "accessibility_required": "step_free_access, hearing_loop",
+            "preference_basis": [
+              {
+                "preference_key": "contact_method",
+                "preference_version_id": "PV-2026-0912",
+                "version_number": 3,
+                "value": "telephone"
+              },
+              {
+                "preference_key": "callback_window",
+                "preference_version_id": "PV-2026-0915",
+                "version_number": 2,
+                "value": "13:00-16:00"
+              }
+            ],
+            "basis_read_at": "2026-07-20T14:05:00Z",
+            "requires_scheduler_action": false,
+            "booking_note": "Caller will have the repair log ready.",
+            "booked_by": "SCHED-01",
+            "booked_at": "2026-07-20T14:05:00Z",
+            "replaces_appointment_reference": null,
+            "replaced_by_appointment_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_callback_window",
+              "message": "Slot SLOT-20260720-1630-01 starts 16:30 local, outside the current callback window 13:00-16:00 for PR-2026-0184.",
+              "field": "slot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "cancel_appointment",
+      "goal": "Cancel a live booking with a reason code and free its slot, the recovery path for a withdrawn referral, a caller request, a wrong reference or a duplicate booking.",
+      "behavior": "Requires the appointment to be in status booked; a cancelled or rescheduled appointment refuses with code appointment_terminal and stores nothing. The cancellation_reason_code must be one of the catalog values (code invalid_cancellation_reason); when REFERRAL_WITHDRAWN is used the recorded referral snapshot must actually be withdrawn or unresolved (code reason_not_supported_by_record). On success it sets status cancelled with cancelled_at, cancelled_by, cancellation_reason_code, cancellation_note, returns the slot to open and clears its current_appointment_reference (unless the slot has since been withdrawn, in which case it stays withdrawn), and appends a cancelled event. The cancelled appointment, its frozen preference_basis and its links stay readable. Cancelling does not touch referral status or preferences.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live booking to cancel, e.g. APT-2026-000123.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFERRAL_WITHDRAWN, CALLER_REQUEST, WRONG_REFERENCE, ADVISER_UNAVAILABLE, DUPLICATE_BOOKING or OTHER.",
+          "name": "cancellation_reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored as cancellation_note.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-000123",
+            "status": "cancelled",
+            "cancelled_at": "2026-07-20T15:45:00Z",
+            "cancelled_by": "SCHED-01",
+            "cancellation_reason_code": "REFERRAL_WITHDRAWN",
+            "cancellation_note": "CaseLink withdrew the referral during the call.",
+            "referral_reference": "RF-2026-0451",
+            "slot_id": "SLOT-20260720-1530-01",
+            "slot_status_after": "open",
+            "requires_scheduler_action": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_terminal",
+              "message": "Appointment APT-2026-000123 is already cancelled; only a booked appointment can be cancelled.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_appointment",
+      "goal": "Fix a mistaken referral citation, appointment mode or note on a live booking while keeping the original values in the record's correction history; a different time or duration is not a correction and must go through reschedule.",
+      "behavior": "Requires the appointment to be in status booked (code appointment_terminal otherwise) and not flagged requires_scheduler_action (code scheduler_action_required: a booking whose referral was recorded as withdrawn must be cancelled, not corrected). At least one of referral_reference, appointment_mode or booking_note must be supplied (code nothing_to_correct). A corrected referral_reference must exist in the desk's snapshots (code referral_not_found), be exactly active (code referral_not_active), and have no other live booking (code live_booking_exists); the appointment's person_reference and household_reference are then taken from that referral snapshot, never from the caller, and if the person changes the preference basis is re-read from the new person's current versions with the same accessibility and telephone callback-window checks (code accessibility_not_available, outside_callback_window, missing_callback_window, missing_contact_method). A corrected appointment_mode must equal the slot's own appointment_mode (code slot_mode_incompatible, telling the scheduler to reschedule into a slot of that mode), and telephone mode must satisfy the callback-window containment rule against the current window. On success it applies the changes, increments correction_count, sets corrected_at, appends a corrections entry {corrected_at, reason, changed_fields, prior_values, new_values} and a corrected event, and leaves the appointment reference, slot and frozen basis (unless re-read as above) intact. It cannot alter slot_id, start time or duration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live booking to correct, e.g. APT-2026-000123.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the correction is needed, e.g. wrong referral key taken from the call record.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement active CaseLink referral key.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected mode, telephone or in_person; must match the booked slot's mode.",
+          "nullable": true,
+          "name": "appointment_mode",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement booking note.",
+          "nullable": true,
+          "name": "booking_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-000123",
+            "status": "booked",
+            "referral_reference": "RF-2026-0455",
+            "person_reference": "PR-2026-0190",
+            "household_reference": "HH-2026-0078",
+            "appointment_mode": "in_person",
+            "booking_note": "Bring the tenancy agreement.",
+            "correction_count": 1,
+            "corrected_at": "2026-07-20T14:20:00Z",
+            "corrections": [
+              {
+                "corrected_at": "2026-07-20T14:20:00Z",
+                "reason": "Wrong referral key taken from the call record",
+                "changed_fields": [
+                  "referral_reference",
+                  "person_reference",
+                  "household_reference"
+                ],
+                "prior_values": {
+                  "referral_reference": "RF-2026-0451",
+                  "person_reference": "PR-2026-0184",
+                  "household_reference": "HH-2026-0072"
+                },
+                "new_values": {
+                  "referral_reference": "RF-2026-0455",
+                  "person_reference": "PR-2026-0190",
+                  "household_reference": "HH-2026-0078"
+                }
+              }
+            ],
+            "preference_basis": [
+              {
+                "preference_key": "contact_method",
+                "preference_version_id": "PV-2026-0931",
+                "version_number": 1,
+                "value": "in_person"
+              },
+              {
+                "preference_key": "accessibility",
+                "preference_version_id": "PV-2026-0932",
+                "version_number": 1,
+                "value": "step_free_access"
+              }
+            ],
+            "basis_read_at": "2026-07-20T14:20:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_mode_incompatible",
+              "message": "Slot SLOT-20260720-1530-01 is a telephone slot; reschedule into an in_person slot instead of correcting the mode.",
+              "field": "appointment_mode"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_slots",
+      "goal": "Publish bookable capacity into the desk's own inventory for a given local date and time, so the scheduler can offer a caller a slot in the current or a later shift.",
+      "behavior": "Publishes repeat_count slots (default 1, max 20) on local_date, the first starting at start_local_time and each later one interval_minutes after the previous start. Each slot is created open with a minted slot_id, local and derived UTC instants, and the supplied resources. Refusals, atomic (nothing created): the first start plus duration falls outside 09:00-17:00 local or any slot ends after 17:00 local (code outside_advice_hours), a start instant not in the future relative to the desk clock (code slot_in_past), duration_minutes not in 30/45/60 (code invalid_duration), appointment_mode not telephone/in_person (code invalid_mode), a room_or_line_code whose own mode differs from appointment_mode or an unknown resource (code incompatible_resource), an accessibility feature outside the catalog (code invalid_accessibility_feature), an adviser_id outside ADV-01..ADV-06 (code unknown_adviser), repeat_count above 1 with interval_minutes below duration_minutes (code invalid_interval), or any generated slot overlapping another non-withdrawn slot for the same adviser_id or the same room_or_line_code (code slot_overlap). Logs slot_opened per slot and returns the created slots.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Local calendar date in Europe/London, YYYY-MM-DD.",
+          "name": "local_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Local start wall time HH:MM, e.g. 15:30.",
+          "name": "start_local_time",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "30, 45 or 60.",
+          "name": "duration_minutes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "telephone or in_person.",
+          "name": "appointment_mode",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ROOM_1 or ROOM_2 for in_person; PHONE_LINE_A or PHONE_LINE_B for telephone.",
+          "name": "room_or_line_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ADV-01 to ADV-06.",
+          "name": "adviser_id",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Features the resource provides, from step_free_access, hearing_loop, bsl_interpreter_available, private_room, quiet_room.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "accessibility_features",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "How many slots to publish, 1-20; default 1.",
+          "nullable": true,
+          "name": "repeat_count",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minutes between consecutive starts when repeat_count is above 1; must be at least duration_minutes. Default 0 for a single slot.",
+          "nullable": true,
+          "name": "interval_minutes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Venue code; default MILLBROOK_TOWN_CENTRE.",
+          "nullable": true,
+          "name": "office_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free text describing the capacity run, stored on each slot.",
+          "nullable": true,
+          "name": "source_note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slots": [
+              {
+                "slot_id": "SLOT-20260720-1530-01",
+                "starts_at_local": "2026-07-20T15:30:00+01:00",
+                "starts_at_utc": "2026-07-20T14:30:00Z",
+                "duration_minutes": 30,
+                "ends_at_local": "2026-07-20T16:00:00+01:00",
+                "ends_at_utc": "2026-07-20T15:00:00Z",
+                "appointment_mode": "telephone",
+                "office_code": "MILLBROOK_TOWN_CENTRE",
+                "room_or_line_code": "PHONE_LINE_A",
+                "adviser_id": "ADV-02",
+                "accessibility_features": [],
+                "slot_status": "open",
+                "source_note": "Afternoon line cover",
+                "created_at": "2026-07-20T14:01:00Z",
+                "current_appointment_reference": null
+              }
+            ],
+            "created_count": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "outside_advice_hours",
+              "message": "A 60 minute slot starting 16:30 local ends 17:30, after the 17:00 advice-line close.",
+              "field": "start_local_time"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_appointment",
+      "goal": "Read one appointment in full, including its frozen preference basis, reschedule links, cancellation details and correction history, so the handling adviser or shift lead can cite it.",
+      "behavior": "Pure read. Returns the complete booking record plus slot facts, the reschedule chain links, the cancellation fields, the corrections list and requires_scheduler_action with its reason. Refuses an unknown appointment_reference with code appointment_not_found and field appointment_reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Desk booking reference, e.g. APT-2026-000123.",
+          "name": "appointment_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment_reference": "APT-2026-000123",
+            "sequence": 0,
+            "referral_reference": "RF-2026-0451",
+            "person_reference": "PR-2026-0184",
+            "household_reference": "HH-2026-0072",
+            "referral_status_at_booking": "active",
+            "slot_id": "SLOT-20260720-1530-01",
+            "appointment_mode": "telephone",
+            "starts_at_local": "2026-07-20T15:30:00+01:00",
+            "starts_at_utc": "2026-07-20T14:30:00Z",
+            "ends_at_local": "2026-07-20T16:00:00+01:00",
+            "duration_minutes": 30,
+            "time_zone": "Europe/London",
+            "office_code": "MILLBROOK_TOWN_CENTRE",
+            "room_or_line_code": "PHONE_LINE_A",
+            "adviser_id": "ADV-02",
+            "status": "booked",
+            "contact_channel_used": "telephone",
+            "callback_window_applied": "13:00-16:00",
+            "accessibility_required": "step_free_access, hearing_loop",
+            "preference_basis": [
+              {
+                "preference_key": "contact_method",
+                "preference_version_id": "PV-2026-0912",
+                "version_number": 3,
+                "value": "telephone"
+              }
+            ],
+            "basis_read_at": "2026-07-20T14:05:00Z",
+            "requires_scheduler_action": false,
+            "action_required_reason": null,
+            "booking_note": "Caller will have the repair log ready.",
+            "booked_by": "SCHED-01",
+            "booked_at": "2026-07-20T14:05:00Z",
+            "replaces_appointment_reference": null,
+            "replaced_by_appointment_reference": null,
+            "cancelled_at": null,
+            "cancelled_by": null,
+            "cancellation_reason_code": null,
+            "cancellation_note": null,
+            "corrections": [],
+            "correction_count": 0,
+            "corrected_at": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "appointment_not_found",
+              "message": "No appointment with reference APT-2026-999999.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_preferences",
+      "goal": "Return exactly the current PreferenceBook version per key for a person, the pre-booking readback that tells the scheduler which contact method, accessibility needs and callback window apply now.",
+      "behavior": "Pure read. Returns one row per key that currently has a version, with preference_version_id, version_number, value, value_display and received_at; superseded and retracted versions are never returned, and a key with no current version is listed in absent_keys instead of being given a value. An unknown person returns an empty current_versions array with all gating keys in absent_keys, not an error, so the scheduler can see that no basis exists.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink person reference, e.g. PR-2026-0184.",
+          "name": "person_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_reference": "PR-2026-0184",
+            "current_versions": [
+              {
+                "preference_key": "contact_method",
+                "preference_version_id": "PV-2026-0912",
+                "version_number": 3,
+                "value": "telephone",
+                "value_display": "Telephone",
+                "recorded_at": "2026-07-20T10:05:00Z",
+                "received_at": "2026-07-20T13:45:00Z"
+              },
+              {
+                "preference_key": "accessibility",
+                "preference_version_id": "PV-2026-0913",
+                "version_number": 1,
+                "value": "step_free_access, hearing_loop",
+                "value_display": "Step-free access, hearing loop",
+                "recorded_at": "2026-07-20T10:05:00Z",
+                "received_at": "2026-07-20T13:45:00Z"
+              },
+              {
+                "preference_key": "callback_window",
+                "preference_version_id": "PV-2026-0915",
+                "version_number": 2,
+                "value": "13:00-16:00",
+                "value_display": "13:00-16:00 local",
+                "recorded_at": "2026-07-20T10:05:00Z",
+                "received_at": "2026-07-20T13:45:00Z"
+              }
+            ],
+            "absent_keys": [
+              "message_handling"
+            ],
+            "basis_read_at": "2026-07-20T14:02:11Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Give the signed-in scheduler the desk identity, clock, hours and every closed catalog needed before publishing capacity or booking, so codes are never guessed.",
+      "behavior": "Pure read; no parameters, no state change. Returns the scheduler identity, the current instant, the Europe/London zone with the offset in force now, the 09:00-17:00 local advice-line hours, and closed catalogs: appointment_modes (telephone, in_person), duration_minutes (30, 45, 60), accessibility_features, offices with their room_or_line resources, their mode and the features each provides, advisers ADV-01..ADV-06, cancellation_reason_codes (also used for reschedules), referral_statuses (active, withdrawn, unresolved), slot_statuses (open, booked, blocked, withdrawn), appointment_statuses (booked, rescheduled, cancelled) and preference_keys_used_at_booking (contact_method, accessibility, callback_window).",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "scheduler_id": "SCHED-01",
+            "role": "appointment_scheduler",
+            "current_time": "2026-07-20T14:00:00Z",
+            "time_zone": "Europe/London",
+            "utc_offset_now": "+01:00",
+            "advice_line_hours_local": {
+              "opens": "09:00",
+              "closes": "17:00"
+            },
+            "appointment_modes": [
+              "telephone",
+              "in_person"
+            ],
+            "duration_minutes": [
+              30,
+              45,
+              60
+            ],
+            "accessibility_features": [
+              "step_free_access",
+              "hearing_loop",
+              "bsl_interpreter_available",
+              "private_room",
+              "quiet_room"
+            ],
+            "offices": [
+              {
+                "office_code": "MILLBROOK_TOWN_CENTRE",
+                "room_or_line_codes": [
+                  {
+                    "room_or_line_code": "ROOM_1",
+                    "appointment_mode": "in_person",
+                    "accessibility_features": [
+                      "step_free_access",
+                      "hearing_loop",
+                      "bsl_interpreter_available",
+                      "private_room"
+                    ]
+                  },
+                  {
+                    "room_or_line_code": "PHONE_LINE_A",
+                    "appointment_mode": "telephone",
+                    "accessibility_features": []
+                  }
+                ]
+              }
+            ],
+            "advisers": [
+              {
+                "adviser_id": "ADV-01",
+                "label": "Generalist adviser 1"
+              }
+            ],
+            "cancellation_reason_codes": [
+              "REFERRAL_WITHDRAWN",
+              "CALLER_REQUEST",
+              "WRONG_REFERENCE",
+              "ADVISER_UNAVAILABLE",
+              "DUPLICATE_BOOKING",
+              "OTHER"
+            ],
+            "referral_statuses": [
+              "active",
+              "withdrawn",
+              "unresolved"
+            ],
+            "slot_statuses": [
+              "open",
+              "booked",
+              "blocked",
+              "withdrawn"
+            ],
+            "appointment_statuses": [
+              "booked",
+              "rescheduled",
+              "cancelled"
+            ],
+            "preference_keys_used_at_booking": [
+              "contact_method",
+              "accessibility",
+              "callback_window"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_referral",
+      "goal": "Read one referral snapshot in full, including the status history this desk received, before deciding whether it can be booked.",
+      "behavior": "Pure read. Returns the snapshot fields plus status_history, an append-only list of {referral_status, status_changed_at, recorded_at, source_reference} in receipt order, and live_appointment_reference. Refuses an unknown referral_reference with the shared error envelope (code referral_not_found, field referral_reference); no state changes on refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "CaseLink referral key, e.g. RF-2026-0451.",
+          "name": "referral_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "referral_reference": "RF-2026-0451",
+            "person_reference": "PR-2026-0184",
+            "household_reference": "HH-2026-0072",
+            "referral_status": "active",
+            "referral_type": "housing",
+            "issue_code": "HOUSING_REPAIR",
+            "status_changed_at": "2026-07-20T09:12:00Z",
+            "recorded_at": "2026-07-20T13:40:00Z",
+            "snapshot_source": "caselink.referral.status_changed",
+            "live_appointment_reference": null,
+            "status_history": [
+              {
+                "referral_status": "active",
+                "status_changed_at": "2026-07-20T09:12:00Z",
+                "recorded_at": "2026-07-20T13:40:00Z",
+                "source_reference": "caselink.referral.status_changed"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "referral_not_found",
+              "message": "No referral snapshot recorded for reference RF-2026-9999.",
+              "field": "referral_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_slot",
+      "goal": "Read one slot in full, including which booking occupies it, before booking, blocking, withdrawing or using it as a reschedule target.",
+      "behavior": "Pure read. Returns all slot fields plus current_appointment_reference (the live booking on it, or null) and the block or withdrawal reason when set. Refuses an unknown slot_id with code slot_not_found and field slot_id.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Desk slot identifier, e.g. SLOT-20260720-1530-01.",
+          "name": "slot_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_id": "SLOT-20260720-1530-01",
+            "starts_at_local": "2026-07-20T15:30:00+01:00",
+            "starts_at_utc": "2026-07-20T14:30:00Z",
+            "duration_minutes": 30,
+            "ends_at_local": "2026-07-20T16:00:00+01:00",
+            "ends_at_utc": "2026-07-20T15:00:00Z",
+            "appointment_mode": "telephone",
+            "office_code": "MILLBROOK_TOWN_CENTRE",
+            "room_or_line_code": "PHONE_LINE_A",
+            "adviser_id": "ADV-02",
+            "accessibility_features": [],
+            "slot_status": "open",
+            "source_note": "Afternoon line cover",
+            "created_at": "2026-07-20T13:30:00Z",
+            "withdrawn_at": null,
+            "withdrawal_reason": null,
+            "block_reason": null,
+            "current_appointment_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_not_found",
+              "message": "No slot with id SLOT-20260101-0900-01.",
+              "field": "slot_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointment_events",
+      "goal": "Read the append-only audit trail for one appointment, slot, referral or person, so a cancellation, reschedule or correction can be defended at handover.",
+      "behavior": "Pure read. Exactly one of appointment_reference or slot_id must be supplied, or referral_reference or person_reference to read peer-fact intake events (code subject_required when none is given, code subject_ambiguous when more than one kind is given). Returns events in append order with occurred_at, actor_id, reason_code, note, changed_fields, prior_values and new_values. An unknown subject yields an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Booking whose events to read, e.g. APT-2026-000123.",
+          "nullable": true,
+          "name": "appointment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slot whose inventory events to read, e.g. SLOT-20260720-1530-01.",
+          "nullable": true,
+          "name": "slot_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Referral whose recorded peer status updates to read.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Person whose recorded preference-version intakes to read.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Items per page, 1-100; default 50.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-2026-000028",
+                "subject_type": "appointment",
+                "subject_reference": "APT-2026-000123",
+                "event_type": "booked",
+                "occurred_at": "2026-07-20T14:05:00Z",
+                "actor_id": "SCHED-01",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": [
+                  "status",
+                  "slot_id"
+                ],
+                "prior_values": {
+                  "status": null,
+                  "slot_id": null
+                },
+                "new_values": {
+                  "status": "booked",
+                  "slot_id": "SLOT-20260720-1530-01"
+                }
+              }
+            ],
+            "page": 1,
+            "page_size": 50,
+            "total": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "subject_required",
+              "message": "Supply one of appointment_reference, slot_id, referral_reference or person_reference.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_appointments",
+      "goal": "List bookings for the desk queue and for handover, filtered by referral, person, status, date window, mode or adviser.",
+      "behavior": "Pure read. All filters optional and combined with AND: referral_reference, person_reference, status (booked, rescheduled or cancelled), from_local_date and to_local_date (inclusive local dates on the appointment's local start date), appointment_mode, adviser_id. Sorted by starts_at_utc then appointment_reference; each item is a summary with the frozen callback_window_applied and accessibility_required, the reschedule links and requires_scheduler_action so the shift lead can read status without opening each record. No match yields an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink referral key, e.g. RF-2026-0451.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink person reference, e.g. PR-2026-0184.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "booked, rescheduled or cancelled.",
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local appointment date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "from_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local appointment date, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "telephone or in_person.",
+          "nullable": true,
+          "name": "appointment_mode",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ADV-01 to ADV-06.",
+          "nullable": true,
+          "name": "adviser_id",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Items per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "appointment_reference": "APT-2026-000123",
+                "sequence": 0,
+                "referral_reference": "RF-2026-0451",
+                "person_reference": "PR-2026-0184",
+                "slot_id": "SLOT-20260720-1530-01",
+                "appointment_mode": "telephone",
+                "starts_at_local": "2026-07-20T15:30:00+01:00",
+                "starts_at_utc": "2026-07-20T14:30:00Z",
+                "duration_minutes": 30,
+                "adviser_id": "ADV-02",
+                "status": "booked",
+                "callback_window_applied": "13:00-16:00",
+                "accessibility_required": "step_free_access, hearing_loop",
+                "requires_scheduler_action": false,
+                "replaces_appointment_reference": null,
+                "replaced_by_appointment_reference": null,
+                "cancellation_reason_code": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_referrals",
+      "goal": "Let the scheduler find the referral the handling adviser obtained from CaseLink, or find the referral behind a person or household, and see which one authorises a booking.",
+      "behavior": "Pure read over the desk's referral snapshots. All filters optional and combined with AND: referral_reference (exact), person_reference (exact), household_reference (exact), referral_status (active, withdrawn or unresolved). Returns one page sorted by referral_reference ascending, each item carrying the current status, status_changed_at, recorded_at, snapshot_source and live_appointment_reference so the scheduler can see whether the local copy is the status they rely on. An unmatched filter yields an empty items array, not an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink referral key supplied by the handling adviser, e.g. RF-2026-0451.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink person reference, e.g. PR-2026-0184.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "CaseLink household reference, e.g. HH-2026-0072.",
+          "nullable": true,
+          "name": "household_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of active, withdrawn or unresolved.",
+          "nullable": true,
+          "name": "referral_status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Items per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "referral_reference": "RF-2026-0451",
+                "person_reference": "PR-2026-0184",
+                "household_reference": "HH-2026-0072",
+                "referral_status": "active",
+                "referral_type": "housing",
+                "issue_code": "HOUSING_REPAIR",
+                "status_changed_at": "2026-07-20T09:12:00Z",
+                "recorded_at": "2026-07-20T13:40:00Z",
+                "snapshot_source": "caselink.referral.status_changed",
+                "live_appointment_reference": null
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_appointment",
+      "goal": "Move a live booking to another open slot, re-reading current preferences so a changed callback window or accessibility need applies to the new appointment and never revives the old basis.",
+      "behavior": "Requires the appointment to be in status booked (a cancelled or rescheduled one refuses with code appointment_terminal and stores nothing) and not flagged requires_scheduler_action (code scheduler_action_required, telling the scheduler to cancel instead). It re-validates the cited referral snapshot is still active (code referral_not_active), the new slot exists (code slot_not_found), is open (code slot_not_open), is future (code slot_in_past), and differs from the current slot (code same_slot). It re-reads current PreferenceBook versions: missing contact_method refuses (code missing_contact_method), accessibility features must all be on the new slot (code accessibility_not_available), and a telephone slot must fall inside the current callback_window (code outside_callback_window or missing_callback_window). On success it mints a new appointment_reference with sequence = predecessor sequence + 1 and replaces_appointment_reference = the old reference, freezes the freshly read preference_basis, marks the old appointment rescheduled with replaced_by_appointment_reference and its slot returned to open with current_appointment_reference cleared, sets the new slot booked, and appends rescheduled_out and rescheduled_in events. Both records stay readable.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The live booking to move, e.g. APT-2026-000123.",
+          "name": "appointment_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open future slot to move to, e.g. SLOT-20260721-1000-01.",
+          "name": "new_slot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "REFERRAL_WITHDRAWN, CALLER_REQUEST, WRONG_REFERENCE, ADVISER_UNAVAILABLE, DUPLICATE_BOOKING or OTHER.",
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free text stored on the reschedule events.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "appointment": {
+              "appointment_reference": "APT-2026-000124",
+              "sequence": 1,
+              "referral_reference": "RF-2026-0451",
+              "person_reference": "PR-2026-0184",
+              "slot_id": "SLOT-20260721-1000-01",
+              "appointment_mode": "telephone",
+              "starts_at_local": "2026-07-21T10:00:00+01:00",
+              "starts_at_utc": "2026-07-21T09:00:00Z",
+              "duration_minutes": 30,
+              "status": "booked",
+              "callback_window_applied": "10:00-12:00",
+              "preference_basis": [
+                {
+                  "preference_key": "callback_window",
+                  "preference_version_id": "PV-2026-0921",
+                  "version_number": 3,
+                  "value": "10:00-12:00"
+                }
+              ],
+              "basis_read_at": "2026-07-20T14:30:00Z",
+              "replaces_appointment_reference": "APT-2026-000123",
+              "replaced_by_appointment_reference": null
+            },
+            "superseded_appointment": {
+              "appointment_reference": "APT-2026-000123",
+              "status": "rescheduled",
+              "replaced_by_appointment_reference": "APT-2026-000124",
+              "slot_id": "SLOT-20260720-1530-01",
+              "slot_returned_to": "open"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "referral_not_active",
+              "message": "Referral RF-2026-0451 is recorded as withdrawn at 2026-07-20T15:40:00Z; it must be reactivated in CaseLink before a new slot can be booked.",
+              "field": "appointment_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_slots",
+      "goal": "Find open, still-future capacity that fits the caller's mode, venue, accessibility needs and adviser, so the scheduler can choose a slot that will satisfy the current preferences.",
+      "behavior": "Pure read. Returns only slots with slot_status open whose starts_at_utc is after the desk clock, sorted by starts_at_utc then slot_id. All filters optional and combined with AND: from_local_date and to_local_date (inclusive local dates on the slot's local start date), appointment_mode, office_code, adviser_id, min_duration_minutes, and accessibility_features which must all be present on the slot (all-required match; empty list means no requirement). Each item carries both local and UTC instants and the features provided. No match yields an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest local start date, YYYY-MM-DD; defaults to the desk's current local date.",
+          "nullable": true,
+          "name": "from_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest local start date, YYYY-MM-DD; defaults to from_local_date.",
+          "nullable": true,
+          "name": "to_local_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "telephone or in_person.",
+          "nullable": true,
+          "name": "appointment_mode",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Venue code, e.g. MILLBROOK_TOWN_CENTRE.",
+          "nullable": true,
+          "name": "office_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ADV-01 to ADV-06.",
+          "nullable": true,
+          "name": "adviser_id",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Features the slot must provide all of.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "accessibility_features",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Minimum slot duration in minutes.",
+          "nullable": true,
+          "name": "min_duration_minutes",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based page number; default 1.",
+          "name": "page",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Items per page, 1-100; default 20.",
+          "name": "page_size",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "slot_id": "SLOT-20260720-1530-01",
+                "starts_at_local": "2026-07-20T15:30:00+01:00",
+                "starts_at_utc": "2026-07-20T14:30:00Z",
+                "ends_at_local": "2026-07-20T16:00:00+01:00",
+                "duration_minutes": 30,
+                "appointment_mode": "telephone",
+                "office_code": "MILLBROOK_TOWN_CENTRE",
+                "room_or_line_code": "PHONE_LINE_A",
+                "adviser_id": "ADV-02",
+                "accessibility_features": [],
+                "slot_status": "open"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_slot",
+      "goal": "Retire a slot published with a wrong time, mode or resource while keeping its evidence readable, so the mistake stops being offered to callers.",
+      "behavior": "Sets an open or blocked slot to withdrawn with the reason and withdrawn_at, leaving the record readable and never returning it to open; logs slot_withdrawn. Refuses a booked slot with code slot_booked (reschedule or cancel first), an already withdrawn slot with code slot_not_available, and a missing reason with code reason_required. Correct capacity is published again with create_slots; nothing is hard-deleted.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Slot to retire, e.g. SLOT-20260720-1530-01.",
+          "name": "slot_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the slot is withdrawn, e.g. wrong room published.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "slot_id": "SLOT-20260720-1530-01",
+            "slot_status": "withdrawn",
+            "withdrawn_at": "2026-07-20T14:20:00Z",
+            "withdrawal_reason": "Wrong room published",
+            "current_appointment_reference": null,
+            "starts_at_local": "2026-07-20T15:30:00+01:00",
+            "event_id": "EVT-2026-000032"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "slot_booked",
+              "message": "Slot SLOT-20260720-1530-01 holds booking APT-2026-000123; reschedule or cancel it before withdrawing.",
+              "field": "slot_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,12 +1,13 @@
 """HandInBox: the signed-in adult learner's hand-in desk for Northbridge Evening School."""
 
+import hashlib
 import math
 import re
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from src.utils.decorator import tool
 
@@ -22,6 +23,7 @@ LOCAL_TZ_NAME = "America/New_York"
 TERM_START_DATE = "2026-07-06"
 TERM_END_DATE = "2026-08-28"
 MAX_ATTACHMENT_BYTES = 26214400
+COMPLETE_TEXT_CONTENT_TYPES = ["text/csv", "application/x-ipynb+json"]
 
 ContentType = Literal[
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -44,6 +46,7 @@ EventType = Literal[
     "WITHDRAWN",
     "LATE_STATUS_CHANGED",
     "CHECKSUM_VERIFIED",
+    "CHECKSUM_COMPARED",
     "DRAFT_DISCARDED",
 ]
 
@@ -100,7 +103,44 @@ def _is_number(value) -> bool:
 
 
 def _is_sha256(value) -> bool:
-    return isinstance(value, str) and bool(_HEX64.match(value))
+    return isinstance(value, str) and bool(_HEX64.fullmatch(value))
+
+
+def _text_checksum(content_text: str) -> tuple[int, str]:
+    """Fingerprint exact UTF-8 bytes, without changing newlines, whitespace or Unicode."""
+    data = content_text.encode("utf-8")
+    return len(data), hashlib.sha256(data).hexdigest()
+
+
+def _attachment_problem(content_type, byte_size, sha256, content_text, content_mode):
+    """One integrity contract for tool writes, state loading and Seed/Advance validation."""
+    if not _is_int(byte_size) or not 0 < byte_size <= MAX_ATTACHMENT_BYTES:
+        return "FILE_SIZE_INVALID", "byte_size must be an integer from 1 to 26214400", "byte_size"
+    if not _is_sha256(sha256):
+        return "CHECKSUM_FORMAT_INVALID", "sha256 must be a lowercase 64-hex digest", "sha256"
+    if content_mode not in ("preview", "complete"):
+        return "INVALID_ARGUMENT", "content_mode must be preview or complete", "content_mode"
+    if content_text is not None and not isinstance(content_text, str):
+        return "INVALID_ARGUMENT", "content_text must be a string when supplied", "content_text"
+    if content_mode == "complete":
+        if content_type not in COMPLETE_TEXT_CONTENT_TYPES:
+            return "COMPLETE_CONTENT_UNSUPPORTED", "complete UTF-8 content requires text/csv or application/x-ipynb+json", "content_type"
+        if content_text is None:
+            return "COMPLETE_CONTENT_REQUIRED", "complete content requires the exact full text", "content_text"
+    if content_text is not None:
+        try:
+            encoded = content_text.encode("utf-8")
+        except UnicodeEncodeError:
+            return "CONTENT_ENCODING_INVALID", "content_text must encode as UTF-8", "content_text"
+        if content_mode == "preview":
+            if len(encoded) >= byte_size:
+                return "PREVIEW_NOT_SHORT", "a preview must be shorter than byte_size; use complete for the full UTF-8 artifact", "content_text"
+        else:
+            if len(encoded) != byte_size:
+                return "CONTENT_SIZE_MISMATCH", "byte_size does not match the exact UTF-8 content", "byte_size"
+            if hashlib.sha256(encoded).hexdigest() != sha256:
+                return "CONTENT_CHECKSUM_MISMATCH", "sha256 does not match the exact UTF-8 content; use compute_text_checksum", "sha256"
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -200,9 +240,25 @@ class SubmissionCase(BaseModel):
 class DraftAttachment(BaseModel):
     file_name: str = Field(description="File name as it will be handed in.")
     content_type: ContentType = Field(description="Accepted file content type.")
-    byte_size: int = Field(ge=1, description="File size in bytes.")
-    sha256: str = Field(description="Lowercase 64-hex digest computed by the learner's device.")
-    content_text: Optional[str] = Field(default=None, description="Optional short preview text.")
+    byte_size: int = Field(ge=1, le=MAX_ATTACHMENT_BYTES, strict=True, description="File size in bytes; exact UTF-8 size for complete content.")
+    sha256: str = Field(description="Lowercase 64-hex digest; checked against complete UTF-8 content, otherwise an unverified external declaration.")
+    content_text: Optional[str] = Field(default=None, description="Exact full UTF-8 artifact in complete mode; optional short excerpt in preview mode.")
+    content_mode: Literal["preview", "complete"] = Field(default="preview", description="complete binds text, byte size and digest; preview cannot verify external bytes.")
+
+    @model_validator(mode="after")
+    def _validate_content(self):
+        problem = _attachment_problem(self.content_type, self.byte_size, self.sha256, self.content_text, self.content_mode)
+        if problem:
+            code, message, field = problem
+            raise ValueError(f"{code}: {field}: {message}")
+        return self
+
+    def content_evidence(self) -> dict:
+        if self.content_mode == "preview":
+            return {"content_mode": "preview", "content_verified": False, "verification_status": "EXTERNAL_UNVERIFIED"}
+        valid = _attachment_problem(self.content_type, self.byte_size, self.sha256, self.content_text, self.content_mode) is None
+        return {"content_mode": self.content_mode, "content_verified": valid,
+                "verification_status": "VERIFIED" if valid else "MISMATCH"}
 
 
 class SubmissionDraft(BaseModel):
@@ -245,14 +301,9 @@ class SubmissionVersion(BaseModel):
     created_at: str = Field(description="Instant the record was minted.")
 
 
-class SubmissionAttachment(BaseModel):
+class SubmissionAttachment(DraftAttachment):
     attachment_ref: str = Field(description="Attachment identifier, e.g. ATT-2026-0719-v2.")
     submission_version_ref: str = Field(description="The version this file belongs to.")
-    file_name: str = Field(description="Original file name.")
-    content_type: ContentType = Field(description="File content type.")
-    byte_size: int = Field(ge=1, description="File size in bytes.")
-    sha256: str = Field(description="Lowercase 64-hex digest; immutable after submission.")
-    content_text: Optional[str] = Field(default=None, description="Optional small-file preview text.")
     recorded_at: str = Field(description="Instant the attachment was recorded with its version.")
 
 
@@ -266,6 +317,11 @@ class EventDetail(BaseModel):
     match: Optional[bool] = None
     expected_sha256: Optional[str] = None
     provided_sha256: Optional[str] = None
+    declaration_matches: Optional[bool] = None
+    content_verified: Optional[bool] = None
+    verification_status: Optional[Literal["VERIFIED", "MISMATCH", "EXTERNAL_UNVERIFIED"]] = None
+    computed_sha256: Optional[str] = None
+    computed_byte_size: Optional[int] = None
     reason_code: Optional[str] = None
     file_name: Optional[str] = None
     sha256: Optional[str] = None
@@ -540,8 +596,8 @@ def validate_authoring(before: dict, after: dict, mode: str) -> None:
         current = new.submission_attachments.get(ref)
         if current is None:
             raise ValueError(f"attachment {ref}: recorded attachments cannot be removed")
-        if current.sha256 != prior.sha256:
-            raise ValueError(f"attachment {ref}: sha256 {current.sha256} cannot replace recorded digest {prior.sha256}")
+        if current != prior:
+            raise ValueError(f"attachment {ref}: recorded content, metadata and digest are immutable")
     for ref, version in new.submission_versions.items():
         if version.submission_ref not in new.submission_cases:
             raise ValueError(f"submission version {ref}: submission_ref {version.submission_ref} is not a recorded case")
@@ -630,7 +686,7 @@ class HandInBox:
 
     # ---------------- lookups ----------------
     def _governing_roster(self) -> Optional[RosterEnrollmentMirror]:
-        rows = [r for r in self.config.roster_mirrors.values() if r.learner_ref == LEARNER_REF]
+        rows = [r for r in self.config.roster_mirrors.values() if r.learner_ref == self.config.learner.learner_ref]
         if not rows:
             return None
         rows.sort(key=lambda r: (r.roster_version, r.recorded_at, r.mirror_id))
@@ -661,7 +717,7 @@ class HandInBox:
         rows = [
             d
             for d in self.config.extension_decisions.values()
-            if d.learner_ref == LEARNER_REF and d.assignment_ref == assignment_ref
+            if d.learner_ref == self.config.learner.learner_ref and d.assignment_ref == assignment_ref
         ]
         rows.sort(key=lambda d: (_parse_instant(d.decided_at), d.extension_ref))
         return rows
@@ -678,13 +734,13 @@ class HandInBox:
 
     def _case(self, assignment_ref: str) -> Optional[SubmissionCase]:
         for case in self.config.submission_cases.values():
-            if case.learner_ref == LEARNER_REF and case.assignment_ref == assignment_ref:
+            if case.learner_ref == self.config.learner.learner_ref and case.assignment_ref == assignment_ref:
                 return case
         return None
 
     def _draft(self, assignment_ref: str) -> Optional[SubmissionDraft]:
         for draft in self.config.submission_drafts.values():
-            if draft.learner_ref == LEARNER_REF and draft.assignment_ref == assignment_ref:
+            if draft.learner_ref == self.config.learner.learner_ref and draft.assignment_ref == assignment_ref:
                 return draft
         return None
 
@@ -826,6 +882,12 @@ class HandInBox:
         else:
             if not draft.attachment.file_name or not draft.attachment.sha256 or draft.attachment.byte_size <= 0:
                 add("DRAFT_ATTACHMENT_MISSING")
+            problem = _attachment_problem(
+                draft.attachment.content_type, draft.attachment.byte_size, draft.attachment.sha256,
+                draft.attachment.content_text, draft.attachment.content_mode,
+            )
+            if problem:
+                add(problem[0])
             if current is not None and draft.assignment_version_number != current.version_number:
                 add("STALE_ASSIGNMENT_VERSION")
 
@@ -863,6 +925,7 @@ class HandInBox:
             "content_type": attachment.content_type,
             "byte_size": attachment.byte_size,
             "sha256": attachment.sha256,
+            **attachment.content_evidence(),
         }
 
     @staticmethod
@@ -873,13 +936,7 @@ class HandInBox:
             "assignment_version_number": draft.assignment_version_number,
             "assignment_version_label": draft.assignment_version_label,
             "note_to_tutor": draft.note_to_tutor,
-            "attachment": {
-                "file_name": draft.attachment.file_name,
-                "content_type": draft.attachment.content_type,
-                "byte_size": draft.attachment.byte_size,
-                "sha256": draft.attachment.sha256,
-                "content_text": draft.attachment.content_text,
-            },
+            "attachment": {**draft.attachment.model_dump(), **draft.attachment.content_evidence()},
             "created_at": draft.created_at,
             "updated_at": draft.updated_at,
         }
@@ -938,6 +995,7 @@ class HandInBox:
                     "file_name": attachment.file_name,
                     "byte_size": attachment.byte_size,
                     "sha256": attachment.sha256,
+                    **attachment.content_evidence(),
                 }
                 if attachment is not None
                 else None
@@ -1335,9 +1393,8 @@ class HandInBox:
         )
         self.config.extension_decisions[decision.extension_ref] = decision
         governing = self._governing_extension(assignment_ref)
-        for row in self.config.extension_decisions.values():
-            if row.learner_ref == LEARNER_REF and row.assignment_ref == assignment_ref:
-                row.is_governing = governing is not None and row.extension_ref == governing.extension_ref
+        for row in self._decisions_for(assignment_ref):
+            row.is_governing = governing is not None and row.extension_ref == governing.extension_ref
         recomputed = self._recompute_late(assignment_ref)
         return {
             "extension_ref": decision.extension_ref,
@@ -1406,7 +1463,7 @@ class HandInBox:
                 "current_version_number": c.current_version_number,
             }
             for c in sorted(self.config.submission_cases.values(), key=lambda c: c.submission_ref)
-            if c.learner_ref == LEARNER_REF
+            if c.learner_ref == self.config.learner.learner_ref
         ]
         drafts = [
             {
@@ -1416,7 +1473,7 @@ class HandInBox:
                 "updated_at": d.updated_at,
             }
             for d in sorted(self.config.submission_drafts.values(), key=lambda d: d.draft_id)
-            if d.learner_ref == LEARNER_REF
+            if d.learner_ref == self.config.learner.learner_ref
         ]
         pending_discards = [
             {
@@ -1591,7 +1648,7 @@ class HandInBox:
                 f"no submission version {submission_version_ref} for this learner",
                 "submission_version_ref",
             )
-        if version.learner_ref != LEARNER_REF:
+        if version.learner_ref != self.config.learner.learner_ref:
             return None, self._error(
                 "NOT_YOUR_SUBMISSION",
                 f"submission version {submission_version_ref} does not belong to the signed-in learner",
@@ -1620,14 +1677,14 @@ class HandInBox:
 
     @tool
     def get_submission_attachment(self, submission_version_ref: str) -> dict:
-        """Read the file evidence behind one submission version, with the digest a tutor can re-prove.
+        """Read exact complete UTF-8 evidence or explicitly unverified external metadata and preview.
 
         Args:
             submission_version_ref: Version whose attachment is wanted, e.g. S-2026-0719-v2.
 
         Returns:
-            The attachment metadata, digest, optional preview, recorded_at, plus the owning version's
-            late_status and is_current so the reader knows whether the file still stands.
+            The attachment metadata, digest, content_text and content_mode, content_verified and verification_status,
+            recorded_at, plus the owning version's late_status and is_current. Preview bytes cannot verify the file.
         """
         if not isinstance(submission_version_ref, str) or not submission_version_ref.strip():
             return self._error("INVALID_ARGUMENT", "submission_version_ref must be a non-empty string", "submission_version_ref")
@@ -1642,12 +1699,8 @@ class HandInBox:
                 "submission_version_ref",
             )
         return {
-            "attachment_ref": attachment.attachment_ref,
+            **self._attachment_view(attachment),
             "submission_version_ref": attachment.submission_version_ref,
-            "file_name": attachment.file_name,
-            "content_type": attachment.content_type,
-            "byte_size": attachment.byte_size,
-            "sha256": attachment.sha256,
             "content_text": attachment.content_text,
             "recorded_at": attachment.recorded_at,
             "version_late_status": version.late_status,
@@ -1662,7 +1715,7 @@ class HandInBox:
             assignment_ref: Assignment identity, e.g. A3.
 
         Returns:
-            has_draft plus the draft (id, pinned version and label, note, attachment with digest and preview,
+            has_draft plus the draft (id, pinned version and label, note, attachment with digest, text and content mode,
             created_at and updated_at), or draft null when none exists.
         """
         if not isinstance(assignment_ref, str) or not assignment_ref.strip():
@@ -1773,6 +1826,9 @@ class HandInBox:
             "withdrawal_reason_codes": list(WITHDRAWAL_REASON_CODES),
             "accepted_content_types": list(ACCEPTED_CONTENT_TYPES),
             "max_attachment_bytes": MAX_ATTACHMENT_BYTES,
+            "content_modes": ["preview", "complete"],
+            "complete_text_content_types": list(COMPLETE_TEXT_CONTENT_TYPES),
+            "content_integrity_note": "Use compute_text_checksum on exact text, then save in complete mode. Preview/external bytes are never verified.",
             "time_zone": LOCAL_TZ_NAME,
             "term_start_date": TERM_START_DATE,
             "term_end_date": TERM_END_DATE,
@@ -1829,6 +1885,24 @@ class HandInBox:
         return candidate
 
     @tool
+    def compute_text_checksum(self, content_text: str) -> dict:
+        """Compute the exact UTF-8 byte size and SHA-256 for a complete text artifact without saving or changing it.
+
+        Args:
+            content_text: Full text to encode as UTF-8, including exact whitespace and line endings. Nothing is normalized.
+
+        Returns:
+            encoding, byte_size and sha256 for use with save_submission_draft in complete mode. No state changes.
+        """
+        if not isinstance(content_text, str):
+            return self._error("INVALID_ARGUMENT", "content_text must be a string", "content_text")
+        try:
+            byte_size, digest = _text_checksum(content_text)
+        except UnicodeEncodeError:
+            return self._error("CONTENT_ENCODING_INVALID", "content_text must encode as UTF-8", "content_text")
+        return {"encoding": "utf-8", "byte_size": byte_size, "sha256": digest}
+
+    @tool
     def save_submission_draft(
         self,
         assignment_ref: str,
@@ -1845,6 +1919,7 @@ class HandInBox:
         sha256: str,
         note_to_tutor: Optional[str] = None,
         content_text: Optional[str] = None,
+        content_mode: Literal["preview", "complete"] = "preview",
     ) -> dict:
         """Stage or correct the unsent draft for an assignment; nothing reaches the tutor and no version is consumed.
 
@@ -1854,9 +1929,11 @@ class HandInBox:
             file_name: File name as it will be handed in, e.g. maya_chen_a3_v3.xlsx.
             content_type: One of the accepted content types listed in the schema.
             byte_size: File size in bytes; greater than 0 and at most 26214400.
-            sha256: Lowercase 64-hex SHA-256 digest computed by the learner's device.
+            sha256: Required lowercase 64-hex digest. For complete content use compute_text_checksum, never invent a digest.
             note_to_tutor: Optional message carried onto the version at submission.
-            content_text: Optional short text preview stored with the draft for small files.
+            content_text: Exact full text for complete mode; otherwise an optional excerpt shorter than byte_size.
+            content_mode: complete binds the exact UTF-8 text, size and digest (CSV or notebook JSON only).
+                preview preserves external declarations but cannot verify unseen bytes or satisfy complete-artifact proof.
 
         Returns:
             has_draft plus the stored draft with its id, pinned version label, attachment and timestamps, or a
@@ -1891,6 +1968,9 @@ class HandInBox:
             return self._error("INVALID_ARGUMENT", "note_to_tutor must be a string when supplied", "note_to_tutor")
         if content_text is not None and not isinstance(content_text, str):
             return self._error("INVALID_ARGUMENT", "content_text must be a string when supplied", "content_text")
+        problem = _attachment_problem(content_type, byte_size, sha256, content_text, content_mode)
+        if problem:
+            return self._error(*problem)
         latest = self._latest_basis(assignment_ref)
         if latest is None:
             return self._error(
@@ -1929,6 +2009,7 @@ class HandInBox:
             byte_size=byte_size,
             sha256=sha256,
             content_text=content_text,
+            content_mode=content_mode,
         )
         if existing is None:
             draft = SubmissionDraft(
@@ -2137,6 +2218,7 @@ class HandInBox:
             byte_size=draft.attachment.byte_size,
             sha256=draft.attachment.sha256,
             content_text=draft.attachment.content_text,
+            content_mode=draft.attachment.content_mode,
             recorded_at=received_at,
         )
         version = SubmissionVersion(
@@ -2327,15 +2409,16 @@ class HandInBox:
 
     @tool
     def verify_submission_checksum(self, submission_version_ref: str, sha256: str) -> dict:
-        """Re-prove that the stored file evidence is the file handed in by comparing a recomputed SHA-256 digest.
+        """Hash complete stored UTF-8 bytes, or compare external declarations without claiming unseen bytes verified.
 
         Args:
             submission_version_ref: Version whose attachment digest is being checked, e.g. S-2026-0719-v2.
-            sha256: Lowercase 64-hex SHA-256 digest recomputed from the file the checker holds.
+            sha256: Required lowercase 64-hex digest to compare with both stored metadata and, when available, actual bytes.
 
         Returns:
-            matches with both digests, the attachment reference and file name, verified_at and event_ref; a
-            mismatch is a completed comparison reported with matches false, never a rewrite of the stored digest.
+            matches (null for external bytes), declaration_matches, content_verified, verification_status, stored/provided/
+            computed digests and computed_byte_size. verified_at is set only on a genuine match; checked_at and an event
+            record every comparison. Neither the stored text nor its size/digest is rewritten.
         """
         if not isinstance(submission_version_ref, str) or not submission_version_ref.strip():
             return self._error("INVALID_ARGUMENT", "submission_version_ref must be a non-empty string", "submission_version_ref")
@@ -2351,21 +2434,35 @@ class HandInBox:
             )
         if not _is_sha256(sha256):
             return self._error("CHECKSUM_FORMAT_INVALID", "sha256 must be a lowercase 64-hex digest", "sha256")
-        matches = sha256 == attachment.sha256
+        declaration_matches = sha256 == attachment.sha256
+        computed_byte_size = None
+        computed_sha256 = None
+        matches = None
+        verification_status = "EXTERNAL_UNVERIFIED"
+        if attachment.content_mode == "complete":
+            try:
+                computed_byte_size, computed_sha256 = _text_checksum(attachment.content_text)
+            except (AttributeError, UnicodeEncodeError):
+                pass  # Invalid in-memory content is a failed comparison, never verified.
+            matches = (computed_sha256 is not None and declaration_matches
+                       and computed_sha256 == attachment.sha256 and computed_byte_size == attachment.byte_size
+                       and attachment.content_type in COMPLETE_TEXT_CONTENT_TYPES)
+            verification_status = "VERIFIED" if matches else "MISMATCH"
         event_ref = self._append_event(
             version.submission_ref,
-            "CHECKSUM_VERIFIED",
+            "CHECKSUM_VERIFIED" if matches else "CHECKSUM_COMPARED",
             version.submission_version_ref,
-            (
-                f"Checksum verified for {version.submission_version_ref}"
-                if matches
-                else f"Checksum mismatch for {version.submission_version_ref}"
-            ),
+            f"Checksum comparison for {version.submission_version_ref}: {verification_status}",
             EventDetail(
                 match=matches,
                 expected_sha256=attachment.sha256,
                 provided_sha256=sha256,
                 file_name=attachment.file_name,
+                declaration_matches=declaration_matches,
+                content_verified=matches is True,
+                verification_status=verification_status,
+                computed_sha256=computed_sha256,
+                computed_byte_size=computed_byte_size,
             ),
         )
         return {
@@ -2373,9 +2470,15 @@ class HandInBox:
             "attachment_ref": attachment.attachment_ref,
             "file_name": attachment.file_name,
             "matches": matches,
+            "declaration_matches": declaration_matches,
+            "content_verified": matches is True,
+            "verification_status": verification_status,
+            "computed_sha256": computed_sha256,
+            "computed_byte_size": computed_byte_size,
             "expected_sha256": attachment.sha256,
             "provided_sha256": sha256,
-            "verified_at": self._now_iso(),
+            "verified_at": self._now_iso() if matches else None,
+            "checked_at": self._now_iso(),
             "event_ref": event_ref,
         }
 

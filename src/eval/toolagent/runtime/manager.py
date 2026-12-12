@@ -11,14 +11,15 @@ class EvaluationToolManager(ToolManager):
             return super().call_tool(client_id, tool_name, tool_args)
         if "_" not in tool_name:
             return super().call_tool(client_id, tool_name, tool_args)
-        _, tool = tool_name.split("_", 1)
+        server, tool = tool_name.split("_", 1)
         args = json.loads(tool_args) if isinstance(tool_args, str) else tool_args
         session = self._clients[client_id]
-        fn = session["tools"].get(tool)
+        bound = session.get("server")
+        fn = None if (bound is not None and server.lower() != bound.lower()) else session["tools"].get(tool)
         if fn is None:
             return super().call_tool(client_id, tool_name, tool_args)
         try:
             result = fn(**args)
-            return json.dumps(result, ensure_ascii=False) if isinstance(result, dict) else str(result)
+            return json.dumps(result, ensure_ascii=False) if isinstance(result, (dict, list)) else str(result)
         except (TypeError, ValueError) as exc:
             return f"Error calling {tool_name}: {exc}"

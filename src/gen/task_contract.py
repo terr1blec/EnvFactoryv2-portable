@@ -14,6 +14,10 @@ The user request authorizes the work; Design goal IDs organize its verification.
   Design check labels; no particular workflow is required. Separately, the host checks frozen
   answer_facts for facts the user explicitly asks to be told in the final reply. Prose alone
   cannot prove an action or state outcome.
+- Communication and persisted effects are distinct obligations. A state/tool fact alone does not
+  prove it was told to the user; never silently replace telling with a persisted artifact.
+  Use supported typed answer_facts for requested reply delivery. Required free-form meaning outside
+  that boundary remains unsupported; do not drop it merely because state checks pass.
 - Incidental reads are not deliverables. An explicit source requirement or exclusion is an
   evidence obligation: establish substantive current source facts before the requested decision,
   through any supported public route or prior current public evidence, not a preferred getter.
@@ -189,6 +193,13 @@ def _snake_id(value, label: str) -> str:
     return value
 
 
+def validate_hard_lever_mix(levers: list[dict]) -> None:
+    """Check already-validated levers, independently of initial Design's check floors."""
+    names = {item["lever"] for item in levers}
+    if len(names.intersection(WORLD_LEVERS)) < 2 or not names.intersection(REQUEST_LEVERS):
+        raise ModelOutputValidationError("Hard Design needs at least two world levers and one request lever.")
+
+
 def parse_task_spec(
     value, *, authoring: bool = False, max_preservation: int = MAX_PRESERVATION_CHECKS, max_checks: int = MAX_CHECKS,
     difficulty_tier: str = "standard",
@@ -230,9 +241,7 @@ def parse_task_spec(
         })
     hard = authoring and difficulty_tier == "hard"
     if hard:
-        names = {item["lever"] for item in levers}
-        if len(names.intersection(WORLD_LEVERS)) < 2 or not names.intersection(REQUEST_LEVERS):
-            raise ModelOutputValidationError("Hard Design needs at least two world levers and one request lever.")
+        validate_hard_lever_mix(levers)
     checks_raw = raw["checks"]
     if not isinstance(checks_raw, list) or not checks_raw or (authoring and len(checks_raw) > max_checks):
         raise ModelOutputValidationError(f"Design needs 1-{max_checks} checks." if authoring else "Design needs checks.")
@@ -249,8 +258,10 @@ def parse_task_spec(
             raise ModelOutputValidationError("Design check IDs must be unique.")
         if item["evidence_kind"] not in (AUTHORED_EVIDENCE_KINDS if authoring else EVIDENCE_KINDS):
             raise ModelOutputValidationError(
-                f"{check_id}.evidence_kind must be one of {list(AUTHORED_EVIDENCE_KINDS)}: the final reply "
-                "is not graded, so a fact the user needs must be recorded in state."
+                f"{check_id}.evidence_kind must be one of "
+                f"{list(AUTHORED_EVIDENCE_KINDS if authoring else EVIDENCE_KINDS)}: Design checks use state/tool "
+                "evidence; the host separately checks requested typed reply facts through binding.answer_facts. "
+                "Unsupported reply meaning must not be replaced with a stored-state proxy."
             )
         kind = item.get("kind") or ("constraint" if item["evidence_kind"] == "preservation" else "subgoal")
         if kind not in CHECK_KINDS:
@@ -434,6 +445,7 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
             raise ModelOutputValidationError(f"evidence.{check.id} needs a reviewed binding.")
         if "binding" in item:
             from src.gen.grade_gen.bindings import validate_binding
+            _reject_binding_plan_refs(item["binding"], f"evidence.{check.id}.binding")
             entry["binding"] = validate_binding(item["binding"], request, tools=tools)
         result[check.id] = entry
     if unquoted:
@@ -444,6 +456,20 @@ def validate_evidence(value, spec: TaskSpec, request: str, *, authoring: bool = 
             + ". Copy each span exactly, reword the request so it contains it, or give a basis instead."
         )
     return result
+
+
+def _reject_binding_plan_refs(value, label: str) -> None:
+    """Plan references are executable arguments, never literal binding comparisons."""
+    if isinstance(value, dict):
+        if "$from" in value:
+            raise ModelOutputValidationError(
+                f"{label} cannot contain $from plan references; use relationship assertions for generated identities."
+            )
+        for key, item in value.items():
+            _reject_binding_plan_refs(item, f"{label}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _reject_binding_plan_refs(item, f"{label}[{index}]")
 
 
 def check_phrase(item: dict) -> str:

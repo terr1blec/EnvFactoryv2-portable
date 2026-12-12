@@ -23,7 +23,7 @@ from src.data.task_bundle import save_status
 from src.utils.run_metadata import atomic_write, merge_run_metadata, read_run_metadata
 from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
-from src.gen.env_gen.evidence import tool_refusals
+from src.gen.env_gen.evidence import tool_refusal_report
 from src.gen.grade_gen import GradeGenConfig
 from src.gen.query_gen import QueryGen, QueryGenConfig
 from src.gen.query_gen.run import family_outcome, family_summary
@@ -256,14 +256,19 @@ def _describe_configs(record: dict, *configs) -> None:
     record["models"] = config_models(*configs)
 
 
-def _save_failure_status(folder: Path, reason: str, error: BaseException, *, stage: str = "setup") -> None:
-    """Retain the stage and reason already reported by a generator; interrupts are not failures."""
-    path = folder / "status.json"
-    status = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    if status.get("outcome") not in {"failed", "blocked", "partial", "interrupted"}:
-        outcome = "interrupted" if isinstance(error, _INTERRUPTS) else "failed"
-        save_status(folder, stage=status.get("stage", stage), outcome=outcome,
-                    reason_code=reason, error=f"{type(error).__name__}: {error}")
+def _save_failure_status(folder: Path, reason: str, error: BaseException, *, stage: str = "setup") -> dict:
+    """Retain business failure detail, but never mistake interrupted cleanup for failure."""
+    try:
+        path = folder / "status.json"
+        status = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        interrupted = isinstance(error, _INTERRUPTS)
+        if interrupted or status.get("outcome") not in {"failed", "blocked", "partial", "interrupted"}:
+            save_status(folder, stage=status.get("stage", stage), outcome="interrupted" if interrupted else "failed",
+                        reason_code=reason, error=f"{type(error).__name__}: {error}")
+        return status
+    except Exception:
+        logger.exception("Could not save failure status in %s; preserving the primary exception", folder)
+        return {}
 
 
 def _shutdown(gen) -> None:
@@ -396,6 +401,12 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
             _save_failure_status(folder, "batch_initialization_or_plan_failed", exc)
             logger.exception("Batch %d generation failed", index)
         finally:
+            summary = getattr(gen, "last_batch_summary", None) or {}
+            for key in ("lifecycles_completed", "valid_tasks", "qualified_graders"):
+                if key not in record and key in summary:
+                    record[key] = summary[key]
+            if "contrastive_family" not in record and "contrastive_family" in summary:
+                record["contrastive_family"] = summary["contrastive_family"]
             _shutdown(gen)
         record["outcome"] = ("failed" if generation_error else "partial"
                              if record["generation_outcome"] in {"blocked", "incomplete", "timeout"} else "completed")
@@ -407,21 +418,25 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> E
     if not evo_config.evolve:
         refusals, scan = {}, {"tool_refusals_status": "scanned"}
         try:
-            for path, summary in tool_refusals(folder).items():
-                # Error messages and even error codes may echo credentials or tool arguments.
-                rows = [f"{name} -> {'exception' if code == 'exception' else 'refusal'} x{count}"
-                        for name, code, count in re.findall(
-                            r"^([A-Za-z_][A-Za-z0-9_.-]{0,119}) -> (.*?) x([0-9]{1,12}):", summary, re.M)]
+            packet = tool_refusal_report(folder)
+            unavailable = {path for path, rows in packet.items() if rows is None}
+            if unavailable: # Check all paths before a report-budget break can hide a later gap.
+                scan = {"tool_refusals_status": "failed", "tool_refusals_error": "Refusal scan failed."}
+            for path, rows in packet.items():
+                # The producer owns redaction and counts; display strings are not report records.
                 if not rows:
                     continue
                 candidate = {**refusals, path: "\n".join(rows[:12])}
-                if len(json.dumps(candidate, ensure_ascii=False)) > 16000:
+                over_budget = len(json.dumps(candidate, ensure_ascii=False)) > 16000
+                if (len(rows) > 12 or over_budget) and scan["tool_refusals_status"] != "failed":
                     scan["tool_refusals_status"] = "truncated"
+                if over_budget:
                     break
                 refusals = candidate
         except Exception:
             scan = {"tool_refusals_status": "failed", "tool_refusals_error": "Refusal scan failed."}
         merge_run_metadata(folder, tool_refusals=refusals, **scan,
+                           remove=("tool_refusals_error",) if "tool_refusals_error" not in scan else (),
                            evolution={"outcome": "disabled", "changed_environments": []})
         return None
     try:
@@ -577,8 +592,10 @@ async def run_scengen(args) -> None:
     create_new = [selection_rng.random() < probability for _ in range(batches)]
     # Set by an interrupt or an unreachable provider: running batches finish, no new one starts
     halted, provider_down = asyncio.Event(), asyncio.Event()
+    no_yield = 0
 
     async def generate_and_evolve(index: int) -> Exception | None:
+        nonlocal no_yield
         LOG_BATCH.set(f"b{index:04d}")
         async with slots:
             if not halted.is_set() and not await _provider_ready(args.health_url):
@@ -595,16 +612,30 @@ async def run_scengen(args) -> None:
             except _INTERRUPTS:
                 halted.set()
                 raise
+        if isinstance(generation_error, NoYield):
+            no_yield += 1
         if folder is None:
             return generation_error
-        # Lifecycles on other envs evolve meanwhile; one env's critiques and edits stay one at a time
-        async with contextlib.AsyncExitStack() as held:
-            shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
-            for env in sorted(path.stem for path in (folder / "envs").glob("*.py") if path.stem in shared):
-                await held.enter_async_context(env_locks.setdefault(env, asyncio.Lock()))
-            evolution_error = await _evolve(index, folder, evo_config, args)
-        # An evolution failure is a run failure even behind a batch without a valid task
-        return evolution_error or generation_error
+        try:
+            if not evo_config.evolve:
+                await _evolve(index, folder, evo_config, args)
+                return generation_error
+            # Lifecycles on other envs evolve meanwhile; one env's critiques and edits stay one at a time
+            async with contextlib.AsyncExitStack() as held:
+                shared = set(json.loads(Path(evo_config.environment_config_path).read_text(encoding="utf-8")))
+                for env in sorted(path.stem for path in (folder / "envs").glob("*.py") if path.stem in shared):
+                    await held.enter_async_context(env_locks.setdefault(env, asyncio.Lock()))
+                evolution_error = await _evolve(index, folder, evo_config, args)
+            # An evolution failure is a run failure even behind a batch without a valid task
+            return evolution_error or generation_error
+        except _INTERRUPTS as exc:
+            halted.set()
+            try:
+                merge_run_metadata(folder, evolution={**(read_run_metadata(folder).get("evolution") or {}),
+                    "outcome": "interrupted", "reason": str(exc)[:500], "error_type": type(exc).__name__})
+            except Exception:
+                logger.exception("Could not record interrupted environment evolution in %s", folder)
+            raise
 
     results = await asyncio.gather(*(generate_and_evolve(index) for index in range(batches)), return_exceptions=True)
     # Interrupts let the other batches record their own outcome, then stop the run.
@@ -614,7 +645,7 @@ async def run_scengen(args) -> None:
     for index, error in failures:
         logger.warning("Batch %d: %s: %s", index, type(error).__name__, error)
     hard = [(index, error) for index, error in failures if not isinstance(error, NoYield)]
-    logger.info("Run ended | %d batches | %d without a valid task | %d failed", batches, len(failures) - len(hard), len(hard))
+    logger.info("Run ended | %d batches | %d without a valid task | %d failed", batches, no_yield, len(hard))
     if provider_down.is_set():
         raise RuntimeError("Provider unreachable: stopped starting batches.")
     # A batch without a valid task is a yield outcome; a run where none yields is a failure
@@ -690,7 +721,7 @@ async def run_querygen(args) -> None:
             resume_in_place = (not family_enabled and (whole_folder / "lifecycle.json").is_file()
                                and (path.is_dir() or path.name == "lifecycle.json"))
             folder = whole_folder if resume_in_place else _new_batch_folder(index, args.save_folder)
-            gen = None
+            gen = seed_gen = None
             with recorded("querygen", record_path=folder / "run.json", checkpoint=str(path),
                           batch_id=folder.name) as record:
                 try:
@@ -709,13 +740,41 @@ async def run_querygen(args) -> None:
                     grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
                         log_folder=folder / "logs" / "GradeGen",
                         audit_mode=str(getattr(args, "p1_audit_mode", "always") or "always"))
-                    _describe_configs(record, query_config, grade_config)
-                    gen = QueryGen(query_config, grade_config, batch_folder=folder)
+                    needs_seed = not family_enabled and any(
+                        set(phase["envs"]) - set(scenario["state"])
+                        for scenario in checkpoint.get("scenarios", [])
+                        for phase in scenario.get("phases", [])[1:]
+                    )
+                    if needs_seed:
+                        seed_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
+                            ecosystem_name=None, environment_config_path=checkpoint["environment_config_path"],
+                            difficulty_tier=difficulty_tier, log_folder=folder / "logs" / "ScenGen")
+                        seed_gen = ScenGen(seed_config, query_gen_config=query_config,
+                                           grade_gen_config=grade_config, batch_folder=folder)
+                        gen = seed_gen.query_gen
+                        gen.batch_folder = folder
+                        _describe_configs(record, seed_config, query_config, grade_config)
+                    else:
+                        gen = QueryGen(query_config, grade_config, batch_folder=folder)
+                        _describe_configs(record, query_config, grade_config)
                     batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(args)
                     record["timeouts"] = {"batch_timeout": batch_timeout, "batch_soft_timeout": batch_soft_timeout}
                     try:
                         async with _batch_deadlines(batch_timeout, batch_soft_timeout) as limit:
-                            await _resume_generation(gen, path, folder, record, family_enabled=family_enabled)
+                            try:
+                                await _resume_generation(gen, path, folder, record, family_enabled=family_enabled)
+                            finally:
+                                if seed_gen is not None:
+                                    primary_error = sys.exc_info()[1]
+                                    try:
+                                        try:
+                                            await seed_gen.dump_pending_logs()
+                                        finally:
+                                            seed_gen.context_manager.close_session(checkpoint["id"])
+                                    except BaseException:
+                                        if primary_error is None:
+                                            raise
+                                        logger.exception("Resumed Seed cleanup failed; preserving the pipeline error.")
                     except TimeoutError:
                         if not limit.expired():
                             raise
@@ -731,7 +790,7 @@ async def run_querygen(args) -> None:
                     _save_failure_status(folder, "resume_failed", exc, stage="query")
                     logger.exception("Resume %d failed", index)
                 finally:
-                    _shutdown(gen)
+                    _shutdown(seed_gen or gen)
 
     await asyncio.gather(*(run_one(i, path) for i, path in enumerate(args.resume)))
     if failures:

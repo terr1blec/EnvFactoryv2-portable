@@ -1,0 +1,2267 @@
+{
+  "name": "PayRun",
+  "description": "Settlement queue for the Riverton, Oregon accounts office: the payment clerk records the accounts supervisor's approval for a vendor bill, schedules the approved amount onto a Monday or Thursday payment run against the vendor's bank details on file, releases it to issue a payment reference and remittance, and holds items whose approval was reopened, superseded or withdrawn.",
+  "domain": "finance",
+  "entities": [
+    {
+      "name": "ApprovedPayable",
+      "role": "PayRun's recorded copy of one standing approval issued in ApprovalDesk; it is the only authority for the amount, currency, due date, vendor and reconciliation version that may be settled for a vendor bill number and period.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_approval from the facts the clerk read in ApprovalDesk with standing `standing`; record_approval_standing records `reopened`, `superseded` or `withdrawn`, and record_approval with replaces_approval_id marks the replaced record `superseded` and links it from SettlementItem.superseded_approval_id. Corrected only by correct_settlement, which never changes approval_id or reconciliation_version. Read back nested under get_settlement_item and as row fields in list_settlement_items; every change appends a PaymentEvent.",
+      "fields": [
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Cross-member handle issued in ApprovalDesk (e.g. `APR-0007`); supplied to record_approval, unique across all recorded approvals, and never generated or altered here."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Vendor bill number (e.g. `NW-4471`), the business key operators use across members; with period it forms the queue key and can be repaired by correct_settlement before release."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Accounting period as a calendar month `YYYY-MM` (e.g. `2026-07`); part of the queue key and corrected only before release."
+        },
+        {
+          "name": "reconciliation_version",
+          "type": "string",
+          "description": "The one reconciliation version this approval covers (e.g. `v3`); a different version needs a new approval, and this field is never edited by correction."
+        },
+        {
+          "name": "approved_amount",
+          "type": "number",
+          "description": "Amount payable in USD with 2 decimals, transcribed from the approval; the only amount this desk may settle, never the original bill total."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "`USD` only; record_approval refuses any other value."
+        },
+        {
+          "name": "due_date",
+          "type": "string",
+          "description": "Pacific calendar due date from the approval (supplier terms Net 30, `YYYY-MM-DD`); drives the computed past_due flag against the scheduled run date."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Approved payee name (e.g. `Northwind Supplies`); matched case-insensitively to PayeeBankDetail.vendor_name at schedule and release, and repairable by correct_settlement."
+        },
+        {
+          "name": "applied_credit_reference",
+          "type": "string",
+          "description": "Credit note reference the approval cites (e.g. `CN-118`), or null; copied into the remittance note at release."
+        },
+        {
+          "name": "credit_journal_reference",
+          "type": "string",
+          "description": "Ledger journal reference for the applied credit, or null; copied into the remittance note at release."
+        },
+        {
+          "name": "source_read_at",
+          "type": "string",
+          "description": "Pacific timestamp, supplied on record_approval, when the clerk read the approval in ApprovalDesk; refused if later than the current clock."
+        },
+        {
+          "name": "standing",
+          "type": "string",
+          "description": "`standing`, `reopened`, `superseded` or `withdrawn`, recorded from ApprovalDesk and never inferred from the clock; only `standing` permits scheduling or release."
+        },
+        {
+          "name": "standing_evidence_reference",
+          "type": "string",
+          "description": "Reference to the ApprovalDesk notice that changed the standing (e.g. `AD-RN-0042`), or null while standing."
+        },
+        {
+          "name": "standing_note",
+          "type": "string",
+          "description": "Note recorded with the standing change (e.g. `Credit CN-124 posted; reconciliation reopened`), or null."
+        },
+        {
+          "name": "standing_recorded_at",
+          "type": "string",
+          "description": "Pacific timestamp when the non-standing status was recorded locally, or null; shows how long the blocker has been known."
+        }
+      ]
+    },
+    {
+      "name": "SettlementItem",
+      "role": "The queue unit the payment clerk works: exactly one unreleased item per vendor_bill_number + period, carrying the current approval, its schedule, any active hold, and the payment reference once released.",
+      "visibility": "direct",
+      "lifecycle": "Created by record_approval in status `awaiting_schedule`; schedule_settlement moves it to `scheduled`; hold_settlement or a non-standing approval recorded by record_approval_standing moves it to `held`; release_settlement or release_payment_run makes it `released` (terminal, retained with its remittance); cancel_settlement makes it `cancelled` (terminal). reschedule_settlement and correct_settlement update unreleased items only. Every mutation increments sync_token and appends a PaymentEvent; past_due is computed on read from scheduled_run_date and the carried due_date and is never stored.",
+      "fields": [
+        {
+          "name": "settlement_reference",
+          "type": "string",
+          "description": "Local opaque queue handle assigned at creation (`STL-0001`, incrementing); never presented as a shared key, and retained after release or cancellation."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Business key shared with other members; corrected only before release and only when no other unreleased item holds the same key."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Calendar-month period `YYYY-MM` that, with vendor_bill_number, keys the item."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "The ApprovedPayable currently carried; changes only when record_approval records a replacement approval for this key."
+        },
+        {
+          "name": "superseded_approval_id",
+          "type": "string",
+          "description": "The approval_id this queue unit carried before a replacement, or null; keeps the trail of what was superseded."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`awaiting_schedule`, `scheduled`, `held`, `released` or `cancelled`; each is entered by a named tool and released/cancelled are terminal."
+        },
+        {
+          "name": "scheduled_run_date",
+          "type": "string",
+          "description": "Pacific run date (`YYYY-MM-DD`, Monday or Thursday) the item is placed on, or null; cleared when a replacement approval supersedes the carried one."
+        },
+        {
+          "name": "hold_reason_code",
+          "type": "string",
+          "description": "Active hold code from the catalog (`approval_superseded`, `reconciliation_reopened`, `bank_details_missing`, `vendor_payment_hold`, `amount_discrepancy`, `duplicate_suspected`), or null."
+        },
+        {
+          "name": "hold_note",
+          "type": "string",
+          "description": "Operator note or generated explanation for the active hold, or null; retained in the event trail after the hold is released."
+        },
+        {
+          "name": "held_at",
+          "type": "string",
+          "description": "Pacific timestamp the active hold was applied, or null."
+        },
+        {
+          "name": "held_from_status",
+          "type": "string",
+          "description": "Internal: the status to restore when release_settlement_hold clears the hold (`awaiting_schedule` or `scheduled`)."
+        },
+        {
+          "name": "cancelled_at",
+          "type": "string",
+          "description": "Pacific timestamp of cancellation, or null."
+        },
+        {
+          "name": "cancel_reason_code",
+          "type": "string",
+          "description": "Cancellation code from the catalog (`scheduled_in_error`, `wrong_vendor_bill_number`, `wrong_period`, `approval_withdrawn`, `duplicate_settlement`), or null."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "DocNumber of the issued SettledPayment once released, or null; the handle the ledger accountant uses for allocation."
+        },
+        {
+          "name": "sync_token",
+          "type": "string",
+          "description": "Optimistic-concurrency token as a numeric string starting at `0`, incremented on every update; required by correct_settlement and returned by every read."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Pacific timestamp the item was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "Pacific timestamp of the last mutation."
+        }
+      ]
+    },
+    {
+      "name": "SettledPayment",
+      "role": "The QuickBooks BillPayment-shaped record issued at release, and the exact facts the ledger accountant allocates against the vendor bill: payment reference, run date, bank account, total, linked bill line, approval and remittance note.",
+      "visibility": "direct",
+      "lifecycle": "Created only by release_settlement or release_payment_run, with TxnDate equal to the item's run date and DocNumber assigned from a per-office sequence (seeded history 1040 and 1041 from the June and July runs for two other suppliers). Immutable afterwards: reversal is out of scope because LedgerBooks voids its own allocation. Read nested as `payment` under get_settlement_item and via payment_reference lookup; retained across periods.",
+      "fields": [
+        {
+          "name": "payment_id",
+          "type": "string",
+          "description": "Internal QuickBooks-style `Id` for the issued payment (e.g. `147`); local to PayRun and never used as the shared handle."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "DocNumber of the payment and the check number for `PayType: \"Check\"` (e.g. `1042`); the value the ledger accountant allocates."
+        },
+        {
+          "name": "txn_date",
+          "type": "string",
+          "description": "Pacific run date the payment settles on (`YYYY-MM-DD`), equal to the item's scheduled_run_date at release."
+        },
+        {
+          "name": "pay_type",
+          "type": "string",
+          "description": "Always `Check` for this office, which disburses ACH, wire and paper payments as check-type payments."
+        },
+        {
+          "name": "bank_account_reference",
+          "type": "string",
+          "description": "Office disbursement account reference from the catalog (`1010` or `1020`), chosen at release by the clerk."
+        },
+        {
+          "name": "bank_account_name",
+          "type": "string",
+          "description": "Name of the office disbursement account, e.g. `Operating Checking`."
+        },
+        {
+          "name": "bank_account_last4",
+          "type": "string",
+          "description": "Last four digits of the office disbursement account, e.g. `4417`."
+        },
+        {
+          "name": "total_amount",
+          "type": "number",
+          "description": "USD total with 2 decimals, equal to the carried approved_amount and to the single linked line amount."
+        },
+        {
+          "name": "currency",
+          "type": "string",
+          "description": "`USD`; copied from the approval."
+        },
+        {
+          "name": "payee_reference",
+          "type": "string",
+          "description": "Vendor reference from the matched PayeeBankDetail (e.g. `56`), emitted as `VendorRef.value`."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Payee name from the carried approval, emitted as `VendorRef.name`."
+        },
+        {
+          "name": "line_amount",
+          "type": "number",
+          "description": "Amount of the single payment line, equal to total_amount; the desk never mixes linked and unlinked lines."
+        },
+        {
+          "name": "linked_txn_id",
+          "type": "string",
+          "description": "The vendor bill number as the desk's reference, emitted as `Line[].LinkedTxn[].TxnId`; PayRun holds no ledger bill id."
+        },
+        {
+          "name": "linked_txn_type",
+          "type": "string",
+          "description": "Always `Bill`."
+        },
+        {
+          "name": "approval_id",
+          "type": "string",
+          "description": "Approval this payment settles; a second release for the same approval_id is refused."
+        },
+        {
+          "name": "reconciliation_version",
+          "type": "string",
+          "description": "Reconciliation version the approval covered at release; a later version does not retroactively change this payment."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Business key of the settled case."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Period of the settled case, e.g. `2026-07`."
+        },
+        {
+          "name": "remittance_note",
+          "type": "string",
+          "description": "Remittance wording naming bill number, period, reconciliation version, approval ID and any applied credit reference, emitted as `PrivateNote`."
+        },
+        {
+          "name": "check_print_status",
+          "type": "string",
+          "description": "`NotSet`, `NeedToPrint` or `PrintComplete`; set to `NeedToPrint` at release for a check-type payment."
+        },
+        {
+          "name": "sync_token",
+          "type": "string",
+          "description": "`0` for a freshly issued payment; the record is immutable so it never advances."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "Pacific issue time, emitted as `MetaData.CreateTime`."
+        },
+        {
+          "name": "last_updated_at",
+          "type": "string",
+          "description": "Pacific last-change time, emitted as `MetaData.LastUpdatedTime`; equal to created_at because issued payments are immutable."
+        },
+        {
+          "name": "settlement_reference",
+          "type": "string",
+          "description": "The queue item this payment was issued for."
+        }
+      ]
+    },
+    {
+      "name": "PaymentRun",
+      "role": "One scheduled disbursement day (Monday or Thursday, Pacific): the queue the clerk releases as a batch, with its status, cut-off and derived item list, count and USD total.",
+      "visibility": "direct",
+      "lifecycle": "Created implicitly by schedule_settlement or reschedule_settlement when an item is first placed on a valid run date, in status `open`. release_payment_run processes the eligible items and marks it `closed`; release is refused once the clock passes the 15:00 PDT cut-off on the run date. Seeded history: closed runs on 2026-06-18 and 2026-07-16 carrying payments 1040 and 1041 for Cascade Paper Co. and Harbor Freight Lines. Read by list_payment_runs and get_payment_run with derived counts, totals and per-item statuses.",
+      "fields": [
+        {
+          "name": "run_date",
+          "type": "string",
+          "description": "Pacific calendar date of the run (`YYYY-MM-DD`), always a Monday or Thursday; the run's identity."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`open` while items may still be scheduled, released or cancelled onto it, or `closed` once release_payment_run has processed it."
+        },
+        {
+          "name": "cut_off_local",
+          "type": "string",
+          "description": "`15:00` America/Los_Angeles, the local time on the run date after which release for that date is refused; a simulator choice."
+        },
+        {
+          "name": "released_at",
+          "type": "string",
+          "description": "Pacific timestamp the run was released and closed, or null for an open run."
+        }
+      ]
+    },
+    {
+      "name": "PayeeBankDetail",
+      "role": "The vendor remit-to record on file that must exist and be active before any settlement can be scheduled or released; the inspectable precondition behind \"pay to the vendor's bank details on file\".",
+      "visibility": "direct",
+      "lifecycle": "Created and amended by save_payee_bank_detail (a vendor_name may be set `on_hold`); read by list_payee_bank_details and get_payee_bank_detail and matched case-insensitively by vendor_name at schedule and release. Opening records cover Northwind Supplies (active ACH), Cascade Paper Co. and Harbor Freight Lines (active, used by June and July run history). A missing or on_hold record blocks scheduling and release and applies the `bank_details_missing` hold.",
+      "fields": [
+        {
+          "name": "payee_reference",
+          "type": "string",
+          "description": "Local vendor reference assigned on creation (e.g. `56`), emitted as the payment's `VendorRef.value`; the ledger accountant maps it to its own vendor id."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor name as it appears on the approval (e.g. `Northwind Supplies`); the match key, compared case-insensitively and trimmed."
+        },
+        {
+          "name": "supplier_account_number",
+          "type": "string",
+          "description": "Supplier account number the vendor quoted, e.g. `NW-ACC-20415`."
+        },
+        {
+          "name": "payment_method",
+          "type": "string",
+          "description": "`ACH`, `Check` or `Wire` — a local adaptation, since QuickBooks exposes no bank fields on a vendor."
+        },
+        {
+          "name": "bank_name",
+          "type": "string",
+          "description": "Bank holding the payee account, e.g. `First Cascadia Bank`."
+        },
+        {
+          "name": "account_last4",
+          "type": "string",
+          "description": "Last four digits of the payee account, e.g. `7781`."
+        },
+        {
+          "name": "routing_last4",
+          "type": "string",
+          "description": "Last four digits of the payee routing number, e.g. `0921`."
+        },
+        {
+          "name": "remittance_email",
+          "type": "string",
+          "description": "Address the remittance note is sent to, e.g. `ap@northwindsupplies.example`."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "`active` or `on_hold`; `on_hold` blocks scheduling and release until an amended record is saved as active."
+        },
+        {
+          "name": "verified_at",
+          "type": "string",
+          "description": "Pacific timestamp the details were last verified or amended."
+        }
+      ]
+    },
+    {
+      "name": "PaymentEvent",
+      "role": "Append-only audit trail for every queue and payment action, so a superseded approval, a hold, a correction, a cancellation and an issued remittance stay inspectable beside the payment they affected.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating queue tool with the action's type, actor, reason, changed fields before/after and note; never updated or deleted. Read by list_payment_events filtered by vendor bill number, period, settlement_reference or payment_reference.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic local id, e.g. `EVT-000012`."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "`approval_recorded`, `standing_recorded`, `scheduled`, `rescheduled`, `corrected`, `held`, `hold_released`, `released`, `run_released` or `cancelled`."
+        },
+        {
+          "name": "settlement_reference",
+          "type": "string",
+          "description": "Queue item the event concerns, or null for run-level events."
+        },
+        {
+          "name": "payment_reference",
+          "type": "string",
+          "description": "Issued payment the event concerns, or null."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Business key the event concerns."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Period the event concerns."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "UTC timestamp of the event."
+        },
+        {
+          "name": "occurred_at_local",
+          "type": "string",
+          "description": "The same instant rendered in America/Los_Angeles (PDT, UTC-7)."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "Always `payment_clerk`, the single signed-in operator."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "The hold, cancel or standing reason code the event carries, else null."
+        },
+        {
+          "name": "changed_fields",
+          "type": "object",
+          "description": "Object mapping each changed field name to `{\"before\": ..., \"after\": ...}`; empty for run-level events."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Operator or generated note explaining the action, or null."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_settlement",
+      "goal": "Terminates an unreleased item — scheduled in error, wrong key, approval withdrawn or a duplicate — retaining its history so a later approval for the same bill opens a fresh item; money already released is reversed in the ledger, not here.",
+      "behavior": "Preconditions: the item exists and is `awaiting_schedule`, `scheduled` or `held`; a `released` item is refused with code 6000 because the ledger accountant voids the allocation in LedgerBooks, and an already `cancelled` item is refused with code 6000. reason_code must be one of `scheduled_in_error`, `wrong_vendor_bill_number`, `wrong_period`, `approval_withdrawn`, `duplicate_settlement`. Sets status `cancelled`, cancelled_at, cancel_reason_code, clears scheduled_run_date, increments sync_token and appends a `cancelled` PaymentEvent. The vendor bill number and period are freed: a later record_approval for the same key opens a new item rather than being refused. Returns the cancelled item with its retained payment reference null.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the unreleased item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `scheduled_in_error`, `wrong_vendor_bill_number`, `wrong_period`, `approval_withdrawn`, `duplicate_settlement`.",
+          "enum": [
+            "scheduled_in_error",
+            "wrong_vendor_bill_number",
+            "wrong_period",
+            "approval_withdrawn",
+            "duplicate_settlement"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Free-text explanation stored on the event trail.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "cancelled",
+            "cancelled_at": "2026-07-20T09:02:55-07:00",
+            "cancel_reason_code": "scheduled_in_error",
+            "scheduled_run_date": null,
+            "payment_reference": null,
+            "sync_token": "3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Settlement STL-0007 is released (payment 1042); a released payment is reversed by the ledger accountant, not cancelled here.",
+                  "code": "6000",
+                  "element": "settlement_reference"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_settlement",
+      "goal": "Repairs a mis-keyed vendor bill number or period, a mis-transcribed approved amount, due date, payee name or credit reference on an unreleased item before any money moves, guarded by the current sync token so a concurrent change is never overwritten.",
+      "behavior": "Preconditions: the item exists, is not `released` or `cancelled` (post-release repair is refused with code 6000 pointing to the ledger's own void), the supplied sync_token equals the item's current token (otherwise refused with code 5010 and nothing changes), and at least one field to change is supplied. Updates only the fields supplied: vendor_bill_number and period together form the key and are refused with code 6240 if another unreleased item already holds the target key; approved_amount must be > 0 with at most 2 decimals; due_date and vendor_name replace the carried approval values. approval_id, reconciliation_version, currency and source_read_at are not correctable — a different approval or version needs record_approval. Increments sync_token, appends a `corrected` PaymentEvent holding before/after for every changed field, and returns the updated item. Scheduling is not lost: a scheduled item stays on its run date with the corrected amount, and past_due is recomputed from the corrected due_date.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the unreleased item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The item's current token from a read, e.g. `2`.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected vendor bill number; supply together with `period`.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected calendar-month period `YYYY-MM`; supply with `vendor_bill_number`.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected USD amount, 2 decimals, greater than zero.",
+          "nullable": true,
+          "name": "approved_amount",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected Pacific due date `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "due_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected payee name, re-matched to bank details at release.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected credit note reference on the remittance.",
+          "nullable": true,
+          "name": "applied_credit_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected ledger journal reference for the credit.",
+          "nullable": true,
+          "name": "credit_journal_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "scheduled",
+            "scheduled_run_date": "2026-07-23",
+            "past_due": false,
+            "sync_token": "3",
+            "approval": {
+              "approval_id": "APR-0007",
+              "reconciliation_version": "v3",
+              "approved_amount": 1832.55,
+              "currency": "USD",
+              "due_date": "2026-08-19",
+              "vendor_name": "Northwind Supplies",
+              "standing": "standing"
+            },
+            "changed_fields": {
+              "approved_amount": {
+                "before": 1840.55,
+                "after": 1832.55
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Stale Object Error",
+                  "Detail": "Stale Object Error : Settlement STL-0007 was changed by another operation; re-read the item and retry with its current sync_token.",
+                  "code": "5010",
+                  "element": "sync_token"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_payment_run",
+      "goal": "Shows one run date in full — every item queued on it with its amount, hold and status, the USD total, and the payments already issued — so the clerk can confirm exactly what release_payment_run will attempt and what it already did.",
+      "behavior": "Pure read by run_date. Returns the run header with status, cut-off, released_at and derived totals, plus a `settlement_items` array of every item whose scheduled_run_date equals the date or whose issued payment has TxnDate equal to the date, each row carrying settlement_reference, vendor bill number, period, status, approval_id, approved_amount, currency, hold_reason_code, payment_reference and computed past_due. An unknown run_date returns the shared refusal with code 610. Reads never create a run.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pacific run date `YYYY-MM-DD`, e.g. `2026-07-20`.",
+          "name": "run_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run": {
+              "run_date": "2026-07-20",
+              "status": "open",
+              "cut_off_local": "15:00",
+              "released_at": null,
+              "scheduled_count": 1,
+              "scheduled_total_amount": 1840.55,
+              "held_count": 0,
+              "released_count": 0,
+              "released_total_amount": 0
+            },
+            "settlement_items": [
+              {
+                "settlement_reference": "STL-0007",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "status": "scheduled",
+                "approval_id": "APR-0007",
+                "approved_amount": 1840.55,
+                "currency": "USD",
+                "hold_reason_code": null,
+                "payment_reference": null,
+                "past_due": false
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Object Not Found",
+                  "Detail": "No payment run exists for 2026-07-22.",
+                  "code": "610",
+                  "element": "run_date"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Supplies the closed vocabularies the clerk must form inputs from (statuses, hold and cancel reason codes, pay types, bank accounts on file, run weekdays and cut-off) plus the Pacific rendering of the current instant, so the clerk can confirm today is a Monday/Thursday run day and pick the next valid run date.",
+      "behavior": "Pure read. Returns the office profile, the current instant rendered in both UTC and America/Los_Angeles with its local date, weekday and time, whether today is a run day and whether the cut-off has passed, the next four Monday/Thursday run dates on or after today, the next DocNumber that release_settlement will assign, and every closed vocabulary used by record_approval, record_approval_standing, hold_settlement, release_settlement_hold, cancel_settlement, save_payee_bank_detail and release_settlement. Computes everything from the clock; stores nothing.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "office": {
+              "name": "Riverton Accounts Office",
+              "time_zone": "America/Los_Angeles",
+              "utc_offset": "-07:00",
+              "currency": "USD",
+              "fiscal_month_end": "2026-07-31"
+            },
+            "now": {
+              "utc": "2026-07-20T14:00:00+00:00",
+              "local": "2026-07-20T07:00:00-07:00",
+              "local_date": "2026-07-20",
+              "local_weekday": "Monday",
+              "local_time": "07:00"
+            },
+            "is_run_day": true,
+            "cut_off_passed_today": false,
+            "cut_off_local": "15:00",
+            "run_weekdays": [
+              "Monday",
+              "Thursday"
+            ],
+            "upcoming_run_dates": [
+              "2026-07-20",
+              "2026-07-23",
+              "2026-07-27",
+              "2026-07-30"
+            ],
+            "next_payment_reference": "1042",
+            "settlement_statuses": [
+              "awaiting_schedule",
+              "scheduled",
+              "held",
+              "released",
+              "cancelled"
+            ],
+            "approval_standings": [
+              "standing",
+              "reopened",
+              "superseded",
+              "withdrawn"
+            ],
+            "hold_reason_codes": [
+              "approval_superseded",
+              "reconciliation_reopened",
+              "bank_details_missing",
+              "vendor_payment_hold",
+              "amount_discrepancy",
+              "duplicate_suspected"
+            ],
+            "cancel_reason_codes": [
+              "scheduled_in_error",
+              "wrong_vendor_bill_number",
+              "wrong_period",
+              "approval_withdrawn",
+              "duplicate_settlement"
+            ],
+            "pay_types": [
+              "Check",
+              "CreditCard"
+            ],
+            "check_print_statuses": [
+              "NotSet",
+              "NeedToPrint",
+              "PrintComplete"
+            ],
+            "payment_methods": [
+              "ACH",
+              "Check",
+              "Wire"
+            ],
+            "run_statuses": [
+              "open",
+              "closed"
+            ],
+            "payee_statuses": [
+              "active",
+              "on_hold"
+            ],
+            "bank_accounts": [
+              {
+                "reference": "1010",
+                "name": "Operating Checking",
+                "last4": "4417"
+              },
+              {
+                "reference": "1020",
+                "name": "AP Disbursement",
+                "last4": "8890"
+              }
+            ],
+            "periods_on_file": [
+              "2026-06",
+              "2026-07"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_settlement_item",
+      "goal": "The item readback the clerk and the downstream ledger accountant use: locate one queue item by settlement reference, by vendor bill number + period, or by payment reference, and read the carried approval facts, schedule, active hold, sync token and — once released — the BillPayment-shaped settlement and its remittance note.",
+      "behavior": "Pure read. Exactly one locator form must be supplied: settlement_reference, or vendor_bill_number together with period, or payment_reference. Returns the full item with its nested approval copy and, when released, the issued payment in QuickBooks BillPayment shape (Id, SyncToken, DocNumber, TxnDate, PayType, CheckPayment, VendorRef, APAccountRef, TotalAmt, CurrencyRef, PrivateNote as the remittance note, single Line linking the vendor bill number as TxnId, MetaData, plus the local PayRunRef extension) so the ledger accountant can allocate. past_due is computed from scheduled_run_date and the carried due_date. A locator that matches no item returns the shared refusal with code 610; supplying zero or several locator forms, or a bill number + period pair that matches a released and a newer unreleased item, returns code 6000 naming the ambiguous key.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Local queue handle such as `STL-0007`.",
+          "nullable": true,
+          "name": "settlement_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vendor bill number such as `NW-4471`; needs `period`.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar-month period `YYYY-MM`; needs `vendor_bill_number`.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued payment DocNumber such as `1042`.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "released",
+            "scheduled_run_date": "2026-07-23",
+            "past_due": false,
+            "sync_token": "4",
+            "created_at": "2026-07-20T07:10:02-07:00",
+            "updated_at": "2026-07-23T07:05:44-07:00",
+            "hold": {
+              "reason_code": null,
+              "note": null,
+              "held_at": null
+            },
+            "cancellation": {
+              "cancelled_at": null,
+              "reason_code": null
+            },
+            "superseded_approval_id": null,
+            "payment_reference": "1042",
+            "approval": {
+              "approval_id": "APR-0007",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "reconciliation_version": "v3",
+              "approved_amount": 1840.55,
+              "currency": "USD",
+              "due_date": "2026-08-19",
+              "vendor_name": "Northwind Supplies",
+              "applied_credit_reference": "CN-118",
+              "credit_journal_reference": "JE-2211",
+              "source_read_at": "2026-07-20T07:04:11-07:00",
+              "standing": "standing",
+              "standing_evidence_reference": null,
+              "standing_note": null,
+              "standing_recorded_at": null
+            },
+            "payment": {
+              "Id": "147",
+              "SyncToken": "0",
+              "DocNumber": "1042",
+              "TxnDate": "2026-07-23",
+              "PayType": "Check",
+              "CheckPayment": {
+                "BankAccountRef": {
+                  "value": "1010",
+                  "name": "Operating Checking"
+                },
+                "PrintStatus": "NeedToPrint"
+              },
+              "VendorRef": {
+                "value": "56",
+                "name": "Northwind Supplies"
+              },
+              "APAccountRef": {
+                "value": "33",
+                "name": "Accounts Payable (A/P)"
+              },
+              "TotalAmt": 1840.55,
+              "CurrencyRef": {
+                "value": "USD",
+                "name": "United States Dollar"
+              },
+              "PrivateNote": "Remittance: bill NW-4471 period 2026-07 reconciliation v3 approval APR-0007; credit CN-118 applied (journal JE-2211).",
+              "Line": [
+                {
+                  "Amount": 1840.55,
+                  "LinkedTxn": [
+                    {
+                      "TxnId": "NW-4471",
+                      "TxnType": "Bill"
+                    }
+                  ]
+                }
+              ],
+              "MetaData": {
+                "CreateTime": "2026-07-23T07:05:44-07:00",
+                "LastUpdatedTime": "2026-07-23T07:05:44-07:00"
+              },
+              "PayRunRef": {
+                "approval_id": "APR-0007",
+                "reconciliation_version": "v3",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "settlement_reference": "STL-0007",
+                "remittance_email": "ap@northwindsupplies.example"
+              },
+              "domain": "QBO",
+              "sparse": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Object Not Found",
+                  "Detail": "No settlement item matches payment_reference 1042.",
+                  "code": "610",
+                  "element": "payment_reference"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "hold_settlement",
+      "goal": "Places a local hold on an unreleased item — vendor payment hold, missing bank details, a suspected duplicate or an amount discrepancy — independent of the approval standing, so nothing settles until the evidence is resolved.",
+      "behavior": "Preconditions: the item is `awaiting_schedule` or `scheduled` (a held item is refused with code 6000; use release_settlement_hold to change the reason), and reason_code is one of `bank_details_missing`, `vendor_payment_hold`, `amount_discrepancy`, `duplicate_suspected` — the two approval-derived codes are recorded only by record_approval_standing and are refused here with code 6000. Sets status `held`, hold_reason_code, hold_note, held_at, clears scheduled_run_date, increments sync_token and appends a `held` PaymentEvent. An existing hold reason is replaced and both remain in the trail. Returns the updated item. The approval standing itself is unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of `bank_details_missing`, `vendor_payment_hold`, `amount_discrepancy`, `duplicate_suspected`.",
+          "enum": [
+            "bank_details_missing",
+            "vendor_payment_hold",
+            "amount_discrepancy",
+            "duplicate_suspected"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What evidence is being resolved.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "held",
+            "hold_reason_code": "vendor_payment_hold",
+            "hold_note": "Vendor asked us to pause ACH while it re-confirms its account",
+            "held_at": "2026-07-20T08:41:09-07:00",
+            "scheduled_run_date": null,
+            "sync_token": "3"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "reason_code reconciliation_reopened is recorded through record_approval_standing, not hold_settlement.",
+                  "code": "6000",
+                  "element": "reason_code"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payee_bank_details",
+      "goal": "Discovery and readback of the vendor remit-to records on file, so the clerk can confirm a payee is active before scheduling and see which vendor lacks usable bank details when a release is refused.",
+      "behavior": "Pure read over PayeeBankDetail ordered by vendor_name. Optional vendor_name filter (trimmed, case-insensitive substring match) and optional status filter `active` or `on_hold`. Each row carries payee_reference, vendor_name, payment_method, bank_name, account_last4, routing_last4, remittance_email, status and verified_at. Paging uses startposition and maxresults with the true totalCount. An unknown status returns the shared refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive substring of the payee name, e.g. `northwind`.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`active` or `on_hold`; omit to list both.",
+          "enum": [
+            "active",
+            "on_hold",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row; defaults to 1.",
+          "name": "startposition",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 25.",
+          "name": "maxresults",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee_bank_details": [
+              {
+                "payee_reference": "56",
+                "vendor_name": "Northwind Supplies",
+                "payment_method": "ACH",
+                "bank_name": "First Cascadia Bank",
+                "account_last4": "7781",
+                "routing_last4": "0921",
+                "remittance_email": "ap@northwindsupplies.example",
+                "status": "active",
+                "verified_at": "2026-07-20T07:00:00-07:00"
+              }
+            ],
+            "startPosition": 1,
+            "maxResults": 25,
+            "totalCount": 3
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Invalid status filter",
+                  "Detail": "status must be active or on_hold.",
+                  "code": "6000",
+                  "element": "status"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_events",
+      "goal": "The append-only audit read: shows the recorded approval standing changes, holds, corrections, cancellations, run releases and issued payments for one vendor bill number, period, queue item or payment, so a superseded approval and the payment it blocked stay inspectable together.",
+      "behavior": "Pure read over PaymentEvent, ordered by occurred_at ascending. At least one filter is required: vendor_bill_number, period, settlement_reference or payment_reference; filters combine with AND. Rows carry event_id, event_type, settlement_reference, payment_reference, vendor_bill_number, period, occurred_at (UTC), occurred_at_local (America/Los_Angeles), actor, reason_code, changed_fields before/after and note. Paging uses startposition and maxresults with the true totalCount. Calling with no filter returns the shared refusal with code 6000 naming the missing filter; no filter is treated as a scan of all history.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vendor bill number whose trail to read, e.g. `NW-4471`.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar-month period `YYYY-MM` to narrow the trail.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Queue handle whose trail to read, e.g. `STL-0007`.",
+          "nullable": true,
+          "name": "settlement_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Issued payment DocNumber whose trail to read, e.g. `1042`.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row; defaults to 1.",
+          "name": "startposition",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 25.",
+          "name": "maxresults",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_events": [
+              {
+                "event_id": "EVT-000011",
+                "event_type": "approval_recorded",
+                "settlement_reference": "STL-0007",
+                "payment_reference": null,
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "occurred_at": "2026-07-20T14:10:02+00:00",
+                "occurred_at_local": "2026-07-20T07:10:02-07:00",
+                "actor": "payment_clerk",
+                "reason_code": null,
+                "changed_fields": {
+                  "status": {
+                    "before": null,
+                    "after": "awaiting_schedule"
+                  }
+                },
+                "note": "Approval APR-0007 recorded from ApprovalDesk"
+              },
+              {
+                "event_id": "EVT-000014",
+                "event_type": "standing_recorded",
+                "settlement_reference": "STL-0007",
+                "payment_reference": null,
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "occurred_at": "2026-07-21T16:12:30+00:00",
+                "occurred_at_local": "2026-07-21T09:12:30-07:00",
+                "actor": "payment_clerk",
+                "reason_code": "reconciliation_reopened",
+                "changed_fields": {
+                  "status": {
+                    "before": "scheduled",
+                    "after": "held"
+                  },
+                  "scheduled_run_date": {
+                    "before": "2026-07-23",
+                    "after": null
+                  }
+                },
+                "note": "Credit CN-124 posted for damaged units; reconciliation reopened (AD-RN-0042)"
+              }
+            ],
+            "startPosition": 1,
+            "maxResults": 25,
+            "totalCount": 2
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Supply at least one of vendor_bill_number, period, settlement_reference or payment_reference.",
+                  "code": "6000",
+                  "element": "vendor_bill_number"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_payment_runs",
+      "goal": "Lets the clerk see the run calendar: which run dates exist, whether each is open or closed, and how many items and how much USD is queued on each, so today's Monday run and the next Thursday run can be inspected before release.",
+      "behavior": "Pure read over PaymentRun ordered by run_date ascending. Optional status filter `open` or `closed` and optional from_date/to_date bounds on run_date (inclusive). Each row carries the run date, status, cut-off, released_at, and derived counts and totals: scheduled_count and scheduled_total_amount (items currently `scheduled` on that date), held_count (items `held` whose last run date was that date), released_count and released_total_amount (payments issued with that TxnDate). Paging uses startposition and maxresults with the true totalCount. An unknown status returns the shared refusal.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`open` or `closed`; omit to list both.",
+          "enum": [
+            "open",
+            "closed",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on run_date, `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "from_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on run_date, `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "to_date",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row; defaults to 1.",
+          "name": "startposition",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 25.",
+          "name": "maxresults",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payment_runs": [
+              {
+                "run_date": "2026-07-16",
+                "status": "closed",
+                "cut_off_local": "15:00",
+                "released_at": "2026-07-16T07:22:10-07:00",
+                "scheduled_count": 0,
+                "scheduled_total_amount": 0,
+                "held_count": 0,
+                "released_count": 1,
+                "released_total_amount": 640
+              },
+              {
+                "run_date": "2026-07-20",
+                "status": "open",
+                "cut_off_local": "15:00",
+                "released_at": null,
+                "scheduled_count": 1,
+                "scheduled_total_amount": 1840.55,
+                "held_count": 0,
+                "released_count": 0,
+                "released_total_amount": 0
+              }
+            ],
+            "startPosition": 1,
+            "maxResults": 25,
+            "totalCount": 4
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Invalid status filter",
+                  "Detail": "status must be open or closed.",
+                  "code": "6000",
+                  "element": "status"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_settlement_items",
+      "goal": "Payable discovery for the queue: find settlement items by vendor bill number, period, status, vendor name, approval ID, scheduled run date or due-date window, so the clerk can locate NW-4471 for 2026-07 and see everything else awaiting scheduling, held or already settled.",
+      "behavior": "Pure read over SettlementItem, newest first by created_at. Every filter is optional and combined with AND; vendor_name matches the carried approval's vendor name case-insensitively, and due_date_from/due_date_to bound the carried approval's Pacific due_date inclusively. Rows are compact summaries carrying the computed past_due flag (true when scheduled_run_date is later than the carried due_date). Paging uses QuickBooks-style startposition (1-based) and maxresults; a startposition past the end returns an empty rows array with the true totalCount. Unknown status or a malformed period returns the shared refusal and reads nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact vendor bill number such as `NW-4471`.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar-month period `YYYY-MM` such as `2026-07`.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of `awaiting_schedule`, `scheduled`, `held`, `released`, `cancelled`.",
+          "enum": [
+            "awaiting_schedule",
+            "scheduled",
+            "held",
+            "released",
+            "cancelled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Case-insensitive match on the carried approval's vendor name.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ApprovalDesk approval ID the item carries.",
+          "nullable": true,
+          "name": "approval_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Pacific run date `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "scheduled_run_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive lower bound on the carried due date, `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "due_date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive upper bound on the carried due date, `YYYY-MM-DD`.",
+          "nullable": true,
+          "name": "due_date_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row; defaults to 1.",
+          "name": "startposition",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum rows to return, 1 to 100; defaults to 25.",
+          "name": "maxresults",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_items": [
+              {
+                "settlement_reference": "STL-0007",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "status": "scheduled",
+                "approval_id": "APR-0007",
+                "reconciliation_version": "v3",
+                "approved_amount": 1840.55,
+                "currency": "USD",
+                "due_date": "2026-08-19",
+                "vendor_name": "Northwind Supplies",
+                "scheduled_run_date": "2026-07-23",
+                "past_due": false,
+                "hold_reason_code": null,
+                "payment_reference": null,
+                "sync_token": "2"
+              }
+            ],
+            "startPosition": 1,
+            "maxResults": 25,
+            "totalCount": 1
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Invalid status filter",
+                  "Detail": "status must be one of awaiting_schedule, scheduled, held, released, cancelled.",
+                  "code": "6000",
+                  "element": "status"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_approval",
+      "goal": "Registers the standing approval the accounts supervisor issued in ApprovalDesk against vendor bill number + period, creating the awaiting-schedule queue item the clerk then places on a run; also records a replacement approval that supersedes the carried one.",
+      "behavior": "Preconditions: approval_id and reconciliation_version are non-empty, approved_amount > 0 with at most 2 decimals, currency is `USD`, period is `YYYY-MM`, due_date and source_read_at are not later than the current clock's Pacific date (source_read_at may be at most the current instant), and the vendor name matches a PayeeBankDetail case-insensitively only for scheduling, not here. Creates a SettlementItem in `awaiting_schedule` with a new settlement_reference, sync_token `0`, and an ApprovedPayable in standing `standing`; returns the full item. If an unreleased item already exists for the key and replaces_approval_id is omitted, refuses with code 6240 naming that item. When replaces_approval_id names the approval the existing unreleased item carries, that approval becomes `superseded` (evidence reference = the new approval_id), the item's carried approval becomes the new one, superseded_approval_id is set, any schedule and hold are cleared, status returns to `awaiting_schedule`, and sync_token increments — so the item must be rescheduled. A released or cancelled item for the key does not block; a new item is opened. A duplicate approval_id is refused with code 6240. Every creation and replacement appends a PaymentEvent.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "ApprovalDesk approval ID, e.g. `APR-0007`; unique among recorded approvals.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Vendor bill number from the approval, e.g. `NW-4471`.",
+          "name": "vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Accounting period `YYYY-MM`, e.g. `2026-07`.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single reconciliation version the approval covers, e.g. `v3`.",
+          "name": "reconciliation_version",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Amount payable in USD with at most 2 decimals, greater than zero.",
+          "name": "approved_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Must be `USD`.",
+          "name": "currency",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific due date `YYYY-MM-DD` (Net 30).",
+          "name": "due_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Approved payee name, matched to bank details on file at schedule/release.",
+          "name": "vendor_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO 8601 instant with offset when the approval was read; not in the future.",
+          "name": "source_read_at",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Credit note the approval cites, e.g. `CN-118`.",
+          "nullable": true,
+          "name": "applied_credit_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Ledger journal reference for the applied credit, e.g. `JE-2211`.",
+          "nullable": true,
+          "name": "credit_journal_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The approval the existing unreleased item currently carries.",
+          "nullable": true,
+          "name": "replaces_approval_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "awaiting_schedule",
+            "scheduled_run_date": null,
+            "sync_token": "0",
+            "superseded_approval_id": null,
+            "payment_reference": null,
+            "created_at": "2026-07-20T07:10:02-07:00",
+            "approval": {
+              "approval_id": "APR-0007",
+              "reconciliation_version": "v3",
+              "approved_amount": 1840.55,
+              "currency": "USD",
+              "due_date": "2026-08-19",
+              "vendor_name": "Northwind Supplies",
+              "applied_credit_reference": "CN-118",
+              "credit_journal_reference": "JE-2211",
+              "source_read_at": "2026-07-20T07:04:11-07:00",
+              "standing": "standing"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Duplicate Name Exists Error",
+                  "Detail": "Approval APR-0007 is already recorded.",
+                  "code": "6240",
+                  "element": "approval_id"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_approval_standing",
+      "goal": "Records the changed standing of an approval the clerk read in ApprovalDesk — reopened, superseded or withdrawn — so unreleased items carrying it are held immediately and cannot be released until a new approval is recorded and the item rescheduled; issued payments are left untouched.",
+      "behavior": "Preconditions: the approval_id exists locally, standing is one of `reopened`, `superseded`, `withdrawn` (use record_approval with replaces_approval_id for a replacement, which records `superseded` on the replaced approval), and evidence_reference is non-empty. Sets the ApprovedPayable standing, evidence reference, note and standing_recorded_at, then for every unreleased SettlementItem carrying that approval moves status to `held` with reason `reconciliation_reopened` (reopened), `approval_superseded` (superseded) or `approval_superseded` with note (withdrawn), clearing scheduled_run_date but keeping the prior status internally so release_settlement_hold can restore it once a standing approval is carried; each item's sync_token increments. Items already `released` or `cancelled` are unchanged and remain readable. Repeating the same standing for the same approval is idempotent and returns the affected items with changed_count 0. Appends a PaymentEvent per changed item plus one for the approval. Returns the updated approval and the affected items.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The approval whose standing changed, e.g. `APR-0007`.",
+          "name": "approval_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New standing: `reopened`, `superseded` or `withdrawn`.",
+          "enum": [
+            "reopened",
+            "superseded",
+            "withdrawn"
+          ],
+          "name": "standing",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Reference to the ApprovalDesk notice, e.g. `AD-RN-0042`.",
+          "name": "evidence_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the standing changed, e.g. `Credit CN-124 posted; reconciliation reopened`.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "approval": {
+              "approval_id": "APR-0007",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "reconciliation_version": "v3",
+              "approved_amount": 1840.55,
+              "currency": "USD",
+              "standing": "reopened",
+              "standing_evidence_reference": "AD-RN-0042",
+              "standing_note": "Credit CN-124 posted for damaged units; reconciliation reopened",
+              "standing_recorded_at": "2026-07-21T09:12:30-07:00"
+            },
+            "changed_count": 1,
+            "affected_items": [
+              {
+                "settlement_reference": "STL-0007",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "status": "held",
+                "hold_reason_code": "reconciliation_reopened",
+                "scheduled_run_date": null,
+                "sync_token": "3"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Object Not Found",
+                  "Detail": "No recorded approval matches approval_id APR-9999.",
+                  "code": "610",
+                  "element": "approval_id"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_payment_run",
+      "goal": "Releases a whole run date as one batch, mirroring QuickBooks `POST /batch`: each eligible scheduled item becomes a payment, and each ineligible one is reported with its fault and the hold applied, so nothing is silently skipped and the clerk can see what still needs work.",
+      "behavior": "Preconditions: run_date is a Monday or Thursday and its PaymentRun exists; the run is not `closed` (code 6000); and the run date is not earlier than the current Pacific date, nor today with the local time at or past 15:00 (code 6000 naming the cut-off). Every item scheduled on that date is attempted independently in settlement_reference order with the same checks as release_settlement, using bank_account_reference for all successes. Successful items become `released` with their payments; each failed item is left untouched by the release but is moved to `held` with reason `bank_details_missing` (missing or on_hold payee record), `approval_superseded` (standing not standing), `duplicate_suspected` (payment already issued for the approval) or `amount_discrepancy` (stored amount does not satisfy release checks), and its fault is returned. The run becomes `closed` with released_at once processing finishes, even when some items failed; a `run_locked`-style `run_released` PaymentEvent plus per-item events are appended. Returns per-item results in the BatchItemResponse shape with bId, plus the run summary counts and USD totals. An empty run returns zero counts and still closes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Pacific run date `YYYY-MM-DD` to release, e.g. `2026-07-23`.",
+          "name": "run_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Office disbursement account `1010` or `1020`, used for every payment in the run.",
+          "name": "bank_account_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "run": {
+              "run_date": "2026-07-23",
+              "status": "closed",
+              "released_at": "2026-07-23T07:05:44-07:00",
+              "released_count": 1,
+              "held_count": 1,
+              "released_total_amount": 1840.55
+            },
+            "BatchItemResponse": [
+              {
+                "bId": "STL-0007",
+                "settlement_reference": "STL-0007",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "status": "released",
+                "BillPayment": {
+                  "Id": "147",
+                  "DocNumber": "1042",
+                  "SyncToken": "0",
+                  "TxnDate": "2026-07-23",
+                  "TotalAmt": 1840.55,
+                  "CurrencyRef": {
+                    "value": "USD"
+                  }
+                }
+              },
+              {
+                "bId": "STL-0008",
+                "settlement_reference": "STL-0008",
+                "vendor_bill_number": "AC-2205",
+                "period": "2026-07",
+                "status": "held",
+                "hold_reason_code": "approval_superseded",
+                "Fault": {
+                  "Error": [
+                    {
+                      "Message": "A business validation error has occurred while processing your request",
+                      "Detail": "Approval APR-0011 for AC-2205 period 2026-07 is superseded; a new standing approval must be recorded.",
+                      "code": "6000",
+                      "element": "approval_id"
+                    }
+                  ],
+                  "type": "ValidationFault"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Run 2026-07-20 is past the 15:00 PDT cut-off and cannot be released.",
+                  "code": "6000",
+                  "element": "run_date"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_settlement",
+      "goal": "The money-adjacent write for a single case: re-verifies the recorded approval standing, approved amount and currency, the run date against today's date and the 15:00 PDT cut-off, and the payee bank details, then issues the BillPayment-shaped settlement with its payment reference and remittance note for the ledger accountant to allocate.",
+      "behavior": "Preconditions, all checked against stored records before anything is written: the item exists and is `scheduled`; its carried approval standing is `standing` (reopened, superseded or withdrawn is refused with code 6000 naming the standing); the payment is not already issued for this approval_id (a second release for the same approval is refused with code 6240); scheduled_run_date is not earlier than the current Pacific date and, when it is today, the local time is before 15:00 (otherwise code 6000 naming the cut-off); an active PayeeBankDetail matches the carried vendor_name; and bank_account_reference is one of the office accounts in the catalog. On success creates the SettledPayment with DocNumber from the payment sequence, TxnDate = run date, PayType `Check`, CheckPayment with the chosen office bank account and PrintStatus `NeedToPrint`, VendorRef from the payee record, APAccountRef `33`/`Accounts Payable (A/P)`, TotalAmt equal to the carried approved_amount and one Line of that amount linking TxnId = vendor bill number and TxnType `Bill`, PrivateNote as the remittance note naming bill number, period, reconciliation version, approval ID and any applied credit and journal references, and PayRunRef carrying the approval facts and remittance email. Sets the item `released` with payment_reference, increments sync_token and appends a `released` PaymentEvent. The original bill total is never used.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the scheduled item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Office disbursement account `1010` (Operating Checking ••4417) or `1020` (AP Disbursement ••8890).",
+          "name": "bank_account_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "settlement_reference": "STL-0007",
+            "status": "released",
+            "payment_reference": "1042",
+            "sync_token": "4",
+            "payment": {
+              "Id": "147",
+              "SyncToken": "0",
+              "DocNumber": "1042",
+              "TxnDate": "2026-07-23",
+              "PayType": "Check",
+              "CheckPayment": {
+                "BankAccountRef": {
+                  "value": "1010",
+                  "name": "Operating Checking"
+                },
+                "PrintStatus": "NeedToPrint"
+              },
+              "VendorRef": {
+                "value": "56",
+                "name": "Northwind Supplies"
+              },
+              "APAccountRef": {
+                "value": "33",
+                "name": "Accounts Payable (A/P)"
+              },
+              "TotalAmt": 1840.55,
+              "CurrencyRef": {
+                "value": "USD",
+                "name": "United States Dollar"
+              },
+              "PrivateNote": "Remittance: bill NW-4471 period 2026-07 reconciliation v3 approval APR-0007; credit CN-118 applied (journal JE-2211).",
+              "Line": [
+                {
+                  "Amount": 1840.55,
+                  "LinkedTxn": [
+                    {
+                      "TxnId": "NW-4471",
+                      "TxnType": "Bill"
+                    }
+                  ]
+                }
+              ],
+              "MetaData": {
+                "CreateTime": "2026-07-23T07:05:44-07:00",
+                "LastUpdatedTime": "2026-07-23T07:05:44-07:00"
+              },
+              "PayRunRef": {
+                "approval_id": "APR-0007",
+                "reconciliation_version": "v3",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "remittance_email": "ap@northwindsupplies.example"
+              },
+              "domain": "QBO",
+              "sparse": false
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Approval APR-0007 is reopened (AD-RN-0042); a new standing approval must be recorded before NW-4471 period 2026-07 can settle.",
+                  "code": "6000",
+                  "element": "settlement_reference"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "release_settlement_hold",
+      "goal": "Clears a local operator hold once the evidence behind it is resolved, returning the item to awaiting-schedule so it can be placed on a run again — refused while the carried approval is not standing.",
+      "behavior": "Preconditions: the item is `held`; the hold reason is one placed by hold_settlement (`bank_details_missing`, `vendor_payment_hold`, `amount_discrepancy`, `duplicate_suspected`) — a hold recorded by record_approval_standing is refused with code 6000 because its clearance is a standing approval recorded through record_approval; and the carried approval standing is `standing` (otherwise refused with code 6000 naming the standing). Clears the hold fields, sets status `awaiting_schedule` (the clerk then reschedules), increments sync_token and appends a `hold_released` PaymentEvent carrying the cleared reason and the note. Returns the updated item.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the held item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the hold was resolved.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "awaiting_schedule",
+            "released_hold_reason_code": "vendor_payment_hold",
+            "scheduled_run_date": null,
+            "sync_token": "4",
+            "approval": {
+              "approval_id": "APR-0007",
+              "standing": "standing"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Hold reason reconciliation_reopened is cleared by recording a standing approval for NW-4471 period 2026-07, not by releasing the hold.",
+                  "code": "6000",
+                  "element": "settlement_reference"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reschedule_settlement",
+      "goal": "Moves a scheduled, unreleased item to a different valid run date when the clerk needs it on the next or a later run, re-checking the approval standing, bank details and run calendar.",
+      "behavior": "Preconditions: the item exists and is `scheduled`; the new run_date differs from the current one, is a Monday or Thursday in America/Los_Angeles, is not earlier than the current Pacific date, and is not a closed run; the carried approval standing is `standing`; and active bank details still match the vendor. Sets scheduled_run_date, increments sync_token, creates the target PaymentRun if absent, and appends a `rescheduled` PaymentEvent recording before/after run dates. past_due is recomputed and reported. Refusals mirror schedule_settlement, including code 6000 for a held, awaiting_schedule, released or cancelled item and for an unchanged run_date; nothing changes on refusal.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the scheduled item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "New Pacific run date `YYYY-MM-DD`, a Monday or Thursday on or after today and different from the current schedule.",
+          "name": "run_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "scheduled",
+            "previous_run_date": "2026-07-23",
+            "scheduled_run_date": "2026-07-27",
+            "past_due": false,
+            "sync_token": "3",
+            "run": {
+              "run_date": "2026-07-27",
+              "status": "open",
+              "cut_off_local": "15:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "Settlement STL-0007 is held; release the hold before rescheduling.",
+                  "code": "6000",
+                  "element": "settlement_reference"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_payee_bank_detail",
+      "goal": "Creates or amends the vendor remit-to record on file so the clerk can inspect and fix the bank details behind a settlement; scheduling and release require an active record for the approved payee.",
+      "behavior": "Pure upsert keyed by vendor_name (trimmed, case-insensitive). With no matching record it creates one with a new payee_reference and verified_at set to the current Pacific time, requiring vendor_name, payment_method (`ACH`, `Check` or `Wire`), bank_name and account_last4; routing_last4, remittance_email and supplier_account_number are optional. With a matching record it amends only the supplied fields, keeps the payee_reference, and refreshes verified_at. status defaults to `active` on creation and is `active` or `on_hold`; setting `on_hold` makes subsequent schedule_settlement and release_settlement calls refuse with `bank_details_missing` but does not by itself change existing items. Appends no PaymentEvent (payee data is not a queue action) but is visible through the payee reads. Returns the saved record.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Payee name as it appears on the approval, e.g. `Northwind Supplies`.",
+          "name": "vendor_name",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`ACH`, `Check` or `Wire`; required when creating.",
+          "enum": [
+            "ACH",
+            "Check",
+            "Wire",
+            null
+          ],
+          "nullable": true,
+          "name": "payment_method",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Bank holding the payee account; required when creating.",
+          "nullable": true,
+          "name": "bank_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exactly four digits of the payee account; required when creating.",
+          "nullable": true,
+          "name": "account_last4",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exactly four digits of the payee routing number.",
+          "nullable": true,
+          "name": "routing_last4",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Address the remittance note is sent to.",
+          "nullable": true,
+          "name": "remittance_email",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supplier account number the vendor quoted.",
+          "nullable": true,
+          "name": "supplier_account_number",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "`active` or `on_hold`; defaults to `active` on creation.",
+          "enum": [
+            "active",
+            "on_hold"
+          ],
+          "name": "status",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "payee_reference": "56",
+            "vendor_name": "Northwind Supplies",
+            "supplier_account_number": "NW-ACC-20415",
+            "payment_method": "ACH",
+            "bank_name": "First Cascadia Bank",
+            "account_last4": "7781",
+            "routing_last4": "0921",
+            "remittance_email": "ap@northwindsupplies.example",
+            "status": "active",
+            "verified_at": "2026-07-20T07:00:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "account_last4 must be exactly four digits.",
+                  "code": "6000",
+                  "element": "account_last4"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    },
+    {
+      "name": "schedule_settlement",
+      "goal": "Places an awaiting-schedule item on a Monday or Thursday payment run for the full approved amount, after checking the recorded approval standing and that the vendor's bank details on file are active.",
+      "behavior": "Preconditions: the item exists and is `awaiting_schedule`; its carried approval standing is `standing`; run_date is a Monday or Thursday in America/Los_Angeles and not earlier than the current Pacific date; and an active PayeeBankDetail matches the carried vendor_name case-insensitively. On success sets status `scheduled`, scheduled_run_date, sync_token increment, creates the PaymentRun for that date in status `open` if absent (a `closed` run date is refused with code 6000), and appends a `scheduled` PaymentEvent. past_due is reported true when run_date is later than the carried due_date — a flag, not a refusal. Refusals: held, cancelled or released item (code 6000 naming the status), non-standing approval (code 6000 naming the standing), a non-run weekday or a past date (code 6000 naming run_date), missing or `on_hold` bank details (code 6000 naming vendor_name and the bank-details status), and a run date whose run is already closed. A refusal changes nothing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Queue handle of the item, e.g. `STL-0003`.",
+          "name": "settlement_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Pacific run date `YYYY-MM-DD`, a Monday or Thursday on or after today.",
+          "name": "run_date",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "settlement_reference": "STL-0007",
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "status": "scheduled",
+            "scheduled_run_date": "2026-07-23",
+            "past_due": false,
+            "approved_amount": 1840.55,
+            "currency": "USD",
+            "sync_token": "2",
+            "run": {
+              "run_date": "2026-07-23",
+              "status": "open",
+              "cut_off_local": "15:00"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "Fault": {
+              "Error": [
+                {
+                  "Message": "Business Validation Error",
+                  "Detail": "run_date 2026-07-21 is a Tuesday; payment runs occur only on Monday and Thursday.",
+                  "code": "6000",
+                  "element": "run_date"
+                }
+              ],
+              "type": "ValidationFault"
+            },
+            "status": "400"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -314,8 +314,3 @@ def scan_handoff_receipts(ledger, receive, keys, schema, *, duplicate=None, pend
         pending.extend({"receipt": w["receipt"], "read": w["read"], "duplicate": w["duplicate"]}
                        for w in received if w["read"] is None or w["duplicate"] is None)
     return complete, violations
-
-
-def handoff_receipt_witnesses(ledger, receive, keys, schema):
-    """Actual fresh receipts with full readonly public output and atomic native duplicates."""
-    return scan_handoff_receipts(ledger, receive, keys, schema)[0]

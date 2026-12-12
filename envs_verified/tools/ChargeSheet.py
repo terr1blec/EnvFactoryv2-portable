@@ -218,7 +218,12 @@ AUTHORING_POLICY = {
 
 
 def validate_authoring(before: dict, after: dict, mode: str) -> None:
-    """Domain invariants for authored states: nothing posted is erased or rewritten."""
+    """Preserve posted evidence, even when its historical pricing needs correction.
+
+    A structurally valid old document is not a claim that its amount agrees with
+    today's snapshot or return transcription. Repricing belongs to resettle_charge,
+    which appends a delta rather than overwriting the disputed original.
+    """
     for collection, key in (
         ("snapshots", "snapshot_id"),
         ("return_facts", "return_facts_id"),
@@ -557,14 +562,14 @@ class ChargeSheet:
         pickup_instant = datetime.fromisoformat(self._effective_pickup(snap))
         return_instant = datetime.fromisoformat(facts.returned_at)
         scheduled_return = datetime.fromisoformat(snap.scheduled_return_at)
-        used_seconds = int((return_instant - pickup_instant).total_seconds())
-        billed_hours = max(MINIMUM_BILLED_HOURS, -(-used_seconds // 3600)) if used_seconds > 0 else 1
-        late_seconds = int((return_instant - scheduled_return).total_seconds())
-        late_minutes = max(0, late_seconds // 60)
+        used = return_instant - pickup_instant
+        billed_hours = max(MINIMUM_BILLED_HOURS, -(-used // timedelta(hours=1)))
+        late = max(timedelta(0), return_instant - scheduled_return)
+        late_minutes = late // timedelta(minutes=1)
+        beyond_grace = late - timedelta(minutes=snap.late_grace_minutes)
         late_hours = 0
-        if late_minutes > snap.late_grace_minutes and snap.late_fee_cents_per_hour > 0:
-            beyond_grace = late_minutes - snap.late_grace_minutes
-            late_hours = -(-beyond_grace // 60)
+        if beyond_grace > timedelta(0) and snap.late_fee_cents_per_hour > 0:
+            late_hours = -(-beyond_grace // timedelta(hours=1))
         pickup_odometer = snap.pickup_odometer_miles if snap.pickup_odometer_miles is not None else 0
         miles_driven = facts.odometer_in_miles - pickup_odometer
         excess_miles = max(0, miles_driven - snap.included_miles)
@@ -1233,6 +1238,14 @@ class ChargeSheet:
         contradict the booking or fleet number, when the return odometer is below the pickup
         odometer, and when the booking already carries a SETTLED charge (change it through
         resettle_charge). Prior VOIDED or SUPERSEDED documents are listed for context only.
+
+        Time charges use max(1, ceil(actual elapsed hours)), starting at released_at when
+        present, otherwise scheduled_pickup_at. Grace never subtracts from actual use:
+        it only waives the late fee until scheduled_return_at plus late_grace_minutes.
+        Each started hour beyond that instant incurs the quoted late fee, including
+        fractional minutes or seconds. late_minutes reports completed late minutes.
+        Mileage is max(0, return odometer - pickup odometer - included_miles); protection
+        is the fixed quoted booking fee. Each line rounds half-up to integer USD cents.
 
         Args:
             booking_reference: BookingBoard booking reference to price.

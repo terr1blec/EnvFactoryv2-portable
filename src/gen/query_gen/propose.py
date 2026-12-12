@@ -10,7 +10,7 @@ from src.gen.task_contract import parse_proposal, quotes_request, render_design_
 from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.hashing import sha256_json
 from src.utils.parser import json_error_context, loads_lenient, parse_structured_output, truncate
-from src.gen.query_gen.query import Attempt, Task, render_ladder, render_turns
+from src.gen.query_gen.query import Attempt, Task, phase_public_input, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 from src.gen.query_gen.prompts import (
     PROPOSE_CONTEXT_USER_PROMPT, PROPOSE_HARD_MODE_ADDENDUM, PROPOSE_PATCH_HINT, PROPOSE_RETRY_CONTEXT,
@@ -35,11 +35,6 @@ def draft_binding_from_execution(spec, initial_state, final_state, trajectory):
     return build_binding_draft(spec, initial_state, final_state, trajectory)
 
 
-def build_source_catalog(evidence: dict) -> list[dict]:
-    from .value_grounding import value_source_catalog
-    return value_source_catalog(evidence)
-
-
 def _contract_base(task, context, parent_evidence, preserved_evidence):
     entries = parent_evidence
     if entries is None:
@@ -58,18 +53,29 @@ def _contract_base(task, context, parent_evidence, preserved_evidence):
     return None
 
 
-def render_context(gen, context: QueryGenContext) -> str:
+def render_context(gen, context: QueryGenContext, task: Task | None = None) -> str:
     """Render public lifecycle context; state discovery happens through tools."""
-    pending = context.current_scenario.pending_phases
+    scenario = context.current_scenario
+    public_input = phase_public_input(scenario, task)
+    phase = next((item for item in scenario.phases if task is not None and task.covered == [item.id]), None)
+    phase = phase or scenario.pending_phases[0] # No-input legacy callers may lack covered identity.
     return PROPOSE_CONTEXT_USER_PROMPT.format(
         scenario=context.current_scenario.narrative,
         persona=context.persona,
         ladder=render_ladder(context.current_scenario),
         clock=context.current_time or "unspecified",
-        event=pending[0].event.description,
-        boundary=render_materialized_boundary(context, pending[0].id),
+        event=phase.event.description,
+        boundary=render_materialized_boundary(context, phase.id),
         history=render_turns(context.turns),
-    )
+    ) + ("\n\n# Literal public input (immutable request text, not completed world effects)\n"
+         + public_input if public_input else "")
+
+
+def _with_public_input(request: str, public_input: str) -> str:
+    """Keep literal text exact and never append a second host copy."""
+    if not public_input or public_input in request:
+        return request
+    return request + "\n\nPublic input:\n" + public_input if request.strip() else public_input
 
 
 @retry("propose_agent", max_retries=1)
@@ -86,13 +92,14 @@ async def propose(
     parent_evidence: dict | None = None,
 ) -> dict:
     """Realize the task's Design spec after exploring public tools on a disposable world."""
+    public_input = phase_public_input(getattr(context, "current_scenario", None), task)
     style = phase_writing_style(context, task)
     if style is not None:
         task.construction["writing_style"] = deepcopy(style)
     context._propose_writing_style = deepcopy(style)
     agent = gen.propose_agent
     prompt = PROPOSE_USER_PROMPT.format(
-        context=render_context(gen, context),
+        context=render_context(gen, context, task),
         design=render_design_brief(task.spec),
         start_plan=start_plan,
         feedback=(
@@ -201,7 +208,19 @@ async def propose(
         tool_names = {tool["function"]["name"] for tool in context.assistant_tools}
         try:
             payload = _proposal_payload(final_text, base_payload, freeze_plan=contract_repair)
+            raw_request = None
             if "rejection" not in payload:
+                authored = payload.get("task")
+                raw_request = authored.get("request") if isinstance(authored, dict) else None
+                if contract_repair:
+                    # Compare before parse_proposal can trim away a frozen-request change.
+                    if raw_request != task.query or (public_input and public_input not in task.query):
+                        raise ModelOutputValidationError(
+                            "Binding-only repair must preserve the raw task.request exactly, including public input; "
+                            "keep task.request, task.reference_reply, and tool_calls exactly unchanged from the parent proposal."
+                        )
+                elif isinstance(raw_request, str):
+                    raw_request = authored["request"] = _with_public_input(raw_request, public_input)
                 base_payload = deepcopy(payload)  # Validation may normalize evidence in place.
                 base_cache[sub_id] = deepcopy(base_payload)
             if preserved_evidence:
@@ -213,6 +232,9 @@ async def propose(
                 max_steps=gen.config.max_plan_calls,
                 require_bindings=True,
             )
+            if "rejection" not in proposal and (public_input or contract_repair):
+                # Parser normalization applies to authoring, never the literal/frozen request.
+                proposal["task"]["request"] = raw_request
             if "rejection" not in proposal and not contract_repair and not tool_names.intersection(exploration["tools"]):
                 raise ModelOutputValidationError(
                     "A proposal needs at least one exploratory public tool call."

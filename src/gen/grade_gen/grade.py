@@ -132,6 +132,21 @@ def bind_grade_spec(spec: GradeSpec, code: str, drift: dict | None = None) -> st
             f"disallowed import {', '.join(sorted(disallowed))}; stdlib helpers only. "
             "Grade structured state values and tool calls with exact comparisons, never patterns in text"
         )
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler):
+            broad = node.type is None
+            if isinstance(node.type, ast.Name) and node.type.id in {"Exception", "BaseException"}:
+                broad = True
+            elif isinstance(node.type, ast.Tuple) and any(
+                isinstance(item, ast.Name) and item.id in {"Exception", "BaseException"}
+                for item in node.type.elts
+            ):
+                broad = True
+            if broad:
+                raise ValueError(
+                    "Do not use bare `except:` or blanket `except Exception:` in grader code: "
+                    "catch only narrow expected parsing exceptions (e.g. `(TypeError, ValueError, KeyError)`)."
+                )
     if bindings:
         # This is a producer contract, not a hostile-code sandbox. Reject ordinary rebinding
         # anywhere, including aliases/imports and global assignments inside a helper.

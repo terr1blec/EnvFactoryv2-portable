@@ -412,7 +412,12 @@ def materialize_seed_states(
     envs: list[str],
     effective_at: str,
 ) -> tuple[dict, dict]:
-    """Validate complete states for environments entering a lifecycle."""
+    """Validate privately, collecting independent failures without loading a partial world.
+
+    Schema and clock failures block dependent checks only in that environment.
+    Opaque domain validators remain atomic: never repair or probe modified states
+    to discover their next error.
+    """
     expected = set(envs)
     if not expected or set(states) != expected:
         missing = sorted(expected - set(states))
@@ -424,52 +429,104 @@ def materialize_seed_states(
 
     result = {}
     automatic_changes = {}
+    diagnostics = []
+
+    def report(env, stage, exc, path=""):
+        # Pydantic exposes every independent schema failure with exact locations.
+        # Do not repeat its full input serializers in correction feedback.
+        errors = getattr(exc, "errors", None)
+        details = list(errors()) if callable(errors) else []
+        # An exception still rejects the candidate when it has no structured details.
+        if details:
+            for error in details:
+                location = _pointer((env, *parts(path), *error["loc"]))
+                diagnostics.append(f"{location} [{stage}]: {error['msg']}")
+        else:
+            location = _pointer((env, *parts(path)))
+            diagnostics.append(f"{location} [{stage}]: {type(exc).__name__}: {exc}")
+
     for env in envs:
         authored = states[env]
-        if not isinstance(authored, dict):
-            raise ValueError(f"Seed state for {env} must be an object")
-        canonical = _env_step(env, "schema validation", manager.canonicalize_config, deepcopy(authored))
-        # Filled defaults and numeric widening are harmless; dropped or rewritten values are not
-        mismatches = sorted(
-            _pointer(path) + (f" (stored as `{renamed}`)" if (renamed := _stored_as(authored, canonical, path)) else "")
-            for path in changes(authored, canonical)
-            if (value := _lookup(authored, path)) is not _MISSING and value != _lookup(canonical, path)
-        )
-        if mismatches:
-            detail = ", ".join(mismatches[:12])
-            if len(mismatches) > 12:
-                detail += f", +{len(mismatches) - 12} more"
-            raise ValueError(
-                f"{env} is not a canonical database state; canonicalization dropped or "
-                f"changed: {detail}"
-            )
-
-        candidate = _env_step(env, "clock advance", manager.advance_state, canonical, effective_at)
-        policy = manager.authoring_policy(env)
-        for path, spec in policy.get("collections", {}).items():
-            rows = read(candidate, path)
-            ids = _collection_ids(rows, spec["key"], f"{env}{path}")
-            counter = spec.get("counter")
-            if not counter:
+        stage = "schema validation"
+        try:
+            if not isinstance(authored, dict):
+                raise ValueError(f"Seed state for {env} must be an object")
+            canonical = manager.canonicalize_config(env, deepcopy(authored))
+            # Preserve the existing policy: defaults/numeric widening are harmless,
+            # but an authored value cannot be dropped or rewritten silently.
+            mismatches = [
+                path for path in changes(authored, canonical)
+                if (value := _lookup(authored, path)) is not _MISSING
+                and value != _lookup(canonical, path)
+            ]
+            if mismatches:
+                for path in sorted(mismatches):
+                    renamed = _stored_as(authored, canonical, path)
+                    detail = f" (stored as `{renamed}`)" if renamed else ""
+                    diagnostics.append(
+                        f"{_pointer((env, *path))} [canonicalization]: "
+                        f"not a canonical database state; canonicalization dropped or changed value{detail}"
+                    )
                 continue
-            floor = _counter_floor(ids, spec)
-            previous = _counter_value(candidate, counter, env)
-            *parent, leaf = parts(counter)
-            counters = _lookup(candidate, parent)
-            adjusted = max(previous, floor)
-            counters[leaf] = adjusted
-            if adjusted != previous:
-                automatic_changes[f"{env}{counter}"] = {
-                    "before": previous,
-                    "after": adjusted,
-                }
+            stage = "clock advance"
+            candidate = manager.advance_state(env, canonical, effective_at)
+            stage = "authoring policy"
+            policy = manager.authoring_policy(env)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            report(env, stage, exc)
+            continue
 
-        candidate = _env_step(env, "schema validation", manager.canonicalize_config, candidate)
-        if dangling := dangling_references(candidate, policy):
-            raise ValueError(f"{env} references records that do not exist (create them or reference existing ids): "
-                             + "; ".join(dangling[:8]))
-        _env_step(env, "invariant check", manager.validate_state, candidate)
+        collection_failed = False
+        for path, spec in policy.get("collections", {}).items():
+            try:
+                rows = read(candidate, path)
+                ids = _collection_ids(rows, spec["key"], f"{env}{path}")
+                counter = spec.get("counter")
+                if not counter:
+                    continue
+                floor = _counter_floor(ids, spec)
+                previous = _counter_value(candidate, counter, env)
+                *parent, leaf = parts(counter)
+                counters = _lookup(candidate, parent)
+                adjusted = max(previous, floor)
+                counters[leaf] = adjusted
+                if adjusted != previous:
+                    automatic_changes[f"{env}{counter}"] = {
+                        "before": previous,
+                        "after": adjusted,
+                    }
+            except (ValueError, KeyError, TypeError, IndexError) as exc:
+                report(env, "collection/counter validation", exc, path)
+                collection_failed = True
+        if collection_failed:
+            continue
+
+        try:
+            candidate = manager.canonicalize_config(env, candidate)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            report(env, "schema validation", exc)
+            continue
+        try:
+            if dangling := dangling_references(candidate, policy):
+                shown = dangling[:8]
+                detail = "; ".join(shown)
+                if len(dangling) > len(shown):
+                    detail = (f"{len(dangling)} missing references; showing {len(shown)} examples: "
+                              + detail + f"; {len(dangling) - len(shown)} more omitted. "
+                              "Correct every missing reference, not only the displayed examples.")
+                raise ValueError("references records that do not exist (create them or reference existing ids): "
+                                 + detail)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            report(env, "reference validation", exc)
+            continue
+        try:
+            manager.validate_state(env, candidate)
+        except (ValueError, KeyError, TypeError, IndexError) as exc:
+            report(env, "invariant check", exc)
         result[env] = candidate
+
+    if diagnostics:
+        raise ValueError("Seed validation failed (no states loaded):\n" + "\n".join(diagnostics))
 
     return result, {
         "status": "seeded",

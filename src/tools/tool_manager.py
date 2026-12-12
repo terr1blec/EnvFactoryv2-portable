@@ -123,6 +123,7 @@ class ToolManager:
         check_determinism: bool = True,
         builtin_config_path: str = "configs/environment_builtin_config.json",
         require_snapshot_hashes: bool = False,
+        server_names: Optional[set[str] | list[str]] = None,
     ) -> None:
         """Initialize tool manager from config file."""
         self._servers: Dict[str, Dict[str, Any]] = {}  # server_name -> {tool_class, tool_names, database_schema, module}
@@ -133,7 +134,7 @@ class ToolManager:
         self._check_determinism = check_determinism
         self._require_snapshot_hashes = require_snapshot_hashes
 
-        bundled = self._load_config(server_config_path) if server_config_path else False
+        bundled = self._load_config(server_config_path, server_names=server_names) if server_config_path else False
 
         # Registered last so the always-on tools render after the task's own environments
         if builtin_config_path and not bundled:
@@ -143,11 +144,16 @@ class ToolManager:
     # Construction & registration
     # ------------------------------------------------------------------
 
-    def _load_config(self, config_path: str, *, hidden: bool = False) -> bool:
+    def _load_config(
+        self, config_path: str, *, hidden: bool = False,
+        server_names: Optional[set[str] | list[str]] = None,
+    ) -> bool:
         """Load tool servers from an environment registry file.
 
         `hidden` marks every server this call registers as builtin: provisioned for every
         task like any other server, but left out of `servers` so planners never see or bind to it.
+        `server_names` filters exact normal-registry keys only; None loads all and an empty
+        scope loads none. Hidden builtins and complete frozen bundles are never filtered.
         """
         try:
             with open(config_path, "r", encoding="utf-8") as f:
@@ -166,14 +172,31 @@ class ToolManager:
             frozen = {name: (path, source) for name, path, _, source
                       in _snapshot_sources(servers, Path(config_path).parent,
                                            require_hash=self._require_snapshot_hashes)}
+        elif not hidden and server_names is not None:
+            allowed = set(server_names)
+            servers = {name: info for name, info in servers.items() if name in allowed}
         for server_name, server_info in servers.items():
             path = server_info["path"]
             if bundled:
                 path = frozen[server_name][0]
+            source_code = frozen[server_name][1] if bundled else None
+            if not bundled and not hidden and "code_sha256" in server_info:
+                try:
+                    digest = server_info["code_sha256"]
+                    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+                        raise ValueError("Invalid declared source SHA-256")
+                    resolved_path = resolve_data_path(path)
+                    source_code = Path(resolved_path).read_bytes()
+                    if hashlib.sha256(source_code).hexdigest() != digest.lower():
+                        raise ValueError("Declared source SHA-256 mismatch")
+                    path = resolved_path
+                except (OSError, TypeError, ValueError) as exc:
+                    logger.warning(f"❌ Fail to load server {server_name}: {exc}")
+                    continue
             ok = self.register_server(
                 server_name = server_name,
                 server_path = path,
-                source_code = frozen[server_name][1] if bundled else None,
+                source_code = source_code,
             )
             if ok:
                 if bundled:
@@ -602,6 +625,8 @@ class ToolManager:
 
     def resolve_server(self, tool_name: str) -> str:
         """Resolve a namespaced tool name (``envname_tool``) to its server key (``EnvName``)."""
+        if tool_name not in self._tool_schemas:
+            raise KeyError(f"No registered tool '{tool_name}'.")
         prefix = tool_name.split("_", 1)[0] # envname
         for server_name in self._servers:
             if server_name.lower() == prefix:
@@ -637,7 +662,7 @@ class ToolManager:
         # Bind methods by name
         tools = {name: getattr(instance, name) for name in server_info["tool_names"]}
 
-        session = {"instance": instance, "tools": tools}
+        session = {"server": server_name, "instance": instance, "tools": tools}
         self._clients[client_id] = session
         return session
 
@@ -652,15 +677,17 @@ class ToolManager:
         except (json.JSONDecodeError, TypeError) as e:
             return f"Error calling {tool_name}: invalid arguments ({e})."
 
-        # Get client session
+        # Get client session and enforce bound server ownership when known
         session = self._clients[client_id]
-        fn = session["tools"].get(tool)
+        bound = session.get("server")
+        owner = bound if bound is not None else server
+        fn = None if (bound is not None and server.lower() != bound.lower()) else session["tools"].get(tool)
         if fn is None:
-            available = [f"{server.lower()}_{name}" for name in session["tools"]]
-            return f"Error calling {tool_name}: unknown tool for environment {server}. Available tools: {available}"
+            available = [f"{owner.lower()}_{name}" for name in session["tools"]]
+            return f"Error calling {tool_name}: unknown tool for environment {owner}. Available tools: {available}"
 
         # Models often write a nullable string's null as the text "null"; the schema declares JSON null
-        schema = getattr(self, "_tool_schemas", {}).get(f"{server.lower()}_{tool}")
+        schema = getattr(self, "_tool_schemas", {}).get(f"{owner.lower()}_{tool}")
         if schema is not None and isinstance(args, dict):
             properties = schema.function.parameters.properties
             args = {key: None if value == "null" and key in properties

@@ -1,0 +1,1957 @@
+{
+  "name": "ReceiptDrawer",
+  "description": "Receipt and delivery-note file used by the document clerk of a Riverton, Oregon accounts office during the July 2026 close: it registers scanned delivery notes and packing slips with their own receipt references and checksums, indexes them to a vendor bill number, period and bill line with received quantities, and keeps mis-keyed, re-scanned and voided evidence inspectable so the bookkeeper can match each bill line.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "Receipt",
+      "role": "The drawer's own record of one scanned delivery-evidence document: it carries the cross-member keys (vendor bill number + calendar-month period), the local lifecycle that decides whether the bookkeeper may rely on it, and the void/supersession metadata that keeps withdrawn evidence inspectable.",
+      "visibility": "direct",
+      "lifecycle": "Created as `draft` by register_scan with a generated receipt_reference and one current ReceiptFile. index_receipt_to_bill writes the vendor bill number / period / vendor name (re-keying an already filed receipt emits INDEX_CORRECTED and moves its whole coverage contribution). file_receipt moves `draft` -> `filed`, which is the only state that counts in bill-line coverage. void_receipt moves `filed` -> `voided` (excluded from coverage, still readable with reason and optional superseding reference). discard_receipt_draft moves `draft` -> `discarded`, terminal and hidden from list_receipts unless status=discarded. Every accepted mutation increments sync_token and appends a ReceiptEvent; receipt_reference never changes.",
+      "fields": [
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "Drawer display ID RCPT-<year>-<4-digit sequence>, assigned once by register_scan and never changed; the text reference the bookkeeper copies into the workbook and quotes downstream."
+        },
+        {
+          "name": "sync_token",
+          "type": "string",
+          "description": "Optimistic-concurrency token, an integer rendered as a string: \"0\" at creation, incremented by every accepted mutation, and required back on the next mutating call; a stale value is refused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Local lifecycle state: draft (registered, not yet relied on), filed (indexed and committed, counts in coverage), voided (withdrawn, readable, excluded from coverage), or discarded (abandoned draft, terminal)."
+        },
+        {
+          "name": "vendor_name",
+          "type": "string",
+          "description": "Vendor name as printed on the scan; free text with no vendor master and no vendor ID in the drawer; required before filing."
+        },
+        {
+          "name": "supplier_account_number",
+          "type": "string",
+          "description": "Supplier account number as printed on the document when shown (null when the note does not print one); free text used only to help the clerk identify the supplier."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "Cross-member business key, e.g. NW-4471 (null on an unindexed draft); set by index_receipt_to_bill and required before filing."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Calendar-month accounting period YYYY-MM, e.g. 2026-07 (null on an unindexed draft); set with vendor_bill_number and required before filing."
+        },
+        {
+          "name": "document_type",
+          "type": "string",
+          "description": "Closed catalog of the scanned document: DELIVERY_NOTE, PACKING_SLIP, RECEIPT or BILL_OF_LADING; fixed at registration."
+        },
+        {
+          "name": "supplier_document_number",
+          "type": "string",
+          "description": "The supplier's own note number as printed, e.g. DN-88214 (null when not printed); not unique across suppliers; part of the filing duplicate triple."
+        },
+        {
+          "name": "received_date",
+          "type": "string",
+          "description": "Business date the goods arrived in America/Los_Angeles, date only YYYY-MM-DD; never later than the drawer's current Pacific date."
+        },
+        {
+          "name": "received_by",
+          "type": "string",
+          "description": "Name of the person who signed for the goods, as printed on the document; captured at registration and not editable afterwards."
+        },
+        {
+          "name": "filed_at",
+          "type": "string",
+          "description": "Drawer-clock timestamp with -07:00 offset at which file_receipt committed (null until filed); never supplied by the caller."
+        },
+        {
+          "name": "page_count",
+          "type": "integer",
+          "description": "Number of scanned pages, at least 1; set at registration and updated when replace_receipt_file supplies a new page_count."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Catalog code explaining withdrawal (MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE, WRONG_BILL); null unless status is voided or discarded."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Drawer-clock timestamp at which void_receipt or discard_receipt_draft committed (null otherwise)."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Free-text explanation recorded with the void or discard (null when the clerk gave none); read back with the record."
+        },
+        {
+          "name": "superseded_by_receipt_reference",
+          "type": "string",
+          "description": "receipt_reference of the filed receipt that replaces this voided one, when void_receipt was given one; null otherwise."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptLine",
+      "role": "One indexed line of a scanned document, joined downstream by vendor_bill_number + period + bill_line_number; it is the per-line received quantity and condition the bookkeeper matches against the bill and copies into the workbook.",
+      "visibility": "direct",
+      "lifecycle": "Created by register_scan (lines[]) or add_receipt_line, which assigns the next line_number within the receipt. correct_receipt_line updates the current values in place and records before/after per changed field. void_receipt_line excludes the line from coverage while keeping it readable with its void metadata. Lines exist on draft receipts but only lines of filed receipts reach bill-line coverage; a bill_line_number may be re-used only after its earlier line on the same receipt is voided.",
+      "fields": [
+        {
+          "name": "line_number",
+          "type": "integer",
+          "description": "Drawer sequence within the receipt, starting at 1 and assigned by the server; (receipt_reference, line_number) is unique and is the handle for correct_receipt_line and void_receipt_line."
+        },
+        {
+          "name": "bill_line_number",
+          "type": "integer",
+          "description": "The supplier bill line this evidence line matches, at least 1 (e.g. 7); the join key the bookkeeper uses; may not repeat among the active lines of one receipt."
+        },
+        {
+          "name": "supplier_line_reference",
+          "type": "string",
+          "description": "Line reference exactly as printed on the note, e.g. DN line 7 (null when the note prints none)."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "description": "Item description read from the scan; required on every line."
+        },
+        {
+          "name": "sku",
+          "type": "string",
+          "description": "Supplier SKU or item code as printed (null when absent)."
+        },
+        {
+          "name": "received_quantity",
+          "type": "number",
+          "description": "Decimal quantity received for this line, at least 0, expressed in unit_of_measure; 0 is accepted only when condition_code is SHORT; stored unrounded and summed unrounded into coverage."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "Closed catalog: EA, CS, BX, PK, KG, LB, M; coverage sums only quantities in the same unit and flags disagreements."
+        },
+        {
+          "name": "stated_ordered_quantity",
+          "type": "number",
+          "description": "Ordered quantity exactly as printed on the delivery note (null when not printed), used only for a local shortfall display; the drawer never asserts it against the supplier bill."
+        },
+        {
+          "name": "condition_code",
+          "type": "string",
+          "description": "Closed catalog: GOOD, SHORT, DAMAGED, OVER, SUBSTITUTED, RETURNED; drives the coverage condition summary."
+        },
+        {
+          "name": "line_notes",
+          "type": "string",
+          "description": "Short remark about this line as read or added by the clerk, e.g. 2 units back-ordered (null when none)."
+        },
+        {
+          "name": "void_reason_code",
+          "type": "string",
+          "description": "Catalog code explaining why the line was excluded (MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE, WRONG_BILL); null while the line is active."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "Drawer-clock timestamp at which void_receipt_line committed (null while active)."
+        },
+        {
+          "name": "void_note",
+          "type": "string",
+          "description": "Free-text note recorded with the line void (null when the clerk gave none)."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptFile",
+      "role": "The immutable scan identity attached to a receipt: file name, content type, size and SHA-256 checksum used for duplicate detection and later verification, with the short-lived download URI minted on read.",
+      "visibility": "direct",
+      "lifecycle": "Created `current` by register_scan; replace_receipt_file marks the prior file `superseded` and adds a new `current` file whose supersedes_file_id points at it. File identity (checksum_sha256, size_bytes) is never edited; superseded files stay readable through get_receipt and get_receipt_file. download_uri is minted per read and expires, it is not stored.",
+      "fields": [
+        {
+          "name": "file_id",
+          "type": "string",
+          "description": "Drawer-local file identifier, e.g. FILE-0009, assigned on creation; used to fetch one specific file version."
+        },
+        {
+          "name": "file_name",
+          "type": "string",
+          "description": "Stored scan file name, e.g. delivery-note-DN-88214.pdf."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "description": "Closed catalog: application/pdf, image/jpeg, image/png, image/tiff."
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer",
+          "description": "File size in bytes, greater than 0; immutable once uploaded."
+        },
+        {
+          "name": "checksum_sha256",
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 hex digest of the file content; immutable file identity used for duplicate detection and integrity verification."
+        },
+        {
+          "name": "uploaded_at",
+          "type": "string",
+          "description": "Drawer-clock timestamp at which the file record was created, with -07:00 offset."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "current (the version the drawer serves) or superseded (replaced by a clearer or corrected scan, still readable)."
+        },
+        {
+          "name": "supersedes_file_id",
+          "type": "string",
+          "description": "file_id of the version this file replaced (null for the original scan)."
+        },
+        {
+          "name": "download_uri",
+          "type": "string",
+          "description": "Short-lived read URI minted only in get_receipt / get_receipt_file responses for the current file, carrying an expiry computed from the drawer clock; never stored."
+        }
+      ]
+    },
+    {
+      "name": "ReceiptEvent",
+      "role": "Append-only audit trail of intake and correction: which scan was registered, indexed, re-keyed, filed, corrected, replaced, voided or discarded, with the before/after value of the changed field.",
+      "visibility": "indirect",
+      "lifecycle": "Appended by every mutating tool (register_scan, index_receipt_to_bill, file_receipt, discard_receipt_draft, add_receipt_line, correct_receipt_line, void_receipt_line, replace_receipt_file, void_receipt) and read back through list_receipt_events; rows are never updated or deleted, so a corrected or voided value stays inspectable.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Monotonic drawer event identifier, e.g. EVT-000123; orders events recorded at the same instant."
+        },
+        {
+          "name": "receipt_reference",
+          "type": "string",
+          "description": "The receipt the event belongs to; stable across corrections and voiding."
+        },
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "The receipt's vendor bill number at the time of the event (null while the receipt was unindexed), so events can be filtered per bill."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "One of SCAN_REGISTERED, INDEXED_TO_BILL, FILED, INDEX_CORRECTED, LINE_CORRECTED, LINE_ADDED, LINE_VOIDED, FILE_REPLACED, RECEIPT_VOIDED, DRAFT_DISCARDED."
+        },
+        {
+          "name": "occurred_at",
+          "type": "string",
+          "description": "Drawer-clock timestamp with -07:00 offset at which the mutation committed."
+        },
+        {
+          "name": "actor",
+          "type": "string",
+          "description": "The single signed-in document clerk who performed the mutation, recorded as document_clerk."
+        },
+        {
+          "name": "field_name",
+          "type": "string",
+          "description": "Name of the single changed field this row records (null for whole-record events such as FILED)."
+        },
+        {
+          "name": "previous_value",
+          "type": "string",
+          "description": "Value before the change, rendered as text (null when there was none or the event is whole-record)."
+        },
+        {
+          "name": "new_value",
+          "type": "string",
+          "description": "Value after the change, rendered as text (null when the event is whole-record)."
+        },
+        {
+          "name": "summary",
+          "type": "string",
+          "description": "One-line human description of the event, e.g. line 7 received_quantity 10 -> 8 (RECOUNT)."
+        }
+      ]
+    },
+    {
+      "name": "BillLineCoverage",
+      "role": "Derived, unstored read view per vendor_bill_number + period + bill_line_number: the total received quantity and the contributing receipt references the bookkeeper copies into the July workbook block.",
+      "visibility": "indirect",
+      "lifecycle": "Computed on every list_receipt_lines_for_bill call from filed, non-voided receipts and their active (non-voided) lines; drafts, discarded receipts and voided receipts or lines never contribute. Re-keying, correcting, adding, voiding a line or voiding a receipt changes the next computed view; nothing is persisted.",
+      "fields": [
+        {
+          "name": "vendor_bill_number",
+          "type": "string",
+          "description": "The cross-member bill key the view is scoped to, e.g. NW-4471."
+        },
+        {
+          "name": "period",
+          "type": "string",
+          "description": "Calendar-month period YYYY-MM the view is scoped to, e.g. 2026-07."
+        },
+        {
+          "name": "bill_line_number",
+          "type": "integer",
+          "description": "The supplier bill line the aggregated evidence maps to; one view row per distinct value present in filed receipts."
+        },
+        {
+          "name": "total_received_quantity",
+          "type": "number",
+          "description": "Unrounded sum of received_quantity across contributing active lines when they share one unit of measure; null when units disagree."
+        },
+        {
+          "name": "unit_of_measure",
+          "type": "string",
+          "description": "The shared unit of measure of the contributing lines, or null when they disagree."
+        },
+        {
+          "name": "unit_mismatch",
+          "type": "boolean",
+          "description": "True when contributing lines use more than one unit of measure, in which case quantities_by_unit is populated and no single total is asserted."
+        },
+        {
+          "name": "quantities_by_unit",
+          "type": "object",
+          "description": "Map of unit_of_measure to unrounded summed quantity, populated only when unit_mismatch is true (null otherwise)."
+        },
+        {
+          "name": "latest_received_date",
+          "type": "string",
+          "description": "Most recent received_date among the contributing lines, YYYY-MM-DD."
+        },
+        {
+          "name": "receipt_references",
+          "type": "array",
+          "description": "Distinct receipt_reference values contributing to this bill line, ordered ascending; these are the text references the bookkeeper quotes."
+        },
+        {
+          "name": "condition_summary",
+          "type": "array",
+          "description": "Objects {condition_code, quantity, unit_of_measure} summarising contributing quantity by condition, so a SHORT or DAMAGED contribution is not collapsed into the total."
+        },
+        {
+          "name": "contributions",
+          "type": "array",
+          "description": "Per-line evidence objects {receipt_reference, line_number, received_quantity, unit_of_measure, condition_code, stated_ordered_quantity, supplier_line_reference, received_date, document_type} from filed, non-voided receipts."
+        },
+        {
+          "name": "voided_contributions",
+          "type": "array",
+          "description": "Same shape plus void_reason_code, returned only when include_voided is true; these never affect the totals."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_receipt_line",
+      "goal": "Appends a line that was missed while indexing a scan (for example the twelfth line of a delivery note), so the per-bill coverage includes the whole document.",
+      "behavior": "Requires an existing receipt in draft or filed status with a current sync_token; voided and discarded receipts are refused with INVALID_STATE. Validates bill_line_number >= 1 and not already used by an active line of the same receipt (LINE_CONFLICT refusal, so a second partial delivery needs its own receipt), received_quantity >= 0 with 0 allowed only for condition SHORT, and unit_of_measure and condition_code against their catalogs. Assigns the next line_number within the receipt, appends a LINE_ADDED event, increments sync_token and returns the created line together with the receipt's new sync_token. On a filed receipt the bill-line coverage changes immediately; on a draft nothing is visible downstream until filing.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference the line belongs to, e.g. RCPT-2026-0412.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Supplier bill line this evidence line matches, at least 1; must not repeat an active line of the same receipt.",
+          "name": "bill_line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Item description read from the scan.",
+          "name": "description",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Decimal quantity received in unit_of_measure; at least 0, and 0 only when condition_code is SHORT.",
+          "name": "received_quantity",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "EA, CS, BX, PK, KG, LB or M.",
+          "enum": [
+            "EA",
+            "CS",
+            "BX",
+            "PK",
+            "KG",
+            "LB",
+            "M"
+          ],
+          "name": "unit_of_measure",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GOOD, SHORT, DAMAGED, OVER, SUBSTITUTED or RETURNED.",
+          "enum": [
+            "GOOD",
+            "SHORT",
+            "DAMAGED",
+            "OVER",
+            "SUBSTITUTED",
+            "RETURNED"
+          ],
+          "name": "condition_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Line reference as printed, e.g. DN line 12.",
+          "nullable": true,
+          "name": "supplier_line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supplier SKU or item code as printed.",
+          "nullable": true,
+          "name": "sku",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Ordered quantity as printed on the note, for the local shortfall display only.",
+          "nullable": true,
+          "name": "stated_ordered_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short remark about this line.",
+          "nullable": true,
+          "name": "line_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt_reference": "RCPT-2026-0412",
+            "sync_token": "2",
+            "line": {
+              "line_number": 13,
+              "bill_line_number": 12,
+              "supplier_line_reference": "DN line 12",
+              "description": "Nitrile gloves, medium, box of 100",
+              "sku": "NW-GLV-M",
+              "received_quantity": 6,
+              "unit_of_measure": "BX",
+              "stated_ordered_quantity": 6,
+              "condition_code": "GOOD",
+              "line_notes": null,
+              "void_reason_code": null,
+              "voided_at": null,
+              "void_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "LINE_CONFLICT",
+              "message": "Bill line 7 already has an active line on this receipt; register a second delivery as its own receipt instead.",
+              "field": "bill_line_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_receipt_line",
+      "goal": "Repairs a mis-keyed or mis-read line (a recount, a wrong bill line, a wrong unit, damage found later) so the coverage the bookkeeper reads reflects the corrected evidence while the previous values stay in the event trail.",
+      "behavior": "Requires an existing receipt in draft or filed status with a current sync_token and an active (non-voided) line_number; voided receipts, discarded receipts and voided lines are refused with INVALID_STATE. Only the supplied fields are changed; retained values are re-validated together with the new ones: received_quantity >= 0 with 0 allowed only when the resulting condition_code is SHORT, condition_code and unit_of_measure in their catalogs, description non-empty, and bill_line_number >= 1 not used by another active line of the receipt (LINE_CONFLICT). correction_reason must be one of RECOUNT, MISREAD_SCAN, WRONG_LINE, WRONG_UNIT, DAMAGE_FOUND. Appends one LINE_CORRECTED event per changed field with previous and new values, increments sync_token and returns the corrected line. Coverage is recomputed for the next read; nothing is recomputed for drafts until filed.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference holding the line, e.g. RCPT-2026-0412.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The receipt's own line sequence number (not the bill line number).",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RECOUNT, MISREAD_SCAN, WRONG_LINE, WRONG_UNIT or DAMAGE_FOUND.",
+          "enum": [
+            "RECOUNT",
+            "MISREAD_SCAN",
+            "WRONG_LINE",
+            "WRONG_UNIT",
+            "DAMAGE_FOUND"
+          ],
+          "name": "correction_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected supplier bill line number, at least 1.",
+          "nullable": true,
+          "name": "bill_line_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected item description.",
+          "nullable": true,
+          "name": "description",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected supplier SKU or item code.",
+          "nullable": true,
+          "name": "sku",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected line reference as printed on the note.",
+          "nullable": true,
+          "name": "supplier_line_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected decimal quantity received; at least 0, and 0 only when the resulting condition_code is SHORT.",
+          "nullable": true,
+          "name": "received_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected unit: EA, CS, BX, PK, KG, LB or M.",
+          "enum": [
+            "EA",
+            "CS",
+            "BX",
+            "PK",
+            "KG",
+            "LB",
+            "M",
+            null
+          ],
+          "nullable": true,
+          "name": "unit_of_measure",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected ordered quantity as printed on the note.",
+          "nullable": true,
+          "name": "stated_ordered_quantity",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected condition code.",
+          "enum": [
+            "GOOD",
+            "SHORT",
+            "DAMAGED",
+            "OVER",
+            "SUBSTITUTED",
+            "RETURNED",
+            null
+          ],
+          "nullable": true,
+          "name": "condition_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected remark about this line.",
+          "nullable": true,
+          "name": "line_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt_reference": "RCPT-2026-0412",
+            "sync_token": "3",
+            "line": {
+              "line_number": 7,
+              "bill_line_number": 7,
+              "supplier_line_reference": "DN line 7",
+              "description": "Thermal receipt rolls, 3 1/8 in",
+              "sku": "NW-TRR-80",
+              "received_quantity": 8,
+              "unit_of_measure": "EA",
+              "stated_ordered_quantity": 10,
+              "condition_code": "SHORT",
+              "line_notes": "2 units back-ordered",
+              "void_reason_code": null,
+              "voided_at": null,
+              "void_note": null
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "received_quantity 0 is only allowed when the condition is SHORT.",
+              "field": "received_quantity"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_receipt_draft",
+      "goal": "Abandons a draft that will never be filed (a blank or unreadable scan, a sheet belonging to no delivery) without consuming a usable receipt reference in coverage or leaving a retrievable document.",
+      "behavior": "Requires status draft and a current sync_token; filed, voided and discarded receipts are refused with INVALID_STATE. reason must be one of MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE, WRONG_BILL. Sets status discarded with void_reason_code and void_note, appends a DRAFT_DISCARDED event, increments sync_token and returns the discarded receipt summary. The record is retained for the event trail and is returned only by list_receipts with status=discarded; it was never part of bill-line coverage.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference of the draft to abandon.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE or WRONG_BILL.",
+          "enum": [
+            "MISFILED",
+            "DUPLICATE_SCAN",
+            "SUPERSEDED",
+            "ILLEGIBLE",
+            "WRONG_BILL"
+          ],
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation kept in the event trail and read back on the receipt.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0415",
+              "sync_token": "2",
+              "status": "discarded",
+              "vendor_name": null,
+              "vendor_bill_number": null,
+              "period": null,
+              "received_date": "2026-07-18",
+              "void_reason_code": "ILLEGIBLE",
+              "voided_at": "2026-07-20T07:31:02-07:00",
+              "void_note": "Blank page fed through the scanner"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Receipt RCPT-2026-0412 is filed; void it instead of discarding it.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_receipt",
+      "goal": "Commits a draft receipt so the bookkeeper can rely on it: after filing, its lines count in bill-line coverage and the receipt reference is safe to copy into the workbook.",
+      "behavior": "Requires status draft and a current sync_token. Refuses with VALIDATION_ERROR (naming the offending field) unless vendor_bill_number, period, vendor_name, received_date and document_type are present and at least one active line exists with no repeated bill_line_number. Refuses with DUPLICATE_EVIDENCE when another filed receipt already carries the same vendor_bill_number, supplier_document_number and checksum_sha256 (compared only when both receipts print a supplier document number). On success sets status filed and filed_at from the drawer clock, appends a FILED event, increments sync_token and returns the receipt with its lines and current file. The clerk cannot file a voided or discarded receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference of the draft to commit, e.g. RCPT-2026-0413.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0413",
+              "sync_token": "3",
+              "status": "filed",
+              "vendor_name": "Northwind Supplies",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "document_type": "PACKING_SLIP",
+              "supplier_document_number": "PS-30118",
+              "received_date": "2026-07-17",
+              "filed_at": "2026-07-20T07:04:31-07:00",
+              "page_count": 1,
+              "line_count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "A receipt cannot be filed without a vendor bill number and period; call index_receipt_to_bill first.",
+              "field": "vendor_bill_number"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receipt",
+      "goal": "Full readback of one receipt — lines, every file version, void metadata and the current sync_token — used by the clerk before any correction and by the bookkeeper to resolve a receipt reference already copied into the workbook.",
+      "behavior": "Pure read; never changes status or coverage. Requires receipt_reference; an unknown reference is refused with NOT_FOUND. Returns the receipt with all lines (active and voided, each with its void metadata), all file versions newest first with a short-lived download_uri minted only for the current file, filed/void timestamps, supersession pointer and the sync_token needed for the next mutating call. Voided and discarded receipts are returned with their full content so withdrawn evidence stays inspectable; no money field is present.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference, e.g. RCPT-2026-0412.",
+          "name": "receipt_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0412",
+              "sync_token": "1",
+              "status": "filed",
+              "vendor_name": "Northwind Supplies",
+              "supplier_account_number": "NW-ACCT-2231",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "document_type": "DELIVERY_NOTE",
+              "supplier_document_number": "DN-88214",
+              "received_date": "2026-07-15",
+              "received_by": "T. Okafor",
+              "filed_at": "2026-07-16T09:40:12-07:00",
+              "page_count": 1,
+              "void_reason_code": null,
+              "voided_at": null,
+              "void_note": null,
+              "superseded_by_receipt_reference": null,
+              "files": [
+                {
+                  "file_id": "FILE-0011",
+                  "file_name": "delivery-note-DN-88214.pdf",
+                  "content_type": "application/pdf",
+                  "size_bytes": 184320,
+                  "checksum_sha256": "9c2e5b7a1d4f80362b9e6c1a7d5f40281c3b6e9d2a4f70185c6e3b9d1a2f8047",
+                  "uploaded_at": "2026-07-16T09:40:12-07:00",
+                  "status": "current",
+                  "supersedes_file_id": null,
+                  "download_uri": "https://receiptdrawer.local/files/FILE-0011?expires=2026-07-20T07:15:00-07:00"
+                }
+              ],
+              "lines": [
+                {
+                  "line_number": 7,
+                  "bill_line_number": 7,
+                  "supplier_line_reference": "DN line 7",
+                  "description": "Thermal receipt rolls, 3 1/8 in",
+                  "sku": "NW-TRR-80",
+                  "received_quantity": 8,
+                  "unit_of_measure": "EA",
+                  "stated_ordered_quantity": 10,
+                  "condition_code": "SHORT",
+                  "line_notes": "2 units back-ordered",
+                  "void_reason_code": null,
+                  "voided_at": null,
+                  "void_note": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "No receipt with reference RCPT-2026-0999.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_receipt_file",
+      "goal": "Retrieves the scan binary reference for verification: file metadata, a short-lived download URI and a checksum integrity check against the stored file, used when the bookkeeper must confirm the quantity against the document itself.",
+      "behavior": "Pure read; never alters file status or coverage. Requires receipt_reference and optionally file_id; without file_id the current file version is returned. An unknown receipt or file_id, or a file_id belonging to another receipt, is refused with NOT_FOUND. Recomputes the stored file's digest and compares it with checksum_sha256, returning integrity_verified true or false plus download_uri with an expiry computed from the drawer clock. Superseded versions remain retrievable and are labelled as such.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference owning the file, e.g. RCPT-2026-0412.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Specific file version to fetch, e.g. FILE-0011; omit for the current version.",
+          "nullable": true,
+          "name": "file_id",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "receipt_reference": "RCPT-2026-0412",
+            "file": {
+              "file_id": "FILE-0011",
+              "file_name": "delivery-note-DN-88214.pdf",
+              "content_type": "application/pdf",
+              "size_bytes": 184320,
+              "checksum_sha256": "9c2e5b7a1d4f80362b9e6c1a7d5f40281c3b6e9d2a4f70185c6e3b9d1a2f8047",
+              "uploaded_at": "2026-07-16T09:40:12-07:00",
+              "status": "current",
+              "supersedes_file_id": null
+            },
+            "integrity_verified": true,
+            "download_uri": "https://receiptdrawer.local/files/FILE-0011?expires=2026-07-20T07:15:00-07:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "NOT_FOUND",
+              "message": "File FILE-0099 does not belong to receipt RCPT-2026-0412.",
+              "field": "file_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Returns the drawer's closed catalogs and its clock context so the clerk can index and correct with valid codes and confirm the Pacific date used for received_date validation.",
+      "behavior": "Pure read of static reference data; takes no parameters and changes nothing. Returns the document-type, unit-of-measure, condition, void-reason, correction-reason, replacement-reason and accepted content-type catalogs, plus the drawer timezone America/Los_Angeles, its current Pacific date, and the current UTC instant. Codes returned here are the only accepted values on the corresponding write tools.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "timezone": "America/Los_Angeles",
+            "utc_offset": "-07:00",
+            "current_date": "2026-07-20",
+            "current_time": "2026-07-20T07:00:00-07:00",
+            "document_types": [
+              "DELIVERY_NOTE",
+              "PACKING_SLIP",
+              "RECEIPT",
+              "BILL_OF_LADING"
+            ],
+            "units_of_measure": [
+              "EA",
+              "CS",
+              "BX",
+              "PK",
+              "KG",
+              "LB",
+              "M"
+            ],
+            "condition_codes": [
+              "GOOD",
+              "SHORT",
+              "DAMAGED",
+              "OVER",
+              "SUBSTITUTED",
+              "RETURNED"
+            ],
+            "void_reason_codes": [
+              "MISFILED",
+              "DUPLICATE_SCAN",
+              "SUPERSEDED",
+              "ILLEGIBLE",
+              "WRONG_BILL"
+            ],
+            "correction_reason_codes": [
+              "RECOUNT",
+              "MISREAD_SCAN",
+              "WRONG_LINE",
+              "WRONG_UNIT",
+              "DAMAGE_FOUND"
+            ],
+            "replacement_reason_codes": [
+              "ILLEGIBLE",
+              "MISREAD_SCAN",
+              "INCOMPLETE_SCAN"
+            ],
+            "accepted_content_types": [
+              "application/pdf",
+              "image/jpeg",
+              "image/png",
+              "image/tiff"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "index_receipt_to_bill",
+      "goal": "Writes the cross-member keys (vendor bill number and calendar-month period) onto a draft receipt, or re-keys a misfiled filed receipt to the correct supplier bill; the bookkeeper's bill-line lookup depends on this index.",
+      "behavior": "Requires an existing receipt in draft or filed status; voided and discarded receipts are refused with INVALID_STATE. Validates period as YYYY-MM. On a draft it sets vendor_bill_number, period and optionally vendor_name/supplier_account_number/supplier_document_number, leaves the status draft and appends INDEXED_TO_BILL. On a filed receipt it overwrites those keys, appends one INDEX_CORRECTED event per changed field with previous and new values, and moves the receipt's entire coverage contribution to the new bill number and period (the old bill line totals drop immediately). Increments sync_token and returns the updated receipt. A re-key does not alter lines, files or received quantities.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference, e.g. RCPT-2026-0413.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Supplier bill number the evidence belongs to, e.g. NW-4471.",
+          "name": "vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar-month accounting period YYYY-MM, e.g. 2026-07.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vendor name as printed, corrected when the scan was keyed to the wrong supplier.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supplier account number as printed, when shown.",
+          "nullable": true,
+          "name": "supplier_account_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supplier's own note number as printed, corrected when mis-keyed.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0413",
+              "sync_token": "2",
+              "status": "draft",
+              "vendor_name": "Northwind Supplies",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "PS-30118",
+              "received_date": "2026-07-17",
+              "filed_at": null,
+              "line_count": 1
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Receipt RCPT-2026-0412 is voided and cannot be re-indexed; file a replacement receipt instead.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_events",
+      "goal": "Reads the append-only drawer history for one receipt or one vendor bill number, showing which scan was registered, indexed, re-keyed, corrected, replaced, voided or discarded and what the changed value was before and after.",
+      "behavior": "Pure read; rows are never modified. Requires either receipt_reference or vendor_bill_number (supplying neither is refused with VALIDATION_ERROR; supplying both filters on both). Optional event_type filter and occurred_from/occurred_to date-time window, both compared against occurred_at. Returns events ordered by occurred_at ascending then event_id ascending with pagination start_position (1-based, default 1) and max_results (1-200, default 50). Each row carries the field changed with previous_value and new_value so a superseded quantity or an old bill number stays visible.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Drawer receipt reference to read history for, e.g. RCPT-2026-0412.",
+          "nullable": true,
+          "name": "receipt_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Read history across every receipt filed under this bill, e.g. NW-4471.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of SCAN_REGISTERED, INDEXED_TO_BILL, FILED, INDEX_CORRECTED, LINE_CORRECTED, LINE_ADDED, LINE_VOIDED, FILE_REPLACED, RECEIPT_VOIDED, DRAFT_DISCARDED.",
+          "enum": [
+            "SCAN_REGISTERED",
+            "INDEXED_TO_BILL",
+            "FILED",
+            "INDEX_CORRECTED",
+            "LINE_CORRECTED",
+            "LINE_ADDED",
+            "LINE_VOIDED",
+            "FILE_REPLACED",
+            "RECEIPT_VOIDED",
+            "DRAFT_DISCARDED",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive start of the event window, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Inclusive end of the event window, ISO 8601 date-time.",
+          "nullable": true,
+          "format": "date-time",
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row to return; defaults to 1.",
+          "name": "start_position",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 50.",
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 2,
+            "start_position": 1,
+            "max_results": 50,
+            "events": [
+              {
+                "event_id": "EVT-000118",
+                "receipt_reference": "RCPT-2026-0412",
+                "vendor_bill_number": "NW-4471",
+                "event_type": "FILED",
+                "occurred_at": "2026-07-16T09:40:12-07:00",
+                "actor": "document_clerk",
+                "field_name": null,
+                "previous_value": null,
+                "new_value": null,
+                "summary": "Filed 12 lines against NW-4471 for 2026-07"
+              },
+              {
+                "event_id": "EVT-000131",
+                "receipt_reference": "RCPT-2026-0412",
+                "vendor_bill_number": "NW-4471",
+                "event_type": "LINE_CORRECTED",
+                "occurred_at": "2026-07-20T07:09:55-07:00",
+                "actor": "document_clerk",
+                "field_name": "received_quantity",
+                "previous_value": "10",
+                "new_value": "8",
+                "summary": "line 7 received_quantity 10 -> 8 (RECOUNT)"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "Provide receipt_reference or vendor_bill_number.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipt_lines_for_bill",
+      "goal": "The downstream fact the bookkeeper matches: for one vendor bill number and period, the current received quantity per bill line with the contributing receipt references and condition summary — this is what makes bill line 7 read as 8 of 10 units.",
+      "behavior": "Pure read; aggregates only filed, non-voided receipts and their active lines, so drafts, discarded receipts, voided receipts and voided lines never contribute. Requires vendor_bill_number and period. When bill_line_number is given, only that bill line's view row is returned; otherwise every distinct bill_line_number present is returned ordered ascending. Quantities are summed unrounded in the contributing unit; when contributing lines disagree on unit_of_measure, unit_mismatch is true, total_received_quantity is null and quantities_by_unit carries the per-unit sums. include_voided adds voided_contributions (never counted in totals). Returns an empty coverage array when the bill has no filed evidence; the drawer never compares these quantities with the supplier bill's ordered quantity and never marks anything reconciled.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Exact vendor bill number the evidence is filed under, e.g. NW-4471.",
+          "name": "vendor_bill_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Calendar-month period YYYY-MM the bill belongs to, e.g. 2026-07.",
+          "name": "period",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Restrict the read to one supplier bill line, e.g. 7.",
+          "nullable": true,
+          "name": "bill_line_number",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, also return voided lines under voided_contributions with their reason codes; they are excluded from every total.",
+          "name": "include_voided",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "vendor_bill_number": "NW-4471",
+            "period": "2026-07",
+            "coverage": [
+              {
+                "bill_line_number": 7,
+                "total_received_quantity": 8,
+                "unit_of_measure": "EA",
+                "unit_mismatch": false,
+                "quantities_by_unit": null,
+                "latest_received_date": "2026-07-15",
+                "receipt_references": [
+                  "RCPT-2026-0412"
+                ],
+                "condition_summary": [
+                  {
+                    "condition_code": "SHORT",
+                    "quantity": 8,
+                    "unit_of_measure": "EA"
+                  }
+                ],
+                "contributions": [
+                  {
+                    "receipt_reference": "RCPT-2026-0412",
+                    "line_number": 7,
+                    "received_quantity": 8,
+                    "unit_of_measure": "EA",
+                    "condition_code": "SHORT",
+                    "stated_ordered_quantity": 10,
+                    "supplier_line_reference": "DN line 7",
+                    "received_date": "2026-07-15",
+                    "document_type": "DELIVERY_NOTE"
+                  }
+                ],
+                "voided_contributions": []
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "period must be a calendar month in YYYY-MM form.",
+              "field": "period"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_receipts",
+      "goal": "Discovery of receipts by vendor bill number, period, vendor name, status or received-date window, so the clerk can find every scan filed against a bill and the bookkeeper can see which references exist before relying on the coverage read.",
+      "behavior": "Pure read with AND-combined filters; all filters optional. Default excludes discarded receipts; passing status returns exactly that status, and status=discarded is the only way to list abandoned drafts. Results are ordered by received_date descending then receipt_reference ascending, with pagination start_position (1-based, default 1) and max_results (1-200, default 25). Returns summary rows without lines and a total_count of matches; no money fields. An invalid status value is refused with VALIDATION_ERROR.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Exact vendor bill number, e.g. NW-4471.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar-month period YYYY-MM, e.g. 2026-07.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vendor name as printed; matched case-insensitively.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "draft, filed, voided or discarded; omit for every status except discarded.",
+          "enum": [
+            "draft",
+            "filed",
+            "voided",
+            "discarded",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The supplier's own note number, e.g. DN-88214.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Earliest received_date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "received_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Latest received_date to include, YYYY-MM-DD.",
+          "nullable": true,
+          "name": "received_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "1-based index of the first row to return; defaults to 1.",
+          "name": "start_position",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size from 1 to 200; defaults to 25.",
+          "name": "max_results",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total_count": 2,
+            "start_position": 1,
+            "max_results": 25,
+            "receipts": [
+              {
+                "receipt_reference": "RCPT-2026-0412",
+                "status": "filed",
+                "vendor_name": "Northwind Supplies",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "document_type": "DELIVERY_NOTE",
+                "supplier_document_number": "DN-88214",
+                "received_date": "2026-07-15",
+                "filed_at": "2026-07-16T09:40:12-07:00",
+                "line_count": 12,
+                "void_reason_code": null
+              },
+              {
+                "receipt_reference": "RCPT-2026-0414",
+                "status": "voided",
+                "vendor_name": "Northwind Supplies",
+                "vendor_bill_number": "NW-4471",
+                "period": "2026-07",
+                "document_type": "DELIVERY_NOTE",
+                "supplier_document_number": "DN-88214",
+                "received_date": "2026-07-15",
+                "filed_at": "2026-07-16T09:41:03-07:00",
+                "line_count": 12,
+                "void_reason_code": "DUPLICATE_SCAN"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "status must be one of draft, filed, voided, discarded.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "register_scan",
+      "goal": "Intake step for the document clerk: record an already-scanned delivery note or packing slip with its file identity and, when legible, its bill-line index, creating a draft receipt the clerk can then index and file. The bookkeeper can only see the evidence after file_receipt.",
+      "behavior": "Validates content_type against the accepted catalog (application/pdf, image/jpeg, image/png, image/tiff), size_bytes > 0, checksum_sha256 as a 64-character lowercase hex digest, page_count >= 1, received_date as YYYY-MM-DD not later than the drawer's current Pacific date, and document_type against the catalog. Each supplied line is validated: bill_line_number >= 1 and unique among the supplied lines, received_quantity >= 0 with 0 allowed only when condition_code is SHORT, unit_of_measure and condition_code in their catalogs, description non-empty. If both vendor_bill_number and period are supplied they are stored on the draft (an INDEXED_TO_BILL event is appended); supplying only one is refused. Refuses with DUPLICATE_EVIDENCE when the checksum already belongs to a filed receipt. On success creates a draft receipt with the next receipt_reference RCPT-<year>-<sequence>, sync_token \"0\", status draft, one current ReceiptFile, the given lines with server-assigned line_number starting at 1, and a SCAN_REGISTERED event; returns the receipt. Drafts never contribute to bill-line coverage.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Stored name of the scanned file, e.g. delivery-note-DN-88214.pdf.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/pdf, image/jpeg, image/png or image/tiff.",
+          "enum": [
+            "application/pdf",
+            "image/jpeg",
+            "image/png",
+            "image/tiff"
+          ],
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Size of the scanned file in bytes; must be greater than 0.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 digest of the file content.",
+          "name": "checksum_sha256",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of scanned pages, at least 1.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DELIVERY_NOTE, PACKING_SLIP, RECEIPT or BILL_OF_LADING.",
+          "enum": [
+            "DELIVERY_NOTE",
+            "PACKING_SLIP",
+            "RECEIPT",
+            "BILL_OF_LADING"
+          ],
+          "name": "document_type",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Business date the goods arrived, YYYY-MM-DD; not later than the drawer's current Pacific date.",
+          "name": "received_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Name of the person who signed for the goods, as printed.",
+          "name": "received_by",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The supplier's own note number, e.g. DN-88214.",
+          "nullable": true,
+          "name": "supplier_document_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Vendor name as printed; free text.",
+          "nullable": true,
+          "name": "vendor_name",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Supplier account number as printed, when shown.",
+          "nullable": true,
+          "name": "supplier_account_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Cross-member bill key, e.g. NW-4471; supply with period to index at registration.",
+          "nullable": true,
+          "name": "vendor_bill_number",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Calendar-month accounting period YYYY-MM; required with vendor_bill_number.",
+          "nullable": true,
+          "name": "period",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional extracted lines; each object takes bill_line_number (integer >= 1), description (non-empty string), received_quantity (number >= 0; 0 only when condition_code is SHORT), unit_of_measure (EA, CS, BX, PK, KG, LB, M), condition_code (GOOD, SHORT, DAMAGED, OVER, SUBSTITUTED, RETURNED) and optional supplier_line_reference, sku, stated_ordered_quantity, line_notes.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "lines",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional clerk remark about the scan.",
+          "nullable": true,
+          "name": "notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0413",
+              "sync_token": "0",
+              "status": "draft",
+              "document_type": "PACKING_SLIP",
+              "vendor_name": null,
+              "supplier_account_number": null,
+              "vendor_bill_number": null,
+              "period": null,
+              "supplier_document_number": "PS-30118",
+              "received_date": "2026-07-17",
+              "received_by": "M. Alvarez",
+              "filed_at": null,
+              "page_count": 1,
+              "void_reason_code": null,
+              "voided_at": null,
+              "void_note": null,
+              "superseded_by_receipt_reference": null,
+              "files": [
+                {
+                  "file_id": "FILE-0018",
+                  "file_name": "packing-slip-PS-30118.pdf",
+                  "content_type": "application/pdf",
+                  "size_bytes": 96211,
+                  "checksum_sha256": "3f1c0a9d2b6e4f7081a5c3d9e2b7f40c1a8d6e3b5f2c9a047d1e8b6c3a5f2d90",
+                  "uploaded_at": "2026-07-20T07:00:00-07:00",
+                  "status": "current",
+                  "supersedes_file_id": null,
+                  "download_uri": "https://receiptdrawer.local/files/FILE-0018?expires=2026-07-20T07:15:00-07:00"
+                }
+              ],
+              "lines": [
+                {
+                  "line_number": 1,
+                  "bill_line_number": 3,
+                  "supplier_line_reference": "PS line 3",
+                  "description": "Copy paper, 92 bright, 10 ream case",
+                  "sku": "NW-PPR-10",
+                  "received_quantity": 4,
+                  "unit_of_measure": "CS",
+                  "stated_ordered_quantity": 4,
+                  "condition_code": "GOOD",
+                  "line_notes": null,
+                  "void_reason_code": null,
+                  "voided_at": null,
+                  "void_note": null
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "DUPLICATE_EVIDENCE",
+              "message": "A filed receipt already holds a scan with this checksum; void the duplicate or register the new delivery-note number.",
+              "field": "checksum_sha256"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "replace_receipt_file",
+      "goal": "Attaches a clearer or corrected scan of the same document when the original image is illegible or truncated; lines, quantities and the receipt reference stay unchanged and the earlier file version remains readable.",
+      "behavior": "Requires an existing receipt in draft or filed status with a current sync_token; voided and discarded receipts are refused with INVALID_STATE. Validates the new file metadata (content_type in the accepted catalog, size_bytes > 0, checksum_sha256 as 64 lowercase hex characters, page_count >= 1) and replacement_reason as one of ILLEGIBLE, MISREAD_SCAN, INCOMPLETE_SCAN. The new checksum must differ from the current file's. Marks the current ReceiptFile superseded, creates a new current file whose supersedes_file_id points at the old one, updates page_count, appends a FILE_REPLACED event naming both file_ids, increments sync_token and returns the receipt with all file versions. No line value and no coverage total changes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference whose scan is being replaced.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Stored name of the new scan.",
+          "name": "file_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "application/pdf, image/jpeg, image/png or image/tiff.",
+          "enum": [
+            "application/pdf",
+            "image/jpeg",
+            "image/png",
+            "image/tiff"
+          ],
+          "name": "content_type",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Size of the new file in bytes; must be greater than 0.",
+          "name": "size_bytes",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Lowercase 64-character SHA-256 digest; must differ from the current file.",
+          "name": "checksum_sha256",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of pages in the new scan, at least 1.",
+          "name": "page_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ILLEGIBLE, MISREAD_SCAN or INCOMPLETE_SCAN.",
+          "enum": [
+            "ILLEGIBLE",
+            "MISREAD_SCAN",
+            "INCOMPLETE_SCAN"
+          ],
+          "name": "replacement_reason",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt_reference": "RCPT-2026-0412",
+            "sync_token": "5",
+            "page_count": 2,
+            "files": [
+              {
+                "file_id": "FILE-0011",
+                "file_name": "delivery-note-DN-88214.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 184320,
+                "checksum_sha256": "9c2e5b7a1d4f80362b9e6c1a7d5f40281c3b6e9d2a4f70185c6e3b9d1a2f8047",
+                "uploaded_at": "2026-07-16T09:40:12-07:00",
+                "status": "superseded",
+                "supersedes_file_id": null
+              },
+              {
+                "file_id": "FILE-0019",
+                "file_name": "delivery-note-DN-88214-rescan.pdf",
+                "content_type": "application/pdf",
+                "size_bytes": 201744,
+                "checksum_sha256": "a71d0c4e9b3f2586d1c7e40b9a6f3d5218e7c0b4f9a1d6328c5b7e0d4f2a1963",
+                "uploaded_at": "2026-07-20T07:20:44-07:00",
+                "status": "current",
+                "supersedes_file_id": "FILE-0011",
+                "download_uri": "https://receiptdrawer.local/files/FILE-0019?expires=2026-07-20T07:35:44-07:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "VALIDATION_ERROR",
+              "message": "checksum_sha256 matches the current file; a replacement must be a different scan.",
+              "field": "checksum_sha256"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt",
+      "goal": "Withdraws a whole filed receipt that should not be relied on (a duplicate scan, a document superseded by a corrected notice, a misfiled scan of another bill) so it stops counting in bill-line coverage while staying inspectable and keeping its reference resolvable.",
+      "behavior": "Requires status filed and a current sync_token; draft, discarded and already-voided receipts are refused with INVALID_STATE (a wrong quantity is a line correction, not a void). reason_code must be one of MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE, WRONG_BILL. Sets status voided, void_reason_code, void_note, voided_at from the drawer clock and, when supplied, superseded_by_receipt_reference, which must name a different existing filed receipt for the same vendor bill number and period. Appends a RECEIPT_VOIDED event, increments sync_token and returns the voided receipt. All lines and file versions remain readable; the receipt drops out of bill-line coverage immediately.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference of the filed receipt to withdraw.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE or WRONG_BILL.",
+          "enum": [
+            "MISFILED",
+            "DUPLICATE_SCAN",
+            "SUPERSEDED",
+            "ILLEGIBLE",
+            "WRONG_BILL"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explanation recorded with the void and shown to the bookkeeper.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "receipt_reference of the filed receipt that replaces this one; it must be a different filed receipt for the same vendor bill number and period.",
+          "nullable": true,
+          "name": "superseded_by_receipt_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt": {
+              "receipt_reference": "RCPT-2026-0414",
+              "sync_token": "2",
+              "status": "voided",
+              "vendor_name": "Northwind Supplies",
+              "vendor_bill_number": "NW-4471",
+              "period": "2026-07",
+              "supplier_document_number": "DN-88214",
+              "received_date": "2026-07-15",
+              "filed_at": "2026-07-16T09:41:03-07:00",
+              "void_reason_code": "DUPLICATE_SCAN",
+              "voided_at": "2026-07-20T07:26:18-07:00",
+              "void_note": "Second scan of the same delivery note; RCPT-2026-0412 is authoritative",
+              "superseded_by_receipt_reference": "RCPT-2026-0412",
+              "line_count": 12
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Receipt RCPT-2026-0413 is a draft; discard it instead of voiding it.",
+              "field": "receipt_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_receipt_line",
+      "goal": "Retires one indexed line that should not count (misfiled line, duplicated line on the same scan, illegible entry) while keeping it readable with its reason, so the bill-line coverage stops counting it.",
+      "behavior": "Requires an existing receipt with a current sync_token and an active line_number; an already-voided line is refused with INVALID_STATE. reason_code must be one of MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE, WRONG_BILL. Marks the line voided with voided_at from the drawer clock, void_reason_code and void_note, appends a LINE_VOIDED event, increments sync_token and returns the voided line plus the receipt's new sync_token. The line leaves the next computed coverage but stays in get_receipt and in the voided_contributions view; its bill_line_number becomes reusable on the same receipt.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Drawer receipt reference holding the line, e.g. RCPT-2026-0412.",
+          "name": "receipt_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "The receipt's own line sequence number to retire.",
+          "name": "line_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "MISFILED, DUPLICATE_SCAN, SUPERSEDED, ILLEGIBLE or WRONG_BILL.",
+          "enum": [
+            "MISFILED",
+            "DUPLICATE_SCAN",
+            "SUPERSEDED",
+            "ILLEGIBLE",
+            "WRONG_BILL"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The receipt's current sync_token from a prior read.",
+          "name": "sync_token",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Short explanation recorded with the void and read back on the line.",
+          "nullable": true,
+          "name": "note",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "writes": true,
+          "return": {
+            "receipt_reference": "RCPT-2026-0412",
+            "sync_token": "4",
+            "line": {
+              "line_number": 11,
+              "bill_line_number": 11,
+              "description": "Binder clips, 1 in, box of 12",
+              "received_quantity": 3,
+              "unit_of_measure": "BX",
+              "condition_code": "GOOD",
+              "void_reason_code": "DUPLICATE_SCAN",
+              "voided_at": "2026-07-20T07:12:05-07:00",
+              "void_note": "Same physical carton already counted on line 10"
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "INVALID_STATE",
+              "message": "Line 11 of RCPT-2026-0412 is already voided.",
+              "field": "line_number"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

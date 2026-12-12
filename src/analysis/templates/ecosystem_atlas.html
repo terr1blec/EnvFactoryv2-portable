@@ -145,7 +145,13 @@ function inspect(){
  const back='<button class="back" data-reset>← 全部关系</button>';
  if(!state.e){const b=bench.get(state.b), rr=rels('',b.k),ns=ordered.filter(e=>rr.some(r=>r.e===e.n));
   el.innerHTML=back+'<div class="eyebrow">Benchmark</div><h2 style="color:'+b.c+'">'+b.label+'</h2><p class="intro">'+nativeCount(b.k)+' 个原生条目 · '+ns.length+' 个相关生态</p>'+ns.map(e=>'<button class="ecolink"'+attrs('e',e.n)+attrs('b',b.k)+'><span>'+e.n+'<br><small>'+e.zh+'</small></span><small>'+rels(e.n,b.k).length+' ↗</small></button>').join('');return}
- const e=eco.get(state.e),rr=rels(e.n,state.b);
+ const e=eco.get(state.e);
+ if(!e){
+  const row=rowsByName.get(state.e);
+  el.innerHTML=back+'<div class="eyebrow">Ecosystem · '+esc(snapshot?.library||'verified')+'</div><h2>'+esc(state.e)+'</h2><div class="titlecn">已验证生态（未列入旧 33 生态基准图）</div><div id="selectedProgress" class="run-detail"></div>'+(row?.description?'<p class="desc en">'+esc(row.description)+'</p>':'');
+  return;
+ }
+ const rr=rels(e.n,state.b);
  el.innerHTML=back+'<div class="eyebrow">Ecosystem · '+esc(e.c)+'</div><h2>'+e.n+'</h2><div class="titlecn">'+e.zh+'</div><div id="selectedProgress" class="run-detail"></div><p class="desc">'+esc(e.desc)+'</p><p class="desc en">'+esc(e.en)+'</p>'+benches.filter(b=>rr.some(r=>r.b===b.k)).map(b=>'<div class="detailgroup"><button class="groupname"'+attrs('b',b.k)+' style="--b:'+b.c+'"><i class="dot"></i>'+b.label+' ↗</button>'+rr.filter(r=>r.b===b.k).map(r=>'<div class="entry"><a href="'+esc(r.s)+'" target="_blank" rel="noreferrer"><code>'+esc(r.k)+'</code></a><span class="type">'+(r.t?'关联':'主责')+'</span><p>'+esc(r.z)+'</p><small>'+esc(r.a)+'</small></div>').join('')+'</div>').join('')+(state.b?'<button class="back" style="margin-top:10px"'+attrs('e',e.n)+'>查看此生态的全部 benchmark →</button>':'');
 }
 function table(){
@@ -199,7 +205,7 @@ function admissionText(row) {
 }
 function handoffText(row) {
   if (!row.members.length) return '—';
-  if (!row.contracts) return '无交接';
+  if (!row.contracts) return row.verified ? '已验证 · v8' : '无交接';
   if (row.handoff_failed) return '验证失败 · '+row.contracts;
   return row.verified ? '已验证 · '+row.contracts : '待验证 · '+row.contracts;
 }
@@ -272,7 +278,7 @@ function renderRuns(rows) {
       ['failed','unknown','partial','paused'].includes(row.state) ? 'attention' : row.state;
     counts[group]++;
     const label = (i+1)+'. '+row.name+' · '+stageLabel(row);
-    const target = eco.has(row.name) ? attrs('e',row.name) : ' disabled';
+    const target = attrs('e',row.name);
     buttons.push('<button type="button" data-stage="'+esc(row.state)+'" '+target+' title="'+esc(label)+'" aria-label="'+esc(label)+'"></button>');
     lines.push('<button type="button" class="run-row" '+target+'><span>'+esc(row.name)+'</span>'+
       stageBadge(row)+'<span>'+admissionText(row)+'</span><span>'+handoffText(row)+'</span><small class="run-job">'+esc(row.worker==='PENDING'?'—':row.job || '—')+'</small></button>');
@@ -280,7 +286,7 @@ function renderRuns(rows) {
   $('planSize').textContent = rows.length;
   for(const key of ['planned','queued','active','attention']) $(key).textContent = counts[key];
   $('completed').textContent = counts.complete;
-  $('completedLabel').textContent = snapshot?.mode==='direct' ? '独立评分通过' : '构造已完成';
+  $('completedLabel').textContent = (snapshot?.mode==='direct' || snapshot?.mode==='verified') ? '独立评分通过' : '构造已完成';
   const header = '<div class="run-row run-columns"><span>生态</span><span>状态</span><span>成员准入</span><span>交接</span><span class="run-job">'+(snapshot?.mode==='direct'?'进程 PID':'Slurm 作业')+'</span></div>';
   $('runStrip').innerHTML = buttons.join('');
   $('runTable').innerHTML = header+lines.join('');
@@ -314,12 +320,12 @@ async function poll() {
     if (changed) renderRuns(next.rows);
     const warnings = [];
     if (next.warnings.length) warnings.push(next.warnings.join('、')+' 暂不可读，部分调度状态未知。');
-    if (next.rows.length !== ecos.length || next.rows.some((r,i)=>r.name!==ecos[i]?.n))
+    if (next.mode!=='verified' && next.mode!=='library' && (next.rows.length !== ecos.length || next.rows.some((r,i)=>r.name!==ecos[i]?.n)))
       warnings.push('批次清单与本版关系图的名称或顺序有差异。');
     if (next.stale) warnings.unshift('暂时无法读取最新记录，显示上次成功采样的进度。');
     note(warnings.join(' '));
     $('connection').dataset.state = warnings.length ? 'stale':'online';
-    $('syncLabel').textContent = next.stale ? '连接中断 · 保留上次快照' : (warnings.length ? '部分数据可用' : '在线 · 每 15 秒刷新');
+    $('syncLabel').textContent = next.stale ? '连接中断 · 保留上次快照' : (warnings.length ? '部分数据可用' : ('在线 · '+(next.library||'envs_verified')+' · 每 15 秒刷新'));
     if (next.mode==='direct' && !next.stale && !warnings.length) $('syncLabel').textContent='直接调度 · 并发上限 '+next.limit+' · 15 秒刷新';
     if (next.paused && !next.stale) $('syncLabel').textContent='生成调度已暂停 · 15 秒刷新';
     const grading=next.rows.filter(r=>r.grade_state==='RUNNING').length;

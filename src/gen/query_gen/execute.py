@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from agents import Agent
 
+from src.gen.patch import same_json
 from src.gen.task_contract import (
     quotes_request,
     render_checks,
@@ -280,11 +281,16 @@ def _recorded_calls(trajectory: List[dict]) -> List[Tuple[str, object, str]]:
 def replay_public_calls(
     tool_manager: ToolManager, init_state: Dict[str, dict], active: List[str], prefix: str,
     trajectory: List[dict], final_state: Dict[str, dict], fuse_limit: int, ignore_results=frozenset(),
+    *, outcomes: dict | None = None,
 ) -> str:
     """Re-execute a recorded public trajectory from the exact opening; return the first divergence, or "".
 
     ``ignore_results`` names read tools whose results may differ (a decomposed tool); the final state still must match.
+    When supplied, ``outcomes`` captures every compared result and the final state, continuing after mismatches.
+    It stays empty unless replay completes, so an incomplete replay cannot establish baseline equivalence.
     """
+    if outcomes is not None:
+        outcomes.clear()
     try:
         calls = _recorded_calls(trajectory)
     except ValueError as exc:
@@ -292,21 +298,32 @@ def replay_public_calls(
     clients: Dict[str, str] = {}
     repeat_counts: Dict[tuple, int] = {}
     replayed = deepcopy(init_state)
+    results = [] if outcomes is not None else None
+    error = ""
     try:
         for index, (name, arguments, recorded) in enumerate(calls):
             actual = _fused_result(repeat_counts, fuse_limit, name, arguments,
                                    _call_public_tool(tool_manager, clients, init_state, set(active), prefix, name, arguments))
+            if results is not None:
+                results.append(is_tool_error(actual) if name in ignore_results else actual)
             # A decomposed tool's result may change shape, never between success and error
             if actual != recorded and (name not in ignore_results or is_tool_error(actual) != is_tool_error(recorded)):
-                return f"call {index} ({name}) returned a different result on replay ({_difference(recorded, actual)})."
+                if not error:
+                    error = f"call {index} ({name}) returned a different result on replay ({_difference(recorded, actual)})."
+                if outcomes is None:
+                    return error
     finally:
         for env, client_id in clients.items():
             replayed[env] = tool_manager.close_client(client_id)
-    if replayed == final_state:
-        return ""
-    changed = [f"{env}: {_difference(final_state.get(env), replayed.get(env))}"
-               for env in dict.fromkeys([*final_state, *replayed]) if final_state.get(env) != replayed.get(env)]
-    return f"final state differs on replay ({'; '.join(changed)})."
+    if not error and not same_json(replayed, final_state):
+        changed = [f"{env}: {_difference(final_state.get(env), replayed.get(env))}"
+                   for env in dict.fromkeys([*final_state, *replayed])
+                   if not same_json(final_state.get(env), replayed.get(env))]
+        error = f"final state differs on replay ({'; '.join(changed)})."
+    # Publish only after cleanup and all comparison/diagnostic work have succeeded.
+    if outcomes is not None:
+        outcomes.update(results=results, final_state=replayed)
+    return error
 
 
 def _difference(recorded, actual, limit: int = 4) -> str:
@@ -315,7 +332,8 @@ def _difference(recorded, actual, limit: int = 4) -> str:
     short = lambda value: json.dumps(value, ensure_ascii=False, default=str)[:120]
     if not (isinstance(before, dict) and isinstance(after, dict)):
         return f"{short(before)} -> {short(after)}"
-    keys = [key for key in dict.fromkeys([*before, *after]) if before.get(key, ...) != after.get(key, ...)]
+    keys = [key for key in dict.fromkeys([*before, *after])
+            if key not in before or key not in after or not same_json(before[key], after[key])]
     return ", ".join(f"{key}: {short(before.get(key, '<absent>'))} -> {short(after.get(key, '<absent>'))}"
                      for key in keys[:limit]) + (f" and {len(keys) - limit} more" if len(keys) > limit else "")
 

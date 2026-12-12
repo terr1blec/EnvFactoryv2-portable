@@ -1408,13 +1408,20 @@ class AppointmentDesk:
     ) -> dict:
         """Record the current PreferenceBook versions read for one person.
 
+        Raw peer payloads are accepted and rendered with this desk's own closed codes: a
+        contact_method of 'phone' is recorded as 'telephone'; an accessibility list such as
+        ['step_free_access', 'hearing_loop'] is recorded as 'step_free_access,hearing_loop';
+        and a callback_window object such as {days: [1, 2, 3, 4, 5], start: '14:00',
+        end: '17:00'} is recorded as value '14:00-17:00' with value_display
+        'Weekdays 14:00-17:00'. Scalar language and message_handling values are stored as read.
         Each supplied version becomes the current row for its key and retires the previous
         row, so a superseded value can never be used again. Keys listed in absent_keys have
         their current row retired as RETRACTED. The call is atomic: any refusal records
         nothing. A version_number not strictly higher than the recorded one for that key is
         refused as stale_preference_version, a recorded_at later than the desk clock is
         refused as preference_not_effective_yet so future-dated evidence never becomes current
-        early, and existing appointments keep their frozen preference basis.
+        early, unknown contact-method or accessibility codes are refused as
+        invalid_preference_value, and existing appointments keep their frozen preference basis.
 
         Args:
             person_reference: CaseLink person reference, e.g. PR-2026-0184.
@@ -1459,6 +1466,184 @@ class AppointmentDesk:
                     f"Unknown preference_key {key!r}; expected one of {', '.join(PREFERENCE_KEYS)}.",
                     "absent_keys",
                 )
+
+        # Raw peer PreferenceBook codes rendered onto this desk's own closed catalogues.
+        # These helpers live with the intake they serve, so no other binding changes.
+        peer_contact_aliases = {
+            "phone": "telephone",
+            "telephone": "telephone",
+            "email": "email",
+            "sms": "sms",
+            "post": "post",
+        }
+        day_numbers = {
+            "monday": 1,
+            "mon": 1,
+            "tuesday": 2,
+            "tue": 2,
+            "tues": 2,
+            "wednesday": 3,
+            "wed": 3,
+            "thursday": 4,
+            "thu": 4,
+            "thur": 4,
+            "thurs": 4,
+            "friday": 5,
+            "fri": 5,
+            "saturday": 6,
+            "sat": 6,
+            "sunday": 7,
+            "sun": 7,
+        }
+        day_abbreviations = {
+            1: "Mon",
+            2: "Tue",
+            3: "Wed",
+            4: "Thu",
+            5: "Fri",
+            6: "Sat",
+            7: "Sun",
+        }
+
+        def render_contact_method(raw):
+            """Map a peer contact-method code onto the desk's closed catalog."""
+            if not isinstance(raw, str):
+                raise ValueError(
+                    "contact_method value must be a scalar peer code such as 'phone' or "
+                    "'telephone'."
+                )
+            code = peer_contact_aliases.get(raw.strip().lower())
+            if code is None or code not in CONTACT_METHODS:
+                raise ValueError(
+                    f"contact_method {raw!r} does not render onto a desk contact method; "
+                    f"expected one of {', '.join(CONTACT_METHODS)} (peer 'phone' renders as "
+                    f"'telephone')."
+                )
+            return code, code.capitalize()
+
+        def render_accessibility(raw):
+            """Join peer accessibility codes into the desk's comma-separated rendering."""
+            if isinstance(raw, str):
+                parts = _split_features(raw)
+            elif isinstance(raw, list):
+                parts = []
+                for entry in raw:
+                    if not isinstance(entry, str):
+                        raise ValueError(
+                            "accessibility list items must be accessibility feature codes."
+                        )
+                    parts.extend(_split_features(entry))
+            else:
+                raise ValueError(
+                    "accessibility value must be a list of feature codes or a comma-separated "
+                    "string."
+                )
+            codes = []
+            for part in parts:
+                code = part.strip().lower().replace("-", "_").replace(" ", "_")
+                while "__" in code:
+                    code = code.replace("__", "_")
+                if code not in ACCESSIBILITY_FEATURES:
+                    raise ValueError(
+                        f"accessibility code {part!r} is not one of "
+                        f"{', '.join(ACCESSIBILITY_FEATURES)}."
+                    )
+                if code not in codes:
+                    codes.append(code)
+            joined = ",".join(codes)
+            display = ", ".join(code.replace("_", " ").capitalize() for code in codes)
+            return joined, display
+
+        def render_callback_window(raw):
+            """Render a peer callback window (text or object) as 'HH:MM-HH:MM' plus display."""
+
+            def window_text(start, end, shown):
+                if not (ADVICE_LINE_OPENS <= start < end <= ADVICE_LINE_CLOSES):
+                    raise ValueError(
+                        f"callback_window {shown!r} must start before it ends and stay within "
+                        f"09:00-17:00 local."
+                    )
+                return f"{start.strftime('%H:%M')}-{end.strftime('%H:%M')}"
+
+            def weekday_numbers(days):
+                if not isinstance(days, list) or not days:
+                    raise ValueError(
+                        "callback_window days must be a non-empty list of weekday numbers 1 "
+                        "(Monday) to 7 (Sunday)."
+                    )
+                numbers = []
+                for entry in days:
+                    day = None
+                    if _is_int(entry):
+                        day = entry
+                    elif isinstance(entry, str):
+                        day = day_numbers.get(entry.strip().lower())
+                    if day is None or day < 1 or day > 7:
+                        raise ValueError(
+                            f"callback_window day {entry!r} is not a weekday number 1-7 or a "
+                            f"day name."
+                        )
+                    if day not in numbers:
+                        numbers.append(day)
+                numbers.sort()
+                return numbers
+
+            def days_label(numbers):
+                if not numbers:
+                    return ""
+                if numbers == [1, 2, 3, 4, 5]:
+                    return "Weekdays"
+                if numbers == [6, 7]:
+                    return "Weekends"
+                if numbers == [1, 2, 3, 4, 5, 6, 7]:
+                    return "Every day"
+                return ", ".join(day_abbreviations[day] for day in numbers)
+
+            if isinstance(raw, str):
+                try:
+                    start, end = _parse_window(raw.strip())
+                except ValueError:
+                    raise ValueError(
+                        f"callback_window {raw!r} must be HH:MM-HH:MM local time."
+                    )
+                text = window_text(start, end, raw.strip())
+                return text, f"{text} local"
+            if isinstance(raw, dict):
+                start_raw = raw.get("start")
+                end_raw = raw.get("end")
+                if not isinstance(start_raw, str) or not isinstance(end_raw, str):
+                    raise ValueError(
+                        "callback_window object needs start and end as HH:MM local times."
+                    )
+                try:
+                    start = _parse_hhmm(start_raw)
+                    end = _parse_hhmm(end_raw)
+                except ValueError:
+                    raise ValueError(
+                        f"callback_window start {start_raw!r} and end {end_raw!r} must be "
+                        f"HH:MM local times."
+                    )
+                text = window_text(start, end, f"{start_raw}-{end_raw}")
+                label = ""
+                if raw.get("days") is not None:
+                    label = days_label(weekday_numbers(raw.get("days")))
+                return text, (f"{label} {text}" if label else f"{text} local")
+            raise ValueError(
+                "callback_window value must be an HH:MM-HH:MM string or an object with start, "
+                "end and optional days."
+            )
+
+        def render_preference_value(key, raw):
+            """Return (desk value, value_display) for a peer value, or raise ValueError."""
+            if key == "contact_method":
+                return render_contact_method(raw)
+            if key == "accessibility":
+                return render_accessibility(raw)
+            if key == "callback_window":
+                return render_callback_window(raw)
+            if not isinstance(raw, str):
+                raise ValueError(f"{key} value must be a scalar string.")
+            return raw, raw
 
         parsed_versions = []
         seen_keys: List[str] = []
@@ -1521,9 +1706,13 @@ class AppointmentDesk:
                     f"versions[{index}].version_number must be an integer of at least 1.",
                     "versions",
                 )
-            if not isinstance(value, str):
+            try:
+                norm_value, value_display = render_preference_value(key, value)
+            except ValueError as exc:
                 return _err(
-                    "invalid_argument", f"versions[{index}].value must be a string.", "versions"
+                    "invalid_preference_value",
+                    f"versions[{index}].value is not usable: {exc}",
+                    "versions",
                 )
             try:
                 recorded_instant = _parse_instant(recorded_at)
@@ -1542,41 +1731,6 @@ class AppointmentDesk:
                     f"cannot become current now. Record it once that instant has passed.",
                     "versions",
                 )
-            if key == "contact_method" and value.strip() not in CONTACT_METHODS:
-                return _err(
-                    "invalid_preference_value",
-                    f"contact_method {value!r} is not one of {', '.join(CONTACT_METHODS)}.",
-                    "versions",
-                )
-            if key == "callback_window":
-                try:
-                    window_start, window_end = _parse_window(value.strip())
-                except ValueError:
-                    return _err(
-                        "invalid_preference_value",
-                        f"callback_window {value!r} must be HH:MM-HH:MM local time.",
-                        "versions",
-                    )
-                if not (
-                    ADVICE_LINE_OPENS <= window_start < window_end <= ADVICE_LINE_CLOSES
-                ):
-                    return _err(
-                        "invalid_preference_value",
-                        f"callback_window {value!r} must start before it ends and stay within "
-                        f"09:00-17:00 local.",
-                        "versions",
-                    )
-            if key == "accessibility":
-                bad = [
-                    f for f in _split_features(value) if f not in ACCESSIBILITY_FEATURES
-                ]
-                if bad:
-                    return _err(
-                        "invalid_preference_value",
-                        f"accessibility value lists unknown features {', '.join(bad)}; expected "
-                        f"only {', '.join(ACCESSIBILITY_FEATURES)}.",
-                        "versions",
-                    )
             current_number = self._max_version(person_reference, key)
             if number <= current_number:
                 return _err(
@@ -1585,12 +1739,21 @@ class AppointmentDesk:
                     f"recorded version {current_number}.",
                     "versions",
                 )
-            parsed_versions.append((key, version_id, number, value, recorded_at))
+            parsed_versions.append(
+                (key, version_id, number, norm_value, value_display, recorded_at)
+            )
 
         now_iso = self._now_iso()
         new_rows: Dict[str, PreferenceSnapshot] = {}
         superseded: List[str] = []
-        for key, version_id, number, value, recorded_at in parsed_versions:
+        for (
+            key,
+            version_id,
+            number,
+            norm_value,
+            norm_display,
+            recorded_at,
+        ) in parsed_versions:
             for row in list(self.config.preferences.values()):
                 if (
                     row.person_reference == person_reference
@@ -1610,8 +1773,8 @@ class AppointmentDesk:
                 preference_key=key,
                 preference_version_id=version_id,
                 version_number=number,
-                value=value,
-                value_display=_display_value(key, value),
+                value=norm_value,
+                value_display=norm_display,
                 recorded_at=_fmt_utc(_parse_instant(recorded_at)),
                 received_at=now_iso,
             )
@@ -1638,7 +1801,9 @@ class AppointmentDesk:
             note=source_reference,
             changed_fields=[f"{key}.version_number" for key, *_ in parsed_versions],
             prior_values={},
-            new_values={key: str(number) for key, _v, number, _val, _r in parsed_versions},
+            new_values={
+                key: str(number) for key, _v, number, _val, _disp, _r in parsed_versions
+            },
         )
         current = self._ordered_current(self._current_rows(person_reference))
         return {

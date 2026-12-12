@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from agents import Agent
 
+from src.gen import cleanup_log_and_session
 from src.gen.evidence import last_payload
 
 
@@ -117,7 +118,8 @@ def _finish(report, raw, member_count):
     report["requirements"] = rows
     report["findings"] = findings
     report["warnings"] = warnings
-    if not findings and member_count > 1:
+    if (not findings and member_count > 1
+            and not any(r["status"] == "unassessed" and not r.get("optional") for r in rows)):
         joint = [scenario for scenario, names in participants.items() if len(names) > 1]
         if not joint:
             report["errors"] = {"collaboration": "No demonstrated workflow used two members in the same scenario."}
@@ -140,10 +142,26 @@ async def assess_workflow(generator, name, workflow, roles, runtime):
         for attempt in range(2):
             try:
                 result = await generator._run_stage(agent, **stage, build_prompt=lambda: prompt, max_turns=turns)
-                _finish(report, last_payload(result.get("grade")), len(roles))
+                verdict = last_payload(result.get("grade"))
+                if verdict is None or (isinstance(verdict, str) and not verdict.strip()):
+                    raise AssertionError("Workflow assessment output is empty; no business verdict was recorded.")
+                _finish(report, verdict, len(roles))
                 break
             except (AssertionError, ValueError) as exc:
-                if attempt == 1 or (isinstance(exc, AssertionError) and not isinstance(exc.__cause__, json.JSONDecodeError)):
+                observed_members = {}
+                for event in report["tool_ledger"]:
+                    if event["member"] in roles:
+                        observed_members.setdefault(event["scenario"], set()).add(event["member"])
+                observed_workflow = any(
+                    event["state_changed"] and event["member"] in roles
+                    and len(observed_members[event["scenario"]]) > 1
+                    for event in report["tool_ledger"]
+                )
+                missing_grade_tag = (isinstance(exc, AssertionError) and observed_workflow
+                                     and str(exc) == "Your final output must include the XML tag <grade></grade>.")
+                if attempt == 1 or (isinstance(exc, AssertionError)
+                                    and not isinstance(exc.__cause__, json.JSONDecodeError)
+                                    and not missing_grade_tag):
                     raise
                 # 沿用本次对话的业务结论与调用记录，只修补损坏或漏字段的 JSON，不重跑环境。
                 agent = agent.clone(tools=[])
@@ -154,10 +172,7 @@ async def assess_workflow(generator, name, workflow, roles, runtime):
     except Exception as exc:
         report["errors"] = {"collaboration": f"{type(exc).__name__}: {exc}"}
     finally:
-        try:
-            await generator.dump_log(context.id, name, "grade")
-        finally:
-            generator.context_manager.close_session(context.id)
+        await cleanup_log_and_session(generator, context.id, name, "grade")
     rows = report["requirements"]
     passed = sum(r["status"] == "passed" for r in rows)
     main_rows = [r for r in rows if not r.get("optional")]

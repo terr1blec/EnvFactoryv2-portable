@@ -13,7 +13,7 @@ from uuid import uuid4
 from agents import Agent
 from agents.exceptions import MaxTurnsExceeded
 
-from src.gen import Gen, _final_blocked_reason
+from src.gen import Gen, _final_blocked_reason, cleanup_log_and_session
 from src.gen.artifacts import audit_reference, operation_folder
 from src.gen.eco_gen.config import EcoGenConfig
 from src.gen.eco_gen.handoffs import HandoffAudit, check_handoff_sources
@@ -408,10 +408,7 @@ class EcoGen(Gen):
         try:
             return await method(context, *args, **kwargs)
         finally:
-            try:
-                await self.dump_log(context.id, method.__name__)
-            finally:
-                self.context_manager.close_session(context.id)
+            await cleanup_log_and_session(self, context.id, method.__name__)
 
     @staticmethod
     def _initial_time_problem(manager, name, expected):

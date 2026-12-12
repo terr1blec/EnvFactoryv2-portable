@@ -80,6 +80,7 @@ def opening_writing_schedules(count: int, weights: dict, seed: int, *, enabled: 
 def validate_writing_schedule(schedule: dict, *, enabled: bool, seed: int | None, weights: dict) -> None:
     if not isinstance(schedule, dict):
         raise ValueError("writing_schedule must be an object.")
+    validate_writing_weights(schedule.get("weights"))
     if (type(schedule.get("enabled")) is not bool or schedule["enabled"] != enabled
             or type(schedule.get("seed")) is not int
             or (seed is not None and schedule["seed"] != seed)

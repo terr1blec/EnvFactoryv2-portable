@@ -31,9 +31,8 @@ class Session:
         errors = []
         for env, cid in self.clients.items():
             try:
-                state[env] = copy.deepcopy(self.manager.close_client(cid))
+                state[env] = self.manager.close_client(cid)
             except Exception as exc:
                 errors.append(f'{env}: {type(exc).__name__}: {exc}')
-                self.manager._clients.pop(cid, None)
         self.clients.clear()
         return state, errors

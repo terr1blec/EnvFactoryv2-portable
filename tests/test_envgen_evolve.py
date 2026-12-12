@@ -602,7 +602,7 @@ def test_folder_without_run_json_is_critiqued(fixture, monkeypatch):
 
 
 def test_clean_batch_without_decompose_skips_the_critique(fixture, monkeypatch):
-    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed"}))
+    (fixture.folder / "status.json").write_text(json.dumps({"outcome": "completed", "phases": [{"qualified": True}]}))
     fixture.config = replace(fixture.config, evolve_actions=list(DEFECT_ACTIONS))
     gen = _bare(fixture.config)
     gen._critique = lambda *_: pytest.fail("clean batch was critiqued without a complexity action")
@@ -999,7 +999,7 @@ def _prior_decompose_failures(fixture, count=2, *, prior_run="current", source=S
 def test_two_rejected_decompositions_skip_further_revision_for_this_source(fixture):
     _prior_decompose_failures(fixture)
     fixture.config = replace(fixture.config, evolve_actions=["decompose"])
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text('{"outcome": "completed", "phases": [{"qualified": true}]}')
     gen = _bare(fixture.config)
     gen._critique = lambda *_args: pytest.fail("exhausted decomposition was critiqued")
     result = asyncio.run(gen.evolve(fixture.folder))
@@ -1052,7 +1052,7 @@ def test_validation_summary_keeps_failure_stage_without_execution_evidence():
 
 def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
     _prior_decompose_failures(fixture)
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text('{"outcome": "completed", "phases": [{"qualified": true}]}')
     monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
     gen = _generator(fixture, monkeypatch)
     original = gen._critique
@@ -1067,7 +1067,7 @@ def test_exhausted_decomposition_does_not_block_a_repair(fixture, monkeypatch):
 
 
 def test_a_published_decomposition_does_not_block_a_later_repair(fixture, monkeypatch):
-    (fixture.folder / "status.json").write_text('{"outcome": "completed"}')
+    (fixture.folder / "status.json").write_text('{"outcome": "completed", "phases": [{"qualified": true}]}')
     monkeypatch.setattr(evo_module, "tool_refusals", lambda _folder: {"logs/QueryGen/tool.json": "counter_add -> bad_value x1"})
     gen = _generator(fixture, monkeypatch)
     monkeypatch.setattr(gen, "_decomposed_this_run", lambda env: env == "Counter")
@@ -1274,6 +1274,9 @@ def test_a_critique_without_a_valid_decision_is_incomplete(fixture):
 def test_an_env_published_since_the_batch_ran_is_critiqued_on_its_current_source(fixture):
     # Another batch already published Counter: the frozen copy no longer matches the shared source
     fixture.source_path.write_text(FIXED)
+    registry = json.loads(fixture.registry.read_text())
+    registry["Counter"]["code_sha256"] = hashlib.sha256(FIXED.encode()).hexdigest()
+    fixture.registry.write_text(json.dumps(registry))
     gen = _bare(fixture.config)
     seen = {}
 
@@ -2443,7 +2446,8 @@ class TestEvolutionEvidence:
             {"tool_response": '{"error": "Amount must be positive"}', "call_id": "c0"}]}]}))
         assert tool_refusals(tmp_path) == {"logs/QueryGen/run.json": "desk_pay -> error x1: Amount must be positive"}
         monkeypatch.setattr(evidence, "_MAX_FILE_BYTES", 10)
-        assert tool_refusals(tmp_path) == {}
+        assert tool_refusals(tmp_path) == {
+            "logs/QueryGen/run.json": "Refusal evidence unavailable: File exceeds the 0 MiB evidence read limit."}
         assert "Refusals not read from" in caplog.text
 
     def test_research_excerpt_keeps_the_named_tools_then_the_rules_that_fit(self):

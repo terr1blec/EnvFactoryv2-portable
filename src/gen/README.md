@@ -45,14 +45,6 @@ The `Native` configuration's 131,072-token request cap passed a short tool round
 GEN_MODEL=deepseek-hpc4 .venv/bin/python scripts/gen/run_gen.py --ecosystem AirCapitalMRO
 ```
 
-For the internal gateway, set `model: internal` in `gen.yaml` and `INTERNAL_MODEL_ID`
-in `.env`, then run `.venv/bin/python scripts/gen/run_gen_internal.py`. The launcher
-uses the host gateway in the sibling `benchmark` checkout (`BENCHMARK_ROOT`
-overrides its path) and injects temporary credentials into the process.
-For `internal/gpt-6.1-sol` and `internal/DeepSeek-V4-Pro`, also set
-`GEN_EFFORT_CAP=high`: these gateway models reject the `max` effort used by some
-shipped agents. This override is only needed for that launch.
-
 `model_family: Native` passes function schemas through Chat Completions `tools`;
 SDK callbacks dispatch calls to ToolManager. GPT/Responses families use the same
 adapter over the Responses API. The host owns tool-round budgets, isolated worlds
@@ -168,6 +160,20 @@ before judging may receive one accounted replacement per bound implementation; f
 duplicate cases and replay failures receive none. Consumer, witnessed repair and atomic
 publication guarantees remain unchanged. No extra model agent or evidence mode is added.
 
+
+## Tool schema identity
+
+New candidates use schema exporter **3**, which keeps the structured exporter-2
+contract while representing Python `object` leaves as JSON values rather than
+requiring every dictionary value to be another object. This matches actual
+OpeningBoard, FieldDesk and TitleIndex public inputs. Concrete field types,
+TypedDict required keys and unsupported-annotation checks remain unchanged.
+
+Historical exporters **1 and 2** retain their exact schema/documentation hashes.
+Saved tasks keep their recorded version; unmarked historical tasks remain v1.
+Pending v2 generation caches do not match the current-version guard and must be
+revalidated, not rewritten or re-signed. A corrected tool schema supplies no
+fresh source-grade, workflow-grade, permission or model-quality evidence.
 
 ## Generate tasks
 
@@ -402,7 +408,7 @@ gates; this does not prove full reward fidelity. The selected valid reference ad
 the lifecycle regardless of grader qualification; no solver runs during generation.
 Generated graders read tool use and final state only, never the final reply. The host checks
 [requested answer facts](grade_gen/README.md#requested-answer-facts) in the reply separately.
-New bound graders use GradeGen policy 13: exact identity/value comparisons, assertion-linked
+New bound graders use GradeGen policy 15: exact identity/value comparisons, assertion-linked
 Review coverage, requested answer-fact delivery, and a verified whole-request verdict for
 check-passing evidence. Earlier qualification receipts keep their recorded policy and identity. Audit can reuse
 the existing public plan executor for direct edits; independent labels and actual final-source

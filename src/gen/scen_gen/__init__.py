@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 
-from agents import Agent, RunContextWrapper, set_tracing_disabled
+from agents import Agent, RunContextWrapper, function_tool, set_tracing_disabled
 
 from src.data.task_bundle import RUN, save_environment_snapshots, save_plan, save_status
 from src.utils.hashing import sha256_json
@@ -37,7 +37,9 @@ from src.gen.eco_gen import EcoGen
 from src.gen.eco_gen.registry import (
     load_ecosystems, read_prior_storylines, render_ecosystem,
 )
-from src.gen.scen_gen.goals import GOAL_KINDS, DEFAULT_GOAL_WEIGHTS, allocate_goals, validate_goal_weights
+from src.gen.scen_gen.goals import (
+    GOAL_KINDS, DEFAULT_GOAL_WEIGHTS, allocate_goals, validate_goal_schedule, validate_goal_weights,
+)
 from src.gen.scen_gen.prompts import (
     PLAN_AGENT_PROMPT, PLAN_AGENT_USER_PROMPT, PLAN_PHASE_RULE_MULTI, PLAN_PHASE_RULE_SINGLE,
     PLAN_PHASE_SCHEMA_SCOPED, PLAN_PHASE_SCHEMA_SINGLE, PLAN_SCOPE_GUIDELINE_SCOPED,
@@ -67,6 +69,31 @@ logger = logging.getLogger(__name__)
 _PRIOR_WORK = re.compile(r"\b(?:(?:earlier|previous|prior|first)[ -](?:phase|turn)s?|earlier work(?! order))(?![-\w])", re.IGNORECASE)
 _TIME_FIELDS = ("_at", "_by", "_date", "_time", "timestamp", "_ts")
 _FIX_HINT = " Reply with only a <fix> (see Corrections)."
+
+@function_tool
+async def hash_seed_json(json_text: str, ensure_ascii: bool) -> str:
+    """Compute SHA-256 of JSON using sorted keys, compact separators and UTF-8.
+
+    Supply the exact content projection named by the environment's invariant and
+    its ensure_ascii setting. This only computes a digest; it never edits state.
+    """
+    canonical = json.dumps(json.loads(json_text), sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=ensure_ascii, allow_nan=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+@function_tool
+async def hash_seed_text(text: str) -> dict:
+    """Hash exact UTF-8 text, without JSON quoting, trimming or normalization.
+
+    For a normalized-email digest, pass the normalized email specified by the
+    environment invariant. The receipt records exact input bytes' provenance;
+    it does not authenticate a source or edit the seed.
+    """
+    encoded = text.encode("utf-8")
+    return {"text": text, "encoding": "utf-8", "byte_size": len(encoded),
+            "sha256": hashlib.sha256(encoded).hexdigest()}
+
 
 def _seed_proposal(value) -> dict:
     """Select the final Seed tag and parse its strict JSON object."""
@@ -161,12 +188,30 @@ def _seed_manifest(value, state: dict) -> tuple[list[dict], list[dict]]:
             try:
                 found = resolve_pointer(state, pointer)
             except (KeyError, IndexError, TypeError, ValueError):
-                # Every collection is materialized, so a missing record or its field must sit in an existing collection
+                # An invalid/ambiguous pointer is not evidence that its record is absent.
                 parent, container = _nearest(state, pointer)
-                if parent.count("/") < 2 or not isinstance(container, (dict, list)):
-                    problems.append(f"{pointer} sits in no existing collection")
-                else:
+                missing = False
+                if pointer.startswith("/") and parent.count("/") >= 2:
+                    token = parts(pointer)[len(parts(parent))]
+                    if isinstance(container, dict):
+                        missing = token not in container
+                    elif isinstance(container, list):
+                        missing = not any(
+                            isinstance(row, dict) and any(
+                                (key == "id" or key.endswith("_id")) and str(value) == token
+                                for key, value in row.items()
+                            ) for row in container
+                        )
+                        try:
+                            index = int(token)
+                        except ValueError:
+                            pass  # A missing nonnumeric row identity is a legitimate absence.
+                        else:
+                            missing = missing and index >= len(container)
+                if missing:
                     facts.append(f"{pointer} = absent")
+                else:
+                    problems.append(f"{pointer} is invalid, ambiguous, or sits in no existing collection")
                 continue
             if found in (None, "", [], {}):
                 facts.append(f"{pointer} = {_show(found, pointer.rsplit('/', 1)[-1])}")
@@ -212,6 +257,8 @@ class ScenGenConfig(GenConfig):
             raise ValueError("difficulty_tier must be standard or hard")
         if self.world_validation_mode not in {"shadow", "strict"}:
             raise ValueError("Invalid world_validation_mode")
+        if self.seed is not None and type(self.seed) is not int:
+            raise ValueError("seed must be an integer or None.")
         validate_goal_weights(self.goal_weights)
         validate_writing_weights(self.writing_weights)
         if type(self.writing_diversity_enabled) is not bool:
@@ -224,10 +271,8 @@ class ScenGenConfig(GenConfig):
         if type(self.goal_diversity_enabled) is not bool:
             raise ValueError("goal_diversity_enabled must be boolean.")
         if self.goal_schedule is not None:
-            schedule = self.goal_schedule
-            if (schedule.get("enabled") != self.goal_diversity_enabled
-                    or schedule.get("goal_kind") not in (GOAL_KINDS if self.goal_diversity_enabled else (None,))):
-                raise ValueError("goal_schedule must match enabled state and a registered goal kind.")
+            validate_goal_schedule(self.goal_schedule, enabled=self.goal_diversity_enabled,
+                                   weights=self.goal_weights)
         if not 1 <= self.max_phases <= 4:
             raise ValueError(
                 "max_phases must satisfy 1 <= max_phases <= 4."
@@ -261,6 +306,17 @@ def get_plan_agent_instructions(context: RunContextWrapper, agent: Agent) -> str
         opening_envs=json.dumps(example_envs[:2]),
         later_envs=json.dumps(example_envs),
     )
+    if config.goal_diversity_enabled:
+        example = json.loads(phase_schema)
+        # Raw-config helpers have no assignment yet; rendering must not mint one.
+        kind = config.goal_schedule["goal_kind"] if config.goal_schedule else GOAL_KINDS[0]
+        for phase in example:
+            phase["goal_kind"] = kind
+            phase["goal_dependencies"] = {
+                env: f"{env}'s public evidence or supported actions needed for this goal."
+                for env in phase["envs"][:2]
+            }
+        phase_schema = json.dumps(example, ensure_ascii=False, indent=2)
     prompt = PLAN_AGENT_PROMPT.format(
         max_envs=config.max_lifecycle_envs,
         max_phases=config.max_phases,
@@ -303,7 +359,20 @@ class ScenGen(Gen):
         else:
             config.writing_seed = config.writing_schedule["seed"]
         self.batch_folder = Path(batch_folder)
-        self.tool_manager = ToolManager(str(config.environment_config_path))
+        selected_servers = None
+        if config.ecosystem_name and config.ecosystem_config_path.exists():
+            try:
+                spec = load_ecosystems(config.ecosystem_config_path).get(config.ecosystem_name)
+                if isinstance(spec, dict) and isinstance(spec.get("environments"), dict):
+                    selected_servers = set(spec["environments"])
+            except Exception:
+                selected_servers = None
+        # This is an import hint; gen() still validates the current registry and loaded hashes.
+        self.tool_manager = (
+            ToolManager(str(config.environment_config_path), server_names=selected_servers)
+            if selected_servers is not None else ToolManager(str(config.environment_config_path))
+        )
+        self._loaded_server_scope = selected_servers
         self.query_gen = QueryGen(query_gen_config, grade_gen_config, tool_manager=self.tool_manager)
         self.query_gen.seed_environments = self._seed_environment_states
         super().__init__(config)
@@ -335,6 +404,7 @@ class ScenGen(Gen):
             model=self.seed_model,
             model_settings=self.agent_model_settings("seed"),
             instructions=get_world_agent_instructions,
+            tools=[hash_seed_json, hash_seed_text],
         )
 
 
@@ -346,8 +416,12 @@ class ScenGen(Gen):
             assert isinstance(item, dict), "Every phase must be a JSON object."
             base = {"at", "event", "situation", "envs"}
             goal_fields = {"goal_kind", "goal_dependencies"}
-            assert set(item) in (base, base | goal_fields), (
-                "Every phase must contain exactly at, event, situation, and envs, plus optional goal_kind and goal_dependencies."
+            assert set(item) - {"public_input"} in (base, base | goal_fields), (
+                "Every phase must contain exactly at, event, situation, and envs, plus optional public_input and paired goal_kind and goal_dependencies."
+            )
+            public_input = item.get("public_input", "")
+            assert isinstance(public_input, str) and (not public_input or public_input.strip()), (
+                "Phase public_input must be empty or non-blank literal input."
             )
             envs = item.get("envs", [])
             assert isinstance(envs, list) and all(isinstance(env, str) and env.strip() for env in envs), "Phase envs must be an array of environment names."
@@ -384,6 +458,7 @@ class ScenGen(Gen):
                     # Env clocks parse UTC `Z`; an offset written verbatim breaks their date parsers
                     scheduled_at=utc_time(item["at"]) or item["at"].strip(),
                     situation=item["situation"].strip(),
+                    public_input=public_input,
                 ),
                 envs=list(envs),
                 goal_kind=kind, goal_dependencies=dict(dependencies),
@@ -603,10 +678,12 @@ class ScenGen(Gen):
                     ladder=json.dumps([{
                         "id": item.id, "at": item.event.scheduled_at, "event": item.event.description,
                         "situation": item.event.situation, "envs": item.envs, "status": item.status,
+                        "public_input": getattr(item.event, "public_input", ""),
                     } for item in scenario.phases], ensure_ascii=False, indent=2),
                     time=effective_at, epoch=_epoch(effective_at),
                     opening_event=phase.event.description,
                     situation=phase.event.situation,
+                    public_input=getattr(phase.event, "public_input", "") or "None: this is a persisted world event.",
                     envs=json.dumps(envs, ensure_ascii=False),
                     existing_state=json.dumps(existing_state or {}, ensure_ascii=False, indent=2),
                     invariants=self.tool_manager.seed_context(envs) or "None",
@@ -643,7 +720,6 @@ class ScenGen(Gen):
             raise ModelOutputValidationError(f"Complete Seed state is invalid: {exc}." + _FIX_HINT) from exc
         # A later situation may rest on existing environments, which Advance edits after Seed
         receipt["manifest"], receipt["manifest_dropped"] = _seed_manifest(manifest, {**(existing_state or {}), **state})
-        drafts.pop(sub_id, None)
         from src.gen.world_validation import WorldValidationError, validate_world
         wv_opts = dict(getattr(self.config, "world_validation_options", {}) or {})
         wv_opts.setdefault("check_consistency", True)
@@ -665,12 +741,16 @@ class ScenGen(Gen):
                 len(wv_receipt.consistency_findings),
                 "; ".join(f["detail"] for f in wv_receipt.consistency_findings[:3]),
             )
+        # A strict world-validation rejection still needs its parsed draft for <fix>.
+        drafts.pop(sub_id, None)
         return state, receipt
 
     async def seed(self, chain: QueryGenContext) -> None:
         """Generate complete opening states for the first phase."""
         scenario = chain.current_scenario
         assert scenario is not None, "seed() requires a planned Scenario."
+        if scenario.state or scenario.turns or chain.current_turn is not None or scenario.seed_receipt:
+            raise ValueError("Seed may initialize only a new, unfrozen opening; historical worlds cannot be reseeded")
         envs = list(scenario.phases[0].envs)
         state, receipt = await self._seed_environment_states(
             chain,
@@ -734,6 +814,8 @@ class ScenGen(Gen):
         if not isinstance(registry, dict):
             raise ValueError("Environment registry must be a JSON object.")
         envs = list(registry)
+        if getattr(self, "_loaded_server_scope", None) is not None:
+            envs = [env for env in envs if env in self._loaded_server_scope]
         for env in envs:
             try:
                 if env not in self.tool_manager.servers:
@@ -852,40 +934,50 @@ class ScenGen(Gen):
             batch_error = f"{type(exc).__name__}: {exc}"
             # KeyboardInterrupt, SystemExit and CancelledError are not Exceptions.
             interrupted = not isinstance(exc, Exception)
-            save_status(folder, stage=_status_stage(self._stage), outcome="interrupted" if interrupted else "failed",
-                        reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
+            try:
+                save_status(folder, stage=_status_stage(self._stage), outcome="interrupted" if interrupted else "failed",
+                            reason_code="batch_interrupted" if interrupted else "batch_failed", error=batch_error)
+            except BaseException:
+                self.logger.logger.exception("Could not save batch status; preserving the primary exception.")
             raise
         finally:
+            cleanup_error = None
             # Preserve committed prefixes even if orchestration was interrupted.
             if chain is not None and chain.turns and chain.status != "finalized":
                 try:
                     await self.query_gen.gen(context=chain, finalize=True)
-                except Exception as exc:
+                except BaseException as exc:
                     finalization_error = f"finalization: {type(exc).__name__}: {exc}"
                     chain.error = (
                         f"{chain.error}\n{finalization_error}"
                         if chain.error else finalization_error
                     )
                     self.logger.logger.exception("⚠️ Finalize failed for chain %s.", chain.id[:8])
-            try:
-                await self.dump_pending_logs()
-                await self.query_gen.dump_pending_logs()
-                await self.query_gen.grade_gen.dump_pending_logs()
-            finally:
-                summary_error = None
+                    if not isinstance(exc, Exception):
+                        cleanup_error = exc
+            for generator in (self, self.query_gen, self.query_gen.grade_gen):
                 try:
-                    self._write_batch_summary(context, chain, batch_error)
-                except Exception as exc:
-                    summary_error = exc
-                    self.logger.logger.exception("Failed to write batch summary.")
-                finally:
-                    self.context_manager.close_session(context.id)
-                    if chain is not None:
-                        self.context_manager.close_session(chain.id)
-                    if self._family_result:
-                        for item in self._family_result["variants"]:
-                            if item["context"] is not None:
-                                self.context_manager.close_session(item["context"].id)
-                if summary_error is not None and batch_error is None:
-                    raise summary_error
+                    await generator.dump_pending_logs()
+                except BaseException as exc:
+                    cleanup_error = cleanup_error or exc
+                    self.logger.logger.exception("Log cleanup failed; preserving any primary batch exception.")
+            try:
+                self._write_batch_summary(context, chain, batch_error)
+            except BaseException as exc:
+                cleanup_error = cleanup_error or exc
+                self.logger.logger.exception("Failed to write batch summary.")
+            session_ids = [context.id]
+            if chain is not None:
+                session_ids.append(chain.id)
+            if self._family_result:
+                session_ids.extend(item["context"].id for item in self._family_result["variants"]
+                                   if item["context"] is not None)
+            for session_id in session_ids:
+                try:
+                    self.context_manager.close_session(session_id)
+                except BaseException as exc:
+                    cleanup_error = cleanup_error or exc
+                    self.logger.logger.exception("Failed to close batch session.")
+            if cleanup_error is not None and batch_error is None:
+                raise cleanup_error
         return [chain] if chain is not None else []

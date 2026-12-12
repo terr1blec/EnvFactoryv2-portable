@@ -13,6 +13,7 @@ from src.gen.task_contract import (
     TaskSpec,
     json_payload,
     parse_task_spec,
+    validate_hard_lever_mix,
 )
 from src.gen.evidence import last_payload
 from src.tools.tool_template import render_tools
@@ -20,12 +21,12 @@ from src.utils.decorator import ModelOutputValidationError, retry
 from src.utils.parser import truncate
 from src.gen.query_gen.complexity import leaves
 from src.gen.query_gen.obstructions import WorldObstruction
-from src.gen.query_gen.query import Task, render_ladder, render_turns
+from src.gen.query_gen.query import Task, phase_public_input, render_ladder, render_turns
 from src.gen.lifecycle.runtime import render_materialized_boundary
 
 
 from src.gen.query_gen.prompts import (
-    DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_HARD_MODE_ADDENDUM,
+    DESIGN_EVOLVE_PROMPT, DESIGN_EVOLVE_USER_PROMPT, DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM, DESIGN_HARD_MODE_ADDENDUM,
     DESIGN_HARD_READONLY_AGENT_PROMPT, DESIGN_READONLY_AGENT_PROMPT,
     DESIGN_READONLY_EVOLVE_PROMPT, DESIGN_READONLY_MODE_ADDENDUM, DESIGN_USER_PROMPT,
 )
@@ -253,20 +254,24 @@ def _manifest_line(item: dict) -> str:
     return f"- {item['claim']}" + (" - " + "; ".join(item["resolved"][:4]) if item.get("resolved") else "")
 
 
-def _context_fields(gen, context: QueryGenContext, manifest: str) -> dict:
+def _context_fields(gen, context: QueryGenContext, manifest: str, task: Task | None = None) -> dict:
     """The phase context Design and its evolve pass share."""
     turn = context.current_turn
-    pending = context.current_scenario.pending_phases
+    scenario = context.current_scenario
+    public_input = phase_public_input(scenario, task)
+    phase = next((item for item in scenario.phases if task is not None and task.covered == [item.id]), None)
+    phase = phase or scenario.pending_phases[0]
     active = gen._active_envs(context)
     opening_state = {env: turn.init_state[env] for env in active if env in turn.init_state}
-    situation = pending[0].event.situation
+    situation = phase.event.situation
     return dict(
         scenario=context.current_scenario.narrative,
         persona=context.persona,
         ladder=render_ladder(context.current_scenario),
         clock=context.current_time or "unspecified",
-        event=pending[0].event.description,
-        situation=situation + "\n\n" + render_materialized_boundary(context, pending[0].id),
+        event=phase.event.description,
+        public_input=public_input or "None: use public world evidence.",
+        situation=situation + "\n\n" + render_materialized_boundary(context, phase.id),
         tools=render_tools(context.assistant_tools, mode="md"),
         history=render_turns(context.turns),
         difficulty="\n".join(
@@ -437,7 +442,9 @@ def _parent_locked_summary(parent: Task) -> str:
     return json.dumps(rows, ensure_ascii=False, indent=2) if rows else "None"
 
 
-def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
+def _child_spec(
+    output_json: dict, parent: TaskSpec, *, difficulty_tier: str = "standard",
+) -> Tuple[TaskSpec, dict]:
     """Parse an evolve answer and check the child keeps the parent and changes only what its operator names."""
     operator = json_payload(last_payload(output_json["operator"]))
     if (not isinstance(operator, dict) or set(operator) != {"name", "check_ids"}
@@ -454,6 +461,10 @@ def _child_spec(output_json: dict, parent: TaskSpec) -> Tuple[TaskSpec, dict]:
         max_preservation=max(MAX_PRESERVATION_CHECKS, preserved),
         max_checks=MAX_CHECKS,
     )
+    # Only the lever mix is tier-specific here: noop relabeling may leave one state check.
+    # Reapplying hard initial Design's check floors would reject that legitimate parent shape.
+    if difficulty_tier == "hard":
+        validate_hard_lever_mix(spec.levers)
     before = {check.id: check for check in parent.checks}
     after = {check.id: check for check in spec.checks}
     named = set(operator["check_ids"])
@@ -490,6 +501,7 @@ async def evolve_design(
     rejected_attempt: str = "",
 ) -> Optional[Tuple[TaskSpec, dict]]:
     """Ask Design for a child of a judged parent and its operator; None when the world supports no change."""
+    tier = getattr(gen.config, "difficulty_tier", "standard")
     is_readonly_variant = (getattr(context, "family", None) or {}).get("expected_action_mode") == "readonly_reply"
     agent = gen.design_agent.clone(
         instructions=DESIGN_READONLY_EVOLVE_PROMPT if is_readonly_variant else DESIGN_EVOLVE_PROMPT,
@@ -497,7 +509,7 @@ async def evolve_design(
 
     def build_prompt() -> str:
         return DESIGN_EVOLVE_USER_PROMPT.format(
-            **_context_fields(gen, context, _marked_manifest(context, parent)),
+            **_context_fields(gen, context, _marked_manifest(context, parent), task=parent),
             parent_spec=_spec_json(parent.spec), parent_request=parent.query,
             parent_calls=_parent_calls(parent),
             parent_locked=_parent_locked_summary(parent),
@@ -507,7 +519,9 @@ async def evolve_design(
                 f"{rejected_attempt}\n"
                 if rejected_attempt else ""
             ),
-        ) + (DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant else "")
+        ) + (DESIGN_READONLY_MODE_ADDENDUM if is_readonly_variant else "") + (
+            DESIGN_HARD_EVOLVE_LEVERS_ADDENDUM if tier == "hard" else ""
+        )
 
     output_json = await gen._run_stage(
         agent, id=context.id, sub_id=sub_id, context=context, build_prompt=build_prompt,
@@ -519,6 +533,6 @@ async def evolve_design(
         raise ModelOutputValidationError(
             "Reply with <operator>...</operator> and <spec>...</spec>, or only <no_change>...</no_change>."
         )
-    spec, operator = _child_spec(output_json, parent.spec)
+    spec, operator = _child_spec(output_json, parent.spec, difficulty_tier=tier)
     gen.logger.logger.info("🧬 Evolve | %s %s | %s", operator["name"], ", ".join(operator["check_ids"]), spec.goal)
     return spec, operator

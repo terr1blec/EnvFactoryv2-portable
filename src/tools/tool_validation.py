@@ -294,7 +294,7 @@ def validate_env_file(
     """Validate environment file from `.py` under an explicit exporter identity."""
     validate_schema_exporter_version(exporter_version)
     # Load module and attributes; an import-time exception is a defect in the generated code
-    if not Path(path).is_file():
+    if source_code is None and not Path(path).is_file():
         raise ImportError(f"Cannot load module from {path}")
     source_code = Path(path).read_bytes() if source_code is None else source_code
     try:

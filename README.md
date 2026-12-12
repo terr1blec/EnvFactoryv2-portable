@@ -19,8 +19,8 @@ are registered through `configs/environment_config.json`.
 Python 3.12 is recommended.
 
 ```bash
-git clone --recurse-submodules https://github.com/terr1blec/EnvFactoryv2.git
-cd EnvFactoryv2
+git clone --recurse-submodules https://github.com/RolandXMR/ToolAgent.git
+cd ToolAgent
 
 conda create -n toolagent python=3.12
 conda activate toolagent
@@ -186,6 +186,52 @@ Shared environment publication history is recorded in the configured library's
 `evolution/<Env>.json` (currently `envs_new/evolution/<Env>.json`);
 each task's `envs/` remains frozen.
 
+### Native MS-Swift SFT export
+
+Export generation-valid judged reference trajectories through the existing data CLI:
+
+```bash
+python -m src.data.process_data \
+  --raw_data_folder tasks/ \
+  --swift_sft_output_path data/sft/train.jsonl \
+  --reasoning-loss-weight 0.5
+```
+
+The CLI retains `legacy-action` admission. Programmatic calls can pass
+`sft_options={"sft_schema": "reasoning-action"}` to require saved current-phase
+reasoning, a schema-valid supervised tool call, and a supervised visible final reply.
+Neither mode invents reasoning or overrides
+existing `loss=false` flags. Failed, repeated, or damaged tool-call batches mask all
+parallel siblings and their associated reasoning. Independent recovery and final
+answers retain their own supervision. Prior assistant/tool-call history stays masked.
+
+Rows use native MS-Swift 4.6.2 agent messages, JSON tool arguments, and tools metadata.
+Use the Swift backend rather than Jinja for training. JSON `null` and booleans are
+preserved; literal strings such as `"None"` are not converted to null.
+
+`--reasoning_loss_weight` / `--reasoning-loss-weight` defaults to `1`. A value of
+`0.5` writes `loss_scale=0.5`; `0` keeps reasoning text with `loss=false` and
+`loss_scale=0`. Existing hard masks always win. Candidate eligibility is checked
+before this ablation. Tool calls, ordinary content, and final answers are unchanged.
+Swift normalizes by unmasked label count, not by the sum of weights.
+
+The native launcher preserves dataset and context-length overrides and defaults to
+safe `delete` truncation. Install the pinned Swift environment separately:
+
+```bash
+bash scripts/ms-swift/setup_swift.sh
+MODEL_SIZE=4 MODEL_PATH=/path/to/local/Qwen3.5-4B \
+TRAIN_FILE=data/sft/train.jsonl DRY_RUN=1 bash scripts/ms-swift/run_sft.sh
+```
+
+Dry-run validates launcher settings, not model encoding or GPU training. The launcher
+never installs dependencies or rewrites model assets. Remove `DRY_RUN=1` only after
+a tokenizer/context-length audit and GPU validation. See [SFT contracts](scripts/README.md).
+
+The standalone graded task-directory split and multi-teacher selection package is
+not included in this integration; `validate_swift_row` in `src/data/process_data.py`
+validates exported native MS-Swift SFT rows without replacing task admission gates.
+
 ## Train
 
 RL training uses the pinned `slime` submodule with plain GRPO or PPO. Self-refinement
@@ -201,9 +247,10 @@ set `CUSTOM_CONFIG` to override adapter, reward, and evaluation settings:
 Slime applies it after checking its core training arguments, so core training
 settings belong in the launcher environment or CLI. Training retains full tool
 observations within the total token context budget, avoiding character cuts that
-could remove evidence needed by the policy or grader. SFT training uses MS-Swift.
+could remove evidence needed by the policy or grader. SFT uses MS-Swift 4.6.2
+with native agent messages/loss masks and no ToolAgent runtime plugin.
 
-Keep training entrypoints limited to `scripts/process_data.sh`,
+Training entrypoints include `scripts/process_data.sh`, `scripts/ms-swift/run_sft.sh`,
 `scripts/slime/convert_ckpt.sh`, and the GRPO/PPO launchers;
 `scripts/slime/common.sh` contains their shared setup. HF export uses Slime's
 existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.
@@ -273,8 +320,7 @@ metrics, runtime options, and adding another benchmark.
 ```bash
 bash scripts/slime/run_grpo.sh
 bash scripts/slime/run_ppo.sh
-bash scripts/sft/setup_swift.sh
-bash scripts/sft/run_swift.sh
+TRAIN_FILE=/path/to/native-agent.jsonl bash scripts/ms-swift/run_sft.sh
 ```
 
 ## Tests
@@ -307,8 +353,9 @@ Optional upstream benchmark and saved-dataset tests can skip when their local in
 are absent. A run with no collection errors is not necessarily all green. Inspect
 failed tests and skip reasons with `python3 -m pytest tests/ -ra`.
 
-New tasks record `construction.schema_exporter_version: 2` and expose nested
-TypedDict fields in tool schemas. Tasks without this marker use legacy version 1
+New tasks record `construction.schema_exporter_version: 3` and expose nested
+TypedDict fields and JSON-value object leaves in tool schemas. Explicit versions 1
+and 2 remain unchanged. Tasks without this marker use legacy version 1
 for identity checks, qualification, export, and rollout prompts. Existing identities
 and qualification receipts are not migrated. Unsupported custom parameter leaves,
 including nested Pydantic models and `date` objects, are rejected during generation

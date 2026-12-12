@@ -173,7 +173,7 @@
         {
           "name": "allowed_values",
           "type": "array",
-          "description": "Closed value list for an enumerated column (e.g. [Z1,Z2,Z3]); null for a free-valued column. Readiness blocks publication when a draft row holds a value outside it."
+          "description": "Non-empty, duplicate-free subset of the closed catalog for zone_code, site_type_code, boarding_band_code and site_status. Null for site_code and site_name; the independent S01-S12 key catalog still applies to site_code. Every present row value must be included."
         },
         {
           "name": "required",
@@ -395,7 +395,7 @@
         {
           "name": "allowed_values",
           "type": "array",
-          "description": "Frozen closed value list or null."
+          "description": "Frozen non-empty catalog subset for zone/type/band/status; null for site_code and site_name, exactly as required by the public manifest writer."
         },
         {
           "name": "required",
@@ -2025,7 +2025,7 @@
     {
       "name": "save_table_columns",
       "goal": "Replaces the draft's ordered column manifest and declared primary key, which is the discovery contract analysts read to learn column types, allowed values and which attributes they can filter on.",
-      "behavior": "Validates that the supplied columns cover every table column site_code, site_name, zone_code, site_type_code, boarding_band_code, site_status exactly once; that names are unique; that data_type and semantic_role are catalog values; that exactly one column holds JOIN_KEY and it is site_code; that site_code is declared unique and required; that an enumerated column carries allowed_values and a non-enumerated one carries null; and that every value present in the current draft rows falls inside its column's allowed_values. Positions are taken from array order. Replaces the manifest, sets primary_key (which must be site_code), columns_saved_at to current_time and appends a COLUMNS_SAVED event. Refuses with a coded error naming the offending column otherwise.",
+      "behavior": "Validates that the supplied columns cover every table column site_code, site_name, zone_code, site_type_code, boarding_band_code, site_status exactly once; that names are unique; that data_type and semantic_role are catalog values; that exactly one column holds JOIN_KEY and it is site_code; that site_code is declared unique and required; that zone_code, site_type_code, boarding_band_code and site_status each carry a non-empty duplicate-free subset of their closed catalog as allowed_values, while site_code and site_name carry null; and that every value present in the current draft rows falls inside its column's allowed_values. The independent S01-S12 site-code catalog still applies when its metadata is null. Positions are taken from array order. Replaces the manifest, sets primary_key (which must be site_code), columns_saved_at to current_time and appends a COLUMNS_SAVED event. Published manifests and checksums remain immutable. Refuses with a coded error naming the offending column otherwise.",
       "writes": true,
       "parameters": [
         {
@@ -2042,7 +2042,7 @@
         },
         {
           "type": "array",
-          "description": "Ordered manifest. Each item needs column_name, data_type (string|integer|boolean|date), semantic_role (JOIN_KEY|GROUPING_LABEL|ATTRIBUTE|DISPLAY), allowed_values (list of strings or null), required, unique, filterable and description.",
+          "description": "Ordered manifest. Each item needs column_name, data_type (string|integer|boolean|date), semantic_role (JOIN_KEY|GROUPING_LABEL|ATTRIBUTE|DISPLAY), allowed_values (non-empty duplicate-free catalog subset for zone_code, site_type_code, boarding_band_code and site_status; null for site_code and site_name), required, unique, filterable and description.",
           "items": {
             "type": "object",
             "additionalProperties": {

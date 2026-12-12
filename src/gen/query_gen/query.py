@@ -17,6 +17,11 @@ class Event:
     description: str = ""
     scheduled_at: str = ""
     situation: str = "" # Private author account of the phase's complications and undone work
+    public_input: str = "" # Literal next-request text, not an already-applied world effect
+
+    def __post_init__(self):
+        if not isinstance(self.public_input, str) or (self.public_input and not self.public_input.strip()):
+            raise ValueError("Event.public_input must be empty or non-blank public text.")
 
 
 @dataclass
@@ -192,7 +197,24 @@ def load_phase(data: dict) -> Phase:
 
 def load_event(data: dict) -> Event:
     """Load the authored fields of one scheduled lifecycle event."""
-    return Event(**_checkpoint_values(data, Event))
+    if not isinstance(data, dict):
+        raise ValueError("Event checkpoint must be an object.")
+    return Event(**_checkpoint_values({"public_input": "", **data}, Event))
+
+
+def phase_public_input(scenario: Scenario | None, task: Task | None = None) -> str:
+    """A task's covered phase is authoritative, including repairs after it was committed."""
+    if scenario is None or not any(phase.event.public_input for phase in scenario.phases):
+        return "" # Legacy no-input callers need no new phase identity.
+    if task is not None:
+        if len(task.covered) != 1:
+            raise ValueError("Public input requires exactly one covered phase.")
+        phase = next((phase for phase in scenario.phases if phase.id == task.covered[0]), None)
+        if phase is None:
+            raise ValueError(f"Unknown covered public input phase {task.covered[0]!r}.")
+    else:
+        phase = next(iter(scenario.pending_phases), None)
+    return phase.event.public_input if phase is not None else ""
 
 
 def _load_advance(data: dict) -> AdvanceRecord:

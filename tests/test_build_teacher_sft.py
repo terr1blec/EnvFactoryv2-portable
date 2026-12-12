@@ -551,7 +551,7 @@ def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():
 
 
 def test_run_swift_sh_defaults_to_safe_delete_truncation():
-    script = (REPO_ROOT / "scripts/sft/run_swift.sh").read_text(encoding="utf-8")
+    script = (REPO_ROOT / "scripts/ms-swift/run_sft.sh").read_text(encoding="utf-8")
     assert "TRUNCATION_STRATEGY:-delete" in script
     assert "truncation_strategy=right" not in script
 

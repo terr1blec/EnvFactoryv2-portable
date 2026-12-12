@@ -1,0 +1,1367 @@
+{
+  "name": "CaseNotes",
+  "description": "Dated case-note record and semantic search for Millbrook Community Advice handling advisers. Advisers draft, file, amend, re-date, re-key and void notes keyed by CaseLink person and household references, then retrieve a case's dated history with a plain-language query scoped to that household only.",
+  "domain": "business",
+  "entities": [
+    {
+      "name": "CaseNote",
+      "role": "The member's own dated record of one advice interaction, keyed by the CaseLink person and household references the coordinator supplied. It is the sole source of truth for note search, chronological listing, current content and terminal void status.",
+      "visibility": "direct",
+      "lifecycle": "Created by create_note_draft as status draft with revision_number 0, invisible to search, listing and other advisers. Edited in place only while draft by update_note_draft, or removed without trace by discard_note_draft. Promoted by file_case_note to status filed, which sets recorded_at, derives late_entry, sets revision_number 1 and writes revision 1. Afterwards content, date or keys change only through amend_case_note, correct_note_date or reassign_case_note, each appending a NoteRevision and incrementing revision_number. Retired terminally by void_case_note. Read through get_case_note, search_case_notes, list_case_notes and list_my_drafts. Opening world holds filed notes CN-2026-0001 (P-88213/H-3044, HOUSING_REPAIR, note_date 2026-05-12, recorded 2026-05-12T16:10:00+01:00, referral R-1170), CN-2026-0002 (same case, HOUSING_REPAIR, note_date 2026-06-03, authored by volunteer ST-021), CN-2026-0003 (same case, DEBT, note_date 2026-07-06, recorded 2026-07-08T09:30:00+01:00 so late_entry is true), CN-2026-0004 (a different household P-91077/H-7712, HOUSING_REPAIR, note_date 2026-06-25, body also mentions landlord repairs) plus one unfiled draft CN-2026-0005 on P-88213/H-3044.",
+      "fields": [
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "Local identifier in the form CN-<year>-<4-digit sequence>, allocated at draft creation and never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "Closed set draft | filed | void. Set by create_note_draft, file_case_note and void_case_note; drafts and void notes are excluded from search and from default listings."
+        },
+        {
+          "name": "person_reference",
+          "type": "string",
+          "description": "Opaque CaseLink person key supplied by the operator; required on every note and half of the retrieval scope. Replaced only by reassign_case_note."
+        },
+        {
+          "name": "household_reference",
+          "type": "string",
+          "description": "Opaque CaseLink household key supplied by the operator; required on every note and the other half of the retrieval scope. Replaced only by reassign_case_note."
+        },
+        {
+          "name": "referral_reference",
+          "type": "string",
+          "description": "Opaque CaseLink referral key labelling the context the note was written in; stored verbatim, never validated or interpreted, null when not supplied. Settable on a draft and by reassign_case_note."
+        },
+        {
+          "name": "note_date",
+          "type": "string",
+          "description": "Europe/London calendar date (YYYY-MM-DD) of the interaction described, not of typing. May not be later than the current local date; settable on a draft and correctable afterwards by correct_note_date."
+        },
+        {
+          "name": "recorded_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the Europe/London offset in effect (+01:00 at the opening instant), set once by file_case_note and never changed afterwards; null while draft."
+        },
+        {
+          "name": "late_entry",
+          "type": "boolean",
+          "description": "Derived: true when the Europe/London calendar date of recorded_at is later than note_date. Recomputed when note_date is corrected; null while draft."
+        },
+        {
+          "name": "author",
+          "type": "object",
+          "description": "Object {staff_id, display_name, role} taken from the signed-in adviser at creation; role is one of PAID_ADVISER, VOLUNTEER_ADVISER, SHIFT_LEAD. Only this adviser may amend, correct, re-key or void the note, and only this adviser sees it while it is a draft."
+        },
+        {
+          "name": "channel",
+          "type": "string",
+          "description": "How the interaction happened: PHONE | IN_PERSON | LETTER | EMAIL | WEB_FORM. Defaults to PHONE at filing when never set."
+        },
+        {
+          "name": "topic_codes",
+          "type": "array",
+          "description": "Array of 1 to 4 codes from the closed topic catalog; may be empty on a draft but must be non-empty at filing. Drives browsing filters and retrieval matching."
+        },
+        {
+          "name": "headline",
+          "type": "string",
+          "description": "Short label of at most 120 characters, required at filing; part of the searchable current revision."
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "description": "Note text of 1 to 4000 characters, required at filing; only the current body is searchable."
+        },
+        {
+          "name": "consent_confirmed",
+          "type": "boolean",
+          "description": "The author's attestation that the caller's consent to store case information was recorded on the call; must be true for file_case_note to succeed. CaseNotes keeps the attestation only, not the consent record."
+        },
+        {
+          "name": "source_reference",
+          "type": "string",
+          "description": "Optional free-text call handle such as CALL-2026-0712; stored and echoed on readback, never validated and never used by any rule; null when not supplied."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "0 while draft, 1 at filing, incremented by every amend, date correction, re-key or void."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the Europe/London offset when the draft was created."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the Europe/London offset of the most recent change, including filing and corrections."
+        },
+        {
+          "name": "voided_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the Europe/London offset of the void, or null while the note is not void."
+        },
+        {
+          "name": "voided_by",
+          "type": "object",
+          "description": "Object {staff_id, display_name, role} of the adviser who voided the note, or null."
+        },
+        {
+          "name": "void_reason",
+          "type": "string",
+          "description": "Mandatory free-text reason (1 to 500 characters) captured by void_case_note, readable afterwards for audit; null while the note is not void."
+        }
+      ]
+    },
+    {
+      "name": "NoteRevision",
+      "role": "Append-only history holding one row per version that became current, so corrected wording, dates and keys remain readable for rectification and audit while search only ever presents the current version.",
+      "visibility": "direct",
+      "lifecycle": "Revision 1 is written by file_case_note with change_type filed and a null reason. Each later amend_case_note, correct_note_date, reassign_case_note or void_case_note appends the next revision carrying the mandatory reason, the acting adviser and a snapshot of the version that became current. Rows are never updated or deleted, and discard_note_draft leaves no revision at all. Read through list_note_revisions for filed and void notes. Opening world holds revision 1 for each of the four filed seed notes.",
+      "fields": [
+        {
+          "name": "revision_id",
+          "type": "string",
+          "description": "Local identifier in the form RV-<4-digit sequence>, allocated per appended revision."
+        },
+        {
+          "name": "note_id",
+          "type": "string",
+          "description": "The CaseNote this revision belongs to."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "The version number this row recorded; 1 for the filed original and increasing by one per correction, matching the note's revision_number at the time."
+        },
+        {
+          "name": "change_type",
+          "type": "string",
+          "description": "Closed set: filed | amended | date_corrected | reassigned | voided, naming the tool transition that produced this version."
+        },
+        {
+          "name": "reason",
+          "type": "string",
+          "description": "Free-text reason of 1 to 500 characters for every change after filing; null only for change_type filed."
+        },
+        {
+          "name": "changed_by",
+          "type": "object",
+          "description": "Object {staff_id, display_name, role} of the adviser who produced this version."
+        },
+        {
+          "name": "changed_at",
+          "type": "string",
+          "description": "ISO 8601 timestamp with the Europe/London offset when this version became current."
+        },
+        {
+          "name": "snapshot",
+          "type": "object",
+          "description": "Object {headline, body, topic_codes, note_date, person_reference, household_reference, referral_reference} holding the values that became current at this version, so superseded wording, dates and keys stay recoverable."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "amend_case_note",
+      "goal": "Corrects the wording or topics of a filed note so inaccurate content is rectified, while the previously filed wording stays recoverable in the revision history and stops being what search matches against.",
+      "behavior": "Preconditions: the note exists, status is filed, the signed-in adviser is its author, a reason of 1 to 500 characters is supplied, and any supplied body is 1 to 4000 characters and headline at most 120 characters; otherwise refuses (404 note_not_found, 409 note_not_filed_or_void, 403 not_author, 400 reason_required, 400 invalid_body). Applies only the supplied fields, increments revision_number, sets updated_at, and appends a NoteRevision with change_type amended, the reason, the acting adviser and a snapshot of the new current values. Search then matches the new headline, body and topics only. Returns the complete updated note and the new revision_number.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed note identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the note is being amended, 1 to 500 characters; stored on the new revision.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement short label, at most 120 characters.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note text of 1 to 4000 characters.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement codes from `get_reference_data`, 1 to 4.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0002",
+            "status": "filed",
+            "revision_number": 2,
+            "headline": "Chased landlord about bathroom repairs",
+            "body": "Escalation to the landlord's complaints team requested; landlord replied on 2 June promising a surveyor.",
+            "topic_codes": [
+              "HOUSING_REPAIR"
+            ],
+            "note_date": "2026-06-03",
+            "recorded_at": "2026-06-03T11:05:00+01:00",
+            "late_entry": false,
+            "updated_at": "2026-07-20T15:32:00+01:00",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "referral_reference": "R-1170"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reason_required",
+              "message": "A reason is required for every change to a filed note.",
+              "field": "reason"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "correct_note_date",
+      "goal": "Fixes a wrongly keyed interaction date, for example a note typed on 20 July that describes a 14 July call, keeping the original date readable and recomputing whether the entry is late.",
+      "behavior": "Preconditions: the note exists, status is filed, the signed-in adviser is its author, a reason of 1 to 500 characters is supplied, and the new note_date is not later than the current Europe/London date; otherwise refuses (404 note_not_found, 409 note_not_filed_or_void, 403 not_author, 400 reason_required, 400 future_note_date). Sets note_date, recomputes late_entry from recorded_at, increments revision_number, refreshes updated_at and appends a NoteRevision with change_type date_corrected and a snapshot holding the new date. The note is re-ordered in date filters and listings by its corrected date. Returns the complete updated note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed note identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected Europe/London interaction date in YYYY-MM-DD form; may not be later than the current local date.",
+          "name": "note_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the date is being corrected, 1 to 500 characters.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "filed",
+            "note_date": "2026-07-14",
+            "recorded_at": "2026-07-20T15:20:00+01:00",
+            "late_entry": true,
+            "revision_number": 2,
+            "updated_at": "2026-07-20T15:40:00+01:00",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "future_note_date",
+              "message": "note_date may not be later than the current date in Europe/London (2026-07-20).",
+              "field": "note_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "create_note_draft",
+      "goal": "Starts a dated case note against the CaseLink person and household references the coordinator supplied, before anything is retrievable, so the adviser can record the call without filing unverified content.",
+      "behavior": "Creates a CaseNote with status draft, revision_number 0, author taken from the signed-in adviser, recorded_at and late_entry null and created_at/updated_at set to the current instant rendered in Europe/London offset. The draft is excluded from search_case_notes and list_case_notes and is readable only by its author through get_case_note and list_my_drafts. Refuses a note_date later than the current Europe/London calendar date (400 future_note_date), an empty or over-4000-character body, a headline over 120 characters, more than 4 topic codes, an unknown topic code, an unknown channel, or a blank reference. Returns the complete draft note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque CaseLink person key from the case coordinator; stored verbatim as half of the retrieval scope.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque CaseLink household key; the other half of the retrieval scope.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Europe/London calendar date of the interaction described, in YYYY-MM-DD form; may not be later than the current local date.",
+          "name": "note_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short label, at most 120 characters; searchable once filed.",
+          "name": "headline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Note text of 1 to 4000 characters; searchable once filed.",
+          "name": "body",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque CaseLink referral key labelling the context of the note; stored verbatim, never interpreted.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Up to 4 codes from `get_reference_data`; may be empty on a draft but must be non-empty before filing.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of PHONE, IN_PERSON, LETTER, EMAIL, WEB_FORM. Omitted means unset and it defaults to PHONE at filing.",
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Attestation that the caller's consent to store case information was recorded on the call; must be true to file.",
+          "nullable": true,
+          "name": "consent_confirmed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional free-text call handle such as CALL-2026-0712; stored and echoed, never used by any rule.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "draft",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "referral_reference": "R-1170",
+            "note_date": "2026-07-20",
+            "recorded_at": null,
+            "late_entry": null,
+            "author": {
+              "staff_id": "ST-014",
+              "display_name": "Aisha Bello",
+              "role": "PAID_ADVISER"
+            },
+            "channel": "PHONE",
+            "topic_codes": [
+              "HOUSING_REPAIR"
+            ],
+            "headline": "Landlord still not fixing damp",
+            "body": "Caller rang to chase the damp in the bathroom. Landlord has not responded to the May request.",
+            "consent_confirmed": true,
+            "source_reference": "CALL-2026-0712",
+            "revision_number": 0,
+            "created_at": "2026-07-20T15:05:00+01:00",
+            "updated_at": "2026-07-20T15:05:00+01:00",
+            "voided_at": null,
+            "voided_by": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "future_note_date",
+              "message": "note_date may not be later than the current date in Europe/London (2026-07-20).",
+              "field": "note_date"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "discard_note_draft",
+      "goal": "Removes an unfiled draft when the caller declined consent or the note was started in error, leaving no trace in search, listing or revision history.",
+      "behavior": "Preconditions: the note exists, status is draft and the signed-in adviser is its author; otherwise refuses (404 note_not_found, 409 note_not_draft, 403 not_author). Deletes the draft outright: no NoteRevision is written, the note_id is never reused, and the note can no longer be read by any tool. Returns the discarded identifier and a confirmation.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "discarded": true,
+            "discarded_at": "2026-07-20T15:18:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_draft",
+              "message": "Only a draft note can be discarded; a filed note must be voided instead.",
+              "field": "note_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "file_case_note",
+      "goal": "Promotes a draft to a filed dated case note so the interaction becomes part of the retrievable case history, after the adviser has confirmed the caller's consent to store case information.",
+      "behavior": "Preconditions: the note exists, status is draft, the signed-in adviser is its author, consent_confirmed is true, note_date is not later than the current Europe/London date, and headline, body and at least one topic code are present; otherwise refuses (404 note_not_found, 409 note_not_draft, 403 not_author, 400 consent_not_confirmed, 400 future_note_date, 400 incomplete_note). On success sets status filed, recorded_at to the current instant with the Europe/London offset, derives late_entry as true when the local date of recorded_at is later than note_date, sets revision_number 1, sets channel to PHONE if it was never set, refreshes updated_at, and writes NoteRevision 1 with change_type filed, reason null and a snapshot of the filed values. The note then appears in search_case_notes and list_case_notes for its person and household. Returns the complete filed note including late_entry.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "filed",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "referral_reference": "R-1170",
+            "note_date": "2026-07-20",
+            "recorded_at": "2026-07-20T15:20:00+01:00",
+            "late_entry": false,
+            "author": {
+              "staff_id": "ST-014",
+              "display_name": "Aisha Bello",
+              "role": "PAID_ADVISER"
+            },
+            "channel": "PHONE",
+            "topic_codes": [
+              "HOUSING_REPAIR"
+            ],
+            "headline": "Landlord still not fixing damp",
+            "body": "Caller rang to chase the damp in the bathroom.",
+            "consent_confirmed": true,
+            "source_reference": "CALL-2026-0712",
+            "revision_number": 1,
+            "created_at": "2026-07-20T15:05:00+01:00",
+            "updated_at": "2026-07-20T15:20:00+01:00",
+            "voided_at": null,
+            "voided_by": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "consent_not_confirmed",
+              "message": "The note cannot be filed until the caller's consent to store case information is confirmed; discard the draft if consent was refused.",
+              "field": "consent_confirmed"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_case_note",
+      "goal": "Reads one note in full by identifier, so an adviser can check the current wording, date, keys, late-entry flag, revision number and any void reason before correcting it or citing it in a handover.",
+      "behavior": "Preconditions: the note exists and, when status is draft, the signed-in adviser is its author; otherwise refuses (404 note_not_found, 403 not_author). Returns the complete current CaseNote including author, channel, topic_codes, headline, body, note_date, recorded_at, late_entry, revision_number, created_at, updated_at and, for void notes, status void with voided_at, voided_by and void_reason. Filed and void notes are readable by any adviser. Pure read; no state changes.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Note identifier in CN-<year>-<4-digit> form, from `search_case_notes`, `list_case_notes` or `list_my_drafts`.",
+          "name": "note_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0003",
+            "status": "filed",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "referral_reference": "R-1170",
+            "note_date": "2026-07-06",
+            "recorded_at": "2026-07-08T09:30:00+01:00",
+            "late_entry": true,
+            "author": {
+              "staff_id": "ST-014",
+              "display_name": "Aisha Bello",
+              "role": "PAID_ADVISER"
+            },
+            "channel": "PHONE",
+            "topic_codes": [
+              "DEBT"
+            ],
+            "headline": "Bailiff letter about water arrears",
+            "body": "Caller brought in a bailiff letter about water arrears; advised to contact the supplier and request a repayment plan.",
+            "consent_confirmed": true,
+            "source_reference": "CALL-2026-0631",
+            "revision_number": 1,
+            "created_at": "2026-07-08T09:12:00+01:00",
+            "updated_at": "2026-07-08T09:30:00+01:00",
+            "voided_at": null,
+            "voided_by": null,
+            "void_reason": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_found",
+              "message": "No note exists with that identifier.",
+              "field": "note_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Gives the adviser the closed catalogues needed to create, file and filter notes — topic codes with labels and match aliases, channels, staff roles, note statuses, revision change types, order options and example search phrases — so valid values are discoverable before any write.",
+      "behavior": "Pure read of static reference data; no case data and no note identifiers are returned. Always succeeds. Returns the topic catalog in catalogue order, the other closed sets as string arrays, and a short list of example plain-language search phrases.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "topic_codes": [
+              {
+                "code": "HOUSING_REPAIR",
+                "label": "Housing — repairs and conditions",
+                "match_aliases": [
+                  "repair",
+                  "repairs",
+                  "disrepair",
+                  "damp",
+                  "mould",
+                  "leak",
+                  "landlord",
+                  "escalation",
+                  "complaint"
+                ]
+              }
+            ],
+            "channels": [
+              "PHONE",
+              "IN_PERSON",
+              "LETTER",
+              "EMAIL",
+              "WEB_FORM"
+            ],
+            "staff_roles": [
+              "PAID_ADVISER",
+              "VOLUNTEER_ADVISER",
+              "SHIFT_LEAD"
+            ],
+            "note_statuses": [
+              "draft",
+              "filed",
+              "void"
+            ],
+            "change_types": [
+              "filed",
+              "amended",
+              "date_corrected",
+              "reassigned",
+              "voided"
+            ],
+            "order_options": [
+              "relevance",
+              "note_date_desc"
+            ],
+            "example_search_phrases": [
+              "housing repair escalation",
+              "damp in bathroom",
+              "bailiff letter about arrears"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "internal_error",
+              "message": "Reference data could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_case_notes",
+      "goal": "Browses the dated history for one person within one household when the adviser has no search phrase, and provides the handover readback of what was recorded for the case.",
+      "behavior": "Requires both person_reference and household_reference (400 reference_required otherwise) and refuses date_from later than date_to (400 invalid_date_range). Returns only notes whose current keys match both references and whose status is filed, plus void notes when include_void is true; drafts are never listed. Optional topic_codes (any-of), author_staff_id, date_from/date_to inclusive on note_date, and include_void. Sorted by note_date descending, then recorded_at descending. limit defaults to 20 and is capped at 50; offset defaults to 0. An empty case is a normal success with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque CaseLink person key from the case coordinator.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque CaseLink household key; other households are excluded.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional topic codes; a note is listed when it carries any.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional staff identifier such as ST-014; lists only notes filed by that adviser.",
+          "nullable": true,
+          "name": "author_staff_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive earliest note_date in YYYY-MM-DD form.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive latest note_date in YYYY-MM-DD form; must not be earlier than date_from.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "When true, void notes are listed alongside filed notes with their void reason; defaults to false.",
+          "name": "include_void",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum notes, 1 to 50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of notes to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "total": 3,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false,
+            "notes": [
+              {
+                "note_id": "CN-2026-0003",
+                "status": "filed",
+                "note_date": "2026-07-06",
+                "recorded_at": "2026-07-08T09:30:00+01:00",
+                "late_entry": true,
+                "headline": "Bailiff letter about water arrears",
+                "topic_codes": [
+                  "DEBT"
+                ],
+                "referral_reference": "R-1170",
+                "revision_number": 1,
+                "author": {
+                  "staff_id": "ST-014",
+                  "display_name": "Aisha Bello"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reference_required",
+              "message": "Both person_reference and household_reference are required to list a case's notes.",
+              "field": "household_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_my_drafts",
+      "goal": "Finds the signed-in adviser's own unfiled drafts, including a note started earlier in the shift, so it can be finished, corrected or discarded without being visible to other advisers.",
+      "behavior": "Pure read of the caller's own drafts only; no other adviser's drafts are returned. Optional person_reference narrows to one person. Sorted by updated_at descending. limit defaults to 20 and is capped at 50; offset defaults to 0. Returns compact draft rows; read a full draft with get_case_note. An empty list is a normal success with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional opaque CaseLink person key; when supplied only drafts keyed to that person are returned.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum drafts, 1 to 50; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of drafts to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "total": 1,
+            "limit": 20,
+            "offset": 0,
+            "has_more": false,
+            "drafts": [
+              {
+                "note_id": "CN-2026-0005",
+                "person_reference": "P-88213",
+                "household_reference": "H-3044",
+                "note_date": "2026-07-20",
+                "headline": "Damp follow-up",
+                "topic_codes": [
+                  "HOUSING_REPAIR"
+                ],
+                "consent_confirmed": false,
+                "created_at": "2026-07-20T14:52:00+01:00",
+                "updated_at": "2026-07-20T14:58:00+01:00"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "internal_error",
+              "message": "Drafts could not be read.",
+              "field": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_note_revisions",
+      "goal": "Shows every version a note has had — including the filed original wording, the original date and the pre-re-key references — so a correction or re-key can be explained to the caller and to the next shift.",
+      "behavior": "Preconditions: the note exists and is not a draft, or, for a draft, the signed-in adviser is its author; otherwise refuses (404 note_not_found, 403 not_author, 409 note_not_filed for a draft with no revisions). Returns every NoteRevision ordered by revision_number ascending, each with revision_id, change_type, reason, changed_by, changed_at and the snapshot of the values that became current. The current values are not mixed in; read get_case_note for those. Void notes remain fully readable. Pure read.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Note identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "current_revision_number": 3,
+            "revisions": [
+              {
+                "revision_id": "RV-0041",
+                "revision_number": 1,
+                "change_type": "filed",
+                "reason": null,
+                "changed_by": {
+                  "staff_id": "ST-014",
+                  "display_name": "Aisha Bello",
+                  "role": "PAID_ADVISER"
+                },
+                "changed_at": "2026-07-20T15:20:00+01:00",
+                "snapshot": {
+                  "headline": "Landlord still not fixing damp",
+                  "body": "Caller rang to chase the damp in the bathroom.",
+                  "topic_codes": [
+                    "HOUSING_REPAIR"
+                  ],
+                  "note_date": "2026-07-20",
+                  "person_reference": "P-88213",
+                  "household_reference": "H-3044",
+                  "referral_reference": "R-1170"
+                }
+              },
+              {
+                "revision_id": "RV-0043",
+                "revision_number": 2,
+                "change_type": "date_corrected",
+                "reason": "Interaction was the 14 July call, not today's.",
+                "changed_by": {
+                  "staff_id": "ST-014",
+                  "display_name": "Aisha Bello",
+                  "role": "PAID_ADVISER"
+                },
+                "changed_at": "2026-07-20T15:40:00+01:00",
+                "snapshot": {
+                  "headline": "Landlord still not fixing damp",
+                  "body": "Caller rang to chase the damp in the bathroom.",
+                  "topic_codes": [
+                    "HOUSING_REPAIR"
+                  ],
+                  "note_date": "2026-07-14",
+                  "person_reference": "P-88213",
+                  "household_reference": "H-3044",
+                  "referral_reference": "R-1170"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_filed",
+              "message": "A draft has no revisions until it is filed.",
+              "field": "note_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "reassign_case_note",
+      "goal": "Re-keys a note filed against the wrong person or household, so it immediately leaves the mistaken case's searches and listings and appears under the correct CaseLink references, with the old keys retained in history.",
+      "behavior": "Preconditions: the note exists, status is filed, the signed-in adviser is its author, a reason of 1 to 500 characters is supplied, and at least one of person_reference or household_reference is supplied (400 reference_required otherwise); refuses (404 note_not_found, 409 note_not_filed_or_void, 403 not_author, 400 reason_required). Sets the supplied references, optionally replaces or clears referral_reference when that key is passed, increments revision_number, refreshes updated_at and appends a NoteRevision with change_type reassigned and a snapshot of the new keys. The note then appears only under its current keys in search_case_notes, list_case_notes and get_case_note; earlier keys remain visible in list_note_revisions only. Returns the complete updated note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed note identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the note is being re-keyed, 1 to 500 characters.",
+          "name": "reason",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque CaseLink person key; omitted keeps the current value.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Corrected opaque CaseLink household key; omitted keeps the current value.",
+          "nullable": true,
+          "name": "household_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement referral label, or null to clear it; omitted keeps the current value.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "filed",
+            "person_reference": "P-91077",
+            "household_reference": "H-7712",
+            "referral_reference": null,
+            "note_date": "2026-07-20",
+            "late_entry": false,
+            "revision_number": 3,
+            "updated_at": "2026-07-20T15:48:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "reference_required",
+              "message": "Supply a person_reference or a household_reference to re-key the note.",
+              "field": "person_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "search_case_notes",
+      "goal": "Answers the handling adviser's plain-language question, such as housing repair escalation, with the dated notes for that person within that household, so recent developments can be separated from older history without merging another household's notes.",
+      "behavior": "Requires both references and a non-blank query of 2 to 200 characters; refuses a missing reference or blank query (400 query_required) and date_from later than date_to (400 invalid_date_range). Retrieval is local and deterministic: it scores only the current filed revision of notes whose current person_reference and household_reference both equal the supplied values, matching query terms against headline, body, topic labels and topic aliases, producing score in [0,1] with a short excerpt around the best match. Drafts, void notes and notes whose current keys differ are never returned even on a strong textual match. Optional referral_reference, topic_codes (any-of) and date_from/date_to (inclusive, on note_date) filter the scope. order_by relevance sorts score descending with note_date descending as tiebreak; note_date_desc sorts purely by note_date then recorded_at descending. limit defaults to 10 and is capped at 50; offset defaults to 0. An empty result set is a normal success with total 0.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque CaseLink person key; other people are excluded.",
+          "name": "person_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque CaseLink household key; other households are excluded even when the text matches closely.",
+          "name": "household_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Plain-language phrase of 2 to 200 characters, such as \"housing repair escalation\".",
+          "name": "query",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional referral key; when supplied only notes labelled with it are returned. It is never validated or interpreted.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Optional topic codes from `get_reference_data`; a note matches when it carries any of them.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive earliest note_date in YYYY-MM-DD form.",
+          "nullable": true,
+          "name": "date_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive latest note_date in YYYY-MM-DD form; must not be earlier than date_from.",
+          "nullable": true,
+          "name": "date_to",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "\"relevance\" (default; score descending, then note_date descending) or \"note_date_desc\" for pure recency.",
+          "enum": [
+            "relevance",
+            "note_date_desc"
+          ],
+          "name": "order_by",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Maximum results, 1 to 50; defaults to 10.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of ranked results to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "query": "housing repair escalation",
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "total": 2,
+            "limit": 10,
+            "offset": 0,
+            "has_more": false,
+            "results": [
+              {
+                "note_id": "CN-2026-0002",
+                "score": 0.87,
+                "note_date": "2026-06-03",
+                "recorded_at": "2026-06-03T11:05:00+01:00",
+                "late_entry": false,
+                "headline": "Chased landlord about bathroom repairs",
+                "excerpt": "...escalation to the landlord's complaints team requested...",
+                "topic_codes": [
+                  "HOUSING_REPAIR"
+                ],
+                "referral_reference": "R-1170",
+                "revision_number": 1,
+                "author": {
+                  "staff_id": "ST-021",
+                  "display_name": "Tom Reilly"
+                },
+                "person_reference": "P-88213",
+                "household_reference": "H-3044"
+              }
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "invalid_date_range",
+              "message": "date_from must not be later than date_to.",
+              "field": "date_from"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_note_draft",
+      "goal": "Lets the author fix any field of an unfiled draft — wording, date, keys, topics, consent attestation — before filing, including clearing known-wrong values without filing them first.",
+      "behavior": "Preconditions: the note exists, status is draft, and the signed-in adviser is its author; otherwise refuses (404 note_not_found, 409 note_not_draft, 403 not_author). Only supplied parameters change; passing null for referral_reference or source_reference clears it. Validates the same bounds as create_note_draft, including the no-future note_date rule, and sets updated_at to the current instant. Writes no revision and leaves the note invisible to search. Returns the complete updated draft note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Draft identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement short label, at most 120 characters.",
+          "nullable": true,
+          "name": "headline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement note text of 1 to 4000 characters.",
+          "nullable": true,
+          "name": "body",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Replacement codes from `get_reference_data`, up to 4; an empty array clears them.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "topic_codes",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement interaction date in YYYY-MM-DD form; may not be later than the current Europe/London date.",
+          "nullable": true,
+          "name": "note_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement CaseLink person key for a mis-keyed draft.",
+          "nullable": true,
+          "name": "person_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement CaseLink household key.",
+          "nullable": true,
+          "name": "household_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement referral label, or null to clear it.",
+          "nullable": true,
+          "name": "referral_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One of PHONE, IN_PERSON, LETTER, EMAIL, WEB_FORM.",
+          "nullable": true,
+          "name": "channel",
+          "required": false
+        },
+        {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Updated attestation; must be true before filing.",
+          "nullable": true,
+          "name": "consent_confirmed",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement free-text call handle, or null to clear it.",
+          "nullable": true,
+          "name": "source_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "draft",
+            "note_date": "2026-07-20",
+            "headline": "Landlord still not fixing damp",
+            "body": "Caller rang to chase the damp in the bathroom. Landlord has not responded to the May request or the June follow-up.",
+            "topic_codes": [
+              "HOUSING_REPAIR",
+              "OTHER"
+            ],
+            "channel": "PHONE",
+            "consent_confirmed": true,
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "referral_reference": "R-1170",
+            "revision_number": 0,
+            "created_at": "2026-07-20T15:05:00+01:00",
+            "updated_at": "2026-07-20T15:12:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_not_draft",
+              "message": "Only a draft note can be edited; file a correction on the filed note instead.",
+              "field": "note_id"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "void_case_note",
+      "goal": "Retires a filed note that must not stand, such as another caller's information or a note filed without consent, so it stops appearing in search and listings while remaining readable with its full history for audit.",
+      "behavior": "Preconditions: the note exists, status is filed, the signed-in adviser is its author, and a reason of 1 to 500 characters is supplied; otherwise refuses (404 note_not_found, 409 note_void for an already void note, 409 note_not_filed for a draft, 403 not_author, 400 reason_required). Sets status void, voided_at and voided_by to the current instant and acting adviser, void_reason to the supplied text, increments revision_number, refreshes updated_at and appends a NoteRevision with change_type voided and a snapshot of the final content. Terminal: no un-void exists, the note is excluded from search_case_notes and from list_case_notes unless include_void is true, and get_case_note and list_note_revisions still return it. The replacement path is to file a correct note. Returns the complete voided note.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Filed note identifier in CN-<year>-<4-digit> form.",
+          "name": "note_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the note must not stand, 1 to 500 characters; readable afterwards.",
+          "name": "reason",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "note_id": "CN-2026-0006",
+            "status": "void",
+            "voided_at": "2026-07-20T16:05:00+01:00",
+            "voided_by": {
+              "staff_id": "ST-014",
+              "display_name": "Aisha Bello",
+              "role": "PAID_ADVISER"
+            },
+            "void_reason": "Note described a different caller's repair issue; correct note filed as CN-2026-0007.",
+            "revision_number": 4,
+            "person_reference": "P-88213",
+            "household_reference": "H-3044",
+            "note_date": "2026-07-20",
+            "recorded_at": "2026-07-20T15:20:00+01:00",
+            "late_entry": false,
+            "updated_at": "2026-07-20T16:05:00+01:00"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "success": false,
+            "error": {
+              "code": "note_void",
+              "message": "This note is already void; file a correct note instead.",
+              "field": "note_id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

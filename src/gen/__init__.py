@@ -5,6 +5,7 @@ import logging
 import os
 import random
 import re
+import sys
 import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
@@ -1218,3 +1219,20 @@ class Gen(ABC):
         )
 
         return structured_output
+
+
+async def cleanup_log_and_session(generator, id: str, *tags: str, close: bool = True) -> Optional[str]:
+    """Flush `id`'s logs and close its session without masking an active primary exception."""
+    primary = sys.exc_info()[1]
+    try:
+        return await generator.dump_log(id, *tags)
+    except BaseException:
+        if primary is None:
+            raise
+        log = getattr(getattr(generator, "logger", None), "logger", None)
+        if log is not None:
+            log.exception("Log flush failed for %s; preserving primary %s.", id, type(primary).__name__)
+        return None
+    finally:
+        if close:
+            generator.context_manager.close_session(id)

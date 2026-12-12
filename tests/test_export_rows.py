@@ -412,7 +412,7 @@ def test_exported_rows_carry_clock_and_saved_qualification(qualified_task):
 
 @pytest.mark.parametrize("name", ["author_apply_changes", "clock_set_time"])
 @pytest.mark.parametrize("source", ["reference", "history", "response"])
-@pytest.mark.parametrize("format", ["slime", "swift"])
+@pytest.mark.parametrize("format", ["slime", "sft"])
 def test_training_export_rejects_builtin_calls_in_references_and_history(qualified_task, name, source, format):
     from src.tools.tool_manager import ToolManager
 
@@ -639,6 +639,26 @@ def test_sft_conversion_releases_each_loaded_environment_even_on_failure(tmp_pat
     rows = process_data.convert_to_swift_data([("a", {"id": "bad"}), ("b", {"id": "good"})], tmp_path / "sft.jsonl")
     assert rows == [{"messages": []}]
     assert closed == ["bad", "good"]
+
+
+def test_swift_cli_writes_one_native_agent_row(qualified_task, tmp_path, monkeypatch):
+    destination = tmp_path / "canonical-sft.jsonl"
+    monkeypatch.setattr("sys.argv", ["process_data", "--raw_data_folder", str(qualified_task),
+                                     "--swift_sft_output_path", str(destination)])
+    process_data.main()
+    rows = [json.loads(line) for line in destination.read_text().splitlines()]
+    assert len(rows) == 1
+    row = rows[0]
+    assert {"assistant", "tool_call", "tool_response"} <= {m["role"] for m in row["messages"]}
+    assert all(type(m["loss"]) is bool for m in row["messages"] if m["role"] in {"assistant", "tool_call"})
+    assert isinstance(row["tools"], str) and json.loads(row["tools"])
+    assert row["metadata"]["sft_tool_serialization"] == {
+        "policy": "json-literals-v1",
+        "backend": "ms-swift-native",
+    }
+    manifest = json.loads((tmp_path / "manifest.json").read_text())
+    assert manifest["files"][str(destination)]["kind"] == "sft"
+    assert manifest["files"][str(destination)]["rows"] == 1
 
 
 def _trajectory(*calls):
@@ -1109,3 +1129,101 @@ def test_judge_export_script_works_outside_the_project_and_forwards_arguments(tm
                    capture_output=True, text=True, check=True)
     assert json.loads((project / destination).read_text())["meta_info"]["source"] == "QueryGen"
     assert not (tmp_path / "data").exists()
+
+
+@pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
+@pytest.mark.parametrize("weight", [1, 0.5, 0])
+@pytest.mark.parametrize("final", ["<think>Still deciding", "  <think>\n", "<think>Ready.</think>"])
+def test_direct_sft_terminal_reasoning_is_not_a_supervised_final(qualified_task, schema, weight, final):
+    sample = process_data.load_query_sample(qualified_task)
+    trajectory = sample["scenarios"][0]["turns"][0]["best_task"]["reference"]["trajectory"]
+    trajectory[1]["reasoning_content"] = "Complete the outstanding work."
+    trajectory[-1]["content"] = final
+    original = deepcopy(sample)
+    manager = process_data._sample_tool_manager(sample)
+    try:
+        assert process_data.convert_to_swift_format(sample, manager, sft_options={
+            "sft_schema": schema, "reasoning_loss_weight": weight,
+        }) == []
+    finally:
+        manager.shutdown()
+    assert sample == original
+
+
+@pytest.mark.parametrize("weight", [1, 0.5, 0])
+def test_direct_strict_sft_keeps_recovery_and_hard_schema_pin(qualified_task, weight):
+    sample = process_data.load_query_sample(qualified_task)
+    task = sample["scenarios"][0]["turns"][0]["best_task"]
+    trajectory = task["reference"]["trajectory"]
+    failed = deepcopy(trajectory[1:3])
+    failed[0]["tools"] = [{"name": "counter_complete", "arguments": '{"unexpected": true}'},
+                            {"name": "counter_complete", "arguments": "{}"}]
+    failed[0]["reasoning_content"] = "Try the first batch."
+    failed[1]["tools"] = [{"name": "counter_complete", "result": '{"error": "invalid argument"}'},
+                           {"name": "counter_complete", "result": '{"done": true}'}]
+    trajectory[1]["reasoning_content"] = "Recover using the correct call."
+    # A distinct observed result proves recovery, not an adjacent exact duplicate.
+    trajectory[2]["tools"][0]["result"] = '{"done": true, "recovered": true}'
+    trajectory[-1]["content"] = "<think>Verified.</think> Completed."
+    trajectory[1:1] = failed
+    task["construction"]["schema_exporter_version"] = 3
+    sample.update(family_id="family-one", split_group="shared-group")
+    original = deepcopy(sample)
+    manager = process_data._sample_tool_manager(sample)
+    try:
+        rows = process_data.convert_to_swift_format(sample, manager, sft_options={
+            "sft_schema": "reasoning-action", "reasoning_loss_weight": weight,
+        })
+    finally:
+        manager.shutdown()
+    assert len(rows) == 1 and sample == original
+    row = rows[0]
+    assert [m["loss"] for m in row["messages"] if m["role"] == "tool_call"] == [False, False, True]
+    reasoning = [m for m in row["messages"] if m["content"].startswith("<think>")]
+    assert [m["loss"] for m in reasoning] == [False, weight > 0, weight > 0]
+    assert row["messages"][-1] == {"role": "assistant", "content": "Completed.", "loss": True}
+    assert row["metadata"]["schema_exporter_version"] == 3
+    assert row["metadata"]["family_id"] == "family-one" and row["metadata"]["split_group"] == "shared-group"
+    assert row["metadata"]["sft_validation"]["supervised_tool_calls"] == 1
+    assert "unexpected_parameters" in row["metadata"]["sft_validation"]["context_warnings"][0]["reason"]
+    if weight != 1:
+        assert row["metadata"]["reasoning_loss_weight"] == weight
+        assert [m["loss_scale"] for m in reasoning] == [0.0, weight, weight]
+
+
+@pytest.mark.parametrize("options", [{"trajectory_source": "eval"}, {"require_grade": True},
+                                        {"all_distinct_teacher": "teacher"}])
+def test_unsupported_donor_selection_fails_before_loading_or_writing(tmp_path, monkeypatch, options):
+    destination = tmp_path / "previous.jsonl"
+    destination.write_text("previous export\n")
+    monkeypatch.setattr(process_data, "_sample_tool_manager", lambda *a, **k: pytest.fail("must not load"))
+    with pytest.raises(ValueError, match="Unsupported direct SFT options"):
+        process_data.convert_to_swift_data([("unbound", {})], destination, sft_options=options)
+    assert destination.read_text() == "previous export\n"
+
+
+def test_nested_null_and_literal_none_remain_distinct_in_sft_and_rl_history():
+    arguments = {"nullable": None, "literal": "None", "items": [None, True, False, "null"]}
+    trajectory = [{"role": "assistant", "content": "", "tools": [
+        {"name": "demo", "arguments": json.dumps(arguments)},
+    ]}]
+    assert process_data._gold_tool_calls(trajectory) == [{"name": "demo", "arguments": arguments}]
+    history = process_data._trajectory_to_messages(trajectory)
+    assert history[0]["tool_calls"][0]["function"]["arguments"] == arguments
+    serialized = process_data.serialize_tool_call("demo", arguments)
+    assert json.loads(serialized)["arguments"] == arguments and '"nullable": null' in serialized
+
+
+@pytest.mark.parametrize("arguments", [None, [], "null", "[]", '{"x": NaN}', '{"x": 1, "x": 2}',
+                                            {1: "lossy"}, {"nested": (1, 2)}])
+def test_sft_batch_fingerprint_never_repairs_ambiguous_arguments(arguments):
+    with pytest.raises(ValueError):
+        process_data.tool_call_trajectory_sha256(_trajectory(("demo", arguments)))
+
+
+def test_sft_batch_fingerprint_ignores_key_order_but_retains_null_and_array_order():
+    a = _trajectory(("demo", '{"nullable": null, "items": [true, false]}'))
+    b = _trajectory(("demo", {"items": [True, False], "nullable": None}))
+    assert process_data.tool_call_trajectory_sha256(a) == process_data.tool_call_trajectory_sha256(b)
+    b[0]["tools"][0]["arguments"]["items"].reverse()
+    assert process_data.tool_call_trajectory_sha256(a) != process_data.tool_call_trajectory_sha256(b)

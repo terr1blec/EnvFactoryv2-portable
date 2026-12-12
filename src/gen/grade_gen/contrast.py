@@ -5,7 +5,7 @@ import asyncio
 import json
 import re
 import traceback
-from copy import copy, deepcopy
+from copy import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence
 
@@ -23,7 +23,7 @@ from src.gen.grade_gen.bindings import MAX_VARIATIONS, supported_variations
 from src.gen.grade_gen.receipts import RECEIPT_POLICY, receipt_variation
 from src.gen.grade_gen.state import (
     diagnose_uncovered_variation_targets,
-    parse_edits, priority_hazards, uncovered_variation_targets, validate_contrast_labels, validate_contrast_unique,
+    parse_edits, priority_hazards, validate_contrast_labels, validate_contrast_unique,
 )
 from src.gen.query_gen import execute
 from src.gen.query_gen.query import Attempt, Task, render_turns

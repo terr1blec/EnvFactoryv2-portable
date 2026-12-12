@@ -388,11 +388,11 @@ def _fixture_requisitions() -> Dict[str, RequisitionSnapshot]:
 
 def _fixture_candidates() -> Dict[str, CandidateSnapshot]:
     maya = CandidateSnapshot(
-        candidate_reference="CAND-5501",
+        candidate_reference="CND-1042",
         full_name="Maya Chen",
         email="maya.chen@example.com",
-        phone="+1-208-555-0148",
-        location="Boise, Idaho",
+        phone="+12085550143",
+        location="Boise, Idaho, USA",
         recorded_at=INITIAL_TIME,
     )
     jordan = CandidateSnapshot(
@@ -407,77 +407,7 @@ def _fixture_candidates() -> Dict[str, CandidateSnapshot]:
 
 
 def _fixture_resumes() -> Dict[str, ResumeSnapshot]:
-    maya_v1 = ResumeSnapshot(
-        resume_reference="CAND-5501:v1",
-        candidate_reference="CAND-5501",
-        version=1,
-        content=ResumeContent(
-            headline="Line cook",
-            summary="Line cook with three years of high-volume restaurant experience in Boise.",
-            work_history=[
-                WorkHistoryEntry(
-                    employer="Boise Grill House",
-                    title="Line Cook",
-                    start_date="2023-03-01",
-                    end_date="2026-06-30",
-                    months=40,
-                ),
-                WorkHistoryEntry(
-                    employer="Treasure Valley Catering",
-                    title="Prep Cook",
-                    start_date="2021-06-01",
-                    end_date="2023-02-28",
-                    months=21,
-                ),
-            ],
-            certificates=[],
-            skills=["grill", "saute", "food safety", "inventory"],
-            education=["Boise High School"],
-        ),
-        created_at="2026-05-02T17:00:00+00:00",
-        change_reason="Initial resume published to the board",
-    )
-    maya_v2 = ResumeSnapshot(
-        resume_reference="CAND-5501:v2",
-        candidate_reference="CAND-5501",
-        version=2,
-        content=ResumeContent(
-            headline="Evening line cook",
-            summary=(
-                "Line cook with three years of high-volume restaurant experience in Boise; "
-                "available for evening service."
-            ),
-            work_history=[
-                WorkHistoryEntry(
-                    employer="Boise Grill House",
-                    title="Line Cook",
-                    start_date="2023-03-01",
-                    end_date="2026-06-30",
-                    months=40,
-                ),
-                WorkHistoryEntry(
-                    employer="Treasure Valley Catering",
-                    title="Prep Cook",
-                    start_date="2021-06-01",
-                    end_date="2023-02-28",
-                    months=21,
-                ),
-            ],
-            certificates=[
-                CertificateEntry(
-                    certificate_code="FOOD_HANDLER_CERT",
-                    name="Idaho Food Handler Card",
-                    reference_number="ID-FH-884217",
-                    issued_on="2025-04-01",
-                    expires_on="2027-03-31",
-                )
-            ],
-            skills=["grill", "saute", "food safety", "inventory"],
-            education=["Boise High School"],
-        ),
-        created_at="2026-07-20T13:45:00+00:00",
-        change_reason="Added the current food-handler card",
-    )
+    # Maya's new board material must be imported after her actual board update, not pre-seeded.
     jordan_v1 = ResumeSnapshot(
         resume_reference="CAND-5502:v1",
         candidate_reference="CAND-5502",
@@ -501,25 +431,10 @@ def _fixture_resumes() -> Dict[str, ResumeSnapshot]:
         created_at="2026-07-18T19:20:00+00:00",
         change_reason="Initial resume published to the board",
     )
-    return {
-        maya_v1.resume_reference: maya_v1,
-        maya_v2.resume_reference: maya_v2,
-        jordan_v1.resume_reference: jordan_v1,
-    }
+    return {jordan_v1.resume_reference: jordan_v1}
 
 
 def _fixture_preferences() -> Dict[str, PreferenceSnapshot]:
-    maya_v1 = PreferenceSnapshot(
-        preference_reference="CAND-5501:v1",
-        candidate_reference="CAND-5501",
-        version=1,
-        desired_shift="evening",
-        max_commute_minutes=30,
-        min_hourly_rate="22.00",
-        contact_method="text",
-        created_at="2026-07-20T13:50:00+00:00",
-        change_reason="Initial preferences recorded on the board",
-    )
     jordan_v1 = PreferenceSnapshot(
         preference_reference="CAND-5502:v1",
         candidate_reference="CAND-5502",
@@ -531,16 +446,13 @@ def _fixture_preferences() -> Dict[str, PreferenceSnapshot]:
         created_at="2026-07-18T19:25:00+00:00",
         change_reason="Initial preferences recorded on the board",
     )
-    return {
-        maya_v1.preference_reference: maya_v1,
-        jordan_v1.preference_reference: jordan_v1,
-    }
+    return {jordan_v1.preference_reference: jordan_v1}
 
 
 def _fixture_notes() -> Dict[str, ConversationNote]:
     note = ConversationNote(
         note_reference="NOTE-1",
-        candidate_reference="CAND-5501",
+        candidate_reference="CND-1042",
         application_reference=None,
         occurred_on="2026-07-15",
         occurred_at="2026-07-15T16:30:00+00:00",
@@ -979,7 +891,7 @@ class ApplicationDesk:
 
         Args:
             application_reference: OpeningBoard application reference, e.g. APP-3107.
-            candidate_reference: Board candidate reference, e.g. CAND-5501.
+            candidate_reference: Board candidate reference, e.g. CND-1042.
             opening_reference: Board opening reference, e.g. OPN-2210.
             requisition_reference: RequisitionDesk reference, e.g. REQ-26-0142.
             requisition_version: Recorded requisition version to screen against.
@@ -1311,7 +1223,7 @@ class ApplicationDesk:
         preference versions are reported alongside the full version history.
 
         Args:
-            candidate_reference: Board candidate reference, e.g. CAND-5501.
+            candidate_reference: Board candidate reference, e.g. CND-1042.
 
         Returns:
             dict: candidate profile, latest_resume_version,
@@ -2777,7 +2689,7 @@ class ApplicationDesk:
         only keeps the copy it needs for handoffs and contact values.
 
         Args:
-            candidate_reference: OpeningBoard candidate reference, e.g. CAND-5501.
+            candidate_reference: OpeningBoard candidate reference, e.g. CND-1042.
             full_name: Candidate full name.
             email: Contact email address.
             phone: Contact phone number.

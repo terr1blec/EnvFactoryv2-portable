@@ -337,7 +337,7 @@
         {
           "name": "attachment",
           "type": "object",
-          "description": "The single attached file {file_name, content_type, byte_size, sha256, content_text?} the draft would hand in; content_text is an optional small-file preview."
+          "description": "The single attached file {file_name, content_type, byte_size, sha256, content_text?, content_mode}. complete binds exact full UTF-8 text, size and computed digest; preview carries unverified external metadata and an optional excerpt shorter than byte_size."
         },
         {
           "name": "created_at",
@@ -476,9 +476,9 @@
     },
     {
       "name": "SubmissionAttachment",
-      "role": "Independently inspectable evidence of exactly which file was handed in for one submission version, with the digest a tutor re-proves.",
+      "role": "Independently inspectable attachment: complete UTF-8 content verified against size and digest, or explicitly unverified external metadata and optional short preview.",
       "visibility": "direct",
-      "lifecycle": "Created with its version by submit_assignment from the draft's attachment; read by get_submission_attachment and echoed by get_submission_version. Its sha256 is never rewritten after submission; verify_submission_checksum records a comparison against it. Withdrawing a version leaves its attachment fully readable.",
+      "lifecycle": "Created by submit_assignment from the draft; all recorded content, metadata and digest are immutable. Reads expose content_mode, content_verified and verification_status. verify_submission_checksum hashes complete stored bytes; preview/external comparisons never claim unseen bytes verified. Withdrawal keeps the attachment readable.",
       "fields": [
         {
           "name": "attachment_ref",
@@ -508,12 +508,17 @@
         {
           "name": "sha256",
           "type": "string",
-          "description": "Lowercase 64-hex SHA-256 digest of the file; the school's convention, immutable after submission."
+          "description": "Required lowercase 64-hex SHA-256; verified against complete UTF-8 bytes, otherwise only an unverified external declaration. Immutable after submission."
         },
         {
           "name": "content_text",
           "type": "string",
-          "description": "Optional small-file preview text stored for inspection; nullable."
+          "description": "Exact full UTF-8 artifact in complete mode; optional excerpt shorter than byte_size in preview mode; nullable only for preview."
+        },
+        {
+          "name": "content_mode",
+          "type": "string",
+          "description": "preview (default) or complete. complete supports text/csv and application/x-ipynb+json only and requires exact UTF-8 text, size and digest. Preview cannot satisfy complete-artifact proof."
         },
         {
           "name": "recorded_at",
@@ -541,7 +546,7 @@
         {
           "name": "event_type",
           "type": "string",
-          "description": "SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED, CHECKSUM_VERIFIED or DRAFT_DISCARDED."
+          "description": "SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED, CHECKSUM_VERIFIED, CHECKSUM_COMPARED or DRAFT_DISCARDED. Only a successful complete-byte comparison emits CHECKSUM_VERIFIED."
         },
         {
           "name": "submission_version_ref",
@@ -561,7 +566,7 @@
         {
           "name": "detail",
           "type": "object",
-          "description": "Structured detail: for LATE_STATUS_CHANGED the previous/current late_status, due_basis_at, seconds_late and extension_ref; for CHECKSUM_VERIFIED match, expected_sha256, provided_sha256; for WITHDRAWN the reason code."
+          "description": "Structured detail: lateness changes retain the previous/current verdict and due basis; checksum comparisons retain match (null for unseen bytes), declaration_matches, content_verified, verification_status, expected/provided/computed SHA-256 and computed_byte_size; withdrawals retain the reason code."
         }
       ]
     }
@@ -785,8 +790,8 @@
     },
     {
       "name": "get_submission_attachment",
-      "goal": "Lets a tutor open the exact file evidence behind a submission version before assessing it, with the digest that can be re-proved and an optional preview of small files.",
-      "behavior": "Pure read. Returns the attachment for submission_version_ref belonging to the signed-in learner (NOT_YOUR_SUBMISSION, VERSION_NOT_FOUND). Includes attachment_ref, submission_version_ref, file_name, content_type, byte_size, sha256, content_text (null when no preview was stored), recorded_at, plus the owning version's late_status and is_current so the reader knows whether the file still stands. Withdrawn versions' attachments remain readable.",
+      "goal": "Read the exact full text artifact or distinguish an optional preview of unverified external bytes before assessment.",
+      "behavior": "Pure read scoped to the learner. Returns attachment identity, file metadata, sha256, content_text, content_mode, content_verified, verification_status, recorded_at and the version's late_status/is_current. Complete UTF-8 text is checked against size and digest; previews never verify external content. Withdrawn versions remain readable.",
       "writes": false,
       "parameters": [
         {
@@ -890,7 +895,7 @@
     {
       "name": "get_submission_draft",
       "goal": "Shows the learner the unsent working copy she last left, so she can check the file, digest, pinned basis and note before deciding to submit or discard it.",
-      "behavior": "Pure read. Returns the single draft for assignment_ref owned by the signed-in learner, or draft: null with has_draft false when none exists. Includes draft_id, assignment_ref, assignment_version_number, assignment_version_label, note_to_tutor, attachment {file_name, content_type, byte_size, sha256, content_text}, created_at and updated_at. Reports nothing about other learners and never exposes a draft to a tutor-facing read.",
+      "behavior": "Pure read. Returns the learner's draft or has_draft false. Includes id, pinned version, note, attachment {file_name, content_type, byte_size, sha256, content_text, content_mode, content_verified, verification_status}, created_at and updated_at. Preview attachments remain EXTERNAL_UNVERIFIED. Nothing is exposed as a recorded hand-in.",
       "writes": false,
       "parameters": [
         {
@@ -988,7 +993,7 @@
     {
       "name": "list_submission_events",
       "goal": "Shows the append-only trail of a case so a superseded late label, a discarded draft and a recorded checksum comparison stay readable after later changes.",
-      "behavior": "Pure read of the signed-in learner's case for assignment_ref, ordered by occurred_at ascending, each entry carrying event_ref, event_type (SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED, CHECKSUM_VERIFIED, DRAFT_DISCARDED), submission_version_ref (null for a discarded draft), occurred_at, summary and detail. Returns an empty events array when no case exists. Never lists another learner's events and never edits or deletes an entry.",
+      "behavior": "Pure read of the learner's append-only case trail ordered by occurred_at. Events carry identity, type, version, instant, summary and detail. CHECKSUM_VERIFIED requires an actual complete-byte match; CHECKSUM_COMPARED records a mismatch or unverified external declaration comparison. SUBMITTED, WITHDRAWN, LATE_STATUS_CHANGED and DRAFT_DISCARDED retain their meanings. Empty events when no case exists.",
       "writes": false,
       "parameters": [
         {
@@ -1458,9 +1463,33 @@
       ]
     },
     {
+      "name": "compute_text_checksum",
+      "goal": "Provide a public deterministic route for the exact UTF-8 size and SHA-256 of the complete text the learner will hand in.",
+      "behavior": "Pure read/computation: encodes the supplied string as UTF-8 without changing Unicode, whitespace or line endings. Returns encoding, byte_size and sha256. The result is usable for save_submission_draft in complete mode; it proves nothing about unseen external bytes. Rejects non-string or unencodable text.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "The exact complete artifact text, including all whitespace and line endings.",
+          "name": "content_text",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "checksum_of_abc",
+          "return": {
+            "encoding": "utf-8",
+            "byte_size": 3,
+            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+          }
+        }
+      ]
+    },
+    {
       "name": "save_submission_draft",
       "goal": "Lets the learner stage or correct the unsent working copy for an assignment — file, digest, note and pinned marking basis — so a mistake can be fixed before any version number is consumed; check_submission_readiness and submit_assignment then read this draft.",
-      "behavior": "Creates the draft for the signed-in learner and assignment_ref, or replaces the existing draft's contents in place (draft_id and created_at are kept). The pinned assignment_version_number must equal the CURRENT published basis for that assignment. Refuses CHECKSUM_FORMAT_INVALID (not lowercase 64-hex SHA-256), FILE_SIZE_INVALID (byte_size not greater than 0), FILE_TOO_LARGE (byte_size above 26214400), ATTACHMENT_INCOMPLETE (empty file_name or content_type), CONTENT_TYPE_NOT_ACCEPTED (outside the accepted list), STALE_ASSIGNMENT_VERSION (pinned version is not the current basis; the current version number is named in the message), BASIS_WITHDRAWN and BASIS_NOT_RECORDED. Saving never reaches the tutor, consumes no version number and appends no submission event; a refusal leaves any existing draft unchanged.",
+      "behavior": "Creates or replaces the learner's unsent draft in place, preserving its id and creation instant. Requires the CURRENT published basis and valid file metadata/digest format. complete mode supports UTF-8 CSV/notebook JSON only: exact full text, byte size and computed SHA-256 must agree, otherwise COMPLETE_CONTENT_REQUIRED, COMPLETE_CONTENT_UNSUPPORTED, CONTENT_SIZE_MISMATCH or CONTENT_CHECKSUM_MISMATCH. preview mode permits external metadata with no text or an excerpt shorter than byte_size, never claiming verified content; full-sized previews are refused as PREVIEW_NOT_SHORT. No byte normalization, invented digest or silent recalculation repairs a caller's values. Saving consumes no version and refusal leaves the prior draft unchanged.",
       "writes": true,
       "parameters": [
         {
@@ -1502,7 +1531,7 @@
         },
         {
           "type": "string",
-          "description": "Lowercase 64-hex SHA-256 digest computed by the learner's device.",
+          "description": "Required lowercase 64-hex SHA-256. For complete mode obtain it from compute_text_checksum on the exact full text; external declarations remain unverified.",
           "name": "sha256",
           "required": true
         },
@@ -1521,9 +1550,16 @@
             "string",
             "null"
           ],
-          "description": "Optional short text preview stored with the draft for small files.",
+          "description": "Exact complete UTF-8 text, or an optional excerpt shorter than byte_size in preview mode.",
           "nullable": true,
           "name": "content_text",
+          "required": false
+        },
+        {
+          "type": "string",
+          "description": "preview (default) cannot verify external bytes; complete binds full UTF-8 CSV/notebook JSON text to its exact size and SHA-256.",
+          "enum": ["preview", "complete"],
+          "name": "content_mode",
           "required": false
         }
       ],
@@ -1638,8 +1674,8 @@
     },
     {
       "name": "verify_submission_checksum",
-      "goal": "Lets the learner or tutor re-prove that the stored file evidence is the file that was handed in, by comparing a recomputed SHA-256 digest against the digest recorded with one submission version.",
-      "behavior": "Compares sha256 against the stored digest of the attachment belonging to submission_version_ref (NOT_YOUR_SUBMISSION, VERSION_NOT_FOUND). Refuses CHECKSUM_FORMAT_INVALID when the supplied value is not lowercase 64-hex. A mismatch is a completed comparison, not a refusal: it returns matches false with both digests, and appends a CHECKSUM_VERIFIED event recording the mismatch. A match returns matches true and appends the same event type recording the match. The stored digest is never rewritten by this tool.",
+      "goal": "Verify actual complete stored UTF-8 bytes, never promote equality of external declarations into artifact authentication.",
+      "behavior": "Requires a valid supplied lowercase SHA-256 and the learner's recorded version. Complete mode hashes stored text and compares size, stored digest and supplied digest; matches true emits CHECKSUM_VERIFIED, while mismatches emit CHECKSUM_COMPARED. Preview mode returns matches null, content_verified false and EXTERNAL_UNVERIFIED regardless of declaration_matches, emitting CHECKSUM_COMPARED. Returns computed_byte_size/computed_sha256 when complete bytes are available, plus both declarations. verified_at is set only on actual success; checked_at records all comparisons. Stored evidence never changes.",
       "writes": true,
       "parameters": [
         {
@@ -1650,35 +1686,47 @@
         },
         {
           "type": "string",
-          "description": "Lowercase 64-hex SHA-256 digest recomputed from the file the checker holds.",
+          "description": "Required lowercase 64-hex digest compared to both stored metadata and actual complete bytes when available.",
           "name": "sha256",
           "required": true
         }
       ],
       "outputs": [
         {
-          "label": "success",
+          "label": "external_declaration_match_unverified",
           "return": {
             "submission_version_ref": "S-2026-0719-v2",
             "attachment_ref": "ATT-2026-0719-v2",
             "file_name": "maya_chen_a3_v2.xlsx",
-            "matches": true,
+            "matches": null,
+            "declaration_matches": true,
+            "content_verified": false,
+            "verification_status": "EXTERNAL_UNVERIFIED",
+            "computed_sha256": null,
+            "computed_byte_size": null,
             "expected_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
             "provided_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
-            "verified_at": "2026-07-22T01:05:00Z",
+            "verified_at": null,
+            "checked_at": "2026-07-22T01:05:00Z",
             "event_ref": "EVT-2026-0719-11"
           }
         },
         {
-          "label": "mismatch",
+          "label": "external_declaration_mismatch_unverified",
           "return": {
             "submission_version_ref": "S-2026-0719-v2",
             "attachment_ref": "ATT-2026-0719-v2",
             "file_name": "maya_chen_a3_v2.xlsx",
-            "matches": false,
+            "matches": null,
+            "declaration_matches": false,
+            "content_verified": false,
+            "verification_status": "EXTERNAL_UNVERIFIED",
+            "computed_sha256": null,
+            "computed_byte_size": null,
             "expected_sha256": "3b1f0a6c9d2e8457ba0c6f1d3e5a79082b4c6d8e0f1a2b3c4d5e6f708192a3b4",
             "provided_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
-            "verified_at": "2026-07-22T01:05:00Z",
+            "verified_at": null,
+            "checked_at": "2026-07-22T01:05:00Z",
             "event_ref": "EVT-2026-0719-12"
           }
         }

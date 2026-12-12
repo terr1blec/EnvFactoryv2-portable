@@ -37,16 +37,19 @@ def _load_task(folder: Path, phase: str | None = None) -> dict:
     sample["environment_config_path"] = str((folder / LIFECYCLE).resolve())
     for si, scenario in enumerate(sample["scenarios"]):
         names = scenario["turns"]
-        if phase is not None and si == len(sample["scenarios"]) - 1:
-            if phase not in names:
-                raise ValueError(f"{phase} is not a committed phase of {folder}.")
-            names = names[:names.index(phase) + 1]
-            sample["current_turn"] = None
-            sample["task_selection"] = {"scenario": si, "turn": len(names) - 1}
-            for later in scenario["phases"][int(phase.removeprefix("phase_")) + 1:]:
-                if later["status"] == "done":
-                    later["status"] = "pending"
+        if phase is not None:
+            if phase in names:
+                names = names[:names.index(phase) + 1]
+                sample["current_turn"] = None
+                sample["task_selection"] = {"scenario": si, "turn": len(names) - 1}
+                for later in scenario["phases"][int(phase.removeprefix("phase_")) + 1:]:
+                    if later["status"] == "done":
+                        later["status"] = "pending"
+            elif "task_selection" in sample:
+                names = []
         scenario["turns"] = [_load_phase(folder / name) for name in names]
+    if phase is not None and "task_selection" not in sample:
+        raise ValueError(f"{phase} is not a committed phase of {folder}.")
     return sample
 
 

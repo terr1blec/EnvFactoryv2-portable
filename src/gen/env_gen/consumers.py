@@ -38,14 +38,10 @@ def _verified(spec, entries):
 
 @contextmanager
 def _locks(config):
-    from src.gen.eco_gen.registry import ecosystem_lock
+    from src.gen.env_gen.library import library_and_ecosystem_locks
 
-    with library_lock(config.tool_folder):
-        if Path(config.tool_folder).resolve().parent == Path(config.ecosystem_config_path).resolve().parent:
-            yield
-        else:
-            with ecosystem_lock(config.ecosystem_config_path):
-                yield
+    with library_and_ecosystem_locks(config.tool_folder, config.ecosystem_config_path):
+        yield
 
 
 @dataclass(frozen=True)

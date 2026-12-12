@@ -1,0 +1,932 @@
+{
+  "name": "TripDesk",
+  "description": "The Buffalo travel club coordinator's case desk for one cross-border member trip to Toronto: records the USD budget, arrival deadline and passport clearance, compares rail, flight and lodging offer references in USD, accepts an itinerary, issues a single-use booking authorization for the club's booking desk, and reads back reservations, attraction admission, payments and rail timetable changes.",
+  "domain": "travel",
+  "entities": [
+    {
+      "name": "TripCase"
+    },
+    {
+      "name": "TravelerClearance"
+    },
+    {
+      "name": "OfferReference"
+    },
+    {
+      "name": "ItineraryAcceptance"
+    },
+    {
+      "name": "BookingAuthorization"
+    },
+    {
+      "name": "ReservationMirror"
+    },
+    {
+      "name": "AdmissionOrderRecord"
+    },
+    {
+      "name": "ScheduleChangeNotice"
+    },
+    {
+      "name": "ChangeRevision"
+    },
+    {
+      "name": "PaymentMirror"
+    }
+  ],
+  "tools": [
+    {
+      "name": "accept_itinerary",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered rail offer reference.",
+          "name": "rail_offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered flight offer reference.",
+          "name": "flight_offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Registered lodging offer reference.",
+          "name": "lodging_offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Coordinator recorded on the acceptance.",
+          "name": "accepted_by",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "compare_itinerary_options",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "array",
+          "description": "Offer references from register_offer_reference, all from one trip case; superseded references are ignored.",
+          "items": {
+            "type": "string"
+          },
+          "name": "offer_references",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "confirm_trip_constraints",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Itinerary budget in USD; omit to leave it unchanged.",
+          "nullable": true,
+          "name": "budget_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant with offset; omit to leave it unchanged.",
+          "nullable": true,
+          "name": "arrival_deadline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MemberWallet saved-method token; refused unless MemberWallet attributes it to the case's member.",
+          "nullable": true,
+          "name": "payment_method_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The member comparison currency, USD.",
+          "enum": [
+            "USD",
+            null
+          ],
+          "nullable": true,
+          "name": "comparison_currency",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "create_trip_case",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Member reference from list_club_members.",
+          "name": "member_id",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of travelers, at least 1.",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Itinerary budget in USD (rail + flight + lodging).",
+          "name": "budget_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with offset the party must arrive by.",
+          "name": "arrival_deadline",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD trip start; defaults to 2026-09-18.",
+          "nullable": true,
+          "name": "trip_start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "YYYY-MM-DD trip end; defaults to 2026-09-20.",
+          "nullable": true,
+          "name": "trip_end_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MemberWallet saved-method token; defaults to the member's saved method. A token MemberWallet does not attribute to this member is refused.",
+          "nullable": true,
+          "name": "payment_method_reference",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "decide_change",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open schedule-change notice reference.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "accept the replacement, or decline and cancel the rail leg.",
+          "enum": [
+            "accept",
+            "decline"
+          ],
+          "name": "decision",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "Required when accepting: one rail offer quoted under the new timetable version and optionally a replacement room offer.",
+          "items": {
+            "type": "string"
+          },
+          "nullable": true,
+          "name": "replacement_offer_references",
+          "required": false
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "MemberWallet payment records reported for the change: an additional charge when accepting, or the refund due under the fare rule when declining, with payment_reference, kind, amount_minor, currency, status, payment_method_reference and settles_reference.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "payments",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "evaluate_change_options",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Open schedule-change notice reference.",
+          "name": "notice_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "Registered replacement offer references: one rail offer quoted under the notice's new timetable version and, if the later arrival needs a different room, one StayFinder lodging offer.",
+          "items": {
+            "type": "string"
+          },
+          "name": "replacement_offer_references",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "get_conversion_rate",
+      "writes": false,
+      "parameters": []
+    },
+    {
+      "name": "get_trip_case",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference, e.g. from list_trip_cases.",
+          "name": "case_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "issue_booking_authorization",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference with a live acceptance, or one in change_pending whose accepted change awaits revised reservations.",
+          "name": "case_id",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "list_club_members",
+      "writes": false,
+      "parameters": []
+    },
+    {
+      "name": "list_trip_cases",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one member reference from list_club_members.",
+          "nullable": true,
+          "name": "member_id",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to one case lifecycle status.",
+          "enum": [
+            "open",
+            "accepted",
+            "authorized",
+            "booked",
+            "change_pending",
+            "canceled",
+            null
+          ],
+          "nullable": true,
+          "name": "status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Restrict to cases starting on this YYYY-MM-DD date.",
+          "nullable": true,
+          "name": "trip_start_date",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_admission_update",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Original admission order reference, retained unchanged.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "amended or canceled, or a corrected requested/confirmed.",
+          "enum": [
+            "requested",
+            "confirmed",
+            "amended",
+            "canceled"
+          ],
+          "name": "order_status",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "AdmissionDesk's replacement order reference, recorded on this order as replacement_order_reference while the original order reference stays unchanged.",
+          "nullable": true,
+          "name": "replacement_order_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Corrected party size; must equal the case party size.",
+          "nullable": true,
+          "name": "party_size",
+          "required": false
+        },
+        {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "Corrected admission total in USD.",
+          "nullable": true,
+          "name": "amount_usd",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement MemberWallet payment reference.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Payment Intent status for the replacement payment.",
+          "nullable": true,
+          "name": "payment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional MemberWallet refund object against the original charge, with payment_reference, kind refund, amount_minor, currency, status and payment_intent_reference.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "refund",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_booking_result",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The single-use authorization BookingDesk used.",
+          "name": "authorization_reference",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "One object per rail, flight and lodging reservation, with reservation_reference, kind, offer_reference (must be in the authorization), status (confirmed, change_pending, revised or canceled), amount_usd, payment_reference, payment_status, timetable_version (rail), confirmed_at and, for a revised leg, replaces_reservation_reference. Only one live reservation per kind is kept, so a confirmed revised leg must name the reservation it replaces.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "name": "reservations",
+          "required": true
+        },
+        {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "MemberWallet charge/refund records, each with payment_reference, kind, amount_minor (integer minor units), currency, status, payment_method_reference, settles_reference and, for refunds, payment_intent_reference.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "boolean",
+                "integer",
+                "number",
+                "string",
+                "null"
+              ],
+              "nullable": true
+            }
+          },
+          "nullable": true,
+          "name": "payments",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_document_clearance",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Legal name of the traveler being cleared.",
+          "name": "traveler_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Traveler citizenship, e.g. United States.",
+          "name": "citizenship",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Passport number; stored masked.",
+          "name": "passport_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Issuing country of the passport.",
+          "name": "passport_issuing_country",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Passport expiry as YYYY-MM-DD.",
+          "name": "passport_expiry_date",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant the check was performed; not in the future.",
+          "name": "checked_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Description of the evidence reviewed.",
+          "name": "evidence_checked",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant of the evidence; not after checked_at.",
+          "nullable": true,
+          "name": "evidence_checked_at",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "record_schedule_change_notice",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The booked rail reservation the change affects.",
+          "name": "rail_reservation_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Version the reservation was booked under.",
+          "name": "previous_timetable_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "RailFinder's newer published version.",
+          "name": "new_timetable_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "GTFS-Realtime alert effect, e.g. NO_SERVICE or SIGNIFICANT_DELAYS.",
+          "enum": [
+            "NO_SERVICE",
+            "REDUCED_SERVICE",
+            "SIGNIFICANT_DELAYS",
+            "DETOUR",
+            "ADDITIONAL_SERVICE",
+            "MODIFIED_SERVICE",
+            "STOP_MOVED",
+            "OTHER_EFFECT",
+            "NO_EFFECT",
+            "UNKNOWN_EFFECT"
+          ],
+          "name": "effect",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant RailFinder published the change.",
+          "name": "published_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant by which a replacement must be accepted.",
+          "name": "decision_deadline",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short description of the change.",
+          "name": "summary",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional GTFS-Realtime trip schedule relationship.",
+          "enum": [
+            "SCHEDULED",
+            "ADDED",
+            "UNSCHEDULED",
+            "CANCELED",
+            "DUPLICATED",
+            "DELETED",
+            null
+          ],
+          "nullable": true,
+          "name": "schedule_relationship",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "register_offer_reference",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference the offer is compared for.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "rail (RailFinder), flight (AirOffers) or lodging (StayFinder).",
+          "enum": [
+            "rail",
+            "flight",
+            "lodging"
+          ],
+          "name": "offer_kind",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "The provider's own offer identifier.",
+          "name": "provider_offer_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "CAD or USD, as the provider quoted it.",
+          "enum": [
+            "CAD",
+            "USD"
+          ],
+          "name": "provider_currency",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Amount in provider currency, converted once at the documented CAD rate and rounded half-up to cents.",
+          "name": "provider_amount",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with offset the service departs.",
+          "name": "departure_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "ISO-8601 instant with offset the service arrives.",
+          "name": "arrival_at",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Provider cancellation terms in words.",
+          "name": "cancellation_rule",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rail timetable feed version; required for rail.",
+          "nullable": true,
+          "name": "timetable_version",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rail timetable start date as YYYYMMDD.",
+          "nullable": true,
+          "name": "feed_start_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Rail timetable end date as YYYYMMDD.",
+          "nullable": true,
+          "name": "feed_end_date",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant free cancellation ends.",
+          "nullable": true,
+          "name": "free_cancellation_deadline",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "ISO-8601 instant the provider offer lapses.",
+          "nullable": true,
+          "name": "offer_expires_at",
+          "required": false
+        },
+        {
+          "type": "boolean",
+          "description": "Whether the provider still shows the offer as available.",
+          "name": "available",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "request_admission_order",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Trip-case reference.",
+          "name": "case_id",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "AdmissionDesk's order reference, kept unchanged.",
+          "name": "order_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Attraction name.",
+          "name": "venue",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Visit date as YYYY-MM-DD within the case trip dates.",
+          "name": "visit_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Number of admissions; must equal the case party size.",
+          "name": "party_size",
+          "required": true
+        },
+        {
+          "type": "number",
+          "description": "Admission total in USD, excluded from the itinerary budget.",
+          "name": "amount_usd",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Status AdmissionDesk reports, requested or confirmed.",
+          "enum": [
+            "requested",
+            "confirmed"
+          ],
+          "name": "order_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "MemberWallet payment reference for the admission.",
+          "nullable": true,
+          "name": "payment_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Payment Intent status MemberWallet reports.",
+          "nullable": true,
+          "name": "payment_status",
+          "required": false
+        },
+        {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional MemberWallet charge object to record, with payment_reference, kind charge, amount_minor, currency, status, payment_method_reference and settles_reference.",
+          "additionalProperties": {
+            "type": [
+              "boolean",
+              "integer",
+              "number",
+              "string",
+              "null"
+            ],
+            "nullable": true
+          },
+          "nullable": true,
+          "name": "payment",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "supersede_offer_reference",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Offer reference to retire.",
+          "name": "offer_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the snapshot is being corrected.",
+          "name": "reason",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "void_booking_authorization",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Authorization reference from issue_booking_authorization.",
+          "name": "authorization_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Why the authorization is voided.",
+          "name": "reason",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

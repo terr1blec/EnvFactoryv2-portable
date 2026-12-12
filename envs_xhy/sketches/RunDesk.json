@@ -1,0 +1,1850 @@
+{
+  "name": "RunDesk",
+  "description": "RunDesk is Ridgeway Model Lab's researcher desk for reproducible experiment runs: it mirrors published DataVault dataset revisions and ModelShelf model revisions, stages and corrects draft configurations, freezes and hashes a submitted run request, withdraws it before scheduling, and reads back mirrored job status with the audit trail.",
+  "domain": "academic",
+  "entities": [
+    {
+      "name": "DatasetRevisionMirror",
+      "role": "Local mirror of a DataVault dataset revision fact: the researcher cites its reference and SHA-256 checksum in a run configuration, and RunDesk validates the citation against this copy without ever re-deriving or editing the upstream fact.",
+      "visibility": "direct",
+      "lifecycle": "record_dataset_revision creates or refreshes a row keyed by dataset_revision_reference; list_dataset_revisions reads it; submit_run_request validates the cited reference, revision_state and checksum against it. Opens holding DSREV-WEBTEXT-2026-07-R3 (webtext-jul26, snapshot 2026-07-14, 48213907 rows, schema v4.2, SHA-256 3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1, internal tier, published) observed at 2026-07-20T14:00:00Z.",
+      "fields": [
+        {
+          "name": "dataset_revision_reference",
+          "type": "string",
+          "description": "Opaque reference exactly as DataVault emitted it; stored and hashed verbatim with no parsing, trimming or case-folding."
+        },
+        {
+          "name": "dataset_code",
+          "type": "string",
+          "description": "Short upstream dataset code used for operator selection."
+        },
+        {
+          "name": "dataset_name",
+          "type": "string",
+          "description": "Human-readable dataset name as reported by DataVault."
+        },
+        {
+          "name": "snapshot_date",
+          "type": "string",
+          "description": "DataVault snapshot date, YYYY-MM-DD; display and provenance only, never in the configuration hash."
+        },
+        {
+          "name": "row_count",
+          "type": "integer",
+          "description": "Row count of the snapshot as reported by DataVault; copied into a frozen configuration as provenance at submission."
+        },
+        {
+          "name": "schema_version",
+          "type": "string",
+          "description": "DataVault schema label for the snapshot; display only."
+        },
+        {
+          "name": "checksum_algorithm",
+          "type": "string",
+          "description": "Always \"SHA-256\"; fixed by the upstream fact."
+        },
+        {
+          "name": "checksum_value",
+          "type": "string",
+          "description": "64 lowercase hex characters; the value the researcher copies into dataset_checksum and the value submit_run_request compares exactly."
+        },
+        {
+          "name": "access_tier",
+          "type": "string",
+          "description": "Access tier string as reported by DataVault (for example public, internal, restricted); carried into the frozen configuration as provenance only, never a RunDesk refusal reason."
+        },
+        {
+          "name": "revision_state",
+          "type": "string",
+          "description": "published | superseded | retired; refreshed by re-recording. retired blocks citation; superseded stays citable but is stamped into the submission snapshot."
+        },
+        {
+          "name": "superseded_by_revision_reference",
+          "type": "string",
+          "description": "Reference of the replacement revision when revision_state is superseded, otherwise null; display and provenance only."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "UTC instant when this mirror row was last recorded; set from the environment clock, never caller-supplied."
+        }
+      ]
+    },
+    {
+      "name": "ModelRevisionMirror",
+      "role": "Local mirror of a ModelShelf model revision fact: supplies the reference the researcher cites, its publication state for refusal, and its training-dataset citation for display.",
+      "visibility": "direct",
+      "lifecycle": "record_model_revision creates or refreshes a row keyed by model_revision_reference; list_model_revisions reads it; submit_run_request refuses a cited revision that is not currently published. Opens holding MSREV-SPARSEATTN-A-1 (sparse-attn-a r1, sparse_attention_transformer, 1300000000 parameters) and MSREV-SPARSEATTN-B-2 (sparse-attn-b r2, sparse_attention_transformer_moe, 2400000000 parameters), both published and both citing DSREV-WEBTEXT-2026-06-R2 as training data.",
+      "fields": [
+        {
+          "name": "model_revision_reference",
+          "type": "string",
+          "description": "Opaque reference exactly as ModelShelf emitted it; stored and hashed verbatim."
+        },
+        {
+          "name": "model_code",
+          "type": "string",
+          "description": "Upstream model code, for example sparse-attn-a; selection and display only."
+        },
+        {
+          "name": "revision_number",
+          "type": "integer",
+          "description": "Upstream revision number as reported by ModelShelf; display only."
+        },
+        {
+          "name": "architecture_code",
+          "type": "string",
+          "description": "Architecture label from ModelShelf's own catalogue, for example sparse_attention_transformer; RunDesk does not define or validate that catalogue."
+        },
+        {
+          "name": "parameter_count",
+          "type": "integer",
+          "description": "Parameter count reported by ModelShelf; display only, never in the configuration hash."
+        },
+        {
+          "name": "training_dataset_revision_reference",
+          "type": "string",
+          "description": "Dataset revision this model was trained on, as cited by ModelShelf; display only — it imposes no rule on the run's own dataset citation."
+        },
+        {
+          "name": "training_dataset_checksum",
+          "type": "string",
+          "description": "SHA-256 checksum of the model's training dataset, as reported by ModelShelf; display only."
+        },
+        {
+          "name": "publication_state",
+          "type": "string",
+          "description": "published | superseded | retired; refreshed by re-recording. Only published is citable at submission."
+        },
+        {
+          "name": "superseded_by_revision_reference",
+          "type": "string",
+          "description": "Replacement model revision reference when superseded, otherwise null; display and provenance only."
+        },
+        {
+          "name": "observed_at",
+          "type": "string",
+          "description": "UTC instant when this mirror row was last recorded; set from the environment clock."
+        }
+      ]
+    },
+    {
+      "name": "RunDraft",
+      "role": "Mutable staging record where the researcher composes and corrects a run configuration before submission; it consumes no run request reference and is invisible to downstream systems.",
+      "visibility": "direct",
+      "lifecycle": "save_run_draft creates it with status open; update_run_draft replaces its configuration wholesale while open; discard_run_draft moves it to discarded; submit_run_request moves it to submitted and links the issued run request. A submitted or discarded draft can no longer be edited and never returns to open.",
+      "fields": [
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "RunDesk-issued identifier of the form DRAFT-nnnn, sequential and never reused."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "open | submitted | discarded. Only an open draft can be updated, discarded or submitted."
+        },
+        {
+          "name": "configuration",
+          "type": "object",
+          "description": "The eight caller-staged keys: dataset_revision_reference, dataset_checksum, model_revision_reference, seed, hyperparameters, requested_queue, metrics, expected_artifacts. Shape-validated at save; existence, state and checksum equality are validated only at submission."
+        },
+        {
+          "name": "campaign",
+          "type": "string",
+          "description": "Optional local campaign label such as july-2026-sparse-attention-comparison; carried onto the run request but excluded from the configuration hash."
+        },
+        {
+          "name": "operator_notes",
+          "type": "string",
+          "description": "Optional free-text note carried onto the run request; excluded from the configuration hash."
+        },
+        {
+          "name": "created_at",
+          "type": "string",
+          "description": "UTC instant the draft was created, from the environment clock."
+        },
+        {
+          "name": "updated_at",
+          "type": "string",
+          "description": "UTC instant of the most recent wholesale configuration replacement."
+        },
+        {
+          "name": "run_request_reference",
+          "type": "string",
+          "description": "Run request issued from this draft when status is submitted, otherwise null."
+        },
+        {
+          "name": "discarded_at",
+          "type": "string",
+          "description": "UTC instant the draft was discarded, otherwise null."
+        }
+      ]
+    },
+    {
+      "name": "RunRequest",
+      "role": "The immutable submitted run configuration that downstream systems key on: it carries the run request reference and configuration hash the platform operator matches in JobFloor, the dataset revision and checksum MetricsDesk keys on, and the output names the artifact custodian registers.",
+      "visibility": "direct",
+      "lifecycle": "submit_run_request creates it from an open draft, freezes the configuration, computes the hash and issues run_request_reference with status submitted. withdraw_run_request sets status withdrawn only while job_status_mirror is null; record_job_status appends mirrored job status and closes the withdrawal window. A submitted or withdrawn request is never edited and never reopened; a corrected experiment is a new draft producing a new reference.",
+      "fields": [
+        {
+          "name": "run_request_reference",
+          "type": "string",
+          "description": "Shared handoff key of the form RUN-2026-nnnn, sequential, never reused or re-issued, even by withdrawal or discard."
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "description": "RunDesk lifecycle only: submitted | withdrawn. Job progress is never a RunDesk status; a failed job leaves the request submitted with a failed job_status_mirror."
+        },
+        {
+          "name": "configuration",
+          "type": "object",
+          "description": "Frozen configuration object: dataset_revision_reference, dataset_checksum, dataset_access_tier, dataset_row_count, model_revision_reference, seed, hyperparameters, requested_queue, metrics, expected_artifacts. Byte-identical to the validated draft."
+        },
+        {
+          "name": "configuration_hash",
+          "type": "string",
+          "description": "64 lowercase hex characters: SHA-256 over the canonical JSON of the hashed configuration fields."
+        },
+        {
+          "name": "config_hash_algorithm",
+          "type": "string",
+          "description": "Always sha256-canonical-json-v1."
+        },
+        {
+          "name": "cited_dataset_state_at_submission",
+          "type": "string",
+          "description": "Mirror revision_state of the cited dataset revision at submission time, so later supersession never rewrites this run's provenance."
+        },
+        {
+          "name": "cited_model_state_at_submission",
+          "type": "string",
+          "description": "Mirror publication_state of the cited model revision at submission time."
+        },
+        {
+          "name": "campaign",
+          "type": "string",
+          "description": "Campaign label copied from the draft; excluded from the hash."
+        },
+        {
+          "name": "operator_notes",
+          "type": "string",
+          "description": "Note copied from the draft; excluded from the hash."
+        },
+        {
+          "name": "created_from_draft_reference",
+          "type": "string",
+          "description": "Draft the request was issued from, for traceability."
+        },
+        {
+          "name": "submitted_at",
+          "type": "string",
+          "description": "UTC instant of submission, from the environment clock."
+        },
+        {
+          "name": "withdrawal",
+          "type": "object",
+          "description": "null until withdrawn; then {reason_code, note, at, by}. reason_code is one of wrong_citation, wrong_hyperparameters, wrong_queue, duplicate_submission, campaign_cancelled, superseded_configuration."
+        },
+        {
+          "name": "job_status_mirror",
+          "type": "object",
+          "description": "null until the platform operator's first reported status; then the latest {status (queued|running|succeeded|failed), at, log_reference, exit_code, failure_reason} plus an appended history of prior reports. RunDesk never invents a value."
+        }
+      ]
+    },
+    {
+      "name": "RunRequestEvent",
+      "role": "Append-only audit trail of every recorded revision fact, draft change, submission, withdrawal and mirrored job status, so a researcher can reconstruct how a run request came to exist.",
+      "visibility": "indirect",
+      "lifecycle": "Every mutating tool appends one event; list_run_request_events reads them filtered by run reference, draft reference, event type and instant range. Events are never updated or deleted, and a refused call appends nothing.",
+      "fields": [
+        {
+          "name": "event_id",
+          "type": "string",
+          "description": "Sequential event identifier EVT-nnnn."
+        },
+        {
+          "name": "event_type",
+          "type": "string",
+          "description": "revision_fact_recorded | draft_created | draft_updated | draft_discarded | submitted | withdrawn | job_status_recorded."
+        },
+        {
+          "name": "run_request_reference",
+          "type": "string",
+          "description": "Request the event concerns, null for draft-only and revision-fact events."
+        },
+        {
+          "name": "draft_reference",
+          "type": "string",
+          "description": "Draft the event concerns, null for job-status events."
+        },
+        {
+          "name": "at",
+          "type": "string",
+          "description": "UTC instant of the event, from the environment clock."
+        },
+        {
+          "name": "reason_code",
+          "type": "string",
+          "description": "Withdrawal reason code when applicable, otherwise null."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "description": "Caller-supplied withdrawal note; null otherwise."
+        },
+        {
+          "name": "changed_fields",
+          "type": "array",
+          "description": "For draft_updated and revision_fact_recorded, the field names whose values changed; empty otherwise."
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "discard_run_draft",
+      "goal": "Abandons an open draft that should never be submitted, keeping the audit trail while consuming no run request reference and leaving no downstream trace.",
+      "behavior": "Requires an open draft; sets status discarded with discarded_at from the environment clock and appends a draft_discarded event. The draft stays readable through list_run_requests with its final configuration. Refuses with draft_not_found for an unknown reference and draft_not_open for a submitted or already-discarded draft.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to abandon, from save_run_draft or list_run_requests.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0002",
+            "status": "discarded",
+            "discarded_at": "2026-07-20T14:31:10Z",
+            "created_at": "2026-07-20T14:28:55Z",
+            "run_request_reference": null,
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+              "seed": 7,
+              "hyperparameters": {
+                "epochs": "1"
+              },
+              "requested_queue": "small",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "smoke.json"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_found",
+              "message": "No draft exists under reference DRAFT-0009.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_dataset_revision",
+      "goal": "Reads one mirrored dataset revision fact by reference so the researcher can confirm the checksum, state and access tier before citing it in a draft or after a run was submitted.",
+      "behavior": "Pure read keyed by dataset_revision_reference, matched as an exact opaque string. Returns the full mirror row. An unknown reference refuses with dataset_revision_unknown and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque DataVault revision reference copied from list_dataset_revisions or the data steward's handoff; matched exactly.",
+          "name": "dataset_revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+            "dataset_code": "webtext-jul26",
+            "dataset_name": "July 2026 Web Text",
+            "snapshot_date": "2026-07-14",
+            "row_count": 48213907,
+            "schema_version": "v4.2",
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+            "access_tier": "internal",
+            "revision_state": "published",
+            "superseded_by_revision_reference": null,
+            "observed_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dataset_revision_unknown",
+              "message": "No dataset revision is mirrored under reference DSREV-WEBTEXT-2026-05-R1.",
+              "field": "dataset_revision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_model_revision",
+      "goal": "Reads one mirrored model revision fact by reference so the researcher can confirm architecture, publication state and training-dataset citation before citing it, and re-check its state after a run was submitted.",
+      "behavior": "Pure read keyed by model_revision_reference, matched as an exact opaque string. Returns the full mirror row. An unknown reference refuses with model_revision_unknown and changes nothing.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque ModelShelf revision reference copied from list_model_revisions or the ML engineer's handoff; matched exactly.",
+          "name": "model_revision_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+            "model_code": "sparse-attn-b",
+            "revision_number": 2,
+            "architecture_code": "sparse_attention_transformer_moe",
+            "parameter_count": 2400000000,
+            "training_dataset_revision_reference": "DSREV-WEBTEXT-2026-06-R2",
+            "training_dataset_checksum": "5b2e7d9c1a3f4068b2d4e6f8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0a2c4e6f8",
+            "publication_state": "published",
+            "superseded_by_revision_reference": null,
+            "observed_at": "2026-07-20T14:00:00Z"
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "model_revision_unknown",
+              "message": "No model revision is mirrored under reference MSREV-SPARSEATTN-A-0.",
+              "field": "model_revision_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_reference_data",
+      "goal": "Lets the researcher discover the closed catalogues and field limits RunDesk enforces before composing a draft, so queue codes, metric units, artifact name rules, seed bounds and withdrawal reason codes are obtainable without guessing.",
+      "behavior": "Pure read, no parameters. Returns the queue catalogue (exactly small and multi_gpu), the metric unit catalogue, the withdrawal reason codes, every refusal code a RunDesk call can return, the seed bounds, the hyperparameter map limits, the artifact file-name pattern, the checksum format, the configuration-hash algorithm tag, the hashed and excluded field lists, the reference formats and the list pagination limits. Never refuses.",
+      "writes": false,
+      "parameters": [],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "queue_codes": [
+              {
+                "code": "small",
+                "display_name": "Small (single GPU)"
+              },
+              {
+                "code": "multi_gpu",
+                "display_name": "Multi-GPU"
+              }
+            ],
+            "metric_units": [
+              "unitless",
+              "percent",
+              "ratio",
+              "seconds",
+              "milliseconds",
+              "tokens_per_second",
+              "usd",
+              "count",
+              "bytes",
+              "bytes_per_second"
+            ],
+            "withdrawal_reason_codes": [
+              "wrong_citation",
+              "wrong_hyperparameters",
+              "wrong_queue",
+              "duplicate_submission",
+              "campaign_cancelled",
+              "superseded_configuration"
+            ],
+            "refusal_codes": [
+              "dataset_revision_unknown",
+              "model_revision_unknown",
+              "run_request_not_found",
+              "draft_not_found",
+              "draft_not_open",
+              "dataset_revision_retired",
+              "dataset_checksum_mismatch",
+              "model_revision_unpublished",
+              "model_revision_retired",
+              "unknown_queue",
+              "unknown_metric_unit",
+              "duplicate_metric_name",
+              "no_metrics_declared",
+              "invalid_artifact_name",
+              "duplicate_artifact_name",
+              "no_artifacts_declared",
+              "invalid_seed",
+              "hyperparameters_invalid",
+              "invalid_checksum_format",
+              "invalid_snapshot_date",
+              "invalid_revision_state",
+              "invalid_publication_state",
+              "invalid_parameter_count",
+              "run_request_already_withdrawn",
+              "withdrawal_window_closed",
+              "run_request_withdrawn",
+              "job_status_regression",
+              "job_status_already_terminal",
+              "job_status_unknown",
+              "invalid_pagination"
+            ],
+            "seed_bounds": {
+              "min": 0,
+              "max": 4294967295
+            },
+            "hyperparameters_limits": {
+              "min_entries": 1,
+              "max_entries": 100,
+              "key_max_chars": 256,
+              "value_max_chars": 2500,
+              "values_are_strings": true
+            },
+            "artifact_name_pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "dataset_checksum_format": "64 lowercase hexadecimal characters",
+            "configuration_hash": {
+              "algorithm": "sha256-canonical-json-v1",
+              "digest": "sha256 over canonical JSON of the hashed fields, keys sorted, no insignificant whitespace, hyperparameter keys sorted, metrics and expected_artifacts sorted by name",
+              "hashed_fields": [
+                "dataset_revision_reference",
+                "dataset_checksum",
+                "model_revision_reference",
+                "seed",
+                "hyperparameters",
+                "requested_queue",
+                "metrics",
+                "expected_artifacts"
+              ],
+              "excluded_fields": [
+                "dataset_access_tier",
+                "dataset_row_count",
+                "run_request_reference",
+                "draft_reference",
+                "campaign",
+                "operator_notes",
+                "timestamps",
+                "actor",
+                "mirrored revision state"
+              ]
+            },
+            "reference_formats": {
+              "run_request_reference": "RUN-YYYY-nnnn",
+              "draft_reference": "DRAFT-nnnn"
+            },
+            "list_pagination": {
+              "default_limit": 20,
+              "max_limit": 100
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "get_run_request",
+      "goal": "Full readback of one run request so the operator can read the frozen configuration and hash, confirm status and any withdrawal, and see the current state of the cited dataset and model revisions without the stored submission provenance changing.",
+      "behavior": "Pure read keyed by run_request_reference. Returns the run request with its frozen configuration, hash, algorithm tag, submission-time citation snapshots, withdrawal record, mirrored job status with its history, and a current_citations block showing each cited revision's present mirror state, checksum, access tier and superseded_by pointer plus a superseded_since_submission flag for each. Refuses with run_request_not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run request reference from submit_run_request or list_run_requests.",
+          "name": "run_request_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_request_reference": "RUN-2026-0001",
+            "status": "submitted",
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "dataset_access_tier": "internal",
+              "dataset_row_count": 48213907,
+              "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+              "seed": 20260720,
+              "hyperparameters": {
+                "epochs": "3",
+                "learning_rate": "0.0003"
+              },
+              "requested_queue": "small",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                },
+                {
+                  "name": "throughput",
+                  "unit": "tokens_per_second"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "eval_summary.json"
+                }
+              ]
+            },
+            "configuration_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+            "config_hash_algorithm": "sha256-canonical-json-v1",
+            "cited_dataset_state_at_submission": "published",
+            "cited_model_state_at_submission": "published",
+            "campaign": "july-2026-sparse-attention-comparison",
+            "operator_notes": null,
+            "created_from_draft_reference": "DRAFT-0001",
+            "submitted_at": "2026-07-20T14:15:02Z",
+            "withdrawal": null,
+            "job_status_mirror": {
+              "status": "succeeded",
+              "at": "2026-07-20T15:02:31Z",
+              "log_reference": "jobfloor://logs/RUN-2026-0001",
+              "exit_code": 0,
+              "failure_reason": null,
+              "history": [
+                {
+                  "status": "queued",
+                  "at": "2026-07-20T14:26:10Z"
+                },
+                {
+                  "status": "running",
+                  "at": "2026-07-20T14:31:44Z"
+                },
+                {
+                  "status": "succeeded",
+                  "at": "2026-07-20T15:02:31Z"
+                }
+              ]
+            },
+            "current_citations": {
+              "dataset": {
+                "revision_state": "superseded",
+                "checksum_value": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+                "access_tier": "internal",
+                "superseded_by_revision_reference": "DSREV-WEBTEXT-2026-07-R4",
+                "superseded_since_submission": true
+              },
+              "model": {
+                "publication_state": "published",
+                "superseded_by_revision_reference": null,
+                "superseded_since_submission": false
+              }
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "run_request_not_found",
+              "message": "No run request exists under reference RUN-2026-0099.",
+              "field": "run_request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_dataset_revisions",
+      "goal": "Browses the mirrored DataVault dataset revision facts so the researcher can pick a citable revision and copy its exact reference and SHA-256 checksum into a draft; state is shown so a retired revision is visibly non-citable before drafting.",
+      "behavior": "Pure read over DatasetRevisionMirror, newest snapshot_date first, ties broken by dataset_revision_reference. Optional filters on revision_state and dataset_code. Returns every mirrored field for each row plus a count. An empty result returns an empty items array, never an error.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: published, superseded or retired. A retired revision is visible here but cannot be cited in a submitted run.",
+          "enum": [
+            "published",
+            "superseded",
+            "retired",
+            null
+          ],
+          "nullable": true,
+          "name": "revision_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter on the upstream dataset code, for example webtext-jul26.",
+          "nullable": true,
+          "name": "dataset_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+                "dataset_code": "webtext-jul26",
+                "dataset_name": "July 2026 Web Text",
+                "snapshot_date": "2026-07-14",
+                "row_count": 48213907,
+                "schema_version": "v4.2",
+                "checksum_algorithm": "SHA-256",
+                "checksum_value": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+                "access_tier": "internal",
+                "revision_state": "published",
+                "superseded_by_revision_reference": null,
+                "observed_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_model_revisions",
+      "goal": "Browses mirrored ModelShelf model revision facts so the researcher can choose a citable revision and copy its exact reference into a draft; publication state is shown so a retired revision is visibly non-citable.",
+      "behavior": "Pure read over ModelRevisionMirror, newest observed_at first, ties broken by model_revision_reference. Optional filters on publication_state and model_code. Returns every mirrored field per row plus a count. An empty result returns an empty items array.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: published, superseded or retired. Only a published revision is citable at submission.",
+          "enum": [
+            "published",
+            "superseded",
+            "retired",
+            null
+          ],
+          "nullable": true,
+          "name": "publication_state",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter on the upstream model code, for example sparse-attn-a.",
+          "nullable": true,
+          "name": "model_code",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "model_revision_reference": "MSREV-SPARSEATTN-A-1",
+                "model_code": "sparse-attn-a",
+                "revision_number": 1,
+                "architecture_code": "sparse_attention_transformer",
+                "parameter_count": 1300000000,
+                "training_dataset_revision_reference": "DSREV-WEBTEXT-2026-06-R2",
+                "training_dataset_checksum": "5b2e7d9c1a3f4068b2d4e6f8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0a2c4e6f8",
+                "publication_state": "published",
+                "superseded_by_revision_reference": null,
+                "observed_at": "2026-07-20T14:00:00Z"
+              }
+            ],
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_run_request_events",
+      "goal": "Reads the append-only audit trail of recorded revision facts, draft changes, submissions, withdrawals and mirrored job statuses so the researcher can reconstruct how a run request came to exist.",
+      "behavior": "Pure read over RunRequestEvent, newest first by sequence, paginated by limit and offset. Filters: run_request_reference, draft_reference, event_type, occurred_from and occurred_to (inclusive UTC ISO 8601 instants). Returns event rows with event_id, event_type, references, at, reason_code, note and changed_fields. An unknown filter value simply yields an empty items array; invalid pagination refuses with invalid_pagination.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter on the run request concerned.",
+          "nullable": true,
+          "name": "run_request_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter on the draft concerned.",
+          "nullable": true,
+          "name": "draft_reference",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: revision_fact_recorded, draft_created, draft_updated, draft_discarded, submitted, withdrawn or job_status_recorded.",
+          "enum": [
+            "revision_fact_recorded",
+            "draft_created",
+            "draft_updated",
+            "draft_discarded",
+            "submitted",
+            "withdrawn",
+            "job_status_recorded",
+            null
+          ],
+          "nullable": true,
+          "name": "event_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive lower bound on the event instant, UTC ISO 8601.",
+          "nullable": true,
+          "name": "occurred_from",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional inclusive upper bound on the event instant, UTC ISO 8601.",
+          "nullable": true,
+          "name": "occurred_to",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of events to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "event_id": "EVT-0007",
+                "event_type": "withdrawn",
+                "run_request_reference": "RUN-2026-0002",
+                "draft_reference": "DRAFT-0003",
+                "at": "2026-07-20T14:19:47Z",
+                "reason_code": "wrong_citation",
+                "note": "cited model revision A-1 instead of B-2",
+                "changed_fields": []
+              },
+              {
+                "event_id": "EVT-0006",
+                "event_type": "submitted",
+                "run_request_reference": "RUN-2026-0002",
+                "draft_reference": "DRAFT-0003",
+                "at": "2026-07-20T14:15:02Z",
+                "reason_code": null,
+                "note": null,
+                "changed_fields": []
+              }
+            ],
+            "count": 2,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pagination",
+              "message": "offset must be 0 or greater.",
+              "field": "offset"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "list_run_requests",
+      "goal": "The researcher's work queue: lists drafts, submitted requests and withdrawn requests with their full frozen configurations, so the operator can pick up an open draft to correct, find a run reference to submit or withdraw, and confirm a submitted request's hash and cited checksum.",
+      "behavior": "Pure read across drafts and run requests, newest first by creation instant, ties broken by sequence, paginated by limit and offset. Filters: record_type (draft or run_request, default both), run_status (submitted or withdrawn, applies to run requests), campaign, cited dataset_revision_reference. Each row carries its reference, type, status, timestamps, full configuration, and for run requests the configuration_hash and whether a job status has been mirrored. Refuses with invalid_pagination when limit is outside 1..100 or offset is negative.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional filter: draft or run_request. Omit to list both.",
+          "enum": [
+            "draft",
+            "run_request",
+            null
+          ],
+          "nullable": true,
+          "name": "record_type",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional run-request status filter: submitted or withdrawn. Ignored for drafts.",
+          "enum": [
+            "submitted",
+            "withdrawn",
+            null
+          ],
+          "nullable": true,
+          "name": "run_status",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact campaign label filter.",
+          "nullable": true,
+          "name": "campaign",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional exact filter on the cited dataset revision.",
+          "nullable": true,
+          "name": "dataset_revision_reference",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Page size, 1 to 100; defaults to 20.",
+          "name": "limit",
+          "required": false
+        },
+        {
+          "type": "integer",
+          "description": "Number of records to skip; defaults to 0.",
+          "name": "offset",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "items": [
+              {
+                "record_type": "run_request",
+                "run_request_reference": "RUN-2026-0001",
+                "draft_reference": "DRAFT-0001",
+                "status": "submitted",
+                "configuration_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+                "configuration": {
+                  "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+                  "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+                  "dataset_access_tier": "internal",
+                  "dataset_row_count": 48213907,
+                  "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+                  "seed": 20260720,
+                  "hyperparameters": {
+                    "epochs": "3",
+                    "learning_rate": "0.0003"
+                  },
+                  "requested_queue": "small",
+                  "metrics": [
+                    {
+                      "name": "eval_loss",
+                      "unit": "unitless"
+                    },
+                    {
+                      "name": "throughput",
+                      "unit": "tokens_per_second"
+                    }
+                  ],
+                  "expected_artifacts": [
+                    {
+                      "name": "eval_summary.json"
+                    }
+                  ]
+                },
+                "campaign": "july-2026-sparse-attention-comparison",
+                "created_at": "2026-07-20T14:08:41Z",
+                "submitted_at": "2026-07-20T14:15:02Z",
+                "has_job_status": false
+              }
+            ],
+            "count": 1,
+            "limit": 20,
+            "offset": 0
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_pagination",
+              "message": "limit must be between 1 and 100.",
+              "field": "limit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_dataset_revision",
+      "goal": "Carries a DataVault dataset revision fact into RunDesk so drafts and submissions can be validated against it; re-recording the same reference is how a supersession, retirement or tier change legitimately arrives.",
+      "behavior": "Upserts the mirror row keyed by dataset_revision_reference, setting observed_at from the environment clock, and appends a revision_fact_recorded event listing the changed fields. Never edits any draft, run request, configuration, hash or submission-time snapshot. Refuses with a validation error when checksum_value is not 64 lowercase hex characters, snapshot_date is not YYYY-MM-DD, row_count is negative, or revision_state is not published, superseded or retired.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference exactly as DataVault emitted it.",
+          "name": "dataset_revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream dataset code for selection, for example webtext-jul26.",
+          "name": "dataset_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Human-readable dataset name.",
+          "name": "dataset_name",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DataVault snapshot date in YYYY-MM-DD form.",
+          "name": "snapshot_date",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Snapshot row count, 0 or greater.",
+          "name": "row_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "DataVault schema label, for example v4.2.",
+          "name": "schema_version",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 checksum of the snapshot, 64 lowercase hex characters.",
+          "name": "checksum_value",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Access tier as reported by DataVault (public, internal, restricted).",
+          "name": "access_tier",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published, superseded or retired; retired makes the revision non-citable at submission.",
+          "enum": [
+            "published",
+            "superseded",
+            "retired"
+          ],
+          "name": "revision_state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement revision reference when the state is superseded; omit or null otherwise.",
+          "nullable": true,
+          "name": "superseded_by_revision_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R4",
+            "dataset_code": "webtext-jul26",
+            "dataset_name": "July 2026 Web Text (refresh)",
+            "snapshot_date": "2026-07-20",
+            "row_count": 48902114,
+            "schema_version": "v4.2",
+            "checksum_algorithm": "SHA-256",
+            "checksum_value": "8c1d4b2a6e0f9d3c5b7a1e2f4d6c8b0a2f4e6d8c0b2a4f6e8d0c2b4a6f8e0d1c",
+            "access_tier": "internal",
+            "revision_state": "published",
+            "superseded_by_revision_reference": null,
+            "observed_at": "2026-07-20T14:05:12Z",
+            "created": true,
+            "changed_fields": [
+              "dataset_revision_reference",
+              "checksum_value",
+              "row_count"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_checksum_format",
+              "message": "checksum_value must be 64 lowercase hexadecimal characters.",
+              "field": "checksum_value"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_job_status",
+      "goal": "Mirrors the status the platform operator reports for a run request in JobFloor, so the researcher can read the job's progress, exit code and log reference by the same run reference and can see the withdrawal window close.",
+      "behavior": "Requires an existing run request whose status is submitted. Accepts status queued, running, succeeded or failed, plus log_reference (required) and optional exit_code and failure_reason. Appends to job_status_mirror history and makes it the latest status, using the environment clock for at; the first recorded status closes the withdrawal window. Status must advance queued then running then succeeded or failed: it refuses job_status_regression for a status that does not advance past the latest one, job_status_already_terminal when a succeeded or failed status is already recorded, run_request_withdrawn for a withdrawn request, job_status_unknown for a status outside the four values, and run_request_not_found for an unknown reference. RunDesk never changes status, computes hours, invents metrics or registers artifacts here, and a failed status leaves the request submitted so the researcher must submit a new configuration.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run request the operator reported on, matched by the same reference JobFloor holds.",
+          "name": "run_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of queued, running, succeeded, failed. The first report for a run request must be queued; later reports must advance past the latest status.",
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed"
+          ],
+          "name": "status",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque log locator as reported by the platform operator.",
+          "name": "log_reference",
+          "required": true
+        },
+        {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Process exit code reported with a terminal status; omit otherwise.",
+          "nullable": true,
+          "name": "exit_code",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Reason reported with a failed status, for example queue_refused_shape; omit otherwise.",
+          "nullable": true,
+          "name": "failure_reason",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_request_reference": "RUN-2026-0001",
+            "status": "submitted",
+            "job_status_mirror": {
+              "status": "failed",
+              "at": "2026-07-20T14:44:09Z",
+              "log_reference": "jobfloor://logs/RUN-2026-0001",
+              "exit_code": 3,
+              "failure_reason": "queue_refused_shape",
+              "history": [
+                {
+                  "status": "queued",
+                  "at": "2026-07-20T14:26:10Z"
+                },
+                {
+                  "status": "running",
+                  "at": "2026-07-20T14:31:44Z"
+                },
+                {
+                  "status": "failed",
+                  "at": "2026-07-20T14:44:09Z"
+                }
+              ]
+            },
+            "withdrawal_window_open": false
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "job_status_already_terminal",
+              "message": "RUN-2026-0001 already has a terminal succeeded status recorded.",
+              "field": "status"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "record_model_revision",
+      "goal": "Carries a ModelShelf model revision fact into RunDesk so a cited model reference and its publication state can be validated at submission; re-recording is how retirement or supersession arrives.",
+      "behavior": "Upserts the mirror row keyed by model_revision_reference, setting observed_at from the environment clock, and appends a revision_fact_recorded event listing changed fields. Never edits a draft, run request, configuration, hash or submission-time snapshot. Refuses when publication_state is not published, superseded or retired, revision_number or parameter_count is not positive, or the checksum is not 64 lowercase hex characters.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque reference exactly as ModelShelf emitted it.",
+          "name": "model_revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Upstream model code, for example sparse-attn-b.",
+          "name": "model_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Upstream revision number, 1 or greater.",
+          "name": "revision_number",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Architecture label from ModelShelf's own catalogue, stored verbatim without local validation.",
+          "name": "architecture_code",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Parameter count reported by ModelShelf, 1 or greater.",
+          "name": "parameter_count",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Dataset revision the model was trained on; display only, it imposes no rule on the run's own dataset citation.",
+          "name": "training_dataset_revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 checksum of that training dataset, 64 lowercase hex characters; display only.",
+          "name": "training_dataset_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "published, superseded or retired. Only published is citable at submission.",
+          "enum": [
+            "published",
+            "superseded",
+            "retired"
+          ],
+          "name": "publication_state",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Replacement reference when the state is superseded; omit or null otherwise.",
+          "nullable": true,
+          "name": "superseded_by_revision_reference",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "model_revision_reference": "MSREV-SPARSEATTN-A-1",
+            "model_code": "sparse-attn-a",
+            "revision_number": 1,
+            "architecture_code": "sparse_attention_transformer",
+            "parameter_count": 1300000000,
+            "training_dataset_revision_reference": "DSREV-WEBTEXT-2026-06-R2",
+            "training_dataset_checksum": "5b2e7d9c1a3f4068b2d4e6f8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0a2c4e6f8",
+            "publication_state": "retired",
+            "superseded_by_revision_reference": null,
+            "observed_at": "2026-07-20T15:40:03Z",
+            "created": false,
+            "changed_fields": [
+              "publication_state"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "invalid_publication_state",
+              "message": "publication_state must be one of published, superseded, retired.",
+              "field": "publication_state"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "save_run_draft",
+      "goal": "Stages a run configuration so the researcher can compose and re-check citations, seed, hyperparameters, queue, metrics and artifact names before freezing anything; it issues a draft reference and consumes no run request reference.",
+      "behavior": "Creates a RunDraft with status open, draft_reference DRAFT-nnnn, created_at and updated_at from the environment clock, and appends a draft_created event. Validates only field shapes, not citation existence: it refuses a dataset_checksum that is not 64 lowercase hex characters, an unknown requested_queue, an empty or duplicate-named metrics list, a metric unit outside the unit catalogue, an empty or duplicate-named expected_artifacts list, an artifact name not matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$, a seed outside 0..4294967295, or a hyperparameters map with 0 or more than 100 entries, a key over 256 characters, a value over 2500 characters or a non-string value. Unknown dataset or model references are deliberately accepted at draft time so a wrong citation can be staged and then corrected.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Opaque DataVault revision reference to cite.",
+          "name": "dataset_revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 checksum copied from the same revision; 64 lowercase hex characters.",
+          "name": "dataset_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Opaque ModelShelf revision reference to cite.",
+          "name": "model_revision_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Random seed, 0 to 4294967295 inclusive.",
+          "name": "seed",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "String-to-string map of 1 to 100 entries, keys at most 256 and values at most 2500 characters; numeric values are decimal strings.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "hyperparameters",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Queue code from the catalogue: small or multi_gpu.",
+          "enum": [
+            "small",
+            "multi_gpu"
+          ],
+          "name": "requested_queue",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1 or more objects {\"name\": ..., \"unit\": ...} with unique names; unit must come from the documented metric-unit catalogue.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "metrics",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1 or more objects {\"name\": ...} with unique plain file names, for example {\"name\": \"eval_summary.json\"}.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "expected_artifacts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional campaign label, excluded from the configuration hash.",
+          "nullable": true,
+          "name": "campaign",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Optional note, excluded from the configuration hash.",
+          "nullable": true,
+          "name": "operator_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0001",
+            "status": "open",
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+              "seed": 20260720,
+              "hyperparameters": {
+                "epochs": "3",
+                "learning_rate": "0.0003"
+              },
+              "requested_queue": "small",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                },
+                {
+                  "name": "throughput",
+                  "unit": "tokens_per_second"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "eval_summary.json"
+                }
+              ]
+            },
+            "campaign": "july-2026-sparse-attention-comparison",
+            "operator_notes": null,
+            "created_at": "2026-07-20T14:08:41Z",
+            "updated_at": "2026-07-20T14:08:41Z",
+            "run_request_reference": null
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "unknown_metric_unit",
+              "message": "metrics[1].unit must be one of the documented metric units.",
+              "field": "metrics[1].unit"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "submit_run_request",
+      "goal": "Freezes an open draft into an immutable run request, validates the citations against the mirrored upstream facts, computes the configuration hash and issues the run request reference that JobFloor matches and MetricsDesk, ArtifactStore and TableGate key on.",
+      "behavior": "Requires an open draft. Validates: dataset_revision_reference exists in the mirror (dataset_revision_unknown) and is not retired (dataset_revision_retired); dataset_checksum equals the mirror checksum exactly (dataset_checksum_mismatch); model_revision_reference exists (model_revision_unknown) and is published (model_revision_unpublished for superseded, model_revision_retired for retired); seed, queue, metrics, artifacts and hyperparameters still satisfy shape rules. A superseded dataset revision is deliberately NOT refused — supersession does not change content, so the request is accepted and cited_dataset_state_at_submission records superseded. On success it copies access_tier and row_count into the frozen configuration as provenance, computes configuration_hash over the eight hashed fields under sha256-canonical-json-v1, issues run_request_reference RUN-YYYY-nnnn, sets status submitted, marks the draft submitted and appends a submitted event. A refusal returns the shared error envelope, consumes no run reference and leaves the draft open and unchanged so it can be corrected. Identical configurations may be submitted repeatedly, producing distinct references with equal hashes.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to freeze, from save_run_draft, update_run_draft or list_run_requests.",
+          "name": "draft_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_request_reference": "RUN-2026-0001",
+            "status": "submitted",
+            "configuration_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+            "config_hash_algorithm": "sha256-canonical-json-v1",
+            "submitted_at": "2026-07-20T14:15:02Z",
+            "cited_dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+            "cited_dataset_state_at_submission": "published",
+            "cited_model_state_at_submission": "published",
+            "created_from_draft_reference": "DRAFT-0001",
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "dataset_access_tier": "internal",
+              "dataset_row_count": 48213907,
+              "model_revision_reference": "MSREV-SPARSEATTN-B-2",
+              "seed": 20260720,
+              "hyperparameters": {
+                "epochs": "3",
+                "learning_rate": "0.0003"
+              },
+              "requested_queue": "small",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                },
+                {
+                  "name": "throughput",
+                  "unit": "tokens_per_second"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "eval_summary.json"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "dataset_checksum_mismatch",
+              "message": "The cited checksum does not match the mirrored checksum for DSREV-WEBTEXT-2026-07-R3.",
+              "field": "dataset_checksum"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "update_run_draft",
+      "goal": "Replaces an open draft's configuration wholesale so the researcher can fix a wrong dataset or model citation, a wrong checksum, seed, queue, metric unit or artifact name before anything is frozen; no run request reference is consumed.",
+      "behavior": "Requires an existing draft with status open and replaces all eight configuration fields plus campaign and operator_notes with the supplied values, sets updated_at from the environment clock and appends a draft_updated event listing changed fields. Applies the same shape validation as save_run_draft; unknown dataset or model references remain acceptable in a draft. Refuses with draft_not_found for an unknown draft reference and draft_not_open when the draft is already submitted or discarded, leaving the draft and its configuration unchanged.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Open draft to replace, from save_run_draft or list_run_requests.",
+          "name": "draft_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected or unchanged DataVault revision reference.",
+          "name": "dataset_revision_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "SHA-256 checksum copied from the cited revision; 64 lowercase hex characters.",
+          "name": "dataset_checksum",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Corrected or unchanged ModelShelf revision reference.",
+          "name": "model_revision_reference",
+          "required": true
+        },
+        {
+          "type": "integer",
+          "description": "Random seed, 0 to 4294967295 inclusive.",
+          "name": "seed",
+          "required": true
+        },
+        {
+          "type": "object",
+          "description": "String-to-string map of 1 to 100 entries with the documented key and value length limits.",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "name": "hyperparameters",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Queue code from the catalogue: small or multi_gpu.",
+          "enum": [
+            "small",
+            "multi_gpu"
+          ],
+          "name": "requested_queue",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1 or more {\"name\", \"unit\"} objects with unique names and catalogue units.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "metrics",
+          "required": true
+        },
+        {
+          "type": "array",
+          "description": "1 or more {\"name\"} objects with unique plain file names.",
+          "items": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "name": "expected_artifacts",
+          "required": true
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Campaign label replacing any previous value; excluded from the hash.",
+          "nullable": true,
+          "name": "campaign",
+          "required": false
+        },
+        {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Note replacing any previous value; excluded from the hash.",
+          "nullable": true,
+          "name": "operator_notes",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "draft_reference": "DRAFT-0001",
+            "status": "open",
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "model_revision_reference": "MSREV-SPARSEATTN-A-1",
+              "seed": 20260721,
+              "hyperparameters": {
+                "epochs": "3",
+                "learning_rate": "0.0005"
+              },
+              "requested_queue": "multi_gpu",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "eval_summary.json"
+                }
+              ]
+            },
+            "campaign": "july-2026-sparse-attention-comparison",
+            "operator_notes": "second attempt after wrong model citation",
+            "created_at": "2026-07-20T14:08:41Z",
+            "updated_at": "2026-07-20T14:22:05Z",
+            "run_request_reference": null,
+            "changed_fields": [
+              "model_revision_reference",
+              "seed",
+              "hyperparameters",
+              "requested_queue",
+              "metrics"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "draft_not_open",
+              "message": "Draft DRAFT-0001 was already submitted as RUN-2026-0001 and can no longer be changed.",
+              "field": "draft_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "verify_configuration_hash",
+      "goal": "Recomputes the canonical hash from a stored frozen configuration and compares it with the recorded hash, so the analyst can prove a cited hash still corresponds to the exact configuration of that run.",
+      "behavior": "Pure read keyed by run_request_reference. Recomputes sha256-canonical-json-v1 over the eight hashed fields of the stored configuration, using the peer references verbatim, and returns match, computed_hash, stored_hash, algorithm and the hashed field list. It never repairs or rewrites the stored hash. Refuses with run_request_not_found for an unknown reference.",
+      "writes": false,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Run request reference whose hash should be verified.",
+          "name": "run_request_reference",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_request_reference": "RUN-2026-0001",
+            "match": true,
+            "computed_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+            "stored_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+            "algorithm": "sha256-canonical-json-v1",
+            "hashed_fields": [
+              "dataset_revision_reference",
+              "dataset_checksum",
+              "model_revision_reference",
+              "seed",
+              "hyperparameters",
+              "requested_queue",
+              "metrics",
+              "expected_artifacts"
+            ]
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "run_request_not_found",
+              "message": "No run request exists under reference RUN-2026-0099.",
+              "field": "run_request_reference"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw_run_request",
+      "goal": "Retires a submitted run request before the platform operator has reported any job status, so a known-wrong citation, seed, queue or metric is never pushed through, while the reference, frozen configuration and hash stay readable.",
+      "behavior": "Requires an existing run request with status submitted and job_status_mirror null. Sets status withdrawn and withdrawal {reason_code, note, at, by} with at from the environment clock, and appends a withdrawn event. The configuration, hash and submission-time snapshots are never altered and the run reference is never re-issued or reused; the request is terminal in RunDesk and excluded from scheduling. Refuses with run_request_not_found, run_request_already_withdrawn when status is already withdrawn, and withdrawal_window_closed when any job status has been mirrored — in that case the researcher must submit a new draft configuration, which becomes a distinct run request.",
+      "writes": true,
+      "parameters": [
+        {
+          "type": "string",
+          "description": "Submitted run request to retire, from submit_run_request or list_run_requests.",
+          "name": "run_request_reference",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "One of wrong_citation, wrong_hyperparameters, wrong_queue, duplicate_submission, campaign_cancelled, superseded_configuration.",
+          "enum": [
+            "wrong_citation",
+            "wrong_hyperparameters",
+            "wrong_queue",
+            "duplicate_submission",
+            "campaign_cancelled",
+            "superseded_configuration"
+          ],
+          "name": "reason_code",
+          "required": true
+        },
+        {
+          "type": "string",
+          "description": "Short free-text explanation stored with the withdrawal and its audit event.",
+          "name": "note",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "label": "success",
+          "return": {
+            "run_request_reference": "RUN-2026-0002",
+            "status": "withdrawn",
+            "configuration_hash": "b41d0e7f9c2a6d3850e4f7a1c3b5d7e9f0a2c4e6b8d0a2c4e6f8b0d2a4c6e8f0",
+            "config_hash_algorithm": "sha256-canonical-json-v1",
+            "submitted_at": "2026-07-20T14:15:02Z",
+            "withdrawal": {
+              "reason_code": "wrong_citation",
+              "note": "cited model revision A-1 instead of B-2",
+              "at": "2026-07-20T14:19:47Z",
+              "by": "researcher"
+            },
+            "job_status_mirror": null,
+            "configuration": {
+              "dataset_revision_reference": "DSREV-WEBTEXT-2026-07-R3",
+              "dataset_checksum": "3f9a1c2e4b7d8056a1c9e2f4b6d8a0c2e4f6b8d0a2c4e6f8b0d2a4c6e8f0c9e1",
+              "dataset_access_tier": "internal",
+              "dataset_row_count": 48213907,
+              "model_revision_reference": "MSREV-SPARSEATTN-A-1",
+              "seed": 20260720,
+              "hyperparameters": {
+                "epochs": "3"
+              },
+              "requested_queue": "small",
+              "metrics": [
+                {
+                  "name": "eval_loss",
+                  "unit": "unitless"
+                }
+              ],
+              "expected_artifacts": [
+                {
+                  "name": "eval_summary.json"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "label": "refusal",
+          "return": {
+            "error": {
+              "code": "withdrawal_window_closed",
+              "message": "RUN-2026-0001 already has a queued status reported by JobFloor; submit a new configuration instead.",
+              "field": "run_request_reference"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

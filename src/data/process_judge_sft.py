@@ -204,7 +204,7 @@ def _grade_agrees(
 ) -> Optional[bool]:
     if isinstance(grade_success, bool):
         return decision == grade_success
-    if not isinstance(grade_score, (int, float)):
+    if type(grade_score) not in (int, float) or not 0 <= grade_score <= 1:
         return None
     checklist_decision = float(grade_score) >= 1.0 - GRADE_FULL_CREDIT_EPSILON
     return decision == checklist_decision

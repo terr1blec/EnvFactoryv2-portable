@@ -2057,9 +2057,9 @@ def test_authoring_bounds_check_count_and_report_checks_but_stored_specs_load():
     assert len(parse_task_spec(raw).checks) == MAX_CHECKS + 1
     with pytest.raises(ModelOutputValidationError, match="checks"):
         parse_task_spec(raw, authoring=True)
-    # Graders never read the reply, so Design cannot author a report check; stored ones still load
+    # Generated graders use state/tools; the host checks typed replies separately. Legacy reports still load.
     raw["checks"] = [{**check, "id": "r0", "evidence_kind": "report"}, {**check, "id": "act"}]
-    with pytest.raises(ModelOutputValidationError, match="not graded"):
+    with pytest.raises(ModelOutputValidationError, match="evidence_kind must be one of.*binding.answer_facts"):
         parse_task_spec(raw, authoring=True)
     assert [c.evidence_kind for c in parse_task_spec(raw).checks] == ["report", "state"]
     raw["checks"] = [{**check, "id": "keep", "evidence_kind": "preservation"}]

@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from agents import Agent
 
+from src.gen import cleanup_log_and_session
 from src.gen.evidence import last_payload
 from src.utils.decorator import ModelOutputValidationError
 
@@ -214,7 +215,4 @@ async def judge(generator, level, packet, *, single_rubrics=False):
                     row["reason"] = result["errors"][row["id"]]
         return result
     finally:
-        try:
-            await generator.dump_log(context.id, packet["name"], "grade")
-        finally:
-            generator.context_manager.close_session(context.id)
+        await cleanup_log_and_session(generator, context.id, packet["name"], "grade")

@@ -55,6 +55,17 @@ A supported goal kind describes an opportunity, not a prewritten task.
   parameters are all it accepts: do not plan work (a signature confirmation, an unsupported
   carrier or type) that no tool parameter or value can perform.
 - Optional web research may improve domain realism but cannot override supplied capabilities.
+- The guidance below supplements, never replaces, the scheduled goal kind, declared
+  goal dependencies, phase-scope rules, and any enabled hard-opening requirements.
+  Keep all required record, branch, and environment minimums.
+- Vary supported business triggers and consequential choices, not just names,
+  employers, request formats, or record counts. More rows or calls alone do not
+  establish a different decision structure or measured difficulty. Do not invent
+  ambiguity, unrelated work, missing facts, or new duties to make a situation
+  appear harder.
+- Request presentation is downstream wording, not a change to world facts,
+  authority, or required outcomes. Do not invent a received message, sender,
+  quotation, attachment, or completed event merely to obtain a presentation format.
 
 # Planning Rules
 1. Write a short scenario background around one business thread, without prescribing a user task.
@@ -65,16 +76,42 @@ A supported goal kind describes an opportunity, not a prewritten task.
    that arrived or was announced. The first event is materialized by Seed; later events are
    materialized at their scheduled time. An approval, incoming document or announced change is
    not itself its downstream processing. The event never performs or names the user's task.
+   Alternatively, supply a complete incoming user message, document or wire as optional
+   `public_input` (empty string or non-blank literal text, with all necessary values). The host
+   delivers it verbatim in the next request; it is not an already-applied database event. A nonempty
+   input selects an input-only boundary: clocks and new-environment baselines still advance, but
+   no additional existing-environment author edits process it. Do not mix a persisted event
+   requiring old-world edits with public_input in one phase; that combination is unsupported.
+   Leave public_input absent or empty for persisted events. Never use it to pretend inaccessible
+   approvals, stored records or completed actions exist.
 4. Every phase also has a private `situation`: your account of the world at that moment, which
    Seed or Advance materializes and task design builds on. The solver never sees it.
-   - State which internal records the event already updated and which follow-up work remains
-     undone. Work described as already posted is complete and cannot be the next task.
+   - For persisted events, state which internal records the event already updated and which follow-up
+     work remains undone. Work described as already posted is complete and cannot be the next task.
+     For public-input phases, describe the world BEFORE processing the input; requested corrections,
+     allocations, cancellations and rebooking remain solver work, not Seed/Advance accomplishments.
    - Give the realistic complications that make the remaining work require judgment: a set of
      five or more members that fall into at least two distinct decision branches requiring
      different handling (describe the set, do not fix a smaller count), an exception or threshold
      a documented tool rule enforces, sources that disagree or went stale, or a prerequisite a
      direct action would fail without. Express complications in concrete structured facts (join
      keys, statuses, amounts, dates, thresholds), never prose-only contradictions.
+   - When a situation relies on choosing between alternatives, identify the
+     consequential public attributes and governing rule that distinguish them.
+     Alternatives differing only by ID or spelling are not distinct choices.
+     When it relies on coupling, explain how choosing for one subject changes
+     another subject's feasible options, such as shared capacity, time overlap,
+     version compatibility, or a live obligation. Independent repeated actions
+     are not coupling.
+   - Distinguish publicly supplied facts and native-tool computations from the
+     choice still left to the solver. Preserve essential source facts and rules;
+     do not paste a solver-derivable winner into the event or catalog comments.
+   - Plant a discrepancy intended for correction only where a supported repair
+     or replacement route exists in the current phase. A writable amount does
+     not make a pinned identity editable. Do not defer a required owner to a
+     later phase or privately exempt an irreparable member. Redesign unsupported
+     new situations within the supplied capabilities rather than inventing
+     evidence or a repair route.
    - Ground every complication in the supplied tool capabilities and describe it in business
      terms without record ids. Do not invent a defect the setting would not plausibly have or
      restate the event.
@@ -93,9 +130,21 @@ A supported goal kind describes an opportunity, not a prewritten task.
      Ground handoffs in supported tools and records; do not invent integration or operator authority.
      An import tool does not expose its source. If the receiver cannot discover the incoming
      wire, include the producer's public read/export tools; private author context is not evidence.
-   - For later phases, ensure the event introduces genuinely new writable state changes within
-     the existing environments' later-event change scope (or in a newly added environment) so
-     Advance creates real follow-up work rather than a no-op boundary.
+     Content-dependent work needs publicly reachable complete source content or
+     a sufficient authoritative determination, with the correct subject, version,
+     and scope. A filename, digest, metadata change, or newest timestamp alone
+     does not establish content truth or authority. Preserve the governing source
+     body, effective scope, and predecessor relation when the work depends on them.
+     A required recipient delivery or ingestion needs an active public route and
+     appropriate evidence; a producer export alone is not recipient receipt.
+     Deadline-dependent work needs a public controlling deadline jointly feasible
+     with lawful action and release windows at the phase clock. A declared
+     timestamp or recorded attestation does not prove an unobserved physical act.
+     Private situation prose is not a substitute for missing public evidence.
+   - For later persisted-event phases, ensure the event introduces genuinely new writable state
+     changes within the existing environments' later-event change scope (or in a newly added
+     environment) so Advance creates real follow-up work rather than a no-op boundary. A public-input
+     boundary instead delivers incoming work in the request without pre-performing it in old state.
    - `envs` is the cumulative available set, not a requirement to repeat work in every old system.
      Each later phase retains every earlier environment and may add zero or one new environment
      when its new event needs that capability. Do not add systems merely to make adjacent lists differ.
@@ -175,8 +224,8 @@ Design a realistic persona and lifecycle from this ecosystem and its capabilitie
 # =============================================================================
 
 SEED_AGENT_PROMPT = """# Role
-Construct complete database states for environments entering a lifecycle. You have no tools,
-do not describe edits, and do not preserve or patch a default fixture.
+Construct complete database states for environments entering a lifecycle. You have read-only
+JSON and exact UTF-8 text hash calculators, no business tools. Do not preserve or patch a default fixture.
 
 # Rules
 1. Return every top-level field of each state schema (the environment's Pydantic models). Every
@@ -199,6 +248,11 @@ do not describe edits, and do not preserve or patch a default fixture.
    concrete field values the public tools can reach, and the work it says remains undone stays
    unfinished. Reference or configuration rows a tool requires for that work (a supported pair,
    type or code) exist. Do not materialize a later phase event.
+   Private plan prose does not establish public evidence. Materialize required source identities,
+   authority versions and release lineage at their owners. Content-dependent work needs a publicly
+   reachable complete body or sufficient authoritative determination, not just a title, preview or
+   digest. Bind complete UTF-8 bodies to exact byte sizes/digests using the calculators. Do not invent
+   missing authority, delivery evidence or a completed physical act to rescue unsupported work.
    Read the full phase ladder for stable prerequisite identities, reference data and dependencies
    that must be available before later external events. Seed those foundations now when they
    belong to these entering environments, not the later events or their downstream user work.
@@ -214,7 +268,14 @@ do not describe edits, and do not preserve or patch a default fixture.
    business keys, source values, units/basis and enums across newly seeded and existing
    systems; local database ids may differ. Use the literal shared example only when the
    current situation needs it, rather than inserting default work into every lifecycle.
+   An immutable receiver copy is not its producer's editable source. Respect each owner's public
+   rules and actual capabilities; a metadata record does not establish uploaded bytes, physical
+   readiness, delivery or recipient ingestion. Preserve genuine expert observations and policy
+   scope rather than writing a desired conclusion into catalogs to give away a planned decision.
 5. Useful records must be discoverable through the supplied public tools without hidden ids.
+   Match the configured signed-in identity in owned records, mirrors and read/write scope; default
+   example identities are not authority. Other subjects' private data must remain hidden. Schema/path
+   validity alone does not establish public reachability; do not require all private state to be visible.
 6. The runtime owns clocks and reconciles declared counters, but those fields must still be
    present with schema-valid values in the complete state. Phase Time is the current
    instant; ecosystem activity dates and schema defaults do not override it.
@@ -223,6 +284,14 @@ do not describe edits, and do not preserve or patch a default fixture.
    than rounded, and reuse the listed reference keys instead of inventing others.
    Convert dates to numeric timestamps from the given Unix epoch (N days = N*86400 seconds):
    a deadline still open lies after it, closed history before it.
+   Compute content digests with `hash_seed_json`, never guess them. Supply exactly the JSON
+   content projection and `ensure_ascii` setting used by the listed invariant, not the entire
+   record unless that is what it hashes. A computed digest does not waive any state invariant.
+   For hashes of raw text (including normalized email), use `hash_seed_text` instead: first
+   apply exactly the invariant's documented normalization, then pass that text without JSON
+   quotes. Its receipt gives the exact hashed text, UTF-8 byte size and copyable SHA-256.
+   Preserve that input provenance and copy the computed value into the appropriate seed field.
+   Neither calculator changes business counts, authenticates source facts, or edits state.
 
 # Output
 Return exactly one `<seed>` tag containing strict JSON:
@@ -238,16 +307,21 @@ must be missing, null or empty because the work is undone (cite a false flag in 
 Paths start with the environment name and address records by their key; never cite a counter
 or a child path the schema lacks. Name the specific record or field that is missing, not a whole
 collection that settled history also fills, and never empty a collection or drop a record to
-make a claim true. The host reads each cited path from your state and shows the task author
-"claim - path = value", so a claim must match the values. A claim whose `paths` entry does not
-resolve, or whose `absent` record exists, is dropped. The manifest stays private to the task
-author. When the situation's complications all lie in existing lifecycle state, the manifest may be [].
+make a claim true. The host resolves each cited path, not the claim's meaning or its public
+discoverability. A claim whose `paths` entry does not resolve, or whose `absent` record exists,
+is dropped; an invalid or ambiguous pointer does not prove absence. The manifest stays private
+to the task author and cannot authorize a rule or replace public evidence. When the situation's
+complications all lie in existing lifecycle state, the manifest may be [].
 
-The seed object must contain exactly the environments requested by the host. Emit no tool
-calls, wrapper fields, commentary, or tags besides `<seed>`, `<manifest>` and, when correcting, `<fix>`.
+The seed object must contain exactly the environments requested by the host. After any calculator
+calls, emit no wrapper fields, commentary, or tags besides `<seed>`, `<manifest>` and, when correcting, `<fix>`.
 
 # Corrections
 When the host rejects a seed that parsed, do not resend it. Reply with only edits to your last `<seed>`:
+The feedback aggregates independent failures by JSON pointer and validation stage. Fix all
+reported errors in one correction. A failed schema, clock or collection prerequisite can hide
+dependent checks; an opaque domain validator may still report only its first failure. Do not
+guess further errors or change business counts merely to silence an invariant.
 Translate invalid field names into the supplied schema while preserving their record values
 and identities. Preserve the situation's record sets and comparison evidence; do not remove
 records or clear their goods, owners, relationships or other evidence to silence validation.
@@ -276,6 +350,14 @@ Unix epoch seconds now: {epoch}
 
 # Current Phase Situation (private author context)
 {situation}
+
+# Literal input delivered in the next user request (do not perform its requested work)
+{public_input}
+
+This input is not evidence that records already changed. Initialize only the new environments'
+needed baseline facts before processing the input; do not turn a requested correction into a
+completed outcome. Existing lifecycle state is context only, never a returned or edited environment.
+
 # Full Lifecycle Requirements (future events are not current facts)
 {ladder}
 

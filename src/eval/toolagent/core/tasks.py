@@ -201,14 +201,14 @@ def freeze_tasks(tasks, run_dir):
             original = Path(resolve_data_path(info['path'])) if direct_paths else ROOT / info['path']
             code = original.read_bytes()
             digest = hashlib.sha256(code).hexdigest()
-            if direct_paths and str(info.get('sha256', '')).lower() != digest:
+            if (direct_paths or 'sha256' in info) and str(info.get('sha256', '')).lower() != digest:
                 raise ValueError(f'Frozen environment hash mismatch: {env}')
             # Different task snapshots can both be named e.g. tools.py. The
             # logical environment name keeps their frozen paths distinct.
             target = Path('environments') / task['id'] / f'{env}.py'
             (run_dir / target).parent.mkdir(parents=True, exist_ok=True)
             (run_dir / target).write_bytes(code)
-            frozen[env] = {'path': str(target), 'source_path': str(original), 'sha256': digest}
+            frozen[env] = {'path': str(target), 'source_path': info.get('source_path', str(original)), 'sha256': digest}
         task['registry'] = frozen
         manager = make_manager(task, run_dir)
         try:
@@ -233,12 +233,14 @@ def make_manager(task, run_dir):
         source = path.read_bytes()
         if info.get('sha256') and hashlib.sha256(source).hexdigest() != info['sha256'].lower():
             raise ValueError(f'Frozen environment hash mismatch: {env}')
-        sources.append((env, path, source))
+        sources.append((env, path, source, info.get('source_path')))
     manager = EvaluationToolManager(builtin_config_path='', check_determinism=False)
     try:
-        for env, path, source in sources:
+        for env, path, source, source_path in sources:
             if not manager.register_server(env, str(path), source_code=source):
                 raise ValueError(f'Cannot load environment: {env}')
+            if source_path:
+                manager._servers[env]['source_path'] = source_path
     except BaseException:
         manager.shutdown()
         raise

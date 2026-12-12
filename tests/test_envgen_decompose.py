@@ -1109,18 +1109,18 @@ def test_baseline_reference_drift_is_not_attributed_to_the_candidate(referenced,
     assert (report["reference_replays"], report.get("baseline_drift", 0)) == ((0, 1) if drifts else (1, 0)), report
 
 
-@pytest.mark.parametrize("baseline_error,drifts", [("call 4 (orders_add_note) returned a different result on replay.", True),
-                                                   ("final state differs on replay (Orders: ...).", False)])
-def test_baseline_drift_only_excuses_the_same_divergence(referenced, monkeypatch, baseline_error, drifts):
+@pytest.mark.parametrize("baseline_error", ["call 4 (orders_add_note) returned a different result on replay.",
+                                           "final state differs on replay (Orders: ...)."])
+def test_baseline_error_prefix_without_complete_outcomes_cannot_excuse_drift(referenced, monkeypatch, baseline_error):
     import src.gen.env_gen.validation as validation
     candidate_error = "call 4 (orders_add_note) returned a different result on replay."
     replays = iter([candidate_error, baseline_error])
+    # Deliberately no captured outcomes: this mock tests that error text alone is never evidence.
     monkeypatch.setattr(validation, "replay_public_calls", lambda *args, **kwargs: next(replays))
     report = _validate(referenced)
-    # Only a baseline failing at the same point is drift; any other candidate divergence is its own
-    assert report["passed"] is drifts and report.get("baseline_drift", 0) == int(drifts), report
-    if not drifts:
-        assert "Saved reference changed: " + candidate_error in report["reason"]
+    assert not report["passed"] and report.get("baseline_drift", 0) == 0, report
+    assert report["reference_replays"] == 0 and report["failure_stage"] == "references", report
+    assert "Saved reference changed: " + candidate_error in report["reason"]
 
 
 @pytest.mark.parametrize("entity,passed", [("o1", True), ("s1", True)])

@@ -1091,7 +1091,8 @@ class DocsLibrary:
         Args:
             version_label: Label the caller intends to cite, e.g. "2.4".
             content_digest: Optional digest observed at read time, "sha256:<hex>".
-            citation_token: Optional token from a read; its embedded digest is compared the same way.
+            citation_token: Optional token from a read, either "tlcdoc:trellis-client@<label>#sha256:<hex>"
+                or "tcl:<label>:sha256:<hex>"; the digest embedded after "sha256:" is compared the same way.
 
         Returns:
             dict: version_label, state, is_current_for_line, superseded_by, citable, reasons and
@@ -1104,11 +1105,16 @@ class DocsLibrary:
                 supplied_digest = self._text(content_digest, "content_digest")
             if citation_token is not None:
                 token = self._text(citation_token, "citation_token")
-                marker = "#"
-                if marker in token:
-                    supplied_digest = token.split(marker, 1)[1]
+                embedded = None
+                digest_index = token.find("sha256:")
+                if digest_index >= 0:
+                    embedded = token[digest_index:]
+                elif "#" in token:
+                    embedded = token.split("#", 1)[1]
                 elif supplied_digest is None:
-                    supplied_digest = token
+                    embedded = token
+                if embedded is not None:
+                    supplied_digest = embedded
             effective = self._effective_state(version)
             reasons: List[str] = []
             citable = True

@@ -263,7 +263,7 @@
         {
           "name": "billed_hours",
           "type": "integer",
-          "description": "Whole hours billed for use, minimum 1, computed from return time minus effective pickup."
+          "description": "max(1, ceil(actual elapsed hours from effective pickup to return)), including fractional seconds. Late grace never reduces the time charge."
         },
         {
           "name": "miles_driven",
@@ -283,12 +283,12 @@
         {
           "name": "late_minutes",
           "type": "integer",
-          "description": "Minutes between scheduled return and actual return, zero when early or on time."
+          "description": "Completed late minutes between scheduled and actual return, zero when early or on time. Late-fee eligibility uses the exact instants, not this rounded display count."
         },
         {
           "name": "late_hours_charged",
           "type": "integer",
-          "description": "Late hours started after the grace period; zero when within grace or no late terms."
+          "description": "Started hours beyond scheduled return plus grace, including fractional minutes or seconds; zero within grace or when the quoted late fee is zero."
         },
         {
           "name": "lines",
@@ -1192,7 +1192,7 @@
     {
       "name": "preview_settlement",
       "goal": "Compute and show the full line breakdown and total for a booking plus return ticket without posting, so the billing coordinator can check the arithmetic before committing a charge.",
-      "behavior": "Pure read of CURRENT state; stores nothing and appends no event. Requires a CURRENT BookingSnapshot and CURRENT ReturnFacts for the booking reference and return ticket; the return facts must belong to that booking and match the snapshot fleet number, and the snapshot must carry pickup_odometer_miles. Computes effective_pickup_at (released_at when present, else scheduled_pickup_at); billed_hours = max(1, ceil((returned_at - effective_pickup_at) in minutes / 60)) with a TIME_HOURLY line; miles_driven = return odometer - pickup odometer, excess_miles = max(0, miles_driven - included_miles) with a MILEAGE_EXCESS line when positive; late_minutes = max(0, returned_at - scheduled_return_at) and, when late_minutes > late_grace_minutes and the late fee is positive, late_hours_charged = ceil((late_minutes - late_grace_minutes)/60) with a LATE_RETURN line; a PROTECTION_FEE line when protection_fee_cents > 0. Each line amount is round_half_up(quantity x unit_rate_cents) in integer cents and subtotal_cents is their integer sum. Refuses when the snapshot, the return facts or the snapshot's pickup_odometer_miles is missing, when the return odometer is below the pickup odometer, and when the booking already carries a SETTLED charge (a posted charge is changed through resettle_charge). Also returns any VOIDED or SUPERSEDED charge reference already on record for the booking so the coordinator sees the history; that does not block the preview.",
+      "behavior": "Pure read of CURRENT state; stores nothing and appends no event. Requires a CURRENT BookingSnapshot and CURRENT ReturnFacts for the booking reference and return ticket; the return facts must belong to that booking and match the snapshot fleet number, and the snapshot must carry pickup_odometer_miles. Computes effective_pickup_at (released_at when present, else scheduled_pickup_at); billed_hours = max(1, ceil(actual elapsed hours from effective pickup to return)), including fractional seconds, with a TIME_HOURLY line. Grace never reduces actual usage. miles_driven = return odometer - pickup odometer; excess_miles = max(0, miles_driven - included_miles), with a MILEAGE_EXCESS line when positive. late_minutes displays completed late minutes. When actual return is beyond scheduled return plus late_grace_minutes and the late fee is positive, late_hours_charged counts each started hour beyond that exact instant, including fractional minutes or seconds, with a LATE_RETURN line. Adds a PROTECTION_FEE line when the fixed quoted protection_fee_cents is positive. Each line amount is round_half_up(quantity x unit_rate_cents) in integer cents and subtotal_cents is their integer sum. Refuses when the snapshot, the return facts or the snapshot's pickup_odometer_miles is missing, when the return odometer is below the pickup odometer, and when the booking already carries a SETTLED charge (a posted charge is changed through resettle_charge). Also returns any VOIDED or SUPERSEDED charge reference already on record for the booking so the coordinator sees the history; that does not block the preview.",
       "writes": false,
       "parameters": [
         {

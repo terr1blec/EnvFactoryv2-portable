@@ -319,32 +319,47 @@ class DegenGuardLitellmModel(_DegenGuard, LitellmModel):
             if usage is None:
                 if isinstance(exc, litellm.ContextWindowExceededError):
                     raise ContextOverflowError(f"Context limit reached: {exc}") from exc
-                raise
-            limit, prompt_tokens = usage
-            room = limit - prompt_tokens - 512
-            if settings.max_tokens and room >= settings.max_tokens:
-                if isinstance(exc, litellm.ContextWindowExceededError):
-                    raise ContextOverflowError(f"Context limit reached: {exc}") from exc
-                raise
-            if room < _MIN_COMPLETION:
-                # Resending the same history fails identically; the caller must shorten it
-                raise ContextOverflowError(
-                    f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
-                    f"{limit}-token context, leaving no room to answer."
-                ) from exc
-            logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
-            telemetry.count_retry("context_shrink")
-            try:
-                request, response, chunks = await self._open(
-                    system_instructions, input, replace(settings, max_tokens=room), args, kwargs, traced=not stream,
-                )
-            except litellm.BadRequestError as retry_exc:
-                if isinstance(retry_exc, litellm.ContextWindowExceededError) or _context_usage(str(retry_exc)):
+                if _is_reasoning_content_rejection(exc):
+                    stripped, removed = _strip_reasoning_items(input)
+                    if removed:
+                        logging.getLogger(__name__).warning(
+                            "Gateway rejected replayed reasoning_content on %s; retrying once without prior reasoning",
+                            self.model,
+                        )
+                        telemetry.count_retry("reasoning_replay")
+                        request, response, chunks = await self._open(
+                            system_instructions, stripped, settings, args, kwargs, traced=not stream,
+                        )
+                    else:
+                        raise
+                else:
+                    raise
+            else:
+                limit, prompt_tokens = usage
+                room = limit - prompt_tokens - 512
+                if settings.max_tokens and room >= settings.max_tokens:
+                    if isinstance(exc, litellm.ContextWindowExceededError):
+                        raise ContextOverflowError(f"Context limit reached: {exc}") from exc
+                    raise
+                if room < _MIN_COMPLETION:
+                    # Resending the same history fails identically; the caller must shorten it
                     raise ContextOverflowError(
-                        f"Context limit reached: a {room}-token completion still overflows the {limit}-token context."
-                    ) from retry_exc
-                raise
-        except litellm.APIError as exc:
+                        f"Context limit reached: the conversation is {prompt_tokens} tokens of a "
+                        f"{limit}-token context, leaving no room to answer."
+                    ) from exc
+                logging.getLogger(__name__).warning("Context nearly full; completion limited to %d tokens", room)
+                telemetry.count_retry("context_shrink")
+                try:
+                    request, response, chunks = await self._open(
+                        system_instructions, input, replace(settings, max_tokens=room), args, kwargs, traced=not stream,
+                    )
+                except litellm.BadRequestError as retry_exc:
+                    if isinstance(retry_exc, litellm.ContextWindowExceededError) or _context_usage(str(retry_exc)):
+                        raise ContextOverflowError(
+                            f"Context limit reached: a {room}-token completion still overflows the {limit}-token context."
+                        ) from retry_exc
+                    raise
+        except (litellm.APIError, litellm.PermissionDeniedError) as exc:
             if not _is_reasoning_content_rejection(exc):
                 raise
             stripped, removed = _strip_reasoning_items(input)
@@ -419,6 +434,10 @@ class DegenGuardResponsesModel(_DegenGuard, OpenAIResponsesModel):
                         _field(_field(raw, "input_tokens_details"), "cached_tokens"),
                         _field(_field(raw, "output_tokens_details"), "reasoning_tokens"),
                     ))
+                    if raw is not None:
+                        for attr in ("input_tokens", "output_tokens", "total_tokens"):
+                            if getattr(raw, attr, None) is None:
+                                setattr(raw, attr, 0)
                     return event.response
                 if event.type in {"response.failed", "error"}:
                     raise litellm.InternalServerError(f"Streamed response failed: {event}", "openai", self.model)

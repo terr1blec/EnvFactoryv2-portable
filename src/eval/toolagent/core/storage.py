@@ -3,6 +3,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from src.utils.run_metadata import atomic_write
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -13,11 +15,7 @@ def read(path):
 
 
 def write(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_suffix(path.suffix + '.tmp')
-    pending.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
-    pending.replace(path)
+    atomic_write(Path(path), json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
 def archive(path):
