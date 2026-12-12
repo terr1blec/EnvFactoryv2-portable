@@ -1,6 +1,7 @@
 """Unit tests for scripts/sft/build_teacher_sft.py and scripts/sft/run_swift.sh."""
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from collections import Counter
@@ -526,7 +527,6 @@ def test_builder_null_policy_before_counting(policy):
         seen.append(json.loads(next(m["content"] for m in messages if m["role"] == "tool_call"))["arguments"])
         return 100
 
-    import copy
     tools = copy.deepcopy(SAMPLE_TOOLS)
     params = tools[0]["function"]["parameters"]
     params["properties"].update(bill_id={"type": ["null", "string"]}, comment={"type": "string"})
@@ -540,6 +540,44 @@ def test_builder_null_policy_before_counting(policy):
         exported = result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]
         assert json.loads(exported) == seen[0]
     assert msgs[2]["tool_calls"][0]["function"]["arguments"] == args
+
+
+@pytest.mark.parametrize("prop", [
+    {"nullable": True}, {"type": "null"}, {"type": ["string", "null"]},
+    {"anyOf": [False, {"nullable": True}]}, {"oneOf": [{"anyOf": [{"type": "null"}]}]},
+])
+def test_strip_nullable_required_only_syncs_exports(prop):
+    tools = copy.deepcopy(SAMPLE_TOOLS)
+    tools[0]["function"]["parameters"]["properties"]["bill_id"] = prop
+    schema = copy.deepcopy(tools)
+    msgs = _make_messages()
+    msgs[2]["tool_calls"][0]["function"]["arguments"] = '{"bill_id": null}'
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=msgs)
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: tools, null_policy="strip-nullable")
+    swift = result["swift_rows"][0]
+    assert json.loads(next(m["content"] for m in swift["messages"] if m["role"] == "tool_call"))["arguments"] == {}
+    assert json.loads(result["openai_rows"][0]["messages"][2]["tool_calls"][0]["function"]["arguments"]) == {}
+    assert json.loads(swift["tools"]) == tools == schema
+    assert result["audit"]["nullable_required_nulls_stripped"] == 1
+    assert result["audit"]["required_null_calls"] == result["audit"]["required_null_rows"] == 0
+    name = tools[0]["function"]["name"]
+    assert "missing_required" in sft.validate_tool_args_against_schema(name, {}, {name: tools[0]})[0]
+
+
+@pytest.mark.parametrize("final,error", [
+    ("<think>unfinished", "unclosed"), ("<think>x</think>answer<think>", "unclosed"),
+    ("<think>a</think>\n<think>b</think> ", "no visible answer"),
+    ("<think>a</think>\nFinal answer", None), ("Final answer", None),
+])
+def test_builder_terminal_think_audit(final, error):
+    attempt = dict(task_id="t", success=True, reward=1, collateral_passed=True,
+                   termination_reason="completed", messages=_make_messages(final_reply=final))
+    result = sft.build_sft_dataset([{"id": "t"}], [attempt], lambda _: SAMPLE_TOOLS)
+    assert len(result["swift_rows"]) == int(error is None)
+    if error:
+        assert result["audit"]["dropped_audit_failed"] == 1
+        assert error in result["audit"]["format_errors"][0]
 
 
 def test_rank_prefers_no_meta_then_shorter_think_then_fewer_required_nulls():

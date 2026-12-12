@@ -295,7 +295,7 @@ def openai_to_swift_messages(
     return out
 
 
-NULL_POLICIES = ("strip-optional", "drop-any-null", "keep")
+NULL_POLICIES = ("strip-optional", "strip-nullable", "drop-any-null", "keep")
 META_GAMING = re.compile(r"\b(?:graders?|benchmarks?|task designers?|test cases?)\b", re.I)
 THINK_BLOCK = re.compile(r"<think>(.*?)(?:</think>|$)", re.S)
 COMPLETE_THINK = re.compile(r"<think>.*?</think>", re.S)
@@ -326,6 +326,16 @@ def _leaves(value):
             yield from _leaves(item)
     else:
         yield value
+
+
+def _is_nullable_prop(prop: Any) -> bool:
+    if not isinstance(prop, dict):
+        return False
+    typ = prop.get("type")
+    return (prop.get("nullable") is True or typ == "null"
+            or (isinstance(typ, list) and "null" in typ)
+            or any(_is_nullable_prop(item) for union in ("anyOf", "oneOf")
+                   if isinstance(prop.get(union), list) for item in prop[union]))
 
 
 def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Counter:
@@ -361,14 +371,20 @@ def apply_null_policy(messages: list[dict], schemas: dict, policy: str) -> Count
             continue
         required = nulls.intersection(params.get("required", []))
         optional = nulls - required
+        stripped_nullable_req = set()
+        if policy == "strip-nullable":
+            props = params.get("properties") or {}
+            stripped_nullable_req = {k for k in required if _is_nullable_prop(props.get(k))}
+            required -= stripped_nullable_req
+            counts["nullable_required_nulls_stripped"] += len(stripped_nullable_req)
         if msg.get("loss") is not False:
             counts["supervised_required_nulls"] += len(required)
             counts["supervised_optional_nulls"] += len(optional)
         counts["required_nulls"] += len(required)
         counts["required_null_calls"] += bool(required)
         counts["optional_nulls"] += len(optional)
-        if optional and policy != "keep":
-            for key in optional:
+        if (optional or stripped_nullable_req) and policy != "keep":
+            for key in optional | stripped_nullable_req:
                 del args[key]
             call["arguments"] = json.dumps(args, ensure_ascii=False) if isinstance(raw, str) else args
             msg["content"] = json.dumps(call, ensure_ascii=False)
@@ -384,7 +400,7 @@ def blocks_null_policy(counts: Counter, policy: str) -> bool:
 
 
 def validate_tool_args_against_schema(
-    name: str, args_obj: Any, schema_by_name: dict[str, dict]
+    name: str, args_obj: Any, schema_by_name: dict[str, dict], allow_omitted_nullable_required: bool = False,
 ) -> list[str]:
     """Validate tool call name and top-level arguments against OpenAI tool JSON schema."""
     errs: list[str] = []
@@ -395,7 +411,8 @@ def validate_tool_args_against_schema(
     params = (schema_by_name[name].get("function") or {}).get("parameters") or {}
     required = set(params.get("required") or [])
     props = params.get("properties") or {}
-    missing = sorted(required - set(args_obj.keys()))
+    missing = sorted(key for key in required - args_obj.keys()
+                     if not (allow_omitted_nullable_required and _is_nullable_prop(props.get(key))))
     if missing:
         errs.append(f"missing_required:{name}:{missing}")
     if params.get("additionalProperties") is False:
@@ -496,6 +513,7 @@ def audit_swift_row(
     row_id: str,
     swift_msgs: list[dict],
     schema_by_name: dict[str, dict],
+    allow_omitted_nullable_required: bool = False,
 ) -> dict[str, Any]:
     """Validate structure, tool_call JSON schemas, and leakage on a single MS-Swift row."""
     fmt_errs: list[str] = []
@@ -510,6 +528,20 @@ def audit_swift_row(
         fmt_errs.append(f"{row_id}: missing non-empty user message")
     if not swift_msgs or swift_msgs[-1].get("role") != "assistant" or not str(swift_msgs[-1].get("content") or "").strip():
         fmt_errs.append(f"{row_id}: final message is not non-empty assistant reply")
+    elif "<think>" in swift_msgs[-1]["content"]:
+        depth = 0
+        visible = False
+        for part in re.split(r"(</?think>)", swift_msgs[-1]["content"]):
+            if part == "<think>":
+                depth += 1
+            elif part == "</think>" and depth:
+                depth -= 1
+            elif not depth and part.strip():
+                visible = True
+        if depth:
+            fmt_errs.append(f"{row_id}: unclosed <think> in final assistant reply")
+        elif not visible:
+            fmt_errs.append(f"{row_id}: no visible answer in final assistant reply")
     has_think = has_nonempty_think(swift_msgs)
 
     tc_count = sum(1 for m in swift_msgs if m.get("role") == "tool_call")
@@ -531,7 +563,8 @@ def audit_swift_row(
                         args = json.loads(args)
                     except ValueError:
                         pass
-                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name)
+                errs = validate_tool_args_against_schema(parsed.get("name", ""), args, schema_by_name,
+                                                         allow_omitted_nullable_required)
                 if errs and m.get("loss") is not False:
                     sch_errs.append(f"{row_id}: {errs}")
             except Exception as exc:
@@ -630,6 +663,7 @@ def build_sft_dataset(
         "null_policy": null_policy,
         "dropped_null_policy": 0,
         "optional_nulls_stripped": 0,
+        "nullable_required_nulls_stripped": 0,
         "required_null_rows": 0,
         "required_null_calls": 0,
         "meta_gaming_rows": 0,
@@ -776,7 +810,8 @@ def build_sft_dataset(
                 audit["dropped_long_think"] += 1
                 continue
             hygiene["masked_long_thinks"] += mask_long_thinks(swift_msgs, mask_long_think_chars)
-            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name)
+            row_audit = audit_swift_row(row_id, swift_msgs, schema_by_name,
+                                        allow_omitted_nullable_required=(null_policy == "strip-nullable"))
             if not row_audit["passed"]:
                 for key in ("format_errors", "schema_errors", "leak_hits"):
                     audit[key].extend(row_audit[key])
@@ -794,7 +829,7 @@ def build_sft_dataset(
         kept_for_task = 0
         for rank_key, a, err_resps, tok_len, swift_msgs, beh, nulls, row_audit, hygiene in candidates:
             msgs = a.get("messages") or []
-            if nulls["optional_nulls_stripped"]:
+            if nulls["optional_nulls_stripped"] or nulls["nullable_required_nulls_stripped"]:
                 # Keep the selected OpenAI export and its dedup signature aligned with
                 # the training targets. The all-attempts viewer retains the raw trace.
                 msgs = copy.deepcopy(msgs)
@@ -861,7 +896,8 @@ def build_sft_dataset(
             swift_rows.append(swift_row)
             for key, value in hygiene.items():
                 audit[key] += value
-            for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped"):
+            for key in ("required_null_rows", "required_null_calls", "optional_nulls_stripped",
+                        "nullable_required_nulls_stripped"):
                 audit[key] += nulls[key]
             audit["meta_gaming_rows"] += rank_key[0]
             audit["max_single_think_gt12k_rows"] += rank_key[1] > 12000

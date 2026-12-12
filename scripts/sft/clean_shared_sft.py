@@ -204,6 +204,8 @@ def clean(args):
                 for m in msgs if m["role"] == "assistant"
                 for pat in sft.LEAK_PATTERNS
             )
+            strip_nullable = args.null_policy == "strip-nullable"
+            raw_nulls = sft.apply_null_policy(msgs, schemas, "keep") if strip_nullable else None
             metrics = sft.apply_null_policy(msgs, schemas, args.null_policy)
             errors, calls, paired, supervised_errors = pair_errors(msgs, args.error_policy == "mask")
             metrics.update(clean_tool_turns(msgs, strip_tool_turn_text=args.strip_tool_turn_text,
@@ -213,12 +215,12 @@ def clean(args):
                                 error_calls=errors, supervised_error_calls=supervised_errors,
                                 current_phase_calls=calls, no_think_rows=int(not raw_blocks),
                                 reference_rows=int(md.get("trajectory_source") == "reference")))
-            before.update(metrics)
+            before.update(metrics if raw_nulls is None else {**metrics, **raw_nulls})
             blocks, longest, meta = sft.reasoning_metrics(msgs)
             metrics["meta_gaming_rows"] = int(meta)
             metrics["max_think_gt12k_rows"] = int(longest > 12000)
             metrics["no_think_rows"] = int(not blocks)
-            audit = sft.audit_swift_row(str(lineno), msgs, schemas)
+            audit = sft.audit_swift_row(str(lineno), msgs, schemas, allow_omitted_nullable_required=strip_nullable)
             reason = next((label for condition, label in [
                 (args.drop_reference and metrics["reference_rows"], "reference"),
                 (args.require_think and not blocks, "missing_think"),
@@ -284,13 +286,14 @@ def clean(args):
         totals["unique_phases"] = len(groups)
         totals["unique_lifecycles"] = len({life for life, _ in groups})
         for key in ("rows", "optional_nulls", "optional_nulls_stripped", "required_nulls", "required_null_rows",
-                    "required_null_calls", "nested_null_tcs", "literal_None_str_tcs", "error_calls",
+                    "required_null_calls", "nullable_required_nulls_stripped", "nested_null_tcs", "literal_None_str_tcs", "error_calls",
                     "meta_gaming_rows", "max_think_gt12k_rows", "stripped_tool_turn_texts",
                     "masked_all_error_turn_thinks", "masked_long_thinks"):
             totals.setdefault(key, 0)
     stats = dict(before=before, after=after, dropped=drops, tokenizer_mode=mode, length_margin=margin,
                  options={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
                  optional_nulls_stripped=after["optional_nulls_stripped"],
+                 nullable_required_nulls_stripped=after["nullable_required_nulls_stripped"],
                  stripped_tool_turn_texts=after["stripped_tool_turn_texts"],
                  masked_all_error_turn_thinks=after["masked_all_error_turn_thinks"],
                  masked_long_thinks=after["masked_long_thinks"],

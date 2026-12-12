@@ -51,6 +51,38 @@ def test_null_policies(tmp_path, policy):
             assert parsed["nested"] == args["nested"] and parsed["string"] == "None"
 
 
+def test_strip_nullable_mixed_required_and_before_after_metrics(tmp_path):
+    args = {"r": None, "strict": None, "o": None, "nested": [None]}
+    source = row()
+    tools = json.loads(source["tools"])
+    params = tools[0]["function"]["parameters"]
+    params["required"].append("strict")
+    params["properties"]["strict"] = {"oneOf": [{"type": "string"}, {"nullable": "true"}]}
+    source["tools"] = json.dumps(tools)
+    source["messages"][3] = call(json.dumps(args))
+    missing = {**source, "messages": [*source["messages"]]}
+    missing["messages"][3] = call({})
+    kept, stats = run(tmp_path, [source, row({"r": None}), missing], "--null-policy", "strip-nullable")
+    assert stats["dropped"] == {"audit_failed": 1}
+    assert stats["before"]["required_nulls"] == stats["before"]["supervised_required_nulls"] == 3
+    assert stats["before"]["required_null_calls"] == stats["before"]["required_null_rows"] == 2
+    assert stats["after"]["required_nulls"] == stats["after"]["supervised_required_nulls"] == 1
+    assert stats["required_null_calls_remaining"] == stats["required_null_rows_remaining"] == 1
+    assert stats["nullable_required_nulls_stripped"] == 2 and stats["optional_nulls_stripped"] == 1
+    mixed = next(r for r in kept if r["tools"] == source["tools"])
+    assert json.loads(json.loads(mixed["messages"][3]["content"])["arguments"]) == {"strict": None, "nested": [None]}
+
+
+def test_cleaner_terminal_think_audit(tmp_path):
+    finals = ["<think>x</think><think>unfinished", "<think>x</think> ", "<think>x</think>\ndone", "done"]
+    rows = [row() for _ in finals]
+    for r, final in zip(rows, finals):
+        r["messages"][-1]["content"] = final
+    kept, stats = run(tmp_path, rows)
+    assert stats["dropped"] == {"audit_failed": 2}
+    assert {r["messages"][-1]["content"] for r in kept} == set(finals[2:])
+
+
 def test_mask_pairing_and_history(tmp_path):
     r = row()
     msgs = r["messages"]

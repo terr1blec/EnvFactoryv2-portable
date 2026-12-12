@@ -14,7 +14,7 @@ LAUNCHER = Path(__file__).resolve().parents[1] / "scripts/sft/run_swift_hpc3.sh"
     "SAVE_ONLY_MODEL": "false", "PER_DEVICE_TRAIN_BATCH_SIZE": "2",
     "GRADIENT_ACCUMULATION_STEPS": "8", "NUM_TRAIN_EPOCHS": "4",
     "LEARNING_RATE": "2e-5", "WARMUP_RATIO": "0.1", "WEIGHT_DECAY": "0.2",
-}), (4, {"SAVE_STRATEGY": "steps"})])
+}), (4, {"SAVE_STRATEGY": "steps"}), (4, {"MODEL_FAMILY": "qwen3"})])
 def test_launcher_dry_run(tmp_path, gpus, overrides):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -39,6 +39,13 @@ def test_launcher_dry_run(tmp_path, gpus, overrides):
         "weight_decay": "0.1", "save_strategy": "epoch", "save_total_limit": "3",
         "save_only_model": "true", "dataset": str(dataset),
     }
+    guards = dict(load_args="false", preserve_thinking="true", add_non_thinking_prefix="false",
+                  disable_ignore_empty_think="true", freeze_llm="false", freeze_vit="true", freeze_aligner="true")
+    if overrides.get("MODEL_FAMILY") == "qwen3":
+        assert all("--" + key not in args for key in guards)
+        expected["agent_template"] = "hermes"
+    else:
+        expected.update(guards, agent_template="qwen3_5")
     if overrides.get("SAVE_STRATEGY") == "steps":
         expected["save_steps"] = "100"
     else:

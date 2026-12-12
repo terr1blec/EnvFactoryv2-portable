@@ -66,6 +66,10 @@ cmd=("$SWIFT_BIN" sft --model "$MODEL_PATH" --dataset "${datasets[@]}" --load_fr
     --save_total_limit "$SAVE_TOTAL_LIMIT" --save_only_model "$SAVE_ONLY_MODEL"
     --dataset_num_proc 16 --dataloader_num_workers 4 --output_dir "$OUTPUT_DIR"
     --report_to tensorboard --logging_dir "tensorboard_log/$EXPERIMENT_NAME")
+if [[ $MODEL_FAMILY == qwen3_5 ]]; then
+    cmd+=(--load_args false --preserve_thinking true --add_non_thinking_prefix false
+          --disable_ignore_empty_think true --freeze_llm false --freeze_vit true --freeze_aligner true)
+fi
 if [[ $SAVE_STRATEGY == steps ]]; then cmd+=(--save_steps "$SAVE_STEPS"); fi
 printf 'NPROC_PER_NODE=%q CELOSS_PARALLEL_SIZE=%q ' "$NPROC_PER_NODE" "$CELOSS_PARALLEL_SIZE"
 printf '%q ' "${cmd[@]}"; printf '\n'
