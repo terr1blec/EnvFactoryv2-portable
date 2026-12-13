@@ -12,7 +12,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.gen import Gen
+from src.gen import Gen, apply_logging_level
 from src.gen.eco_gen import EcoGen, EcoGenConfig
 from src.gen.eco_gen.registry import load_ecosystems
 from src.gen.env_gen.grade import latest_grades
@@ -31,7 +31,8 @@ def parser(*, binding=False):
         "Bind unbound environments to existing ecosystems, creating settings when none fit."
         if binding else __doc__
     ))
-    result.add_argument("--config", default=str(ROOT / "configs/gen/eco_gen.yaml"))
+    result.add_argument("--config", default=str(ROOT / "configs/gen/run.yaml"),
+                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path")
     result.add_argument("--environment-config", dest="environment_config_path")
     result.add_argument("--env-config", dest="env_gen_config_path")
@@ -54,8 +55,8 @@ def parser(*, binding=False):
         result.add_argument("--environment-guidance")
         result.add_argument("--max-env-retries", type=int, help="Additional attempts per missing environment; defaults to config.")
         result.add_argument("--concurrency", type=int, help="Maximum parallel member builds or maintenance workers; defaults to config.")
-        result.add_argument("--count", type=_positive_count, default=1,
-                            help="Design this many ecosystems; a failed one does not stop the rest.")
+        result.add_argument("--count", type=_positive_count, default=None,
+                            help="Design this many ecosystems; defaults to eco_gen.count in run.yaml.")
     return result
 
 
@@ -79,12 +80,14 @@ async def main(args):
         raise SystemExit("--repair-cases requires --repair and a named --ecosystem")
     if (args.dry_run or args.allow_contract_update) and not args.repair:
         raise SystemExit("--dry-run and --allow-contract-update require --repair")
-    if (args.ecosystem or args.grade or args.repair) and args.count != 1:
+    count = args.count if args.count is not None else Gen.load_section_runner_options(args.config, "eco_gen")["count"]
+    if (args.ecosystem or args.grade or args.repair) and count != 1:
         raise SystemExit("--ecosystem/--grade/--repair cannot be combined with --count")
     config = load_settings(args)
+    apply_logging_level(config.logging_level)
     if (args.grade or args.repair) and not args.ecosystem:
         return await run_maintenance(args, config)
-    with recorded("ecogen", config, ecosystem=args.ecosystem, count=args.count,
+    with recorded("ecogen", config, ecosystem=args.ecosystem, count=count,
                   mode="grade" if args.grade else "repair" if args.repair else "gen") as record:
         if args.repair:
             cases = json.loads(args.repair_cases.read_bytes()) if args.repair_cases else []
@@ -106,20 +109,20 @@ async def main(args):
         built, failed = [], []
         record.update(ecosystems=built, failures=failed)
         generator = EcoGen(config)
-        for index in range(1, args.count + 1):
+        for index in range(1, count + 1):
             try:
                 spec = await generator.gen(name=args.ecosystem)
             except Exception as exc:
-                if args.count == 1:
+                if count == 1:
                     raise
                 failed.append(f"{type(exc).__name__}: {exc}"[:500])
-                print(f"Ecosystem {index}/{args.count} failed: {failed[-1]}")
+                print(f"Ecosystem {index}/{count} failed: {failed[-1]}")
                 continue
             built.append({"ecosystem": spec["name"], "environments": list(spec["environments"])})
             print(f"Ecosystem built: {spec['name']} ({len(spec['environments'])} environments)")
         if failed:
             record["outcome"] = "partial" if built else "failed"
-            raise RuntimeError(f"{len(failed)} of {args.count} ecosystems failed; {len(built)} completed")
+            raise RuntimeError(f"{len(failed)} of {count} ecosystems failed; {len(built)} completed")
 
 
 async def run_maintenance(args, config):

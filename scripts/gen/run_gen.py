@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 
 from src.data.task_bundle import save_status
 from src.utils.run_metadata import atomic_write, merge_run_metadata, read_run_metadata
-from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen
+from src.gen import BATCH_SOFT_DEADLINE, LOG_BATCH, Gen, GenConfig, RunnerConfig, apply_logging_level
 from src.gen.env_gen import EnvGen, EnvGenConfig, recover_pending_publication
 from src.gen.env_gen.evidence import tool_refusal_report
 from src.gen.grade_gen import GradeGenConfig
@@ -38,6 +38,7 @@ from src.utils.query_sample import load_query_sample
 logger = logging.getLogger(__name__)
 
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
+CONFIG_PATH = CONFIG_FOLDER / "run.yaml"
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 _INTERRUPTS = (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
 # Longest wait for an unreachable provider before no more batches are started
@@ -93,15 +94,45 @@ def recommended_batch_timeout(difficulty_tier: str, *, contrastive_family: bool 
     return 4800.0 if difficulty_tier == "hard" else 2400.0
 
 
-def _resolve_batch_timeouts(args) -> tuple[float | None, float | None]:
-    raw = getattr(args, "batch_timeout", None)
+def _config_path(args=None) -> Path:
+    custom = getattr(args, "config", None)
+    return Path(custom) if custom is not None else CONFIG_FOLDER / "run.yaml"
+
+
+def _env_config_path(args=None) -> Path:
+    custom = getattr(args, "env_config", None)
+    return Path(custom) if custom is not None else _config_path(args)
+
+
+def _eco_config_path(args=None) -> Path:
+    custom = getattr(args, "eco_config", None)
+    return Path(custom) if custom is not None else _config_path(args)
+
+
+def _runner_settings(args=None) -> RunnerConfig:
+    overrides = {
+        name: getattr(args, name)
+        for name in (
+            "num_batches", "concurrency", "save_folder", "ecosystem_probability",
+            "batch_timeout", "batch_soft_timeout", "health_url",
+        )
+        if getattr(args, name, None) is not None
+    }
+    return Gen.load_runner_config(_config_path(args), **overrides)
+
+
+def _resolve_batch_timeouts(args, runner_config: RunnerConfig | None = None,
+                            *, difficulty_tier: str | None = None) -> tuple[float | None, float | None]:
+    runner_config = runner_config or _runner_settings(args)
+    tier = difficulty_tier or getattr(args, "difficulty_tier", None) or "standard"
+    raw = runner_config.batch_timeout
     if raw == "auto":
-        timeout = recommended_batch_timeout(getattr(args, "difficulty_tier", "standard"),
+        timeout = recommended_batch_timeout(tier,
             contrastive_family=bool(getattr(args, "p1_contrastive_family", False)),
             family_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3))
     else:
         timeout = float(raw) if raw else None
-    raw_soft = getattr(args, "batch_soft_timeout", None)
+    raw_soft = runner_config.batch_soft_timeout
     soft = float(raw_soft) if raw_soft else None
     if raw_soft is None and timeout is not None and timeout >= 300:
         soft = timeout - min(900.0, max(300.0, timeout * 0.2))
@@ -141,21 +172,27 @@ def _writing_weights(value):
 
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("--num-batches", type=_positive_count, default=1)
-    result.add_argument("--concurrency", type=_positive_count, default=3, help="Concurrent generation batches (default: 3).")
+    result.add_argument("--config", type=Path, default=None,
+                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+    result.add_argument("--num-batches", type=_positive_count, default=None,
+                        help="Number of batches; defaults to runner.num_batches in run.yaml.")
+    result.add_argument("--concurrency", type=_positive_count, default=None,
+                        help="Concurrent generation batches; defaults to runner.concurrency in run.yaml.")
     selection = result.add_mutually_exclusive_group()
     selection.add_argument("--ecosystem", dest="ecosystem_name", help="Select an existing ecosystem.")
-    selection.add_argument("--ecosystem-probability", type=_probability, default=0.15,
-                           help="Chance per batch to create a new ecosystem (default: 0.15).")
-    result.add_argument("--env-config", type=Path, default=CONFIG_FOLDER / "env_gen.yaml")
-    result.add_argument("--eco-config", type=Path, default=CONFIG_FOLDER / "eco_gen.yaml")
+    selection.add_argument("--ecosystem-probability", type=_probability, default=None,
+                           help="Chance per batch to create a new ecosystem; defaults to runner.ecosystem_probability.")
+    result.add_argument("--env-config", type=Path, default=None,
+                        help="Optional EnvGen YAML override; defaults to --config.")
+    result.add_argument("--eco-config", type=Path, default=None,
+                        help="Optional EcoGen YAML override; defaults to --config.")
     result.add_argument("--enable-envs-extension", action=argparse.BooleanOptionalAction, default=None,
-                        help="Let Design optionally extend a reused ecosystem; defaults to EcoGen config (true).")
+                        help="Let Design optionally extend a reused ecosystem; defaults to eco_gen config.")
     result.add_argument("--environment-config", dest="environment_config_path", type=Path)
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
-    result.add_argument("--difficulty-tier", choices=("standard", "hard"), default="standard")
+    result.add_argument("--difficulty-tier", choices=("standard", "hard"), default=None)
     result.add_argument("--max-task-evolve", type=_nonnegative_int, default=None,
-                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else query_gen.yaml default).")
+                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else run.yaml default).")
     result.add_argument("--seed", type=int)
     result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
@@ -167,10 +204,12 @@ def parser():
     result.add_argument("--writing-weights", type=_writing_weights,
                         help="JSON object of length/form/organization/protection weight maps; integer weights 0..100, each axis sums to 1..100.")
     result.add_argument("--max-phases", type=int, choices=range(1, 5))
-    result.add_argument("--save-folder", type=Path, default=Path("tasks"))
+    result.add_argument("--save-folder", type=Path, default=None,
+                        help="Output root folder; defaults to runner.save_folder in run.yaml.")
     result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
-                        help="Override the evolution setting in EnvGen YAML.")
-    result.add_argument("--batch-timeout", type=_seconds_or_auto, help="Seconds per batch, including ecosystem creation; auto selects a difficulty/family profile; 0 disables.")
+                        help="Override the evolution setting in env_gen config.")
+    result.add_argument("--batch-timeout", type=_seconds_or_auto,
+                        help="Seconds per batch, including ecosystem creation; auto selects a difficulty/family profile; 0 disables.")
     result.add_argument("--batch-soft-timeout", type=_seconds, help="Seconds before stopping new phases; 0 disables.")
     result.add_argument("--health-url", help="Wait for this provider health endpoint before starting batches.")
     result.add_argument("--resume", nargs="+", type=Path, default=[], help="Resume saved tasks or branch from saved phases.")
@@ -187,8 +226,8 @@ def parser():
                         help="Max concurrent sibling variants inside gen_contrastive_family().")
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
                         help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
-    result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default="always",
-                        help="AuditAgent policy: always (default), risk_based (skip low-risk full-contrast 1-shot graders), or off.")
+    result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default=None,
+                        help="AuditAgent policy: always, risk_based, or off; defaults to grade_gen.audit_mode in run.yaml.")
     return result
 
 
@@ -210,26 +249,36 @@ async def _provider_ready(url: str | None) -> bool:
             await asyncio.sleep(30)
 
 
-def _run_prefix() -> str:
+def _run_prefix(config_path: Path | None = None) -> str:
     """<date>_<QueryGen design model>_<run id>, without repeating the run's date."""
     date = f"{datetime.fromisoformat(run_record()['started_at']).astimezone():%Y%m%d}"
-    config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml")
+    config = Gen.load_config(QueryGenConfig, config_path or (CONFIG_FOLDER / "run.yaml"))
     model = config_models(config)[config.model_alias("design")].rsplit("/", 1)[-1]
     model = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip(".-") or "model"
     return f"{date}_{model}_{run_id().removeprefix(f'{date}_')}"
 
 
-def _new_batch_folder(index: int, save_folder: Path) -> Path:
-    root = Path(save_folder).resolve()
+def _resolve_prefix(config_path: Path | None = None) -> str:
+    if config_path is None:
+        return _run_prefix()
+    try:
+        return _run_prefix(config_path)
+    except TypeError:  # Support zero-arg test monkeypatches of _run_prefix
+        return _run_prefix()
+
+
+def _new_batch_folder(index: int, save_folder: Path | None, config_path: Path | None = None) -> Path:
+    root = Path(save_folder if save_folder is not None else "tasks").resolve()
     root.mkdir(parents=True, exist_ok=True)
-    name = f"{_run_prefix()}_{index:04d}"
+    prefix = _resolve_prefix(config_path)
+    name = f"{prefix}_{index:04d}"
     while True:
         folder = root / name
         try:
             folder.mkdir()
             break
         except FileExistsError: # A reused GEN_RUN_ID or a concurrent process cannot overwrite tasks
-            name = f"{_run_prefix()}_{index:04d}_{uuid4().hex[:8]}"
+            name = f"{prefix}_{index:04d}_{uuid4().hex[:8]}"
     merge_run_metadata(folder, batch_id=folder.name, batch_index=index)
     save_status(folder, stage="setup", outcome="running", reason_code="batch_starting")
     return folder
@@ -238,11 +287,12 @@ def _new_batch_folder(index: int, save_folder: Path) -> Path:
 def _scen_overrides(evo_config: EnvGenConfig, args) -> dict:
     return {"environment_config_path": evo_config.environment_config_path,
             "sketch_folder": evo_config.sketch_folder,
-            "difficulty_tier": getattr(args, "difficulty_tier", "standard"),
             "ecosystem_config_path": evo_config.ecosystem_config_path,
             **{field: value for field, value in (
-                ("seed", args.seed), ("max_phases", args.max_phases),
-                ("ecosystem_name", args.ecosystem_name),
+                ("difficulty_tier", getattr(args, "difficulty_tier", None)),
+                ("seed", getattr(args, "seed", None)),
+                ("max_phases", getattr(args, "max_phases", None)),
+                ("ecosystem_name", getattr(args, "ecosystem_name", None)),
                 ("goal_diversity_enabled", getattr(args, "goal_diversity_enabled", None)),
                 ("goal_weights", getattr(args, "goal_weights", None)),
                 ("writing_diversity_enabled", getattr(args, "writing_diversity_enabled", None)),
@@ -283,8 +333,10 @@ def _shutdown(gen) -> None:
 async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem=None,
                     extend_ecosystem=None) -> tuple[Path | None, Exception | None]:
     """One batch reads the current shared environments and freezes its own copies."""
+    config_path = _config_path(args)
+    runner_config = _runner_settings(args)
     try:
-        folder = _new_batch_folder(index, args.save_folder)
+        folder = _new_batch_folder(index, runner_config.save_folder, config_path)
     except Exception as exc:
         logger.exception("Batch %d folder could not be created", index)
         return None, exc
@@ -292,7 +344,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
     generation_error, gen = None, None
     with recorded("scengen", record_path=folder / "run.json") as record:
         try:
-            scen_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
+            scen_config = Gen.load_config(ScenGenConfig, config_path,
                 **_scen_overrides(evo_config, args), log_folder=folder / "logs" / "ScenGen")
             if scen_config.seed is not None:
                 scen_config = replace(scen_config, seed=scen_config.seed + index)
@@ -300,7 +352,7 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 scen_config = replace(scen_config, goal_schedule=schedules[index])
             if schedules := getattr(args, "_writing_schedules", None):
                 scen_config = replace(scen_config, writing_seed=schedules[index]["seed"], writing_schedule=schedules[index])
-            query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
+            query_config = Gen.load_config(QueryGenConfig, config_path,
                 environment_config_path=evo_config.environment_config_path,
                 difficulty_tier=scen_config.difficulty_tier,
                 **_query_evolve_override(args, scen_config.difficulty_tier),
@@ -312,13 +364,16 @@ async def _generate(index: int, evo_config: EnvGenConfig, args, create_ecosystem
                 contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
                 contrastive_family_concurrency=int(getattr(args, "p1_contrastive_family_concurrency", 2) or 2),
                 contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
-            grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
-                log_folder=folder / "logs" / "GradeGen",
-                audit_mode=str(getattr(args, "p1_audit_mode", "always") or "always"))
+            grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
+            if getattr(args, "p1_audit_mode", None) is not None:
+                grade_overrides["audit_mode"] = str(args.p1_audit_mode)
+            grade_config = Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
             _describe_configs(record, scen_config, query_config, grade_config, evo_config)
             record["seed"] = scen_config.seed
             timed_out = False
-            batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(args)
+            batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(
+                args, runner_config, difficulty_tier=scen_config.difficulty_tier,
+            )
             record["timeouts"] = {"batch_timeout": batch_timeout, "batch_soft_timeout": batch_soft_timeout}
             try:
                 async with _batch_deadlines(batch_timeout, batch_soft_timeout) as limit:
@@ -454,8 +509,8 @@ async def _evolve(index: int, folder: Path, evo_config: EnvGenConfig, args) -> E
         validation = item.setdefault("validation", {})
         try:
             matcher = matcher or EcoGen(Gen.load_config(
-                EcoGenConfig, args.eco_config,
-                env_gen_config_path=args.env_config,
+                EcoGenConfig, _eco_config_path(args),
+                env_gen_config_path=_env_config_path(args),
                 environment_config_path=evo_config.environment_config_path,
                 sketch_folder=evo_config.sketch_folder,
                 ecosystem_config_path=evo_config.ecosystem_config_path,
@@ -488,17 +543,19 @@ def _check_registry_paths(registry_path) -> None:
 
 async def run_scengen(args) -> None:
     """Generate batches in a rolling pool; finished lifecycles evolve outside it."""
-    batches, pool = args.num_batches, args.concurrency
-    probability = 0 if args.ecosystem_name else args.ecosystem_probability
+    config_path = _config_path(args)
+    env_config_path = _env_config_path(args)
+    eco_config_path = _eco_config_path(args)
+    runner_config = _runner_settings(args)
+    batches, pool = runner_config.num_batches, runner_config.concurrency
+    probability = 0 if args.ecosystem_name else runner_config.ecosystem_probability
     overrides = {field: getattr(args, field) for field in (
         "environment_config_path", "ecosystem_config_path", "evolve",
     ) if getattr(args, field) is not None}
-    evo_config = Gen.load_config(EnvGenConfig, args.env_config, **overrides)
-    if probability and Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
-                                      **_scen_overrides(evo_config, args)).ecosystem_name:
+    evo_config = Gen.load_config(EnvGenConfig, env_config_path, **overrides)
+    goal_config = Gen.load_config(ScenGenConfig, config_path, **_scen_overrides(evo_config, args))
+    if probability and goal_config.ecosystem_name:
         raise ValueError("--ecosystem-probability cannot be combined with a fixed ecosystem_name.")
-    goal_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
-                                  **_scen_overrides(evo_config, args))
     goal_seed = goal_config.seed if goal_config.seed is not None else random.SystemRandom().randrange(2**63)
     goals = allocate_goals(batches, goal_config.goal_weights, goal_seed, enabled=goal_config.goal_diversity_enabled)
     args._goal_schedules = [{"enabled": goal_config.goal_diversity_enabled, "goal_kind": kind,
@@ -521,8 +578,8 @@ async def run_scengen(args) -> None:
         overrides = ({"enable_envs_extension": args.enable_envs_extension}
                      if args.enable_envs_extension is not None else {})
         config = Gen.load_config(
-            EcoGenConfig, args.eco_config,
-            env_gen_config_path=args.env_config,
+            EcoGenConfig, eco_config_path,
+            env_gen_config_path=env_config_path,
             environment_config_path=scen_config.environment_config_path,
             ecosystem_config_path=scen_config.ecosystem_config_path,
             sketch_folder=scen_config.sketch_folder,
@@ -598,7 +655,7 @@ async def run_scengen(args) -> None:
         nonlocal no_yield
         LOG_BATCH.set(f"b{index:04d}")
         async with slots:
-            if not halted.is_set() and not await _provider_ready(args.health_url):
+            if not halted.is_set() and not await _provider_ready(runner_config.health_url):
                 provider_down.set()
                 halted.set()
             if halted.is_set():
@@ -708,6 +765,9 @@ def _record_resume_timeout(folder: Path, record: dict, batch_timeout: float, *, 
 
 async def run_querygen(args) -> None:
     """Resume against saved environment bindings; each branch owns a direct task folder."""
+    config_path = _config_path(args)
+    runner_config = _runner_settings(args)
+    base_scen = Gen.load_config(ScenGenConfig, config_path)
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_QUERYGEN_RUNS)
     failures = []
 
@@ -720,14 +780,14 @@ async def run_querygen(args) -> None:
             family_enabled = bool(getattr(args, "p1_contrastive_family", False))
             resume_in_place = (not family_enabled and (whole_folder / "lifecycle.json").is_file()
                                and (path.is_dir() or path.name == "lifecycle.json"))
-            folder = whole_folder if resume_in_place else _new_batch_folder(index, args.save_folder)
+            folder = whole_folder if resume_in_place else _new_batch_folder(index, runner_config.save_folder, config_path)
             gen = seed_gen = None
             with recorded("querygen", record_path=folder / "run.json", checkpoint=str(path),
                           batch_id=folder.name) as record:
                 try:
                     checkpoint = load_query_sample(path)
-                    difficulty_tier = getattr(args, "difficulty_tier", "standard")
-                    query_config = Gen.load_config(QueryGenConfig, CONFIG_FOLDER / "query_gen.yaml",
+                    difficulty_tier = getattr(args, "difficulty_tier", None) or base_scen.difficulty_tier
+                    query_config = Gen.load_config(QueryGenConfig, config_path,
                         environment_config_path=checkpoint["environment_config_path"],
                         difficulty_tier=difficulty_tier, **_query_evolve_override(args, difficulty_tier),
                         save_folder=folder.parent, log_folder=folder / "logs" / "QueryGen",
@@ -737,16 +797,17 @@ async def run_querygen(args) -> None:
                         blind_collision_samples=int(getattr(args, "p1_blind_collision_samples", 0) or 0),
                         contrastive_family_max_variants=int(getattr(args, "p1_contrastive_family_variants", 3) or 3),
                         contrastive_family_enabled=bool(getattr(args, "p1_contrastive_family", False)))
-                    grade_config = Gen.load_config(GradeGenConfig, CONFIG_FOLDER / "grade_gen.yaml",
-                        log_folder=folder / "logs" / "GradeGen",
-                        audit_mode=str(getattr(args, "p1_audit_mode", "always") or "always"))
+                    grade_overrides = {"log_folder": folder / "logs" / "GradeGen"}
+                    if getattr(args, "p1_audit_mode", None) is not None:
+                        grade_overrides["audit_mode"] = str(args.p1_audit_mode)
+                    grade_config = Gen.load_config(GradeGenConfig, config_path, **grade_overrides)
                     needs_seed = not family_enabled and any(
                         set(phase["envs"]) - set(scenario["state"])
                         for scenario in checkpoint.get("scenarios", [])
                         for phase in scenario.get("phases", [])[1:]
                     )
                     if needs_seed:
-                        seed_config = Gen.load_config(ScenGenConfig, CONFIG_FOLDER / "scen_gen.yaml",
+                        seed_config = Gen.load_config(ScenGenConfig, config_path,
                             ecosystem_name=None, environment_config_path=checkpoint["environment_config_path"],
                             difficulty_tier=difficulty_tier, log_folder=folder / "logs" / "ScenGen")
                         seed_gen = ScenGen(seed_config, query_gen_config=query_config,
@@ -757,7 +818,9 @@ async def run_querygen(args) -> None:
                     else:
                         gen = QueryGen(query_config, grade_config, batch_folder=folder)
                         _describe_configs(record, query_config, grade_config)
-                    batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(args)
+                    batch_timeout, batch_soft_timeout = _resolve_batch_timeouts(
+                        args, runner_config, difficulty_tier=difficulty_tier,
+                    )
                     record["timeouts"] = {"batch_timeout": batch_timeout, "batch_soft_timeout": batch_soft_timeout}
                     try:
                         async with _batch_deadlines(batch_timeout, batch_soft_timeout) as limit:
@@ -798,6 +861,8 @@ async def run_querygen(args) -> None:
 
 
 async def main(args):
+    shared = Gen.load_config(GenConfig, _config_path(args))
+    apply_logging_level(shared.logging_level)
     # Concurrent run records restore this handler, so SIGTERM always exits through their finally.
     signal.signal(signal.SIGTERM, terminate)
     generation_startup("querygen" if args.resume else "scengen")

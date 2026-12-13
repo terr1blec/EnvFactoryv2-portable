@@ -11,8 +11,8 @@ multi-turn training tasks with executable graders.
 4. **QueryGen** creates, solves, judges, and advances each lifecycle phase.
 5. **GradeGen** implements and qualifies executable rewards against public trials.
 
-Pipeline settings live in [`configs/gen/`](configs/gen/). Generated environments
-are registered through `configs/environment_config.json`.
+Pipeline settings live in [`configs/gen/run.yaml`](configs/gen/run.yaml). Verified environments
+are registered through `configs/environment_config.json` and `configs/ecosystem_config.json`.
 
 ## Setup
 
@@ -28,7 +28,7 @@ pip install -r requirements.txt
 ```
 
 Configure model credentials in `.env`, then select models and output paths in
-`configs/gen/*.yaml`.
+`configs/gen/run.yaml`.
 
 ## Generate
 

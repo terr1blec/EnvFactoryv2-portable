@@ -19,7 +19,7 @@ load_dotenv()
 
 ANYSEARCH_API_BASE = "https://api.anysearch.com"
 ANYSEARCH_API_KEY = os.environ.get("ANYSEARCH_API_KEY")
-SKETCHES_DIR = Path("envs/sketches")
+SKETCHES_DIR = Path("envs_verified/sketches")
 SEARCH_SNIPPET_CHARS = 1200
 SEARCH_PREVIEW_CHARS = 12000
 EXTRACT_CHARS = 50000

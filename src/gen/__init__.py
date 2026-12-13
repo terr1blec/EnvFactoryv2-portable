@@ -2,6 +2,7 @@ import asyncio
 import contextvars
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -72,6 +73,31 @@ litellm.drop_params = True
 
 ConfigT = TypeVar("ConfigT", bound="GenConfig")
 EFFORTS = ("none", "low", "medium", "high", "xhigh", "max")
+_LOGGING_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+_RUN_SECTIONS = frozenset({
+    "shared", "library", "runner",
+    "scen_gen", "eco_gen", "env_gen", "query_gen", "grade_gen",
+})
+_LIBRARY_FIELDS = frozenset({
+    "environment_config_path", "ecosystem_config_path",
+    "tool_folder", "sketch_folder", "research_folder",
+    "judge_folder", "temp_folder", "rejected_folder", "interface_folder",
+})
+_INTERNAL_ONLY_FIELDS = frozenset({
+    "expected_name", "expected_initial_time",
+})
+_SECTION_RUNNER_FIELDS = {
+    "env_gen": frozenset({"num_envs", "concurrency"}),
+    "eco_gen": frozenset({"count"}),
+}
+_SECTION_BY_CONFIG = {
+    "GenConfig": None,
+    "ScenGenConfig": "scen_gen",
+    "EcoGenConfig": "eco_gen",
+    "EnvGenConfig": "env_gen",
+    "QueryGenConfig": "query_gen",
+    "GradeGenConfig": "grade_gen",
+}
 
 
 _BLOCKED_PLACEHOLDER = "specific unsupported requirement"  # The prompt's example reason, never a real one
@@ -456,6 +482,7 @@ class GenConfig:
 
     # Log configuration
     log_folder: str = "log"
+    logging_level: str = "INFO"
     environment_config_path: str = "configs/environment_config.json"
 
     # Tool configuration
@@ -468,6 +495,9 @@ class GenConfig:
             raise ValueError(f"reasoning_effort must be one of {EFFORTS}")
         if self.effort_cap is not None and self.effort_cap not in EFFORTS:
             raise ValueError(f"effort_cap must be one of {EFFORTS}")
+        if not isinstance(self.logging_level, str) or self.logging_level.upper() not in _LOGGING_LEVELS:
+            raise ValueError(f"logging_level must be one of {_LOGGING_LEVELS}")
+        self.logging_level = self.logging_level.upper()
         for name in ("output_max_retries", "connection_max_retries"):
             value = getattr(self, name)
             if type(value) is not int or value < 0:
@@ -498,6 +528,56 @@ class GenConfig:
     def model_alias(self, agent: str) -> str:
         """Resolve an agent's provider alias from its override or the shared default."""
         return self.agent_settings.get(agent, {}).get("model", self.model)
+
+
+@dataclass
+class RunnerConfig:
+    """Batch runner settings configured under the `runner` section of run.yaml."""
+
+    num_batches: int = 1
+    concurrency: int = 3
+    save_folder: Path | str = "tasks"
+    ecosystem_probability: float = 0.15
+    batch_timeout: Optional[float | str] = None
+    batch_soft_timeout: Optional[float] = None
+    health_url: Optional[str] = None
+
+    def __post_init__(self):
+        for name in ("num_batches", "concurrency"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer.")
+        if (isinstance(self.ecosystem_probability, bool)
+                or not isinstance(self.ecosystem_probability, (int, float))
+                or not math.isfinite(self.ecosystem_probability)
+                or not 0.0 <= float(self.ecosystem_probability) <= 1.0):
+            raise ValueError("ecosystem_probability must be between 0 and 1.")
+        self.ecosystem_probability = float(self.ecosystem_probability)
+        if self.batch_timeout is not None:
+            if isinstance(self.batch_timeout, str) and self.batch_timeout.lower() == "auto":
+                self.batch_timeout = "auto"
+            elif (isinstance(self.batch_timeout, bool)
+                  or not isinstance(self.batch_timeout, (int, float))
+                  or not math.isfinite(self.batch_timeout)
+                  or self.batch_timeout < 0):
+                raise ValueError("batch_timeout must be 'auto', finite and nonnegative, or null.")
+            else:
+                self.batch_timeout = float(self.batch_timeout)
+        if self.batch_soft_timeout is not None:
+            if (isinstance(self.batch_soft_timeout, bool)
+                    or not isinstance(self.batch_soft_timeout, (int, float))
+                    or not math.isfinite(self.batch_soft_timeout)
+                    or self.batch_soft_timeout < 0):
+                raise ValueError("batch_soft_timeout must be finite and nonnegative or null.")
+            self.batch_soft_timeout = float(self.batch_soft_timeout)
+        if self.health_url is not None and (not isinstance(self.health_url, str) or not self.health_url.strip()):
+            raise ValueError("health_url must be a non-empty string or null.")
+        self.save_folder = Path(self.save_folder)
+
+
+def apply_logging_level(level: str) -> None:
+    """Apply the configured logging level to the root logger."""
+    logging.getLogger().setLevel(getattr(logging, level.upper(), logging.INFO))
 
 
 class GenContextManager:
@@ -726,31 +806,96 @@ class Gen(ABC):
         raise NotImplementedError
 
     @staticmethod
-    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
-        """Child defaults < sibling gen.yaml < child YAML < serving env < keywords.
+    def _load_yaml_mapping(path: Path, description: str) -> dict:
+        values = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if values is None:
+            return {}
+        if not isinstance(values, dict):
+            raise ValueError(f"{path} must define a YAML mapping of {description}")
+        return values
 
+    @staticmethod
+    def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
+        """Load either a unified run.yaml or a standalone stage YAML.
+
+        Unified run.yaml order: dataclass defaults < shared < library < component section < serving env < keywords.
+        Standalone stage YAML order: dataclass defaults < sibling gen.yaml < stage YAML < serving env < keywords.
         Agent overrides merge per field, so changing effort keeps that agent's model and token limit.
-        A custom config without a sibling gen.yaml remains self-contained.
         """
         path = Path(path)
         config_fields = fields(config_cls)
+        config_field_names = {f.name for f in config_fields}
         payload = {"agent_settings": {}}
-        common = path.with_name("gen.yaml")
-        sources = [(common, GenConfig)] if common != path and common.is_file() else []
-        sources.append((path, config_cls))
+        raw = Gen._load_yaml_mapping(path, f"{config_cls.__name__} fields")
         layers = []
-        for source, schema in sources:
-            values = yaml.safe_load(source.read_text(encoding="utf-8"))
-            if values is None:
-                values = {}
-            if not isinstance(values, dict):
-                raise ValueError(f"{source} must define a YAML mapping of {schema.__name__} fields")
-            if source != path and "agent_settings" in values:
-                raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
-            unknown = sorted(set(values) - {f.name for f in fields(schema)})
-            if unknown:
-                raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
-            layers.append(values)
+
+        if set(raw) & _RUN_SECTIONS:
+            unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
+            if unknown_sections:
+                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+            sections = {}
+            for name, content in raw.items():
+                if content is None:
+                    content = {}
+                if not isinstance(content, dict):
+                    raise ValueError(f"{path} section {name!r} must be a YAML mapping")
+                sections[name] = content
+
+            shared = dict(sections.get("shared", {}))
+            if "agent_settings" in shared:
+                raise ValueError(f"{path}: agent_settings belongs in the component section, not shared")
+            forbidden_shared = sorted(set(shared) & _INTERNAL_ONLY_FIELDS)
+            if forbidden_shared:
+                raise ValueError(f"{path} sets internal-only fields in shared: {forbidden_shared}")
+            unknown_shared = sorted(set(shared) - {f.name for f in fields(GenConfig)})
+            if unknown_shared:
+                raise ValueError(f"{path} sets unknown GenConfig fields in shared: {unknown_shared}")
+            if shared:
+                layers.append(shared)
+
+            library = dict(sections.get("library", {}))
+            unknown_lib = sorted(set(library) - _LIBRARY_FIELDS)
+            if unknown_lib:
+                raise ValueError(f"{path} sets unknown library fields: {unknown_lib}")
+            lib_layer = {k: v for k, v in library.items() if k in config_field_names}
+            if lib_layer:
+                layers.append(lib_layer)
+
+            section_name = _SECTION_BY_CONFIG.get(config_cls.__name__)
+            if section_name is not None:
+                component = dict(sections.get(section_name, {}))
+                forbidden = sorted(set(component) & _INTERNAL_ONLY_FIELDS)
+                if forbidden:
+                    raise ValueError(f"{path} section {section_name!r} sets internal-only fields: {forbidden}")
+                for key in _SECTION_RUNNER_FIELDS.get(section_name, ()):
+                    component.pop(key, None)
+                unknown_comp = sorted(set(component) - config_field_names)
+                if unknown_comp:
+                    raise ValueError(f"{path} section {section_name!r} sets unknown {config_cls.__name__} fields: {unknown_comp}")
+                if (config_cls.__name__ == "EcoGenConfig"
+                        and "env_gen_config_path" not in component
+                        and "env_gen_config_path" not in overrides):
+                    layers.append({"env_gen_config_path": str(path)})
+                if component:
+                    layers.append(component)
+            elif config_cls.__name__ == "EcoGenConfig" and "env_gen_config_path" not in overrides:
+                layers.append({"env_gen_config_path": str(path)})
+        else:
+            common = path.with_name("gen.yaml")
+            sources = [(common, GenConfig)] if common != path and common.is_file() else []
+            sources.append((path, config_cls))
+            for source, schema in sources:
+                values = raw if source == path else Gen._load_yaml_mapping(source, f"{schema.__name__} fields")
+                if source != path and "agent_settings" in values:
+                    raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
+                forbidden = sorted(set(values) & _INTERNAL_ONLY_FIELDS)
+                if forbidden:
+                    raise ValueError(f"{source} sets internal-only fields: {forbidden}")
+                unknown = sorted(set(values) - {f.name for f in fields(schema)})
+                if unknown:
+                    raise ValueError(f"{source} sets unknown {schema.__name__} fields: {unknown}")
+                layers.append(values)
+
         layers.extend((runtime_overrides(), overrides))
         for values in layers:
             values = dict(values)
@@ -763,10 +908,50 @@ class Gen(ABC):
                         raise ValueError(f"agent_settings.{name} must be a mapping.")
                     payload["agent_settings"][name] = {**payload["agent_settings"].get(name, {}), **setting}
             payload.update(values)
-        unknown = sorted(set(payload) - {f.name for f in config_fields})
+        unknown = sorted(set(payload) - config_field_names)
         if unknown:
             raise ValueError(f"{path} sets unknown {config_cls.__name__} fields: {unknown}")
         return config_cls(**payload)
+
+    @staticmethod
+    def load_runner_config(path: str | Path, **overrides) -> RunnerConfig:
+        """Load the `runner` section from a unified run.yaml (or defaults for standalone YAML)."""
+        path = Path(path)
+        raw = Gen._load_yaml_mapping(path, "RunnerConfig fields") if path.is_file() else {}
+        if set(raw) & _RUN_SECTIONS:
+            unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
+            if unknown_sections:
+                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+            section = raw.get("runner")
+            if section is None:
+                section = {}
+            if not isinstance(section, dict):
+                raise ValueError(f"{path} section 'runner' must be a YAML mapping")
+            allowed = {f.name for f in fields(RunnerConfig)}
+            unknown = sorted(set(section) - allowed)
+            if unknown:
+                raise ValueError(f"{path} section 'runner' sets unknown RunnerConfig fields: {unknown}")
+            return RunnerConfig(**{**section, **overrides})
+        return RunnerConfig(**overrides)
+
+    @staticmethod
+    def load_section_runner_options(path: str | Path, section: str) -> dict:
+        """Load runner-only counts (`num_envs`, `concurrency`, `count`) for standalone stage scripts."""
+        path = Path(path)
+        defaults = {"env_gen": {"num_envs": 1, "concurrency": 2}, "eco_gen": {"count": 1}}[section]
+        raw = Gen._load_yaml_mapping(path, f"{section} options") if path.is_file() else {}
+        if not (set(raw) & _RUN_SECTIONS):
+            return dict(defaults)
+        content = raw.get(section)
+        if content is None:
+            content = {}
+        if not isinstance(content, dict):
+            raise ValueError(f"{path} section {section!r} must be a YAML mapping")
+        result = {key: content.get(key, default) for key, default in defaults.items()}
+        for key, value in result.items():
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{section}.{key} must be a positive integer.")
+        return result
 
     def _replace_config(self, **overrides) -> GenConfig:
         """Apply per-run config overrides; an unknown key raises TypeError. Agents are not rebuilt."""

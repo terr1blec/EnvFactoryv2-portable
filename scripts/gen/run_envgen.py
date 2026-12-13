@@ -12,27 +12,25 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from src.gen import Gen
+from src.gen import Gen, apply_logging_level
 from src.gen.env_gen import EnvGen, EnvGenConfig
 from src.utils.provenance import generation_startup, recorded, terminate
 
 logger = logging.getLogger(__name__)
 
 
-NUM_ENVS = 1
-CONCURRENCY = 2
-
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_FOLDER = ROOT / "configs" / "gen"
+CONFIG_PATH = CONFIG_FOLDER / "run.yaml"
 
 
 def build_config(mode: str | None, guidance: str | None, path=None, **overrides) -> EnvGenConfig:
-    """Build the EnvGenConfig for one example run, applying CLI overrides onto the yaml base."""
+    """Build the EnvGenConfig for one example run, applying CLI overrides onto run.yaml."""
     if mode is not None:
         overrides["mode"] = mode
     if guidance is not None:
         overrides["environment_guidance"] = guidance
-    return Gen.load_config(EnvGenConfig, path or CONFIG_FOLDER / "env_gen.yaml", **overrides)
+    return Gen.load_config(EnvGenConfig, path or CONFIG_PATH, **overrides)
 
 
 async def run_one(index: int, config: EnvGenConfig, semaphore: asyncio.Semaphore) -> bool:
@@ -162,13 +160,14 @@ async def run_requests(root: str, config: EnvGenConfig, concurrency: int) -> Non
 
 def parser():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", default=str(CONFIG_FOLDER / "env_gen.yaml"))
+    parser.add_argument("--config", default=str(CONFIG_PATH),
+                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
     parser.add_argument("--environment-config", dest="environment_config_path")
     parser.add_argument("--mode", choices=["real", "complex"], help="Environment mode; defaults to config.")
     parser.add_argument("--environment-guidance", help="Describe the desired environment; defaults to config.")
     parser.add_argument("--research-guidance", help="Source targets and questions for Research only; defaults to config.")
-    parser.add_argument("--num-envs", type=int, default=NUM_ENVS, help=f"How many envs to generate (default: {NUM_ENVS}).")
-    parser.add_argument("--concurrency", type=int, default=CONCURRENCY, help=f"Maximum parallel runs (default: {CONCURRENCY}).")
+    parser.add_argument("--num-envs", type=int, default=None, help="How many envs to generate; defaults to env_gen.num_envs in run.yaml.")
+    parser.add_argument("--concurrency", type=int, default=None, help="Maximum parallel runs; defaults to env_gen.concurrency in run.yaml.")
     operations = parser.add_mutually_exclusive_group()
     operations.add_argument("--requests", metavar="ROOT", help="Build envs that evolution requested in ROOT/*/run.json.")
     operations.add_argument("--evolve", nargs="+", metavar="FOLDER", help="Evolve shared envs from saved batch folders.")
@@ -202,14 +201,18 @@ if __name__ == "__main__":
                              if args.environment_config_path is not None else {}),
                           **({"research_guidance": args.research_guidance}
                              if args.research_guidance is not None else {}))
+    apply_logging_level(config.logging_level)
+    opts = Gen.load_section_runner_options(args.config, "env_gen")
+    num_envs = args.num_envs if args.num_envs is not None else opts["num_envs"]
+    concurrency = args.concurrency if args.concurrency is not None else opts["concurrency"]
 
     if args.grade or args.repair:
         raise SystemExit(asyncio.run(run_maintenance(config, args.environments, "grade" if args.grade else "repair",
-                                                    args.concurrency, dry_run=args.dry_run)))
+                                                    concurrency, dry_run=args.dry_run)))
     elif args.evolve:
         mode = "critique_only" if args.critique_only else "dry_run" if args.dry_run else "publish"
         raise SystemExit(asyncio.run(run_evolve(args.evolve, mode, config)))
     elif args.requests:
-        asyncio.run(run_requests(args.requests, config, args.concurrency))
+        asyncio.run(run_requests(args.requests, config, concurrency))
     else:
-        asyncio.run(main(config, args.num_envs, args.concurrency))
+        asyncio.run(main(config, num_envs, concurrency))

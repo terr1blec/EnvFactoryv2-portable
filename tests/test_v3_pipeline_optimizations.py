@@ -332,13 +332,13 @@ def test_backward_judge_prompt_order_and_conjunction_error():
     assert "<request_satisfied> is false" in msg
 
 
-def test_env_gen_yaml_covers_all_verified_sketches():
+def test_run_yaml_covers_all_verified_sketches():
     import json
     from pathlib import Path
     from src.gen.env_gen import EnvGenConfig
 
     repo = Path(__file__).resolve().parents[1]
-    cfg = Gen.load_config(EnvGenConfig, repo / "configs/gen/env_gen.yaml")
+    cfg = Gen.load_config(EnvGenConfig, repo / "configs/gen/run.yaml")
     assert Path(cfg.sketch_folder) == Path("envs_verified/sketches")
     assert Path(cfg.environment_config_path) == Path("configs/environment_config.json")
     assert Path(cfg.ecosystem_config_path) == Path("configs/ecosystem_config.json")
@@ -485,9 +485,9 @@ def test_max_contract_repairs_config_and_round2_previous_rejection(monkeypatch):
     with pytest.raises(ValueError, match="max_contract_repairs"):
         QueryGenConfig(max_repairs=1, max_contract_repairs=-1)
 
-    yaml_cfg = yaml.safe_load(Path("configs/gen/query_gen.yaml").read_text(encoding="utf-8"))
-    assert yaml_cfg["max_repairs"] == 1
-    assert yaml_cfg["max_contract_repairs"] == 2
+    loaded_cfg = Gen.load_config(QueryGenConfig, Path("configs/gen/run.yaml"))
+    assert loaded_cfg.max_repairs == 1
+    assert loaded_cfg.max_contract_repairs == 2
 
     # 2. _repair_grade_contract runs Round 2 with previous_rejection when max_repairs=1, max_contract_repairs=2
     gen = object.__new__(QueryGen)

@@ -48,7 +48,7 @@ make_runtime_env "$2"
     assert runtime["env_vars"]["AUTOMATIONBENCH_ROOT"] == str(project.parent / "AutomationBench")
     assert runtime["env_vars"]["TOOLAGENT_EVAL_PYTHON"] == str(project.parent / "AutomationBench/.venv/bin/python")
     assert {"/task", "/tasks", "/data_v*", "/artifacts", "/data", "/envs", "/benchmarks",
-            "/tasks_*", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_new"} <= set(runtime["excludes"])
+            "/tasks_*", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_verified", "/envs_*"} <= set(runtime["excludes"])
     assert runtime["env_vars"]["PYTHONPATH"] == f"{project}:{project}/slime:{project}/megatron"
     assert ("SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK" in runtime["env_vars"]) == (mode == "ppo")
     assert not (project / "cache").exists()

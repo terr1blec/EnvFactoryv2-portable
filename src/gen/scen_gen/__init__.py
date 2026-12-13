@@ -245,7 +245,7 @@ class ScenGenConfig(GenConfig):
     max_phases: int = 4
 
     # File management
-    sketch_folder: str = "envs/sketches"
+    sketch_folder: str = "envs_verified/sketches"
     ecosystem_config_path: str = "configs/ecosystem_config.json"
     ecosystem_name: Optional[str] = None # Reuse this name; EcoGen owns creation
 

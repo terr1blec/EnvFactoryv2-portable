@@ -60,7 +60,7 @@ def runner(tmp_path, monkeypatch):
         "--save-folder", str(tmp_path / "task"), "--no-evolve",
         "--ecosystem-probability", "0", "--no-enable-envs-extension",
     ])
-    library = tmp_path / "envs_new" / "tools"
+    library = tmp_path / "envs_verified" / "tools"
     library.mkdir(parents=True)
     source = library / "Example.py"
     source.write_text("revision = 0\n")
@@ -119,7 +119,7 @@ async def test_batches_are_flat_fresh_and_local_even_when_evolution_disabled(run
         assert read(folder / "run.json")["evolution"]["outcome"] == "disabled"
         assert read(folder / "run.json")["valid_tasks"] == 2
         assert (folder / "phase_0").is_dir() and (folder / "phase_1").is_dir()
-    assert {path.name for path in runner.root.iterdir()} == {"envs_new", "task", "registry.json"}
+    assert {path.name for path in runner.root.iterdir()} == {"envs_verified", "task", "registry.json"}
     assert not list((runner.root / "task").rglob("batches"))
 
 
@@ -1122,6 +1122,6 @@ async def test_goal_schedule_frozen_before_fanout_without_extra_dispatch(runner,
         assert completed.index(1) < completed.index(0)
     for gen in runner.created:
         assert read(gen.folder / "run.json")["configs"]["ScenGenConfig"]["goal_schedule"] == gen.config.goal_schedule
-        baseline = Gen.load_config(run_gen.QueryGenConfig, run_gen.CONFIG_FOLDER / "query_gen.yaml")
+        baseline = Gen.load_config(run_gen.QueryGenConfig, run_gen.CONFIG_PATH)
         assert (gen.query_config.max_plan_calls, gen.query_config.max_repairs, gen.query_config.max_designs) == (
             baseline.max_plan_calls, baseline.max_repairs, baseline.max_designs)

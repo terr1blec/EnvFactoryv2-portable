@@ -272,12 +272,12 @@ class EnvGenConfig(GenConfig):
     log_folder: str | None = None
     report_folder: str | None = None
     ecosystem_config_path: str = "configs/ecosystem_config.json"
-    temp_folder: str = "envs/temp"
-    research_folder: str = "envs/research"
-    sketch_folder: str = "envs/sketches"
-    tool_folder: str = "envs/tools"
-    judge_folder: str = "envs/judges"
-    rejected_folder: str = "envs/rejected"
+    temp_folder: str = "envs_verified/temp"
+    research_folder: str = "envs_verified/research"
+    sketch_folder: str = "envs_verified/sketches"
+    tool_folder: str = "envs_verified/tools"
+    judge_folder: str = "envs_verified/judges"
+    rejected_folder: str = "envs_verified/rejected"
 
     # Extra Info
     environment_guidance: Optional[str] = None

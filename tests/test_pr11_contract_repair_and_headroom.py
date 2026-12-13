@@ -80,7 +80,7 @@ def test_unpin_generated_prior_version_unless_delivery_backed(delivery_backed):
 
 
 def test_audit_headroom():
-    config = Gen.load_config(GradeGenConfig, run_gen.CONFIG_FOLDER / "grade_gen.yaml")
+    config = Gen.load_config(GradeGenConfig, run_gen.CONFIG_PATH)
     assert config.agent_settings["audit"]["max_tokens"] == 98304
 
 

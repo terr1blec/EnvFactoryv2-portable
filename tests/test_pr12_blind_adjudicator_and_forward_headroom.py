@@ -13,8 +13,9 @@ from src.gen.query_gen.run import QueryGen, QueryGenConfig
 
 
 def test_forward_judge_yaml_budget():
-    config = Path(__file__).resolve().parents[1] / "configs/gen/query_gen.yaml"
-    assert yaml.safe_load(config.read_text())["agent_settings"]["forward_judge"]["max_tokens"] == 65536
+    from src.gen import Gen
+    config = Path(__file__).resolve().parents[1] / "configs/gen/run.yaml"
+    assert Gen.load_config(QueryGenConfig, config).agent_settings["forward_judge"]["max_tokens"] == 65536
 
 
 @pytest.mark.parametrize("tier", ["standard", "hard"])

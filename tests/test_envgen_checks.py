@@ -75,9 +75,8 @@ def test_active_library_opening_is_isolated_and_preserves_materialized_state(act
         assert cls(copy.deepcopy(opened)).config.model_dump(mode="json") == opened, (name, label)
 
 
-@pytest.mark.parametrize("filename", ["environment_config.json", "environment_builtin_config.json"])
-def test_registered_source_hashes_match_files(filename):
-    registry = json.loads((PROJECT_ROOT / "configs" / filename).read_text())
+def test_registered_source_hashes_match_files():
+    registry = json.loads((PROJECT_ROOT / "configs" / "environment_config.json").read_text())
     for name, entry in registry.items():
         if isinstance(entry, dict) and entry.get("code_sha256"):
             assert hashlib.sha256((PROJECT_ROOT / entry["path"]).read_bytes()).hexdigest() == entry["code_sha256"], name

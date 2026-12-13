@@ -30,7 +30,7 @@ def binding(*fields, ignored=()):
 
 
 def test_review_headroom():
-    config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_FOLDER / "query_gen.yaml")
+    config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_PATH)
     assert config.agent_settings["review"]["max_tokens"] == 98304
 
 

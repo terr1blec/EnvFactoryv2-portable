@@ -34,7 +34,7 @@ def test_evolution_defaults_and_overrides():
     for tier, override, expected in [("hard", {"max_task_evolve": 0}, 0), ("standard", {}, 2)]:
         kwargs = run_gen._query_evolve_override(parser.parse_args([]), tier)
         assert kwargs == override
-        config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_FOLDER / "query_gen.yaml", difficulty_tier=tier, **kwargs)
+        config = Gen.load_config(QueryGenConfig, run_gen.CONFIG_PATH, difficulty_tier=tier, **kwargs)
         assert config.max_task_evolve == expected
 
 

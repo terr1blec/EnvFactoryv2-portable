@@ -32,6 +32,8 @@ CLOCK_ENV = "Clock"
 # State authoring for generation; never a public task tool.
 AUTHOR_ENV = "Author"
 BUILTIN_ENVS = frozenset({AUTHOR_ENV, CLOCK_ENV})
+_BUILTINS_DIR = Path(__file__).resolve().parent / "builtins"
+_DEFAULT_BUILTINS: Any = object()
 
 def _snapshot_sources(envs: dict, base_path: Path | None = None, *, require_hash: bool = True) -> list:
     """Capture sources before import; recorded hashes are always verified."""
@@ -121,7 +123,7 @@ class ToolManager:
         self,
         server_config_path: str = None,
         check_determinism: bool = True,
-        builtin_config_path: str = "configs/environment_builtin_config.json",
+        builtin_config_path: Optional[str] = _DEFAULT_BUILTINS,
         require_snapshot_hashes: bool = False,
         server_names: Optional[set[str] | list[str]] = None,
     ) -> None:
@@ -130,19 +132,29 @@ class ToolManager:
         self._clients: Dict[str, Dict[str, Any]] = {}   # client_id -> {instance, tools}
         self._tool_schemas: Dict[str, OpenAIFunctionToolSchema] = {}  # full_name -> schema
         self._versioned_tool_schemas = {}
-        self._builtin_servers: List[str] = []  # Registered from environment_builtin_config.json, hidden from the planners
+        self._builtin_servers: List[str] = []  # Registered from src/tools/builtins, hidden from the planners
         self._check_determinism = check_determinism
         self._require_snapshot_hashes = require_snapshot_hashes
 
         bundled = self._load_config(server_config_path, server_names=server_names) if server_config_path else False
 
         # Registered last so the always-on tools render after the task's own environments
-        if builtin_config_path and not bundled:
-            self._load_config(builtin_config_path, hidden=True)
+        if not bundled:
+            if builtin_config_path is _DEFAULT_BUILTINS:
+                self._register_builtin_servers()
+            elif builtin_config_path:
+                self._load_config(builtin_config_path, hidden=True)
 
     # ------------------------------------------------------------------
     # Construction & registration
     # ------------------------------------------------------------------
+
+    def _register_builtin_servers(self) -> None:
+        """Register host built-in tool servers directly from src/tools/builtins."""
+        for name in (AUTHOR_ENV, CLOCK_ENV):
+            path = _BUILTINS_DIR / f"{name}.py"
+            if self.register_server(server_name=name, server_path=str(path)) and name not in self._builtin_servers:
+                self._builtin_servers.append(name)
 
     def _load_config(
         self, config_path: str, *, hidden: bool = False,

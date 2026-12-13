@@ -23,7 +23,7 @@ REQUIRED_INPUTS = [
     "data/slime_rl/: actual exported JSONL rows and process_data manifest.json for cohort attribution",
     "configs/environment_config.json and configs/ecosystem_config.json (or explicit alternate registries)",
     "Frozen task envs/*.py, and matching sketches with explicit writes metadata for read/write coverage",
-    "envs_new/logs/ and operation reports when library construction cost is part of the requested cohort",
+    "envs_verified/logs/ and operation reports when library construction cost is part of the requested cohort",
     "Stage logs/<stage>/ and logs/<stage>/in_progress/ _telemetry rows for per-agent wall time, retries and request cost; older logs lack them",
 ]
 TELEMETRY_BUCKET = "_telemetry"

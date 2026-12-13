@@ -73,10 +73,6 @@ def library(tmp_path, monkeypatch):
     spec = {"name": "SourceNode_Runtime", "description": "Named source runtime fixture.",
             "keywords": ["offline"], "environments": {"SourceNode": "Owns source records."}}
     _write_json(eco_path, {spec["name"]: spec})
-    (tmp_path / "configs").mkdir()
-    builtin_path = tmp_path / "configs/environment_builtin_config.json"
-    _write_json(builtin_path, {name: {"path": str(ROOT / f"src/tools/builtins/{name}.py")}
-                               for name in ("Author", "Clock")})
     calls, compatibility, boundary = [], [], {}
     validate = tool_manager.validate_env_file
     compatible = scen_gen.validate_authoring_compatibility
@@ -105,7 +101,7 @@ def library(tmp_path, monkeypatch):
                             "max_lifecycle_envs", "max_ecosystem_envs", "world_validation_mode")})
 
     monkeypatch.setattr(ScenGen, "_run_batch", before_model)
-    return SimpleNamespace(root=tmp_path, env=env_path, eco=eco_path, builtin=builtin_path,
+    return SimpleNamespace(root=tmp_path, env=env_path, eco=eco_path,
                            registry=registry, spec=spec, sources=sources, calls=calls,
                            compatibility=compatibility, boundary=boundary,
                            events=builtins._named_scope_imports)

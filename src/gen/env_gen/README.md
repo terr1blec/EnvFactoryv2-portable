@@ -5,7 +5,7 @@ storage paths, per-operation reports and legacy compatibility.
 
 EnvGen researches, drafts, implements, checks and judges one environment, then admits
 it to the shared library. Settings live in
-[env_gen.yaml](../../../configs/gen/env_gen.yaml).
+[configs/gen/run.yaml](../../../configs/gen/run.yaml) under `env_gen` and `library`.
 
 Canonical generation settings use the configured DeepSeek Native model, request cap 4,
 Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
@@ -43,7 +43,7 @@ and `--mode real|complex` select configuration, registry and construction style.
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
 
-config = Gen.load_config(EnvGenConfig, "configs/gen/env_gen.yaml",
+config = Gen.load_config(EnvGenConfig, "configs/gen/run.yaml",
                          environment_guidance="A payroll office")
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
@@ -571,8 +571,8 @@ Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ### Evolution configuration
 
-Evolution overrides are in `configs/gen/env_gen.yaml`; common settings come from
-the sibling `gen.yaml` and omitted controls use their Python defaults.
+Evolution overrides are in `configs/gen/run.yaml` under `env_gen`; common settings come from
+`shared` and `library`, and omitted controls use their Python defaults.
 
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and
 `decompose`. Each batch still exposes only the actions eligible for its evidence and mode.
@@ -793,7 +793,7 @@ reference's replay. So were new business rules: they change outcomes of old traj
   Standalone repair accepts source files only from the exact configured tool directory, never frozen
   task snapshots or another library.
 - **History.** A publication keeps the original Judge admission/current validation in
-  `envs/judges/<env>.json` and appends to `revisions` in `envs/evolution/<env>.json`. Each revision
+  `envs_verified/judges/<env>.json` and appends to `revisions` in `envs_verified/evolution/<env>.json`. Each revision
   records the action and reason, publication timestamp, triggering batch name/path, before/after code
   hashes, edit/run IDs, validation summary, reusable local regression and any non-blocking `review_notes`.
   Cross-member regressions remain the ecosystem repair suite's responsibility. Existing judge revisions move to the history on the

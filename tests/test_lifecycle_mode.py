@@ -569,7 +569,7 @@ def real_seed_resume(tmp_path):
     manager = ToolManager(None, builtin_config_path=None)
     root = Path(__file__).resolve().parents[1]
     for name in ("Clock", "Author"):
-        assert manager.register_server(name, str(root / f"envs/tools/{name}.py"))
+        assert manager.register_server(name, str(root / f"src/tools/builtins/{name}.py"))
     manager._builtin_servers = ["Clock", "Author"]
     opening = {"Clock": manager.canonicalize_config("Clock", {"current_time": "2026-08-04T13:00:00Z"})}
     chain = QueryGenContext(

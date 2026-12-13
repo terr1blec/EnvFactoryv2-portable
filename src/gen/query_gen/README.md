@@ -161,7 +161,7 @@ These are starting choices, not measured training gains. Actual diversity improv
 requires a paired comparison on the next generated batch.
 
 `writing_diversity_enabled`, `writing_seed`, and `writing_weights` belong to `ScenGenConfig`
-and [scenario YAML](<../../../configs/gen/scen_gen.yaml>). CLI overrides are
+and the `scen_gen` section of [configs/gen/run.yaml](<../../../configs/gen/run.yaml>). CLI overrides are
 `--no-writing-diversity`, `--writing-seed INTEGER`, and `--writing-weights JSON`.
 The weight object must contain exactly the four axes and every registered value. Each
 weight must be an integer from 0 through 100, with each axis summing to 1 through 100.

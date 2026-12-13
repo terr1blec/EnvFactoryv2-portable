@@ -4,14 +4,14 @@ Run commands from the repository root. Installation and training entry points ar
 
 ## Configure models
 
-[configs/gen/gen.yaml](../../configs/gen/gen.yaml) contains shared model,
-transport and retry settings. Stage YAMLs contain only overrides; other
-controls use their Python dataclass defaults. Values resolve as Python defaults →
-`gen.yaml` → stage YAML → `GEN_*` environment → caller overrides. A custom YAML
-without a sibling `gen.yaml` remains self-contained.
+[configs/gen/run.yaml](../../configs/gen/run.yaml) manages shared model/transport
+settings (`shared`), library paths (`library`), batch runner options (`runner`),
+and per-stage overrides (`scen_gen`, `eco_gen`, `env_gen`, `query_gen`, `grade_gen`).
+Values resolve as Python defaults → `shared` → `library` → stage section → `GEN_*`
+environment → caller overrides. Standalone custom stage YAMLs remain supported too.
 
 `model` selects a provider alias from [the mapping](../utils/mapping.py).
-`agent_settings` belongs in the corresponding stage YAML and can override
+`agent_settings` belongs in the corresponding stage section and can override
 `model`, `effort` and `max_tokens` per agent. Entries merge per field:
 
 ```yaml
@@ -75,7 +75,7 @@ prompts, keys or URLs. Raw usage capture supports OpenAI-compatible Chat Complet
 record `usage_status: unsupported_transport` and unknown usage and cost, not a
 claim that the provider omitted usage. The report counts these separately.
 
-Costs come only from the optional `prices` table in `gen.yaml`. Keys are exact
+Costs come only from the optional `prices` table under `shared` in `configs/gen/run.yaml`. Keys are exact
 transport model ids as logged in `usage.model`. Prices are per million tokens:
 
 ```yaml
@@ -220,11 +220,11 @@ An explicit `--ecosystem` always reuses that ecosystem and cannot be combined wi
 explicit `--ecosystem-probability`; a YAML `ecosystem_name` requires probability `0`.
 A fixed `--seed` reproduces the creation choices; model outputs remain stochastic.
 
-`--env-config` selects the EnvGen YAML and shared library for all stages.
-`--eco-config` selects EcoGen settings for creation, extension and binding after
-evolution. They default to `configs/gen/env_gen.yaml` and `configs/gen/eco_gen.yaml`.
+`--config` selects the unified `run.yaml` (default `configs/gen/run.yaml`).
+`--env-config` and `--eco-config` optionally override EnvGen or EcoGen settings separately;
+otherwise they inherit `--config`.
 `--enable-envs-extension` / `--no-enable-envs-extension` override its
-`enable_envs_extension` setting (default true). On reuse, extension runs the existing
+`enable_envs_extension` setting (default false in `run.yaml`). On reuse, extension runs the existing
 Design flow, which may add connected environments or leave the ecosystem unchanged.
 Creation and extension share the existing serialized development lock; task generation
 loads and freezes the resulting validated scope afterwards.

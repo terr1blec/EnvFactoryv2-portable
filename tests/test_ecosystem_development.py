@@ -32,7 +32,7 @@ def gen(tmp_path, monkeypatch):
     generator.config = EcoGenConfig(
         environment_config_path=tmp_path / "environments.json",
         ecosystem_config_path=tmp_path / "ecosystems.json",
-        sketch_folder=tmp_path / "envs/sketches", log_folder=tmp_path / "logs",
+        sketch_folder=tmp_path / "envs_verified/sketches", log_folder=tmp_path / "logs",
         ecosystem_guidance="A university and its partners.",
     )
     generator._request_gate = asyncio.Semaphore(generator.config.max_concurrent_agent_runs)

@@ -156,7 +156,7 @@ for name in ("CUDA_HOME", "LD_LIBRARY_PATH", "CPATH", "SSL_CERT_FILE", "TORCH_CU
 if mode == "ppo":
     env.update(SGLANG_ENABLE_LOGITS_PROCESSER_CHUNK="1", SGLANG_LOGITS_PROCESSER_CHUNK_SIZE="1024")
 print(json.dumps({"working_dir": root, "excludes": [
-    "/.git", "/slime", "/verl", "/data", "/data_v*", "/task", "/tasks", "/tasks_*", "/tasks_recovered", "/tasks-minimal", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_verified", "/envs_new", "/envs_*", "/artifacts", "/sites",
+    "/.git", "/slime", "/verl", "/data", "/data_v*", "/task", "/tasks", "/tasks_*", "/tasks_recovered", "/tasks-minimal", "/tasks_minimal", "/tasks_new", "/tasks_new_minimal", "/envs_verified", "/envs_*", "/artifacts", "/sites",
     "/checkpoints", "/checkpoints_slime", "/slime_checkpoints", "/sft_checkpoints",
     "/tensorboard_log", "/log", "/logs", "/log_rollout", "/log_validation", "/outputs", "/wandb",
     "**/__pycache__", "*.log", "/envs", "/benchmarks",

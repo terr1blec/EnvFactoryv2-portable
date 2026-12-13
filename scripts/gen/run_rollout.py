@@ -14,7 +14,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from src.gen import Gen  # noqa: E402
+from src.gen import Gen, apply_logging_level  # noqa: E402
 from src.gen.grade_gen import GradeGenConfig  # noqa: E402
 from src.gen.query_gen import QueryGen, QueryGenConfig, QueryGenContext  # noqa: E402
 from src.gen.query_gen.execute import execute_plan  # noqa: E402
@@ -78,6 +78,7 @@ async def run(args) -> int:
         raise ValueError("Checkpoint needs environment_config_path or --environment-config.")
     overrides["environment_config_path"] = registry
     config = Gen.load_config(QueryGenConfig, args.config, **overrides)
+    apply_logging_level(config.logging_level)
     context = load_context(sample, config, scenario=args.scenario, turn=args.turn,
                            task=args.task, run_id=run_id)
     task = context.current_turn.current_task
@@ -119,7 +120,7 @@ def parse_args(argv=None):
     parser.add_argument("--scenario", type=int, default=0, help="Zero-based scenario index")
     parser.add_argument("--turn", type=int, default=0, help="Zero-based saved turn index")
     parser.add_argument("--task", type=int, default=0, help="Zero-based index within turn.tasks")
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/gen/query_gen.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/gen/run.yaml")
     parser.add_argument("--environment-config", type=Path, help="Override the checkpoint's registry")
     parser.add_argument("--output", type=Path, help="Result JSON; logs go in its sibling logs directory")
     args = parser.parse_args(argv)

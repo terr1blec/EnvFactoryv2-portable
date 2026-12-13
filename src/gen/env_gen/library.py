@@ -163,7 +163,7 @@ def _recover(environment_config_path, tool_folder) -> bool:
     return True
 
 
-def recover_pending_publication(environment_config_path, tool_folder="envs/tools") -> bool:
+def recover_pending_publication(environment_config_path, tool_folder="envs_verified/tools") -> bool:
     """Restore a crash-interrupted commit before loading any shared ToolManager."""
     if not pending_receipt(tool_folder).is_file():
         return False
