@@ -282,8 +282,41 @@ def test_optional_parameter_is_not_an_optional_key():
         jsonschema.validate({}, schema)
 
 
-def test_willow_actual_record_shapes_and_legacy_shells():
-    path = Path(__file__).resolve().parent / "fixtures/envs/WillowBendFarm.py"
+def test_typeddict_env_record_shapes_and_legacy_shells(tmp_path):
+    path = tmp_path / "WillowBendFarm.py"
+    path.write_text(
+        "from typing import TypedDict\n"
+        "from pydantic import BaseModel, Field\n"
+        "from src.utils.decorator import tool\n\n"
+        "class HouseCount(TypedDict):\n"
+        "    house_id: str\n"
+        "    bird_count: int\n\n"
+        "class HouseSplit(TypedDict):\n"
+        "    house_id: str\n"
+        "    tons: float\n\n"
+        "class FarmState(BaseModel):\n"
+        "    current_time: str = Field(default='2026-07-01T00:00:00Z', description='Clock')\n\n"
+        "DATABASE_SCHEMA = [FarmState]\n\n"
+        "class WillowBendFarm:\n"
+        "    def __init__(self, config: dict):\n"
+        "        self.config = FarmState(**config)\n\n"
+        "    @tool\n"
+        "    def record_chick_placement(self, house_counts: list[HouseCount]) -> dict:\n"
+        "        '''Record chick placements.\n\n"
+        "        Args:\n"
+        "            house_counts: Per-house bird counts.\n"
+        "        '''\n"
+        "        return {'recorded': len(house_counts)}\n\n"
+        "    @tool\n"
+        "    def record_feed_receipt(self, house_splits: list[HouseSplit]) -> dict:\n"
+        "        '''Record feed receipts.\n\n"
+        "        Args:\n"
+        "            house_splits: Per-house feed tonnage.\n"
+        "        '''\n"
+        "        return {'recorded': len(house_splits)}\n\n"
+        "TOOL_CLASS = WillowBendFarm\n",
+        encoding="utf-8",
+    )
     for version in (1, 2):
         result = validate_env_file("WillowBendFarm", str(path), check_determinism=False, exporter_version=version)
         try:

@@ -337,8 +337,38 @@ def replay_rejections(monkeypatch, sequence, query_gen=QueryGen):
 
 
 def historical_sequence():
-    fixture = json.loads((Path(__file__).parent / "fixtures/query_gen/hard_block_history.json").read_text())
-    return [{**item, "spec": load_task_spec(item["spec"])} for item in fixture["sequence"]]
+    rows = [
+        (
+            "ProposeAgent:1:0",
+            "Settle Friday's partly filled BTC-USD order and apply it to PortfolioBook.",
+            "PortfolioBook cannot accept the settlement application because portfoliobook_get_instruction(INS-0001) "
+            "and portfoliobook_record_settlement(STL-0001) both fail with invalid_instant on seeded valid_until, "
+            "leaving the dated statement cash and position effect unreachable.",
+        ),
+        (
+            "ProposeAgent:1:3",
+            "Carry Friday's digital-asset partial fill end to end across SettlementDesk and PortfolioBook.",
+            "Design check book_of_record_settlement_application fails: portfoliobook_list_instructions and "
+            "portfoliobook_get_statement(2026-07-17) return invalid_instant on valid_until before arguments are "
+            "checked, so no public tool route can observe or write the cash outflow.",
+        ),
+        (
+            "ProposeAgent:1:5",
+            "Square last week's BTC and ETH fills at SettlementDesk and record the BTC fill in PortfolioBook.",
+            "Failing check book_of_record_settlement_application: portfoliobook_record_settlement refused STL-0001 "
+            "on both 2026-07-17 and 2026-07-20 with invalid_instant because pre-existing APR-0002 stores a date-only "
+            "valid_until that no public tool can repair.",
+        ),
+    ]
+    return [
+        {
+            "source_bucket": bucket,
+            "spec": spec(goal=goal),
+            "rejection": {"reason": "unsupported_transition", "evidence": evidence},
+            "expected_exact_memory_match_to_previous": False,
+        }
+        for bucket, goal, evidence in rows
+    ]
 
 
 def test_real_propose_prompt_receives_structured_history_and_skips_exact_third_request(monkeypatch):

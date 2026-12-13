@@ -18,16 +18,332 @@ from src.tools.world_author import (
 
 PORTAL = "CPCCandidatePortal"
 SCHEDULER = "AAPCCPCMeazureScheduler"
-TEST_ENVS = Path(__file__).resolve().parent / "fixtures" / "envs"
+
+PORTAL_SOURCE = '''from typing import Dict, List
+from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class NameAsId(BaseModel):
+    first_name: str = Field(default="Abegail", description="First name")
+    last_name: str = Field(default="Okafor", description="Last name")
+
+class ApplicantProfile(BaseModel):
+    applicant_id: str = Field(default="APP-101", description="Applicant ID")
+    first_name: str = Field(default="Abegail", description="First name")
+    last_name: str = Field(default="Okafor", description="Last name")
+
+class ApplicantSnapshot(BaseModel):
+    name_as_id: NameAsId = Field(default_factory=NameAsId, description="Identity name")
+
+class ApplicationRecord(BaseModel):
+    applicant_snapshot: ApplicantSnapshot = Field(default_factory=ApplicantSnapshot, description="Snapshot")
+
+class FeeRow(BaseModel):
+    code: str = Field(default="EXAM", description="Fee code")
+    amount: int = Field(default=399, ge=0, description="Amount")
+
+class PortalMessage(BaseModel):
+    message_id: str = Field(..., description="Message ID")
+    body: str = Field(..., description="Body")
+    read: bool = Field(default=False, description="Read flag")
+
+class PortalState(BaseModel):
+    current_time: str = Field(default="2026-07-20T09:00:00Z", description="Clock")
+    applicant_profile: ApplicantProfile = Field(default_factory=ApplicantProfile, description="Profile")
+    application: ApplicationRecord = Field(default_factory=ApplicationRecord, description="Application")
+    fee_schedule: List[FeeRow] = Field(default_factory=lambda: [FeeRow()], description="Fee schedule")
+    messages: Dict[str, PortalMessage] = Field(
+        default_factory=lambda: {"MSG-8102": PortalMessage(message_id="MSG-8102", body="Welcome Abegail Okafor.")},
+        description="Messages",
+    )
+    next_message_seq: int = Field(default=8103, ge=1, description="Next message sequence")
+
+DATABASE_SCHEMA = [NameAsId, ApplicantProfile, ApplicantSnapshot, ApplicationRecord, FeeRow, PortalMessage, PortalState]
+
+AUTHORING_POLICY = {
+    "seed": ["/applicant_profile", "/application/applicant_snapshot", "/messages", "/next_message_seq"],
+    "advance": ["/messages", "/next_message_seq"],
+    "protected": ["/applicant_profile/applicant_id", "/current_time", "/fee_schedule"],
+    "collections": {
+        "/messages": {"key": "message_id", "counter": "/next_message_seq", "counter_prefix": "MSG-", "counter_offset": 1},
+    },
+}
+
+def validate_authoring(before: dict, after: dict, mode: str) -> None:
+    prof = after["applicant_profile"]
+    snap = after["application"]["applicant_snapshot"]["name_as_id"]
+    if (prof["first_name"], prof["last_name"]) != (snap["first_name"], snap["last_name"]):
+        raise ValueError("Applicant names must agree across profile and application snapshot.")
+    if mode == "advance":
+        for key, row in before["messages"].items():
+            if after["messages"].get(key) != row:
+                raise ValueError("Cannot rewrite prior messages during advance.")
+
+class CPCCandidatePortal:
+    def __init__(self, config: dict):
+        self.config = PortalState(**config)
+
+    @tool
+    def get_profile(self) -> dict:
+        """Read the candidate profile."""
+        return self.config.applicant_profile.model_dump()
+
+TOOL_CLASS = CPCCandidatePortal
+'''
+
+SCHEDULER_SOURCE = '''from typing import Dict, Optional
+from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class CandidateProfile(BaseModel):
+    profile_id: str = Field(..., description="Profile ID")
+    email: str = Field(..., description="Email")
+
+class Authorization(BaseModel):
+    authorization_id: str = Field(..., description="Authorization ID")
+    eligibility_id: str = Field(..., description="Eligibility ID")
+    candidate_profile_id: str = Field(..., description="Candidate profile ID")
+    status: str = Field(default="available", description="Status")
+
+class ExamSession(BaseModel):
+    session_id: str = Field(..., description="Session ID")
+    status: str = Field(default="open", description="Session status")
+
+class HoldRecord(BaseModel):
+    hold_id: str = Field(..., description="Hold ID")
+    authorization_id: str = Field(..., description="Authorization ID")
+    session_id: str = Field(..., description="Session ID")
+
+class Appointment(BaseModel):
+    appointment_id: str = Field(..., description="Appointment ID")
+    authorization_id: str = Field(..., description="Authorization ID")
+    session_id: str = Field(..., description="Session ID")
+    status: str = Field(default="confirmed", description="Appointment status")
+    confirmed_at: str = Field(..., description="Confirmation timestamp")
+
+class SchedulerState(BaseModel):
+    current_time: str = Field(default="2026-07-20T09:00:00Z", description="Clock")
+    active_authorization_id: Optional[str] = Field(default=None, description="Active authorization")
+    profiles: Dict[str, CandidateProfile] = Field(
+        default_factory=lambda: {"PRF-1": CandidateProfile(profile_id="PRF-1", email="cand@example.com")},
+        description="Profiles",
+    )
+    authorizations: Dict[str, Authorization] = Field(
+        default_factory=lambda: {"AUTH-1": Authorization(
+            authorization_id="AUTH-1", eligibility_id="ELIG-1", candidate_profile_id="PRF-1", status="available",
+        )},
+        description="Authorizations",
+    )
+    sessions: Dict[str, ExamSession] = Field(
+        default_factory=lambda: {"SES-1": ExamSession(session_id="SES-1", status="open")},
+        description="Sessions",
+    )
+    holds: Dict[str, HoldRecord] = Field(default_factory=dict, description="Holds")
+    appointments: Dict[str, Appointment] = Field(default_factory=dict, description="Appointments")
+
+DATABASE_SCHEMA = [CandidateProfile, Authorization, ExamSession, HoldRecord, Appointment, SchedulerState]
+
+AUTHORING_POLICY = {
+    "seed": ["/profiles", "/authorizations", "/sessions", "/appointments"],
+    "advance": ["/authorizations/*/status", "/sessions/*/status", "/appointments/*/status"],
+    "protected": ["/current_time"],
+    "collections": {
+        "/profiles": {"key": "profile_id"},
+        "/authorizations": {"key": "authorization_id"},
+        "/sessions": {"key": "session_id"},
+        "/appointments": {"key": "appointment_id"},
+    },
+}
+
+def validate_authoring(before: dict, after: dict, mode: str) -> None:
+    for apt_id, apt in after["appointments"].items():
+        prior = before["appointments"].get(apt_id)
+        if prior and prior["status"] != "cancelled" and apt["status"] == "cancelled":
+            auth = after["authorizations"][apt["authorization_id"]]
+            seat = after["sessions"][apt["session_id"]]
+            if auth["status"] != "available" or seat["status"] == "booked":
+                raise ValueError("Cancellation requires releasing authorization and updating session status.")
+
+class AAPCCPCMeazureScheduler:
+    def __init__(self, config: dict):
+        self.config = SchedulerState(**config)
+
+    def _valid_session_for(self, session: ExamSession, auth: Authorization) -> Optional[str]:
+        return None if session.status == "open" and auth.status == "available" else "unavailable"
+
+    @tool
+    def begin_scheduling_session(self, eligibility_id: str, email: str) -> dict:
+        """Start a scheduling session.
+
+        Args:
+            eligibility_id: Candidate eligibility identifier.
+            email: Candidate email address.
+        """
+        for auth in self.config.authorizations.values():
+            prof = self.config.profiles[auth.candidate_profile_id]
+            if auth.eligibility_id == eligibility_id and prof.email == email:
+                self.config.active_authorization_id = auth.authorization_id
+                return {"authorization_id": auth.authorization_id}
+        return {"error": "not_found"}
+
+    @tool
+    def select_session(self, session_id: str) -> dict:
+        """Hold an open exam session.
+
+        Args:
+            session_id: Session identifier to hold.
+        """
+        auth_id = self.config.active_authorization_id
+        if not auth_id or session_id not in self.config.sessions:
+            return {"error": "invalid_session"}
+        hold = HoldRecord(hold_id="HOLD-1", authorization_id=auth_id, session_id=session_id)
+        self.config.holds[hold.hold_id] = hold
+        return {"hold_id": hold.hold_id}
+
+    @tool
+    def confirm_appointment(self, hold_id: str) -> dict:
+        """Confirm a held exam session.
+
+        Args:
+            hold_id: Active hold identifier.
+        """
+        hold = self.config.holds.pop(hold_id, None)
+        if hold is None:
+            return {"error": "missing_hold"}
+        self.config.authorizations[hold.authorization_id].status = "used"
+        self.config.sessions[hold.session_id].status = "booked"
+        apt = Appointment(
+            appointment_id="APT-1", authorization_id=hold.authorization_id,
+            session_id=hold.session_id, status="confirmed", confirmed_at=self.config.current_time,
+        )
+        self.config.appointments[apt.appointment_id] = apt
+        return apt.model_dump()
+
+TOOL_CLASS = AAPCCPCMeazureScheduler
+'''
+
+ACCESS_REQUESTS_SOURCE = '''from typing import Dict, List, Optional
+from pydantic import BaseModel, Field
+from src.utils.decorator import tool
+
+class Counters(BaseModel):
+    audit_seq: int = Field(default=51, ge=0, description="Last issued audit sequence")
+    request_seq: int = Field(default=10, ge=0, description="Last issued request sequence")
+    item_seq: int = Field(default=11, ge=0, description="Last issued item sequence")
+    event_seq: int = Field(default=3, ge=0, description="Last issued event sequence")
+    approval_seq: int = Field(default=6, ge=0, description="Last issued approval sequence")
+
+class AuditEntry(BaseModel):
+    audit_id: str = Field(..., description="Audit entry ID")
+    action: str = Field(default="seeded", description="Recorded action")
+
+class ApprovalTask(BaseModel):
+    approval_id: str = Field(..., description="Approval ID")
+    approver_employee_id: str = Field(..., description="Current approver")
+    escalated_from_employee_id: Optional[str] = Field(default=None, description="Original approver")
+    escalation_level: int = Field(default=0, ge=0, description="Escalation level")
+    due_at: str = Field(..., description="Escalation deadline")
+    status: str = Field(default="PENDING", description="Task status")
+
+class AccessRequestsState(BaseModel):
+    current_time: str = Field(default="2026-08-20T09:00:00Z", description="Clock")
+    counters: Counters = Field(default_factory=Counters, description="Counters")
+    audit_entries: Dict[str, AuditEntry] = Field(
+        default_factory=lambda: {
+            "aud-00000000-0000-4000-8000-000000000033": AuditEntry(
+                audit_id="aud-00000000-0000-4000-8000-000000000033",
+            ),
+        },
+        description="Audit entries",
+    )
+    approval_tasks: Dict[str, ApprovalTask] = Field(
+        default_factory=lambda: {
+            "apr-00000000-0000-4000-8000-000000000006": ApprovalTask(
+                approval_id="apr-00000000-0000-4000-8000-000000000006",
+                approver_employee_id="701990",
+                due_at="2026-08-24T00:00:00Z",
+            ),
+        },
+        description="Approval tasks",
+    )
+
+DATABASE_SCHEMA = [Counters, AuditEntry, ApprovalTask, AccessRequestsState]
+
+AUTHORING_POLICY = {
+    "seed": ["/audit_entries", "/approval_tasks", "/counters"],
+    "advance": ["/audit_entries", "/approval_tasks", "/counters"],
+    "protected": ["/current_time"],
+    "collections": {
+        "/audit_entries": {
+            "key": "audit_id", "counter": "/counters/audit_seq",
+            "counter_base": 16, "counter_offset": 0,
+            "counter_pattern": r"^aud-00000000-0000-4000-8000-([0-9a-fA-F]{12})$",
+        },
+        "/approval_tasks": {
+            "key": "approval_id", "counter": "/counters/approval_seq",
+            "counter_base": 16, "counter_offset": 0,
+            "counter_pattern": r"^apr-00000000-0000-4000-8000-([0-9a-fA-F]{12})$",
+        },
+    },
+}
+
+class AccessRequests:
+    def __init__(self, config: dict):
+        self.config = AccessRequestsState(**config)
+
+    def _reconcile_clock(self) -> None:
+        for task in self.config.approval_tasks.values():
+            if task.status == "PENDING" and task.escalation_level == 0 and self.config.current_time >= task.due_at:
+                task.escalated_from_employee_id = task.approver_employee_id
+                task.approver_employee_id = "701993"
+                task.escalation_level = 1
+                self.config.counters.audit_seq += 1
+                aid = f"aud-00000000-0000-4000-8000-{self.config.counters.audit_seq:012x}"
+                self.config.audit_entries[aid] = AuditEntry(audit_id=aid, action="escalated")
+
+    @tool
+    def list_approvals(self, approver_employee_id: str, status: Optional[List[str]] = None) -> dict:
+        """List approval tasks for an approver.
+
+        Args:
+            approver_employee_id: Employee ID of the approver.
+            status: Optional allowed status filter.
+        """
+        self._reconcile_clock()
+        allowed = set(status) if status is not None else None
+        rows = [
+            t.model_dump() for t in self.config.approval_tasks.values()
+            if t.approver_employee_id == approver_employee_id and (allowed is None or t.status in allowed)
+        ]
+        return {"items": rows}
+
+def advance(state: dict, new_time: str) -> dict:
+    env = AccessRequests(state)
+    env.config.current_time = new_time
+    env._reconcile_clock()
+    return env.config.model_dump(mode="json")
+
+TOOL_CLASS = AccessRequests
+'''
 
 
 @pytest.fixture(scope="module")
-def manager():
+def test_env_dir(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("world_author_envs")
+    (folder / f"{PORTAL}.py").write_text(PORTAL_SOURCE, encoding="utf-8")
+    (folder / f"{SCHEDULER}.py").write_text(SCHEDULER_SOURCE, encoding="utf-8")
+    (folder / "AccessRequests.py").write_text(ACCESS_REQUESTS_SOURCE, encoding="utf-8")
+    return folder
+
+
+@pytest.fixture(scope="module")
+def manager(test_env_dir):
     tm = ToolManager(builtin_config_path="")
     for env in (PORTAL, SCHEDULER, "Author"):
-        folder = Path("src/tools/builtins") if env == "Author" else TEST_ENVS
+        folder = Path("src/tools/builtins") if env == "Author" else test_env_dir
         assert tm.register_server(env, str(folder / f"{env}.py"))
-    return tm
+    yield tm
+    tm.shutdown()
 
 
 def edit(path, value, env=PORTAL):
@@ -113,11 +429,22 @@ def test_authoring_compatibility_preflight_checks_real_consumer(manager):
 
 
 def _counter_manager(mutate):
-    from fixtures.envs.CommunityMediationPortal import CommunityMediationState, AUTHORING_POLICY
+    policy = {
+        "seed": ["/referrals"],
+        "advance": [],
+        "protected": [],
+        "collections": {
+            "/referrals": {"key": "referral_id", "counter": "/counters/referral", "counter_prefix": "REF-"},
+        },
+    }
 
     class FakeManager:
         def default_world(self, _env):
-            state = CommunityMediationState().model_dump(mode="json")
+            state = {
+                "current_time": "2026-07-20T09:00:00Z",
+                "counters": {"referral": 1},
+                "referrals": {"REF-1": {"referral_id": "REF-1"}},
+            }
             mutate(state)
             return state
 
@@ -125,7 +452,7 @@ def _counter_manager(mutate):
             return state
 
         def authoring_policy(self, _env):
-            return AUTHORING_POLICY
+            return policy
 
         def validate_authoring(self, *_args):
             return None
@@ -426,9 +753,9 @@ def test_type_only_deltas_obey_permissions_and_appear_in_receipts(before, after,
         assert type(author.state["App"]["records"]["r"]["flag"]) is type(after)
 
 
-def test_hex_last_issued_counter_is_reconciled_without_collision():
+def test_hex_last_issued_counter_is_reconciled_without_collision(test_env_dir):
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
+    assert tm.register_server("AccessRequests", str(test_env_dir / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
     author = WorldAuthor(tm, {"AccessRequests": baseline}, ["AccessRequests"], "seed")
     row = deepcopy(baseline["audit_entries"][
@@ -448,11 +775,12 @@ def test_hex_last_issued_counter_is_reconciled_without_collision():
     assert author.state["AccessRequests"]["counters"]["request_seq"] == 10
     assert author.state["AccessRequests"]["counters"]["item_seq"] == 11
     assert author.state["AccessRequests"]["counters"]["event_seq"] == 3
+    tm.shutdown()
 
 
-def test_random_uuid_rows_do_not_inflate_deterministic_counters():
+def test_random_uuid_rows_do_not_inflate_deterministic_counters(test_env_dir):
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
+    assert tm.register_server("AccessRequests", str(test_env_dir / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
     author = WorldAuthor(tm, {"AccessRequests": baseline}, ["AccessRequests"], "seed")
     row = deepcopy(next(iter(baseline["audit_entries"].values())))
@@ -467,11 +795,12 @@ def test_random_uuid_rows_do_not_inflate_deterministic_counters():
     }])
 
     assert author.state["AccessRequests"]["counters"]["audit_seq"] == 51
+    tm.shutdown()
 
 
-def test_access_requests_clock_boundary_applies_lazy_escalations_once():
+def test_access_requests_clock_boundary_applies_lazy_escalations_once(test_env_dir):
     tm = ToolManager(builtin_config_path="")
-    assert tm.register_server("AccessRequests", str(TEST_ENVS / "AccessRequests.py"))
+    assert tm.register_server("AccessRequests", str(test_env_dir / "AccessRequests.py"))
     baseline = tm.default_world("AccessRequests")
 
     advanced = tm.advance_state(
@@ -494,6 +823,7 @@ def test_access_requests_clock_boundary_applies_lazy_escalations_once():
         {"approver_employee_id": "701993", "status": ["PENDING"]},
     )
     assert tm.close_client(client) == advanced
+    tm.shutdown()
 
 
 def test_replay_rejects_malformed_authoring_records(manager):

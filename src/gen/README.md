@@ -443,7 +443,6 @@ The canonical registries `configs/environment_config.json` and
 verified ecosystems under `envs_verified/` (0 standalone environments).
 Every retained environment ships its source, sketch, research and source-bound
 Judge record, and every ecosystem ships its workflow guide in `envs_verified/interface/`.
-Host built-ins (`Author`, `Clock`) live in `src/tools/builtins/`, EcoGen prompt
-templates live in `src/gen/eco_gen/templates/`, and test-only environments live
-in `tests/fixtures/envs/`.
+Host built-ins (`Author`, `Clock`) live in `src/tools/builtins/`, and EcoGen prompt
+templates live in `src/gen/eco_gen/templates/`.
 

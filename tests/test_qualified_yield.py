@@ -7,9 +7,6 @@ import unittest
 from src.analysis.qualified_yield import build_report, digest, project_log
 
 
-FIXTURES = Path(__file__).parent / "fixtures" / "qualified_yield"
-
-
 def save(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
     return digest(path.read_bytes())
@@ -84,11 +81,6 @@ class QualifiedYieldTests(unittest.TestCase):
 
     def test_identical_reruns(self):
         self.assertEqual(self.report(), self.report())
-
-    def test_checked_in_hand_example_matches_test_data(self):
-        self.assertEqual(self.manifest, json.loads((FIXTURES / "synthetic" / "manifest.json").read_text()))
-        report = build_report(FIXTURES / "synthetic" / "manifest.json")
-        self.assertEqual(report["qualified_per_million_production_tokens"], 2000)
 
     def test_conflicting_duplicate_request_is_rejected(self):
         self.rewrite_source(2, lambda data: data["_telemetry"][0]["requests"][0]["usage"].update(prompt_tokens=101))
@@ -248,14 +240,40 @@ class QualifiedYieldTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Identical artifacts"):
             self.report()
 
-    def test_real_historical_stage_baseline(self):
-        report = build_report(FIXTURES / "historical.manifest.json")
+    def test_stage_only_legacy_projection_aggregates_across_stages(self):
+        sources = []
+        stage_specs = [
+            ("EnvGen", 40, 1000, 200, 150),
+            ("EcoGen", 50, 1500, 300, 250),
+            ("ScenGen", 30, 800, 150, 100),
+            ("QueryGen", 70, 2200, 400, 320),
+            ("GradeGen", 50, 1400, 250, 200),
+        ]
+        for idx, (stage, reqs, prompt, completion, reasoning) in enumerate(stage_specs, start=1):
+            raw = self.root / f"raw-{idx}.json"
+            save(raw, {f"{stage}Agent": [{"usage": {
+                "requests": reqs, "prompt_tokens": prompt, "completion_tokens": completion,
+                "total_tokens": prompt + completion, "reasoning_tokens": reasoning,
+            }}]})
+            projected = self.root / f"stage-{idx}.json"
+            sha = save(projected, project_log(raw, stage))
+            sources.append({"path": projected.name, "sha256": sha, "role": "production"})
+        manifest_path = self.root / "stage_only.manifest.json"
+        save(manifest_path, {
+            "schema": 1, "cohort": "stage_only", "baseline_revision": "legacy-v1",
+            "protocol_version": "independent-task-quality-v1", "seed": 1729,
+            "budget": {"production_tokens": 10000, "evaluation_tokens": 0}, "producers": ["pipeline"],
+            "inventory_complete": False, "inventory_evidence_sha256": "f" * 64,
+            "candidate_inventory_complete": False, "candidate_inventory_evidence_sha256": "f" * 64,
+            "sources": sources, "candidates": [], "prices": {},
+        })
+        report = build_report(manifest_path)
         observed = report["legacy_stage_observations"]
         self.assertEqual(sum(row["observed"]["requests"] for row in observed), 240)
-        self.assertEqual(sum(row["observed"]["prompt_tokens"] for row in observed), 6963050)
-        self.assertEqual(sum(row["observed"]["completion_tokens"] for row in observed), 1184503)
-        self.assertEqual(sum(row["observed"]["total_tokens"] for row in observed), 8147553)
-        self.assertEqual(sum(row["observed"]["reasoning_tokens"] for row in observed), 1025281)
+        self.assertEqual(sum(row["observed"]["prompt_tokens"] for row in observed), 6900)
+        self.assertEqual(sum(row["observed"]["completion_tokens"] for row in observed), 1300)
+        self.assertEqual(sum(row["observed"]["total_tokens"] for row in observed), 8200)
+        self.assertEqual(sum(row["observed"]["reasoning_tokens"] for row in observed), 1020)
         self.assertIsNone(report["qualified_per_million_production_tokens"])
         self.assertEqual(report["frozen"]["cohort"], "stage_only")
 

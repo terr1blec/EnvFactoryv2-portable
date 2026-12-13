@@ -331,7 +331,7 @@ clean environment and install the runtime and test dependencies:
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python3 -m pip install -r requirements.txt -r requirements-dev.txt
+python3 -m pip install -r requirements.txt pytest==9.0.2 pytest-asyncio==1.3.0
 git submodule update --init slime
 ```
 
