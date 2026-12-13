@@ -17,8 +17,6 @@ from an isolated default world, with up to six public calls and 1,200 characters
 `member_case_limit` defaults to two invocations per member build across coding rounds and
 construction retries. Each result gives the remaining allowance. Zero disables this tool.
 The submitted candidate still goes through Judge.
-[Offline prompt and correction evidence](prompt_budget_evidence.md) records the
-character-count comparison and its quality and cost limitations.
 
 Ecosystem members reserve six local tool slots beyond their **unique** mandatory
 producer/receiver endpoint names: the effective Draft ceiling is

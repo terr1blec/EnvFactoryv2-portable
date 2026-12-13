@@ -86,7 +86,6 @@ def test_case_api_uses_qualified_grade_report(monkeypatch):
     monkeypatch.setattr(data_viewer, "get_sample_indices", lambda: [])
     monkeypatch.setattr(data_viewer, "find_sample_index", lambda *a: {"file_path": "unused"})
     monkeypatch.setattr(data_viewer, "load_sample_by_file", lambda *a: {"turns": [{"tasks": [task]}]})
-    monkeypatch.setattr(data_viewer, "_judge_sft_preview", lambda *a: {})
     app = Flask(__name__)
     app.register_blueprint(data_viewer.data_bp)
     response = app.test_client().get("/api/sample/example/task/0/0")
@@ -103,7 +102,7 @@ def test_viewer_renders_normalized_calls_and_final_reply():
     if not node:
         pytest.skip("Node required for the browser renderer regression")
     template = Path("src/app/templates/data_viewer.html").read_text()
-    renderer = "function renderTrajectory" + template.split("function renderTrajectory", 1)[1].split("function renderSftMessages", 1)[0]
+    renderer = "function renderTrajectory" + template.split("function renderTrajectory", 1)[1].split("function renderToolCalls", 1)[0]
     script = """
         const block = (type, icon, label, content) => label + ':' + content;
         const asJson = JSON.stringify, asContent = String, escapeHtml = String;

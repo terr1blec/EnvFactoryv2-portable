@@ -48,7 +48,7 @@ done
 [ -f "$SLIME_DIR/scripts/models/qwen3.5-${MODEL_SIZE}.sh" ] || die "Missing Slime model definition for $MODEL_SIZE."
 [ -d "$MODEL_PATH" ] || die "HF checkpoint not found at $MODEL_PATH."
 [ -d "$REF_LOAD" ] || die "Megatron reference checkpoint not found at $REF_LOAD; see scripts/slime/convert_ckpt.sh."
-[ -f "$train_files" ] || die "Training dataset not found at $train_files; run scripts/process_data.sh first."
+[ -f "$train_files" ] || die "Training dataset not found at $train_files; run scripts/data/process_data.sh first."
 [ -f "$custom_config" ] || die "Custom config not found at $custom_config."
 TOOLAGENT_ROOT=${TOOLAGENT_ROOT:-$(dirname "$train_files")}
 case "$TOOLAGENT_ROOT" in /*) ;; *) TOOLAGENT_ROOT="$PROJECT_DIR/$TOOLAGENT_ROOT" ;; esac

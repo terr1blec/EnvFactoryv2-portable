@@ -2,15 +2,15 @@
 
 命令默认从仓库根目录运行，各目录按职责分工，不需要依次执行全部脚本。
 
-| 目录/入口 | 作用 | 主要入口 |
+| 目录 | 作用 | 主要入口 |
 |---|---|---|
-| `gen/` | 生成任务、环境与生态；重放参考轨迹 | [run_gen.py](gen/run_gen.py)、[run_rollout.py](gen/run_rollout.py) |
-| 数据导出 | 保留 hard-primary 已验收的任务身份、family 分组、冻结环境与 schema exporter pin | [process_data.sh](process_data.sh)、[process_data.py](../src/data/process_data.py) |
+| `gen/` | 生成任务、环境与生态；重放参考轨迹 | [run_gen.py](gen/run_gen.py)、[run_ecogen.py](gen/run_ecogen.py)、[run_envgen.py](gen/run_envgen.py)、[run_rollout.py](gen/run_rollout.py) |
+| `data/` | 导出 RL/SFT 训练数据并打包冻结环境（保留任务身份、family 分组与 schema exporter pin） | [process_data.sh](data/process_data.sh)、[process_data.py](../src/data/process_data.py) |
 | `sft/` | teacher 数据构建和清理（不是训练 launcher） | [build_teacher_sft.py](sft/build_teacher_sft.py)、[clean_shared_sft.py](sft/clean_shared_sft.py) |
 | `ms-swift/` | MS-Swift 4.6.2 原生 full SFT，无 ToolAgent 训练插件 | [run_sft.sh](ms-swift/run_sft.sh)、[setup_swift.sh](ms-swift/setup_swift.sh) |
 | `slime/` | GRPO/PPO；转换 HF 权重为 Megatron 格式 | [run_grpo.sh](slime/run_grpo.sh)、[run_ppo.sh](slime/run_ppo.sh)、[convert_ckpt.sh](slime/convert_ckpt.sh) |
 | `eval/` | AutomationBench 环境和启动前检查 | [setup_automationbench.sh](eval/setup_automationbench.sh)、[automationbench_launch.sh](eval/automationbench_launch.sh) |
-| `analysis/` | 生态质量与环境分析，不作为训练入口 | [ecosystem_quality_report.py](analysis/ecosystem_quality_report.py)、[visualize_envs.py](analysis/visualize_envs.py) |
+| `analysis/` | 生态质量、任务池质量与环境分布分析，不作为训练入口 | [ecosystem_quality_report.py](analysis/ecosystem_quality_report.py)、[task_quality_report.py](analysis/task_quality_report.py)、[audit_hard_pool.py](analysis/audit_hard_pool.py)、[visualize_envs.py](analysis/visualize_envs.py) |
 
 ## 数据契约：不迁移整包协议
 

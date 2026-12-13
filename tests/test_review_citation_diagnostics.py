@@ -122,7 +122,30 @@ def test_unsupported_alternative_is_not_converted_to_content_defect_or_unique():
 
 
 def test_readonly_replay_distinguishes_valid_unique_content_finding_and_invalid_claim():
-    from replay_review_citation_outputs import replay
+    def replay(data):
+        results = []
+        for index, review in enumerate(data["reviews"], 1):
+            parsed = json.loads(review["output"].split("<review>", 1)[1].split("</review>", 1)[0])
+            invalid = []
+            for item in parsed["value_grounding"]:
+                assertion = next(a for a in data["evidence"][item["check_id"]]["binding"]["assertions"]
+                                 if a["id"] == item["assertion_id"])
+                sources = item["sources"]
+                if (any(type(i) is not int or not 0 <= i < len(assertion["sources"]) for i in sources)
+                        or item["classification"] in {"unique_derivation", "multiple_supported", "reasoning_disagreement"}
+                        and not sources):
+                    invalid.append((item["check_id"], item["assertion_id"], item["row"], item["field"]))
+            try:
+                feedback = value_grounding_feedback(parsed["value_grounding"], data["evidence"])
+            except ModelOutputValidationError as exc:
+                error = str(exc)
+                results.append({"attempt": index, "invalid_citation_cells": len(invalid),
+                                "format_valid": False, "error": error,
+                                "all_invalid_cells_diagnosed": all(repr(cell) in error for cell in invalid)})
+            else:
+                results.append({"attempt": index, "invalid_citation_cells": len(invalid),
+                                "format_valid": True, "feedback": feedback})
+        return results
 
     _, evidence, _ = packet("Either publicly documented time is acceptable.", "time", "08:40")
     unique = ground(evidence)

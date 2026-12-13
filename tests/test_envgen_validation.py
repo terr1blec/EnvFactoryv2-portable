@@ -15,7 +15,6 @@ import pytest
 import src.gen.env_gen as module
 from src.gen.env_gen import EnvGen, EnvGenMode, EnvGenState, REPORT_SECTIONS, _missing_research_sections
 
-from src.data.process_judge_sft import convert_envgen_judge_file
 from src.gen.env_gen.state import validate_judge_output
 from src.gen.env_gen.validation import reusable_tool_names
 from src.tools.tool_validation import ToolValidationError, validate_env_file
@@ -415,65 +414,6 @@ def test_live_pass_requires_calls_in_this_attempt():
         expected_tool_names=[],
     )
     assert not live_fail
-
-
-def test_envgen_sft_export_requires_registered_pass(tmp_path):
-    env_name = "ExampleEnv"
-    judge_path = tmp_path / f"{env_name}.json"
-    scenario = {
-        "decision": True,
-        "checklist_items": _checks(["S1"]),
-        "tool_ledger": _ledger(),
-        "trajectory": [
-            {"role": "user", "content": "audit"},
-            {
-                "role": "assistant",
-                "content": "<results>[]</results>",
-                "tools": [],
-            },
-        ],
-    }
-    manager = type(
-        "Manager",
-        (),
-        {"filter_tools": lambda self, _servers: []},
-    )()
-
-    judge_path.write_text(
-        json.dumps({
-            "registered": False,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    assert convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    ) == []
-
-    judge_path.write_text(
-        json.dumps({
-            "registered": True,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    rows = convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    )
-    assert len(rows) == 1
-    assert rows[0]["meta_info"]["decision"] is True
-
-    scenario["decision"] = False
-    judge_path.write_text(
-        json.dumps({
-            "registered": True,
-            "scenarios": [scenario],
-        }),
-        encoding="utf-8",
-    )
-    assert convert_envgen_judge_file(
-        env_name, {"mode": "real"}, tmp_path, manager
-    ) == []
 
 
 _CONTRACT_ENV = '''

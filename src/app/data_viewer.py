@@ -10,12 +10,6 @@ if _BASE_DIR not in sys.path:
 
 from flask import Blueprint, render_template, request, jsonify  # noqa: E402
 
-from src.data.process_judge_sft import (  # noqa: E402
-    QUERYGEN_AGENT_JUDGE_PROMPT as DEFAULT_JUDGE_SYSTEM_PROMPT,
-    judge_attempt_status,
-    resolve_judge_trajectory_mode,
-    trajectory_to_sft_messages,
-)
 from src.utils.query_sample import (  # noqa: E402
     is_query_sample,
     sample_init_state,
@@ -200,7 +194,6 @@ def parse_sample_data(raw, file_path=None):
         'envs': raw.get('envs', []) or [],
         'scenario': sample_narrative(raw),
         'init_state': sample_init_state(raw),
-        'judge_config': raw.get('judge_config', {}) or {},
         'turns': turns,
         'task_index': task_index,
         'n_turns': len(turns),
@@ -244,45 +237,6 @@ def load_sample_by_file(file_path, use_cache=True):
         _sample_cache[file_path] = {'mtime': mtime, 'data': parsed, 'ts': time.time()}
         _evict_cache_if_needed()
     return parsed
-
-
-def _judge_sft_preview(attempt, judge_config):
-    judge = attempt.get('judge') or {}
-    trajectory = judge.get('trajectory') or []
-    status = judge_attempt_status(attempt)
-    system_prompt = judge_config.get('system_prompt') or DEFAULT_JUDGE_SYSTEM_PROMPT
-    trajectory_mode = resolve_judge_trajectory_mode(judge_config)
-    trajectory_compression = judge_config.get('trajectory_compression')
-    if trajectory_mode == 'full':
-        trajectory_compression = None
-    elif trajectory_compression is None:
-        trajectory_compression = {}
-    return {
-        'available': bool(trajectory),
-        'eligible_all': status['complete'],
-        'eligible_verified': status['verified'],
-        'messages': trajectory_to_sft_messages(system_prompt, trajectory) if trajectory else [],
-        'tools': judge_config.get('tools', []) or [],
-        'metadata': {
-            'judge_backend': judge_config.get('backend'),
-            'agent_model': judge_config.get('agent_model'),
-            'model_family': judge_config.get('model_family'),
-            'trajectory_mode': trajectory_mode,
-            'trajectory_compression': trajectory_compression,
-            'termination_reason': attempt.get('termination_reason', ''),
-            'judge_termination_reason': judge.get('termination_reason', ''),
-            'decision': judge.get('decision'),
-            'evidence': judge.get('evidence', ''),
-            'grade_score': attempt.get('grade_score'),
-            'grade_success': attempt.get('grade_success'),
-            'grade_report': attempt.get('grade_report') or {},
-            'grade_agreement': status['grade_agreement'],
-            'judge_retry_count': status['retry_count'],
-            'judge_retry_errors': judge.get('retry_errors') or [],
-            'judge_error': status['judge_error'],
-            'rejection_reasons': status['rejection_reasons'],
-        },
-    }
 
 
 # ---------- Cross-sample index (for the Environment / Sample dropdowns) ----------
@@ -565,7 +519,6 @@ def api_sample_task(sample_id, turn_idx, task_idx):
     attempt_filter = request.args.get('attempt', 'all')
 
     attempts = []
-    judge_config = sample_data.get('judge_config', {}) or {}
     canonical = (
         [{**task["reference"], "id": "reference", "provenance": "reference"}]
         if isinstance(task.get("reference"), dict) else []
@@ -598,7 +551,6 @@ def api_sample_task(sample_id, turn_idx, task_idx):
             'grade_report': report,
             'trajectory': attempt.get('trajectory', []),
             'state_diff': attempt.get('state_diff', ''),
-            'judge_sft': _judge_sft_preview(attempt, judge_config),
             'is_best': attempt.get('id') == 'reference',
         })
 

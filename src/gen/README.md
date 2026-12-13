@@ -418,16 +418,8 @@ qualification remain required. See [GradeGen's reliability boundaries](grade_gen
 Focused CPU-only offline checks (after installing the repository's test dependencies):
 
 ```bash
-# Recount both registries and load/select AirCapitalMRO (canonical) and CarShare (xhy).
-.venv/bin/python scripts/check_readme_registries.py
 .venv/bin/python -m pytest -q tests/test_query_gen_construction.py tests/test_ecosystem_binding.py
 ```
-
-The [registry check](../../scripts/check_readme_registries.py) uses the production
-registry loader and ecosystem selector on each example's members. It needs no GPU,
-model credentials, downloads or live model calls; it does not replay native proofs
-or establish that every registered environment loads. Generation commands above
-still require a configured model endpoint.
 
 These checks cover construction and qualification safeguards. Assess live agent
 performance from the actual traces and report the scope of any reproduced defect.

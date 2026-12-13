@@ -250,7 +250,7 @@ observations within the total token context budget, avoiding character cuts that
 could remove evidence needed by the policy or grader. SFT uses MS-Swift 4.6.2
 with native agent messages/loss masks and no ToolAgent runtime plugin.
 
-Training entrypoints include `scripts/process_data.sh`, `scripts/ms-swift/run_sft.sh`,
+Training entrypoints include `scripts/data/process_data.sh`, `scripts/ms-swift/run_sft.sh`,
 `scripts/slime/convert_ckpt.sh`, and the GRPO/PPO launchers;
 `scripts/slime/common.sh` contains their shared setup. HF export uses Slime's
 existing `tools/convert_torch_dist_to_hf.py`, not dated experiment-specific wrappers.

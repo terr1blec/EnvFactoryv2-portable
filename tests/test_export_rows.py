@@ -8,7 +8,6 @@ import pytest
 
 from src.data import process_data
 from src.utils import data_root
-from src.data.process_judge_sft import convert_querygen_sample_to_rows
 
 
 def _qualify_fixture(sample, manager):
@@ -966,9 +965,9 @@ def test_process_script_exports_a_portable_named_dataset(tmp_path, monkeypatch, 
 
     root = Path(__file__).resolve().parents[1]
     project = tmp_path / "project"
-    script = project / "scripts/process_data.sh"
+    script = project / "scripts/data/process_data.sh"
     script.parent.mkdir(parents=True)
-    script.write_bytes((root / "scripts/process_data.sh").read_bytes())
+    script.write_bytes((root / "scripts/data/process_data.sh").read_bytes())
     env = {**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)}
     env.pop("OUTPUT_DIR", None)
     if output_dir is not None:
@@ -1020,115 +1019,6 @@ def test_untrusted_samples_without_a_registry_are_rejected_not_fatal(qualified_t
     log = process_data.ExportLog()
     assert process_data.convert_to_slime_data([("raw", sample)], None, log=log) == []
     assert log.counts["rejected_untrusted"] == 1
-
-
-def _sample():
-    reference = {
-        "grade_success": True,
-        "judge": {
-            "decision": True,
-            "evidence": "Verified.",
-            "termination_reason": "assistant_final",
-            "trajectory": [
-                {"role": "user", "content": "Verify it."},
-                {"role": "assistant", "content": "Approved.", "tools": []},
-            ],
-        },
-    }
-    task = {"covered": ["first"], "reference": reference}
-    return {
-        "envs": ["App"],
-        "scenarios": [{
-            "phases": [{"id": "first", "envs": ["App"]}],
-            "turns": [{
-                "init_state": {"App": {}},
-                "tasks": [task],
-                "best_task": task,
-            }],
-        }],
-    }
-
-
-def test_judge_sft_uses_the_turns_progressively_unlocked_tools():
-    sample = _sample()
-    turn = sample["scenarios"][0]["turns"][0]
-    turn["init_state"] = {"Early": {}, "Future": {}}
-    turn["best_task"] = {"covered": ["first"]}
-    sample["envs"] = ["Early", "Future"]
-    sample["scenarios"] = [{
-        "phases": [
-            {"id": "first", "envs": ["Early"]},
-            {"id": "second", "envs": ["Future"]},
-        ],
-        "turns": [turn],
-    }]
-
-    class Manager:
-        def filter_tools(self, envs, *, exporter_version=2):
-            return [{"name": f"{env.lower()}_lookup"} for env in envs]
-
-    rows = convert_querygen_sample_to_rows(sample, tool_manager=Manager())
-
-    assert rows[0]["meta_info"]["envs"] == ["Early"]
-    assert rows[0]["tools"] == [{"name": "early_lookup"}]
-
-
-@pytest.mark.parametrize("explicit_judges", [False, True])
-def test_judge_export_uses_the_active_envgen_folder_and_accepts_an_override(tmp_path, monkeypatch, explicit_judges):
-    from src.data import process_judge_sft
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(process_judge_sft, "ROOT", tmp_path)
-    if not explicit_judges:
-        config = tmp_path / "configs/gen/env_gen.yaml"
-        config.parent.mkdir(parents=True)
-        config.write_text("judge_folder: active_library/verdicts\n")
-    seen = {}
-
-    def env_rows(registry, judges):
-        seen["env"] = registry, judges
-        return [{"messages": [], "tools": [], "meta_info": {"source": "EnvGen"}}]
-
-    def query_rows(roots, registry):
-        seen["query"] = roots, registry
-        return []
-
-    monkeypatch.setattr(process_judge_sft, "collect_envgen_rows", env_rows)
-    monkeypatch.setattr(process_judge_sft, "collect_querygen_rows", query_rows)
-    options = process_judge_sft.parse_args(["--judges-dir", "custom judges"] if explicit_judges else [])
-    assert process_judge_sft.export_judge_sft(
-        environment_config_path=options.environment_config_path, judges_dir=options.judges_dir,
-        data_dirs=options.data_dir, output_path=options.output_path,
-    ) == {"rows": 1, "envgen_rows": 1, "querygen_rows": 0}
-    assert seen["env"] == (Path("configs/environment_config.json"),
-                           Path("custom judges") if explicit_judges else tmp_path / "active_library/verdicts")
-    assert seen["query"] == (["tasks"], Path("configs/environment_config.json"))
-    assert json.loads((tmp_path / "data/sft/judge_sft.jsonl").read_text())["meta_info"]["source"] == "EnvGen"
-    assert not (tmp_path / "active_library").exists()
-
-
-@pytest.mark.parametrize("override", [False, True])
-def test_judge_export_script_works_outside_the_project_and_forwards_arguments(tmp_path, override):
-    import os
-    import subprocess
-    import sys
-
-    root = Path(__file__).resolve().parents[1]
-    project = tmp_path / "project"
-    script = project / "scripts/process_judge_sft.sh"
-    script.parent.mkdir(parents=True)
-    script.write_bytes((root / "scripts/process_judge_sft.sh").read_bytes())
-    destination = "data/custom judges.jsonl" if override else "data/sft/judge_sft.jsonl"
-    tasks = project / ("custom tasks" if override else "tasks")
-    tasks.mkdir()
-    (tasks / "sample.json").write_text(json.dumps(_sample()))
-    arguments = ["--judges-dir", "missing verdicts", "--data-dir", "custom tasks",
-                 "--output-path", destination] if override else []
-    subprocess.run(["bash", str(script), *arguments], cwd=tmp_path,
-                   env={**os.environ, "PYTHON_BIN": sys.executable, "PYTHONPATH": str(root)},
-                   capture_output=True, text=True, check=True)
-    assert json.loads((project / destination).read_text())["meta_info"]["source"] == "QueryGen"
-    assert not (tmp_path / "data").exists()
 
 
 @pytest.mark.parametrize("schema", ["legacy-action", "reasoning-action"])
