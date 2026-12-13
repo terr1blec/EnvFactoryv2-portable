@@ -177,7 +177,7 @@ def test_rollout_prompt_uses_frozen_task_schema_version(adapter, monkeypatch, ve
     from src.tools.tool_manager import ToolManager
 
     manager = ToolManager(builtin_config_path="", check_determinism=False)
-    assert manager.register_server("WillowBendFarm", str(ROOT / "envs_new/tools/WillowBendFarm.py"))
+    assert manager.register_server("WillowBendFarm", str(ROOT / "tests/fixtures/envs/WillowBendFarm.py"))
     rendered = []
 
     class CapturingTokenizer(Tokenizer):

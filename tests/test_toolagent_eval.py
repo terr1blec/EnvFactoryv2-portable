@@ -842,7 +842,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
     def test_rl_direct_snapshot_paths_freeze_without_registry(self):
         from src.eval.toolagent.core.tasks import freeze_tasks, make_manager
 
-        source = ROOT / 'envs/tools/Clock.py'
+        source = ROOT / 'src/tools/builtins/Clock.py'
         binding = {'path': str(source), 'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
         row = {'prompt': [{'role': 'user', 'content': 'What is the current time?'}],
                'metadata': {'envs': {'Clock': binding}, 'initial_state': {'Clock': {}}}}
@@ -888,7 +888,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
 
         bindings = {}
         for env in ('Clock', 'Author'):
-            source = (ROOT / f'envs/tools/{env}.py').read_bytes()
+            source = (ROOT / f'src/tools/builtins/{env}.py').read_bytes()
             path = self.directory / env / 'tools.py'
             path.parent.mkdir()
             path.write_bytes(source)
@@ -914,7 +914,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         from src.eval.toolagent.core.tasks import make_manager
 
         valid = self.directory / 'Clock.py'
-        valid.write_bytes((ROOT / 'envs/tools/Clock.py').read_bytes())
+        valid.write_bytes((ROOT / 'src/tools/builtins/Clock.py').read_bytes())
         invalid = self.directory / 'Invalid.py'
         invalid.write_text('NOT_AN_ENVIRONMENT = True\n')
         registry = {env: {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

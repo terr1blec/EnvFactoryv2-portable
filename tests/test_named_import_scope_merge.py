@@ -75,7 +75,7 @@ def library(tmp_path, monkeypatch):
     _write_json(eco_path, {spec["name"]: spec})
     (tmp_path / "configs").mkdir()
     builtin_path = tmp_path / "configs/environment_builtin_config.json"
-    _write_json(builtin_path, {name: {"path": str(ROOT / f"envs/tools/{name}.py")}
+    _write_json(builtin_path, {name: {"path": str(ROOT / f"src/tools/builtins/{name}.py")}
                                for name in ("Author", "Clock")})
     calls, compatibility, boundary = [], [], {}
     validate = tool_manager.validate_env_file

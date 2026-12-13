@@ -236,8 +236,14 @@ def process_stopped(pid):
 
 def snapshot(root, library=DEFAULT_LIBRARY):
     env_dir = root / f"envs_{library}"
-    ecosystems = read_object(root / f"configs/ecosystem_config_{library}.json")
-    environments = read_object(root / f"configs/environment_config_{library}.json")
+    eco_cfg = root / f"configs/ecosystem_config_{library}.json"
+    env_cfg = root / f"configs/environment_config_{library}.json"
+    if not eco_cfg.exists() and library == DEFAULT_LIBRARY:
+        eco_cfg = root / "configs/ecosystem_config.json"
+    if not env_cfg.exists() and library == DEFAULT_LIBRARY:
+        env_cfg = root / "configs/environment_config.json"
+    ecosystems = read_object(eco_cfg)
+    environments = read_object(env_cfg)
     audit_path = env_dir / "logs/direct/quality.json"
     audit = read_object(audit_path) if audit_path.exists() else {}
     status_path = env_dir / "logs/direct/status.json"

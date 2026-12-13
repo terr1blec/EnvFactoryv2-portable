@@ -332,16 +332,16 @@ def test_backward_judge_prompt_order_and_conjunction_error():
     assert "<request_satisfied> is false" in msg
 
 
-def test_env_gen_verified_yaml_covers_all_verified_sketches():
+def test_env_gen_yaml_covers_all_verified_sketches():
     import json
     from pathlib import Path
     from src.gen.env_gen import EnvGenConfig
 
     repo = Path(__file__).resolve().parents[1]
-    cfg = Gen.load_config(EnvGenConfig, repo / "configs/gen/env_gen_verified.yaml")
+    cfg = Gen.load_config(EnvGenConfig, repo / "configs/gen/env_gen.yaml")
     assert Path(cfg.sketch_folder) == Path("envs_verified/sketches")
-    assert Path(cfg.environment_config_path) == Path("configs/environment_config_verified.json")
-    assert Path(cfg.ecosystem_config_path) == Path("configs/ecosystem_config_verified.json")
+    assert Path(cfg.environment_config_path) == Path("configs/environment_config.json")
+    assert Path(cfg.ecosystem_config_path) == Path("configs/ecosystem_config.json")
 
     registry = json.loads((repo / cfg.environment_config_path).read_text(encoding="utf-8"))
     missing = [name for name in registry if not (repo / cfg.sketch_folder / f"{name}.json").is_file()]

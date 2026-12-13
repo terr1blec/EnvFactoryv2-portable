@@ -250,7 +250,7 @@ def main() -> None:
     ap.add_argument(
         "--ecosystem-config",
         type=Path,
-        default=REPO_ROOT / "configs/ecosystem_config_verified.json",
+        default=REPO_ROOT / "configs/ecosystem_config.json",
         help="Verified ecosystem catalog JSON",
     )
     ap.add_argument("--attempts", type=Path, default=None, help="Optional Teacher rollout attempts.jsonl for reward density audit")

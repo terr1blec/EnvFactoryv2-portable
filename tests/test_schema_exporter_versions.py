@@ -34,7 +34,7 @@ LEGACY_TOOL_HASHES = {
 @pytest.fixture
 def willow_manager():
     manager = ToolManager(builtin_config_path="", check_determinism=False)
-    assert manager.register_server(ENV, str(ROOT / "envs_new/tools/WillowBendFarm.py"))
+    assert manager.register_server(ENV, str(ROOT / "tests/fixtures/envs/WillowBendFarm.py"))
     try:
         yield manager
     finally:

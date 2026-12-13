@@ -283,7 +283,7 @@ def test_optional_parameter_is_not_an_optional_key():
 
 
 def test_willow_actual_record_shapes_and_legacy_shells():
-    path = Path(__file__).resolve().parents[1] / "envs_new/tools/WillowBendFarm.py"
+    path = Path(__file__).resolve().parent / "fixtures/envs/WillowBendFarm.py"
     for version in (1, 2):
         result = validate_env_file("WillowBendFarm", str(path), check_determinism=False, exporter_version=version)
         try:

@@ -9,7 +9,7 @@ an available ecosystem before Plan → Seed → QueryGen.
 
 ## Workflow for new ecosystems
 
-Design writes the main business workflow using the [English template](../../../envs/interface/interface.md). It names who supplies a fact, who acts on it and where the outcome can be observed. Document essential anti-shortcut rules under `Mandatory guardrails` and separate optional branches. The registry stores the Markdown in `workflow` and exports it to `envs/interface/<ecosystem>.md`. Each member's author receives the shared guide and its own role. [Room booking example](../../../envs/interface/examples/room-booking.md)
+Design writes the main business workflow using the [English template](templates/interface.md). It names who supplies a fact, who acts on it and where the outcome can be observed. Document essential anti-shortcut rules under `Mandatory guardrails` and separate optional branches. The registry stores the Markdown in `workflow` and exports it to `envs_verified/interface/<ecosystem>.md`. Each member's author receives the shared guide and its own role. [Room booking example](templates/examples/room-booking.md)
 
 Run `python scripts/gen/run_ecogen.py --ecosystem NAME --grade` to grade the published version independently. The judge uses public tools to assess the main workflow and stated guardrails. The host requires cross-member participation and a demonstrated state change; business meaning and requirement coverage remain the agent's judgment, not universal correctness proof. A current failed or incomplete grade stops task generation. New workflows require explicit maintenance and regrading; older structured-handoff definitions retain their existing automatic repair path.
 
@@ -40,7 +40,7 @@ flowchart TD
     New -->|重试后仍有缺失| Stop
 ```
 
-- **Design 生成什么。** 模板是 `envs/interface/interface.md`。Design 在一次设计回答里先写英文业务流程，再写成员之间要传的事实、谁负责处理，以及哪里能看到结果。程序把正文存进 `configs/ecosystem_config.json` 的 `workflow` 字段，按默认配置导出 `envs/interface/<生态名>.md`。各阶段实际使用注册表中的正文；单独编辑导出文件不会传给后续 agent。[模板](../../../envs/interface/interface.md) · [设计与保存](./__init__.py#L158)
+- **Design 生成什么。** 模板是 `src/gen/eco_gen/templates/interface.md`。Design 在一次设计回答里先写英文业务流程，再写成员之间要传的事实、谁负责处理，以及哪里能看到结果。程序把正文存进 `configs/ecosystem_config.json` 的 `workflow` 字段，按默认配置导出 `envs_verified/interface/<生态名>.md`。各阶段实际使用注册表中的正文；单独编辑导出文件不会传给后续 agent。[模板](templates/interface.md) · [设计与保存](./__init__.py#L158)
 - **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时可用 `--no-enable-envs-extension` 直接续建。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/eco_gen.yaml)
 
 ### 2. 一个成员怎样写出来并入库
@@ -99,12 +99,12 @@ python scripts/gen/run_ecogen.py --ecosystem CampusRooms --grade
 
 | 想查看的内容 | 默认位置 |
 | --- | --- |
-| Design 用的模板 / 该生态导出的接口文档 | `envs/interface/interface.md` / `envs/interface/<生态名>.md` |
+| Design 用的模板 / 该生态导出的接口文档 | `src/gen/eco_gen/templates/interface.md` / `envs_verified/interface/<生态名>.md` |
 | 实际生效的工作流、成员职责和当前评分记录 | `configs/ecosystem_config.json` 中的 `workflow`、`environments`、`workflow_grade` |
-| 单个成员的实际实现和能力草图 | `envs_new/tools/<成员>.py`、`envs_new/sketches/<成员>.json`；注册信息见 `configs/environment_config.json` |
-| 成员 Judge 的运行记录 | `envs_new/reports/environments/<成员>/<运行ID>/judge.json` |
-| 这次生态构建的成员、尝试和结果 | `envs_new/reports/ecosystem/<生态名>/<构建ID>/build.json`；同目录有 `spec.json` 和本次 `interface.md` |
-| 独立 Eco Grade 的结论与理由 | `envs_new/reports/ecosystem/<生态名>/<评分ID>/grade.json`，看 `requirements`、`tool_ledger`、`status` 和 `findings` |
+| 单个成员的实际实现和能力草图 | `envs_verified/tools/<成员>.py`、`envs_verified/sketches/<成员>.json`；注册信息见 `configs/environment_config.json` |
+| 成员 Judge 的运行记录 | `envs_verified/reports/environments/<成员>/<运行ID>/judge.json` |
+| 这次生态构建的成员、尝试和结果 | `envs_verified/reports/ecosystem/<生态名>/<构建ID>/build.json`；同目录有 `spec.json` 和本次 `interface.md` |
+| 独立 Eco Grade 的结论与理由 | `envs_verified/reports/ecosystem/<生态名>/<评分ID>/grade.json`，看 `requirements`、`tool_ledger`、`status` 和 `findings` |
 
 独立构建命令完成后还可以单独运行 Grade。新工作流目前由维护者按失败报告修订成员后再评分。仍使用结构化 `handoffs` 的旧生态沿用原来的联测、两级评分和自动 repair；它们的归档报告按当时的标准解读。
 
@@ -546,7 +546,7 @@ python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --repa
 # Only when shared facts/wires themselves need a scoped correction:
 python scripts/gen/run_ecogen.py --ecosystem UniversityCommunity --repair --allow-contract-update
 
-# Grade or repair every ecosystem in envs_new, with three parallel workers.
+# Grade or repair every ecosystem in envs_verified, with three parallel workers.
 python scripts/gen/run_ecogen.py --grade --concurrency 3
 python scripts/gen/run_ecogen.py --repair --concurrency 3
 ```

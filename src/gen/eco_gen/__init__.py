@@ -155,7 +155,7 @@ class EcoGen(Gen):
         legacy_extension = existing is not None and not existing.get("workflow")
         instructions = LEGACY_EXTENSION_PROMPT if legacy_extension else (
             ECOSYSTEM_DESIGN_PROMPT + "\n\nEnglish guide template:\n"
-            + (Path(__file__).resolve().parents[3] / "envs/interface/interface.md").read_text(encoding="utf-8")
+            + (Path(__file__).resolve().parent / "templates/interface.md").read_text(encoding="utf-8")
         )
         output = await self._run_stage(
             self.design_agent, id=context.id, sub_id=self.design_agent.name, tags=("ecosystem",),

@@ -189,7 +189,7 @@ def test_base_configs_derive_artifact_paths_from_the_selected_library(
     config_folder = Path(__file__).resolve().parents[1] / "configs/gen"
     config_path = config_folder / filename
     monkeypatch.chdir(tmp_path)
-    root = tmp_path / ("named_library" if named_library else "envs_new")
+    root = tmp_path / ("named_library" if named_library else "envs_verified")
     overrides = {"environment_config_path": tmp_path / "registry.json",
                  "ecosystem_config_path": tmp_path / "ecosystems.json"}
     if config_cls is EcoGenConfig:

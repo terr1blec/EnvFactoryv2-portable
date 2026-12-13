@@ -239,7 +239,7 @@ def test_public_checksum_refuses_unencodable_and_non_string_inputs():
 
 
 def test_registered_toolmanager_full_flow_and_authoring_validation(tmp_path):
-    entry = json.loads((ROOT / "configs/environment_config_verified.json").read_text())["HandInBox"]
+    entry = json.loads((ROOT / "configs/environment_config.json").read_text())["HandInBox"]
     source = ROOT / entry["path"]
     assert hashlib.sha256(source.read_bytes()).hexdigest() == entry["code_sha256"]
     registry = tmp_path / "environment_config.json"

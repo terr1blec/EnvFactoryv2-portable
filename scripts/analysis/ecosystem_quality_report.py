@@ -41,13 +41,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ecosystem-config", type=Path, default=ROOT / "configs/ecosystem_config.json")
     parser.add_argument("--environment-config", type=Path, default=ROOT / "configs/environment_config.json")
-    parser.add_argument("--envs-new-path", type=Path, default=ROOT / "envs_new")
-    parser.add_argument("--interface-folder", type=Path, default=ROOT / "envs/interface",
+    parser.add_argument("--envs-path", "--envs-new-path", dest="envs_path", type=Path, default=ROOT / "envs_verified")
+    parser.add_argument("--interface-folder", type=Path, default=ROOT / "envs_verified/interface",
                         help="Published workflow guides; use the same folder as EcoGen.")
     parser.add_argument("--output", type=Path, default=ROOT / "reports/ecosystem_quality_report.md")
     args = parser.parse_args()
     rows = quality_rows(load_ecosystems(args.ecosystem_config), json.loads(args.environment_config.read_bytes()),
-                        args.envs_new_path.resolve(), interface_folder=args.interface_folder.resolve())
+                        args.envs_path.resolve(), interface_folder=args.interface_folder.resolve())
     lines = ["# Ecosystem quality", "", "| Ecosystem | Registered / planned | Handoffs | Current grade |",
              "|---|---:|---|---|"]
     lines.extend(f"| {name} | {count}/{planned} | {handoff} | {grade} |"

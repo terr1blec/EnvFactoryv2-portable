@@ -183,7 +183,7 @@ training JSONL and its bundled `envs/` directory together. For training, existin
 datasets with environment-name lists must be re-exported from their saved task folders;
 ToolAgent Evaluation still evaluates them through their recorded registry.
 Shared environment publication history is recorded in the configured library's
-`evolution/<Env>.json` (currently `envs_new/evolution/<Env>.json`);
+`evolution/<Env>.json` (currently `envs_verified/evolution/<Env>.json`);
 each task's `envs/` remains frozen.
 
 ### Native MS-Swift SFT export

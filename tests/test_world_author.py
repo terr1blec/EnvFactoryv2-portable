@@ -25,7 +25,7 @@ TEST_ENVS = Path(__file__).resolve().parent / "fixtures" / "envs"
 def manager():
     tm = ToolManager(builtin_config_path="")
     for env in (PORTAL, SCHEDULER, "Author"):
-        folder = Path("envs/tools") if env == "Author" else TEST_ENVS
+        folder = Path("src/tools/builtins") if env == "Author" else TEST_ENVS
         assert tm.register_server(env, str(folder / f"{env}.py"))
     return tm
 

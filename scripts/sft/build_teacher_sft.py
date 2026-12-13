@@ -1442,7 +1442,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp = sub.add_parser("export-slime", help="Export qualified task directories into bundled Slime RL JSONL")
     p_exp.add_argument("--hard-index", type=Path, help="Path to hard_only_qualified_tasks_and_trajectories.jsonl")
     p_exp.add_argument("--roots", type=Path, nargs="*", help="Root output directories to scan for lifecycle.json")
-    p_exp.add_argument("--env-config", type=Path, default=REPO_ROOT / "configs/environment_config_verified.json")
+    p_exp.add_argument("--env-config", type=Path, default=REPO_ROOT / "configs/environment_config.json")
     p_exp.add_argument("--difficulty", type=str, default=None)
     p_exp.add_argument("--ecosystems", type=str, nargs="*", default=None)
     p_exp.add_argument("--max-tasks", type=int, default=0)
