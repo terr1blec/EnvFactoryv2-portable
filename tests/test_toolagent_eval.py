@@ -107,7 +107,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
                                     'DEEPSEEK_OFFICIAL_API_KEY': 'test',
                                     'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             with patch.object(Path, 'read_text', read_without_training):
-                load(CONFIG_DIR / 'rl_api.yaml', input_path='/tmp/example.jsonl')
+                load(CONFIG_DIR / 'eval_api.yaml', input_path='/tmp/example.jsonl')
 
     def test_independence_replay_and_uncalled_states(self):
         source = task()
@@ -249,7 +249,7 @@ class ToolAgentEvalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('current answer', json.dumps(selected[1]['messages']))
         self.assertEqual(selected[1]['private']['construction_difficulty']['level'], 'high')
         self.assertNotIn('grade_fcn', selected[1]['private'])
-        config = CONFIG_DIR / 'rl_api.yaml'
+        config = CONFIG_DIR / 'eval_api.yaml'
         with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
                                      'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             defaults = load(config, query_json_path=source)
@@ -1030,7 +1030,7 @@ def evaluate(trajectory, initial_state, final_state):
             self.assertIn(f'task-0000__fake__{i:03d}', output.getvalue())
 
     def test_short_cli_input_overrides_placeholder_before_expansion(self):
-        config = CONFIG_DIR / 'rl_api.yaml'
+        config = CONFIG_DIR / 'eval_api.yaml'
         with patch.dict('os.environ', {'EVAL_RL_DATA': '', 'DEEPSEEK_OFFICIAL_BASE_URL': 'https://example.invalid',
                                      'EVAL_DEEPSEEK_MODEL': 'test-model'}):
             cfg = load(config, input_path='/tmp/example.jsonl', row=2, samples=4)

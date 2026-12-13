@@ -186,7 +186,7 @@ def test_expected_initial_time_config_rejects_naive_or_invalid_values(value):
 @pytest.mark.parametrize("named_library", [False, True])
 def test_base_configs_derive_artifact_paths_from_the_selected_library(
         tmp_path, monkeypatch, config_cls, domain, named_library):
-    config_path = Path(__file__).resolve().parents[1] / "configs/gen/run.yaml"
+    config_path = Path(__file__).resolve().parents[1] / "configs/gen/gen.yaml"
     monkeypatch.chdir(tmp_path)
     root = tmp_path / ("named_library" if named_library else "envs_verified")
     overrides = {"environment_config_path": tmp_path / "registry.json",
@@ -203,7 +203,7 @@ def test_base_configs_derive_artifact_paths_from_the_selected_library(
     assert config.report_folder.resolve() == root / "reports"
 
 
-def test_canonical_run_yaml_points_all_stages_at_envs_verified_and_canonical_registries(monkeypatch):
+def test_canonical_gen_yaml_points_all_stages_at_envs_verified_and_toolagent_data_tasks(monkeypatch):
     for name in (
         "GEN_MODEL", "GEN_MODEL_FAMILY", "GEN_FREQUENCY_PENALTY", "GEN_PRESENCE_PENALTY",
         "GEN_MAX_TOKENS_CAP", "GEN_EFFORT_CAP", "GEN_MAX_CONCURRENT_REQUESTS",
@@ -211,16 +211,17 @@ def test_canonical_run_yaml_points_all_stages_at_envs_verified_and_canonical_reg
     ):
         monkeypatch.delenv(name, raising=False)
     repo = Path(__file__).resolve().parents[1]
-    run_yaml = repo / "configs/gen/run.yaml"
-    assert sorted(p.name for p in (repo / "configs/gen").iterdir()) == ["run.yaml"]
+    gen_yaml = repo / "configs/gen/gen.yaml"
+    assert sorted(p.name for p in (repo / "configs/gen").iterdir()) == ["gen.yaml"]
+    assert sorted(p.name for p in (repo / "configs/eval").iterdir()) == ["eval_api.yaml", "eval_sglang.yaml"]
     assert not (repo / "configs/environment_builtin_config.json").exists()
 
-    env_cfg = Gen.load_config(EnvGenConfig, run_yaml)
-    eco_cfg = Gen.load_config(EcoGenConfig, run_yaml)
-    scen_cfg = Gen.load_config(ScenGenConfig, run_yaml)
-    query_cfg = Gen.load_config(QueryGenConfig, run_yaml)
-    grade_cfg = Gen.load_config(GradeGenConfig, run_yaml)
-    runner_cfg = Gen.load_runner_config(run_yaml)
+    env_cfg = Gen.load_config(EnvGenConfig, gen_yaml)
+    eco_cfg = Gen.load_config(EcoGenConfig, gen_yaml)
+    scen_cfg = Gen.load_config(ScenGenConfig, gen_yaml)
+    query_cfg = Gen.load_config(QueryGenConfig, gen_yaml)
+    grade_cfg = Gen.load_config(GradeGenConfig, gen_yaml)
+    runner_cfg = Gen.load_runner_config(gen_yaml)
 
     for cfg in (env_cfg, eco_cfg, scen_cfg, query_cfg, grade_cfg):
         assert Path(cfg.environment_config_path) == Path("configs/environment_config.json")
@@ -234,18 +235,20 @@ def test_canonical_run_yaml_points_all_stages_at_envs_verified_and_canonical_reg
     assert Path(env_cfg.temp_folder) == Path("envs_verified/temp")
     assert Path(env_cfg.rejected_folder) == Path("envs_verified/rejected")
     assert Path(eco_cfg.interface_folder) == Path("envs_verified/interface")
-    assert Path(eco_cfg.env_gen_config_path) == run_yaml
+    assert Path(eco_cfg.env_gen_config_path) == gen_yaml
+    assert env_cfg.evolve is False and eco_cfg.enable_envs_extension is False
     assert runner_cfg == RunnerConfig(
-        num_batches=1, concurrency=3, save_folder=Path("tasks"),
-        ecosystem_probability=0.15, batch_timeout=None, batch_soft_timeout=None, health_url=None,
+        num_batches=1, concurrency=3,
+        save_folder=Path("../ToolAgent-data/tasks/tasks_20261213_verified"),
+        ecosystem_probability=0.0, batch_timeout=None, batch_soft_timeout=None, health_url=None,
     )
-    assert Gen.load_section_runner_options(run_yaml, "env_gen") == {"num_envs": 1, "concurrency": 2}
-    assert Gen.load_section_runner_options(run_yaml, "eco_gen") == {"count": 1}
+    assert Gen.load_section_runner_options(gen_yaml, "env_gen") == {"num_envs": 1, "concurrency": 2}
+    assert Gen.load_section_runner_options(gen_yaml, "eco_gen") == {"count": 1}
 
 
-def test_nested_ecosystem_environment_loader_inherits_unified_run_yaml(config_dir):
-    run_yaml = config_dir / "run.yaml"
-    run_yaml.write_text(
+def test_nested_ecosystem_environment_loader_inherits_unified_gen_yaml(config_dir):
+    gen_yaml = config_dir / "gen.yaml"
+    gen_yaml.write_text(
         "shared:\n"
         "  model: openai\n"
         "  model_family: Native\n"
@@ -264,9 +267,9 @@ def test_nested_ecosystem_environment_loader_inherits_unified_run_yaml(config_di
         "  enable_envs_extension: true\n"
     )
     eco = object.__new__(EcoGen)
-    eco.config = Gen.load_config(EcoGenConfig, run_yaml)
+    eco.config = Gen.load_config(EcoGenConfig, gen_yaml)
     env_config = eco._env_config()
-    assert Path(eco.config.env_gen_config_path) == run_yaml
+    assert Path(eco.config.env_gen_config_path) == gen_yaml
     assert eco.config.model == env_config.model == "openai"
     assert eco.config.request_timeout == env_config.request_timeout == 70
     assert env_config.sketch_folder == eco.config.sketch_folder == Path("library/sketches")
@@ -278,10 +281,17 @@ def test_nested_ecosystem_environment_loader_inherits_unified_run_yaml(config_di
     settings = env.agent_model_settings("code")
     assert settings.max_tokens == 8000 and settings.extra_body["reasoning_effort"] == "medium"
 
+    # A standalone stage YAML next to a unified gen.yaml inherits shared and library defaults.
+    stage_yaml = config_dir / "custom_scen.yaml"
+    stage_yaml.write_text("max_phases: 2\n")
+    scen = Gen.load_config(ScenGenConfig, stage_yaml)
+    assert scen.model == "openai" and scen.max_phases == 2
+    assert scen.sketch_folder == Path("library/sketches")
 
-def test_unified_run_yaml_runner_and_section_options_and_validation(config_dir):
-    run_yaml = config_dir / "run.yaml"
-    run_yaml.write_text(
+
+def test_unified_gen_yaml_runner_and_section_options_and_validation(config_dir):
+    gen_yaml = config_dir / "gen.yaml"
+    gen_yaml.write_text(
         "runner:\n"
         "  num_batches: 4\n"
         "  concurrency: 2\n"
@@ -296,24 +306,24 @@ def test_unified_run_yaml_runner_and_section_options_and_validation(config_dir):
         "eco_gen:\n"
         "  count: 2\n"
     )
-    runner = Gen.load_runner_config(run_yaml)
+    runner = Gen.load_runner_config(gen_yaml)
     assert runner == RunnerConfig(
         num_batches=4, concurrency=2, save_folder=Path("exp_tasks"),
         ecosystem_probability=0.25, batch_timeout="auto", batch_soft_timeout=90.0,
         health_url="http://localhost:8000/health",
     )
-    assert Gen.load_section_runner_options(run_yaml, "env_gen") == {"num_envs": 3, "concurrency": 5}
-    assert Gen.load_section_runner_options(run_yaml, "eco_gen") == {"count": 2}
-    assert isinstance(Gen.load_config(EnvGenConfig, run_yaml), EnvGenConfig)
-    assert isinstance(Gen.load_config(EcoGenConfig, run_yaml), EcoGenConfig)
+    assert Gen.load_section_runner_options(gen_yaml, "env_gen") == {"num_envs": 3, "concurrency": 5}
+    assert Gen.load_section_runner_options(gen_yaml, "eco_gen") == {"count": 2}
+    assert isinstance(Gen.load_config(EnvGenConfig, gen_yaml), EnvGenConfig)
+    assert isinstance(Gen.load_config(EcoGenConfig, gen_yaml), EcoGenConfig)
 
-    run_yaml.write_text("shared:\n  model: deepseek\nunknown_section:\n  foo: 1\n")
-    with pytest.raises(ValueError, match="unknown run.yaml sections"):
-        Gen.load_config(GenConfig, run_yaml)
+    gen_yaml.write_text("shared:\n  model: deepseek\nunknown_section:\n  foo: 1\n")
+    with pytest.raises(ValueError, match="unknown gen.yaml sections"):
+        Gen.load_config(GenConfig, gen_yaml)
 
-    run_yaml.write_text("env_gen:\n  expected_name: Portal\n")
+    gen_yaml.write_text("env_gen:\n  expected_name: Portal\n")
     with pytest.raises(ValueError, match="internal-only fields"):
-        Gen.load_config(EnvGenConfig, run_yaml)
+        Gen.load_config(EnvGenConfig, gen_yaml)
 
 
 def test_tool_manager_registers_builtins_from_code_without_config_file(tmp_path, monkeypatch):

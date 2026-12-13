@@ -41,7 +41,7 @@ flowchart TD
 ```
 
 - **Design 生成什么。** 模板是 `src/gen/eco_gen/templates/interface.md`。Design 在一次设计回答里先写英文业务流程，再写成员之间要传的事实、谁负责处理，以及哪里能看到结果。程序把正文存进 `configs/ecosystem_config.json` 的 `workflow` 字段，按默认配置导出 `envs_verified/interface/<生态名>.md`。各阶段实际使用注册表中的正文；单独编辑导出文件不会传给后续 agent。[模板](templates/interface.md) · [设计与保存](./__init__.py#L158)
-- **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时可用 `--no-enable-envs-extension` 直接续建。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/run.yaml)
+- **怎么复用和并行。** EcoGen 给每个新成员相同的工作流与开局设定，再指出该成员的名字和职责。当前默认同时构建两个缺失成员，每个成员首次尝试失败后最多再试一次。指定已有生态时可用 `--no-enable-envs-extension` 直接续建。扩员成功后发布更新的设计和文档，新组合需重新取得 Grade。[成员构建](./__init__.py#L1033) · [配置](../../../configs/gen/gen.yaml)
 
 ### 2. 一个成员怎样写出来并入库
 
@@ -488,13 +488,13 @@ an error if exclusions remain. It never creates environment implementations.
 
 ## Configuration and API
 
-Settings live in [configs/gen/run.yaml](../../../configs/gen/run.yaml) under `eco_gen`, sharing model and
+Settings live in [configs/gen/gen.yaml](../../../configs/gen/gen.yaml) under `eco_gen`, sharing model and
 transport defaults from `shared` and library paths from `library`. `agent_settings.ecosystem` controls the design,
 matching, binding and repair agents; `agent_settings.grade` independently controls fresh
 member and joint rubric judgments. Frozen member files do not replace EcoGen's grade
 model, effort or token settings. No model or retry budget is increased by this separation.
 Environment settings and default library paths also come from
-[configs/gen/run.yaml](../../../configs/gen/run.yaml); `--env-config` selects another file.
+[configs/gen/gen.yaml](../../../configs/gen/gen.yaml); `--env-config` selects another file.
 Explicit EcoGen registry/sketch paths override the corresponding EnvGen paths.
 
 `run_gen.py --env-config` selects the same library across generation and evolution;
@@ -518,7 +518,7 @@ The binding command also accepts `--env-config`.
 from src.gen import Gen
 from src.gen.eco_gen import EcoGen, EcoGenConfig
 
-config = Gen.load_config(EcoGenConfig, "configs/gen/run.yaml",
+config = Gen.load_config(EcoGenConfig, "configs/gen/gen.yaml",
                          ecosystem_guidance="A university community")
 gen = EcoGen(config)
 ecosystem = await gen.gen()                    # Design and build

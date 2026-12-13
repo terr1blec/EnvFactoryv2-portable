@@ -120,7 +120,7 @@ def parse_args(argv=None):
     parser.add_argument("--scenario", type=int, default=0, help="Zero-based scenario index")
     parser.add_argument("--turn", type=int, default=0, help="Zero-based saved turn index")
     parser.add_argument("--task", type=int, default=0, help="Zero-based index within turn.tasks")
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/gen/run.yaml")
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/gen/gen.yaml")
     parser.add_argument("--environment-config", type=Path, help="Override the checkpoint's registry")
     parser.add_argument("--output", type=Path, help="Result JSON; logs go in its sibling logs directory")
     args = parser.parse_args(argv)

@@ -31,8 +31,8 @@ def parser(*, binding=False):
         "Bind unbound environments to existing ecosystems, creating settings when none fit."
         if binding else __doc__
     ))
-    result.add_argument("--config", default=str(ROOT / "configs/gen/run.yaml"),
-                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+    result.add_argument("--config", default=str(ROOT / "configs/gen/gen.yaml"),
+                        help="Path to generation gen.yaml (default: configs/gen/gen.yaml).")
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path")
     result.add_argument("--environment-config", dest="environment_config_path")
     result.add_argument("--env-config", dest="env_gen_config_path")
@@ -56,7 +56,7 @@ def parser(*, binding=False):
         result.add_argument("--max-env-retries", type=int, help="Additional attempts per missing environment; defaults to config.")
         result.add_argument("--concurrency", type=int, help="Maximum parallel member builds or maintenance workers; defaults to config.")
         result.add_argument("--count", type=_positive_count, default=None,
-                            help="Design this many ecosystems; defaults to eco_gen.count in run.yaml.")
+                            help="Design this many ecosystems; defaults to eco_gen.count in gen.yaml.")
     return result
 
 

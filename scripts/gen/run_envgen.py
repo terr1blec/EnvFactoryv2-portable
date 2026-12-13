@@ -21,11 +21,11 @@ logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_FOLDER = ROOT / "configs" / "gen"
-CONFIG_PATH = CONFIG_FOLDER / "run.yaml"
+CONFIG_PATH = CONFIG_FOLDER / "gen.yaml"
 
 
 def build_config(mode: str | None, guidance: str | None, path=None, **overrides) -> EnvGenConfig:
-    """Build the EnvGenConfig for one example run, applying CLI overrides onto run.yaml."""
+    """Build the EnvGenConfig for one example run, applying CLI overrides onto gen.yaml."""
     if mode is not None:
         overrides["mode"] = mode
     if guidance is not None:
@@ -161,13 +161,13 @@ async def run_requests(root: str, config: EnvGenConfig, concurrency: int) -> Non
 def parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=str(CONFIG_PATH),
-                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+                        help="Path to generation gen.yaml (default: configs/gen/gen.yaml).")
     parser.add_argument("--environment-config", dest="environment_config_path")
     parser.add_argument("--mode", choices=["real", "complex"], help="Environment mode; defaults to config.")
     parser.add_argument("--environment-guidance", help="Describe the desired environment; defaults to config.")
     parser.add_argument("--research-guidance", help="Source targets and questions for Research only; defaults to config.")
-    parser.add_argument("--num-envs", type=int, default=None, help="How many envs to generate; defaults to env_gen.num_envs in run.yaml.")
-    parser.add_argument("--concurrency", type=int, default=None, help="Maximum parallel runs; defaults to env_gen.concurrency in run.yaml.")
+    parser.add_argument("--num-envs", type=int, default=None, help="How many envs to generate; defaults to env_gen.num_envs in gen.yaml.")
+    parser.add_argument("--concurrency", type=int, default=None, help="Maximum parallel runs; defaults to env_gen.concurrency in gen.yaml.")
     operations = parser.add_mutually_exclusive_group()
     operations.add_argument("--requests", metavar="ROOT", help="Build envs that evolution requested in ROOT/*/run.json.")
     operations.add_argument("--evolve", nargs="+", metavar="FOLDER", help="Evolve shared envs from saved batch folders.")

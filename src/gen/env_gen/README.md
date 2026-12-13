@@ -5,7 +5,7 @@ storage paths, per-operation reports and legacy compatibility.
 
 EnvGen researches, drafts, implements, checks and judges one environment, then admits
 it to the shared library. Settings live in
-[configs/gen/run.yaml](../../../configs/gen/run.yaml) under `env_gen` and `library`.
+[configs/gen/gen.yaml](../../../configs/gen/gen.yaml) under `env_gen` and `library`.
 
 Canonical generation settings use the configured DeepSeek Native model, request cap 4,
 Draft ceilings of 30 tools / 10 entities / 8 guidelines, and four Judge rounds with
@@ -43,7 +43,7 @@ and `--mode real|complex` select configuration, registry and construction style.
 from src.gen import Gen
 from src.gen.env_gen import EnvGen, EnvGenConfig
 
-config = Gen.load_config(EnvGenConfig, "configs/gen/run.yaml",
+config = Gen.load_config(EnvGenConfig, "configs/gen/gen.yaml",
                          environment_guidance="A payroll office")
 name = await EnvGen(config).gen()  # Admitted name, or None if construction failed
 ```
@@ -571,7 +571,7 @@ Excluding such environments hid them from 50 of 98 critiques in run 224521.
 
 ### Evolution configuration
 
-Evolution overrides are in `configs/gen/run.yaml` under `env_gen`; common settings come from
+Evolution overrides are in `configs/gen/gen.yaml` under `env_gen`; common settings come from
 `shared` and `library`, and omitted controls use their Python defaults.
 
 All five actions are enabled by default: `repair`, `clarify`, `extend`, `request`, and

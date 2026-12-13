@@ -23,7 +23,7 @@ class EcoGenConfig(GenConfig):
     environment_config_path: str | None = None
     sketch_folder: str | None = None
     ecosystem_config_path: str | None = None
-    env_gen_config_path: str = "configs/gen/run.yaml"
+    env_gen_config_path: str = "configs/gen/gen.yaml"
 
     def __post_init__(self):
         # Inherit omitted library paths; explicit EcoGen values keep precedence.

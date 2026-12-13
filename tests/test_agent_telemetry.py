@@ -431,8 +431,8 @@ def test_invalid_price_tables_are_rejected(prices):
         GenConfig(prices=prices)
 
 
-def test_shared_run_yaml_configures_no_prices():
-    config = Gen.load_config(GenConfig, "configs/gen/run.yaml")
+def test_shared_gen_yaml_configures_no_prices():
+    config = Gen.load_config(GenConfig, "configs/gen/gen.yaml")
     assert config.prices == {}
 
 

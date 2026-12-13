@@ -14,7 +14,7 @@ from src.gen.query_gen.run import QueryGen, QueryGenConfig
 
 def test_forward_judge_yaml_budget():
     from src.gen import Gen
-    config = Path(__file__).resolve().parents[1] / "configs/gen/run.yaml"
+    config = Path(__file__).resolve().parents[1] / "configs/gen/gen.yaml"
     assert Gen.load_config(QueryGenConfig, config).agent_settings["forward_judge"]["max_tokens"] == 65536
 
 

@@ -302,7 +302,7 @@ async def _execute(run_dir, *, command='run', judge_mode=None, judge_id='primary
 def preset(backend):
     if backend not in ('api', 'sglang'):
         raise ValueError('backend must be api or sglang')
-    return CONFIG_DIR / f'rl_{backend}.yaml'
+    return CONFIG_DIR / f'eval_{backend}.yaml'
 
 
 async def evaluate(input_path=None, *, query_json=None, backend='api', config=None, run_dir=None,

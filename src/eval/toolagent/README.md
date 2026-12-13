@@ -14,7 +14,7 @@ For read-only recovery of saved scores, use [saved score reconciliation](<SCORE_
 | `runtime/` | Solver backends, isolated tool sessions and rollout |
 | `evaluation/` | Grade functions, LLM judging and metrics |
 | `ui/` | Terminal progress and trajectory display |
-| `configs/eval/` | Two general presets: `rl_api.yaml` and `rl_sglang.yaml` |
+| `configs/eval/` | Two general presets: `eval_api.yaml` and `eval_sglang.yaml` |
 | `src/app/eval_viewer/` | React viewer for saved results |
 | `outputs/eval/runs/` | Generated runs and frozen evidence |
 | `data/eval/toolagent/` | Optional imported evaluation datasets |
@@ -39,7 +39,7 @@ TOOLAGENT_ROOT="$PWD/data/slime_rl" python -m src.eval.toolagent \
   --input data/slime_rl/train.jsonl --backend sglang
 
 # Custom configuration.
-python -m src.eval.toolagent --config configs/eval/rl_api.yaml \
+python -m src.eval.toolagent --config configs/eval/eval_api.yaml \
   --input data/slime_rl/train.jsonl --samples 4
 
 # QueryGen checkpoint: committed phase openings, LLM Judge by default.

@@ -532,7 +532,7 @@ class GenConfig:
 
 @dataclass
 class RunnerConfig:
-    """Batch runner settings configured under the `runner` section of run.yaml."""
+    """Batch runner settings configured under the `runner` section of gen.yaml."""
 
     num_batches: int = 1
     concurrency: int = 3
@@ -816,9 +816,9 @@ class Gen(ABC):
 
     @staticmethod
     def load_config(config_cls: Type[ConfigT], path: str | Path, **overrides) -> ConfigT:
-        """Load either a unified run.yaml or a standalone stage YAML.
+        """Load either a unified gen.yaml or a standalone stage YAML.
 
-        Unified run.yaml order: dataclass defaults < shared < library < component section < serving env < keywords.
+        Unified gen.yaml order: dataclass defaults < shared < library < component section < serving env < keywords.
         Standalone stage YAML order: dataclass defaults < sibling gen.yaml < stage YAML < serving env < keywords.
         Agent overrides merge per field, so changing effort keeps that agent's model and token limit.
         """
@@ -832,7 +832,7 @@ class Gen(ABC):
         if set(raw) & _RUN_SECTIONS:
             unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
             if unknown_sections:
-                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+                raise ValueError(f"{path} sets unknown gen.yaml sections: {unknown_sections}")
             sections = {}
             for name, content in raw.items():
                 if content is None:
@@ -882,10 +882,41 @@ class Gen(ABC):
                 layers.append({"env_gen_config_path": str(path)})
         else:
             common = path.with_name("gen.yaml")
-            sources = [(common, GenConfig)] if common != path and common.is_file() else []
-            sources.append((path, config_cls))
+            if common != path and common.is_file():
+                common_raw = Gen._load_yaml_mapping(common, "GenConfig fields")
+                if set(common_raw) & _RUN_SECTIONS:
+                    unknown_sections = sorted(set(common_raw) - _RUN_SECTIONS)
+                    if unknown_sections:
+                        raise ValueError(f"{common} sets unknown gen.yaml sections: {unknown_sections}")
+                    shared = dict(common_raw.get("shared") or {})
+                    if not isinstance(shared, dict):
+                        raise ValueError(f"{common} section 'shared' must be a YAML mapping")
+                    if "agent_settings" in shared:
+                        raise ValueError(f"{common}: agent_settings belongs in the component section, not shared")
+                    forbidden_shared = sorted(set(shared) & _INTERNAL_ONLY_FIELDS)
+                    if forbidden_shared:
+                        raise ValueError(f"{common} sets internal-only fields in shared: {forbidden_shared}")
+                    unknown_shared = sorted(set(shared) - {f.name for f in fields(GenConfig)})
+                    if unknown_shared:
+                        raise ValueError(f"{common} sets unknown GenConfig fields in shared: {unknown_shared}")
+                    if shared:
+                        layers.append(shared)
+                    library = dict(common_raw.get("library") or {})
+                    if not isinstance(library, dict):
+                        raise ValueError(f"{common} section 'library' must be a YAML mapping")
+                    unknown_lib = sorted(set(library) - _LIBRARY_FIELDS)
+                    if unknown_lib:
+                        raise ValueError(f"{common} sets unknown library fields: {unknown_lib}")
+                    lib_layer = {k: v for k, v in library.items() if k in config_field_names}
+                    if lib_layer:
+                        layers.append(lib_layer)
+                    sources = [(path, config_cls)]
+                else:
+                    sources = [(common, GenConfig), (path, config_cls)]
+            else:
+                sources = [(path, config_cls)]
             for source, schema in sources:
-                values = raw if source == path else Gen._load_yaml_mapping(source, f"{schema.__name__} fields")
+                values = raw if source == path else common_raw
                 if source != path and "agent_settings" in values:
                     raise ValueError(f"{source}: agent_settings belongs in the stage config, not gen.yaml")
                 forbidden = sorted(set(values) & _INTERNAL_ONLY_FIELDS)
@@ -915,13 +946,13 @@ class Gen(ABC):
 
     @staticmethod
     def load_runner_config(path: str | Path, **overrides) -> RunnerConfig:
-        """Load the `runner` section from a unified run.yaml (or defaults for standalone YAML)."""
+        """Load the `runner` section from a unified gen.yaml (or defaults for standalone YAML)."""
         path = Path(path)
         raw = Gen._load_yaml_mapping(path, "RunnerConfig fields") if path.is_file() else {}
         if set(raw) & _RUN_SECTIONS:
             unknown_sections = sorted(set(raw) - _RUN_SECTIONS)
             if unknown_sections:
-                raise ValueError(f"{path} sets unknown run.yaml sections: {unknown_sections}")
+                raise ValueError(f"{path} sets unknown gen.yaml sections: {unknown_sections}")
             section = raw.get("runner")
             if section is None:
                 section = {}

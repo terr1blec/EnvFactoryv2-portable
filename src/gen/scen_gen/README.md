@@ -144,7 +144,7 @@ chains = await gen.gen()  # List[QueryGenContext], including failed chains
 summary = gen.last_batch_summary
 ```
 
-Settings live in [configs/gen/run.yaml](../../../configs/gen/run.yaml) under `scen_gen`. A batch folder holds
+Settings live in [configs/gen/gen.yaml](../../../configs/gen/gen.yaml) under `scen_gen`. A batch folder holds
 exactly one lifecycle; the shipped configuration allows at most 3 phases, with separate
 caps of 16 members per ecosystem and 8 distinct environments per lifecycle. These caps
 do not require every member to participate. `agent_settings.plan` and

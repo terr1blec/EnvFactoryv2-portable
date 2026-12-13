@@ -38,7 +38,7 @@ from src.utils.query_sample import load_query_sample
 logger = logging.getLogger(__name__)
 
 CONFIG_FOLDER = Path(__file__).resolve().parents[2] / "configs" / "gen"
-CONFIG_PATH = CONFIG_FOLDER / "run.yaml"
+CONFIG_PATH = CONFIG_FOLDER / "gen.yaml"
 MAX_CONCURRENT_QUERYGEN_RUNS = 1
 _INTERRUPTS = (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
 # Longest wait for an unreachable provider before no more batches are started
@@ -96,7 +96,7 @@ def recommended_batch_timeout(difficulty_tier: str, *, contrastive_family: bool 
 
 def _config_path(args=None) -> Path:
     custom = getattr(args, "config", None)
-    return Path(custom) if custom is not None else CONFIG_FOLDER / "run.yaml"
+    return Path(custom) if custom is not None else CONFIG_FOLDER / "gen.yaml"
 
 
 def _env_config_path(args=None) -> Path:
@@ -173,11 +173,11 @@ def _writing_weights(value):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("--config", type=Path, default=None,
-                        help="Path to generation run.yaml (default: configs/gen/run.yaml).")
+                        help="Path to generation gen.yaml (default: configs/gen/gen.yaml).")
     result.add_argument("--num-batches", type=_positive_count, default=None,
-                        help="Number of batches; defaults to runner.num_batches in run.yaml.")
+                        help="Number of batches; defaults to runner.num_batches in gen.yaml.")
     result.add_argument("--concurrency", type=_positive_count, default=None,
-                        help="Concurrent generation batches; defaults to runner.concurrency in run.yaml.")
+                        help="Concurrent generation batches; defaults to runner.concurrency in gen.yaml.")
     selection = result.add_mutually_exclusive_group()
     selection.add_argument("--ecosystem", dest="ecosystem_name", help="Select an existing ecosystem.")
     selection.add_argument("--ecosystem-probability", type=_probability, default=None,
@@ -192,7 +192,7 @@ def parser():
     result.add_argument("--ecosystem-config", dest="ecosystem_config_path", type=Path)
     result.add_argument("--difficulty-tier", choices=("standard", "hard"), default=None)
     result.add_argument("--max-task-evolve", type=_nonnegative_int, default=None,
-                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else run.yaml default).")
+                        help="Override QueryGen max_task_evolve rounds (default: 0 for --difficulty-tier hard, else gen.yaml default).")
     result.add_argument("--seed", type=int)
     result.add_argument("--goal-diversity", dest="goal_diversity_enabled", action=argparse.BooleanOptionalAction,
                         default=None, help="Enable seeded goal quotas for opening phases; --no-goal-diversity restores unconstrained planning.")
@@ -205,7 +205,7 @@ def parser():
                         help="JSON object of length/form/organization/protection weight maps; integer weights 0..100, each axis sums to 1..100.")
     result.add_argument("--max-phases", type=int, choices=range(1, 5))
     result.add_argument("--save-folder", type=Path, default=None,
-                        help="Output root folder; defaults to runner.save_folder in run.yaml.")
+                        help="Output root folder; defaults to runner.save_folder in gen.yaml.")
     result.add_argument("--evolve", action=argparse.BooleanOptionalAction, default=None,
                         help="Override the evolution setting in env_gen config.")
     result.add_argument("--batch-timeout", type=_seconds_or_auto,
@@ -227,7 +227,7 @@ def parser():
     result.add_argument("--p1-tiered-routing", action="store_true", default=False,
                         help="Route lightweight validator agents (BackwardJudge, ForwardJudge) to non-thinking mode.")
     result.add_argument("--p1-audit-mode", choices=("always", "risk_based", "off"), default=None,
-                        help="AuditAgent policy: always, risk_based, or off; defaults to grade_gen.audit_mode in run.yaml.")
+                        help="AuditAgent policy: always, risk_based, or off; defaults to grade_gen.audit_mode in gen.yaml.")
     return result
 
 
@@ -252,7 +252,7 @@ async def _provider_ready(url: str | None) -> bool:
 def _run_prefix(config_path: Path | None = None) -> str:
     """<date>_<QueryGen design model>_<run id>, without repeating the run's date."""
     date = f"{datetime.fromisoformat(run_record()['started_at']).astimezone():%Y%m%d}"
-    config = Gen.load_config(QueryGenConfig, config_path or (CONFIG_FOLDER / "run.yaml"))
+    config = Gen.load_config(QueryGenConfig, config_path or (CONFIG_FOLDER / "gen.yaml"))
     model = config_models(config)[config.model_alias("design")].rsplit("/", 1)[-1]
     model = re.sub(r"[^A-Za-z0-9._-]+", "-", model).strip(".-") or "model"
     return f"{date}_{model}_{run_id().removeprefix(f'{date}_')}"
